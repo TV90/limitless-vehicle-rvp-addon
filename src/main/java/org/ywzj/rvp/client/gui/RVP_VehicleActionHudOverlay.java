@@ -11,6 +11,7 @@ import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.lead.RVP_MachinegunLeadSolver;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
+import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
 import org.ywzj.rvp.client.state.RVP_ClientAuxiliaryHudState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
@@ -23,6 +24,7 @@ import org.ywzj.rvp.client.state.RVP_NvgState;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.event.RVP_RotaryFlightMode;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
+import org.ywzj.rvp.client.util.RVP_LangHelper;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.weapon.core.RVP_FocusLockSnapState;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
@@ -35,6 +37,7 @@ import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 import org.ywzj.vehicle.vehicle.weapon.VehicleMissile;
+import java.util.ArrayList;
 import java.util.List;
 import static org.ywzj.rvp.client.gui.RVP_VehicleActionHudModel.*;
 
@@ -48,13 +51,17 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             texture("gps_mark"), texture("gps_single"), texture("gps_multi"), texture("gps_fast"), texture("gps_radar"),
             texture("airburst"),
             texture("vision_white"), texture("vision_night"), texture("vision_thermal"),
-            texture("fire_support_bind"), texture("artillery_map"), texture("focus_lock")};
+            texture("fire_support_bind"), texture("artillery_map"), texture("focus_lock"),
+            // HITL 复用已有锁点、切换和空爆图标，不覆盖美术资源。
+            texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
+            texture("switch_auxiliary"), texture("focus_lock")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
             "loiter", "rotary_normal", "rotary_auto_collective", "rotary_hover",
             "gps_mark", "gps_single", "gps_multi", "gps_fast", "gps_radar", "airburst",
-            "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock"};
+            "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
+            "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -68,7 +75,9 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             // 火力装订/炮兵地图与战术地图共用 K 键
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_GPS_PANEL,
             // 焦点锁定沿用本体锁定键（R）
-            AllKeys.FIRE_CONTROL_LOCK};
+            AllKeys.FIRE_CONTROL_LOCK,
+            RVP_Keys.HITL_REDESIGNATE, RVP_Keys.HITL_EXIT, RVP_Keys.HITL_EXIT, RVP_Keys.OPTICAL_MISSILE_VIEW,
+            RVP_Keys.OPTICAL_MISSILE_VIEW, RVP_Keys.HITL_REDESIGNATE};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -104,7 +113,8 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                 fireControlActive = mode != RVP_FireControlStabilizerState.Mode.OFF;
             }
         }
-        boolean quickLock = unit != null && RVP_ClientHmdState.supportsQuickLock(unit);
+        boolean optical = RVP_ClientOpticalState.isOpticalWeapon(unit);
+        boolean quickLock = !optical && unit != null && RVP_ClientHmdState.supportsQuickLock(unit);
         RVP_ClientHmdState quickLockHmd = RVP_ClientHmdState.getInstance();
         // 只有 EO 快速搜索受 FCS 影响；雷达头瞄仍走雷达自身状态。
         boolean eoQuickLock = quickLock && quickLockHmd.getRadarHmdUnit(unit) == null;
@@ -181,7 +191,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         Action mapAction = RVP_VehicleActionHudModel.mapAction(fireSupportBind, artilleryMap);
         // 焦点锁定卡只在观瞄站带焦点锁定器且处于观瞄视角时出现；焦点锁住或已吸附载具时常亮
         boolean scopeView = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE;
-        boolean focusLock = unit != null && unit.withFocusLocker() && scopeView;
+        boolean focusLock = !optical && unit != null && unit.withFocusLocker() && scopeView;
         boolean focusLockActive = focusLock && !fcsDamaged && (unit.getFocusLockPos() != null
                 || RVP_FocusLockSnapState.isSnapped(unit));
         List<Card> cards = RVP_VehicleActionHudModel.markFcsDamaged(
@@ -191,6 +201,25 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                                 visionAction, visionActive),
                         new FlightPrompts(loiterApplicable, loitering, rotaryMode), mapAction, focusLock, focusLockActive)),
                 fcsDamaged, fcsDamaged && eoQuickLock);
+        boolean opticalLock = RVP_ClientOpticalState.canDesignate();
+        boolean opticalViewReady = RVP_ClientOpticalState.canOpenView(mc);
+        boolean opticalView = opticalViewReady || optical && currentRvpWeapon.getData().getGuidanceData().allowsMissileView();
+        if (opticalLock || opticalView) {
+            cards = new ArrayList<>(cards);
+            if (opticalLock) cards.add(new Card(Action.OPTICAL_LOCK,
+                    RVP_ClientOpticalState.hasLock() ? Phase.ACTIVE : Phase.READY, true, 0));
+            if (opticalView) cards.add(new Card(Action.HITL_VIEW,
+                    opticalViewReady ? Phase.READY : Phase.DISABLED, opticalViewReady, 0));
+        }
+        drawBoundRow(graphics, cards);
+    }
+
+    /** 两个镜头共用动作条的位置与键位换算。 */
+    public static void drawOpticalObserverRow(GuiGraphics graphics) {
+        drawBoundRow(graphics, List.of(new Card(Action.OPTICAL_EXIT, Phase.READY, true, 0)));
+    }
+
+    private static void drawBoundRow(GuiGraphics graphics, List<Card> cards) {
         String[] keys = new String[BINDINGS.length];
         boolean[] pressed = new boolean[BINDINGS.length];
         for (Card card : cards) {
@@ -242,11 +271,28 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         pose.popPose();
     }
 
+    /** 人在回路与普通武器使用同一动作条、实际键位和分辨率换算。 */
+    public static void drawHitlRow(GuiGraphics graphics, boolean designate, boolean airburst,
+                                   boolean urgentDesignate, boolean nearby) {
+        List<Card> cards = hitlCards(designate, RVP_ClientHitlState.canRedesignate(), airburst, nearby);
+        String[] keys = new String[BINDINGS.length];
+        boolean[] pressed = new boolean[BINDINGS.length];
+        for (Card card : cards) {
+            int i = card.action().ordinal();
+            keys[i] = keyHint(BINDINGS[i]);
+            pressed[i] = BINDINGS[i].isDown() || card.action() == Action.HITL_REDESIGNATE
+                    && urgentDesignate && Minecraft.getInstance().level != null
+                    && Minecraft.getInstance().level.getGameTime() / 5L % 2L == 0;
+        }
+        // 复用同一绘制入口，保证下沿、字号、按键区和图标尺寸完全一致。
+        drawRow(graphics, cards, keys, pressed);
+    }
+
     /** 参考画布上的单卡：部署完成换成无箭头/确认勾图标，冷却时压暗并显示红色秒数。 */
     private static void drawCard(GuiGraphics graphics, Card card, String key, boolean pressed) {
         boolean deployed = card.phase() == Phase.DEPLOYED;
         boolean active = card.phase() == Phase.ACTIVE;
-        boolean damaged = card.phase() == Phase.DAMAGED;
+        boolean damaged = card.phase() == Phase.DAMAGED || card.phase() == Phase.ALERT;
         boolean bright = card.enabled() || deployed || active;
         int border = damaged ? 0xC4FF4040
                 : pressed && card.enabled() ? 0xFFE2C774
@@ -270,13 +316,28 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         pose.popPose(); graphics.setColor(1F, 1F, 1F, 1F);
         if (card.phase() == Phase.COOLING)
             text(graphics, card.cooldownSeconds() + "s", CARD_WIDTH / 2F, 49, 2F, 0xFFFF6060, CARD_WIDTH - 6);
-        String label = Component.translatable("hud.ywzj_rvp.action." +
-                (deployed ? "deployed_auxiliary"
-                        : active && card.action() == Action.LOITER ? "loiter_active"
-                        : LABELS[card.action().ordinal()])).getString();
+        String label = actionLabel(deployed ? "deployed_auxiliary"
+                : active && card.action() == Action.LOITER ? "loiter_active"
+                : LABELS[card.action().ordinal()]);
         text(graphics, label, CARD_WIDTH / 2F, 84F, 2.1F,
                 damaged ? 0xFFFF5050 : deployed ? 0xFFA2D5AF : active ? 0xFF7FF2FF
                         : bright ? 0xFFE4E8E8 : 0xFF7A8080, CARD_WIDTH - 4);
+    }
+
+    /** 语言包仍可提供译文，只有缺少本次新增动作键的译文时才显示内置短标签。 */
+    private static String actionLabel(String id) {
+        String key = "hud.ywzj_rvp.action." + id;
+        boolean chinese = RVP_LangHelper.isChineseUi();
+        String fallback = switch (id) {
+            case "hitl_redesignate" -> chinese ? "重新锁定" : "Redesignate";
+            case "hitl_exit" -> chinese ? "退出" : "Exit";
+            case "hitl_detonate" -> chinese ? "空爆" : "Airburst";
+            case "hitl_view" -> chinese ? "弹头视角" : "Missile view";
+            case "optical_exit" -> chinese ? "退出视角" : "Exit view";
+            case "optical_lock" -> chinese ? "锁定目标" : "Lock target";
+            default -> null;
+        };
+        return Component.translatableWithFallback(key, fallback).getString();
     }
 
     /** 长按键名和标签在卡内缩放，保留完整文字。 */

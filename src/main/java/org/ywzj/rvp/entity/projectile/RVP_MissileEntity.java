@@ -2,6 +2,7 @@ package org.ywzj.rvp.entity.projectile;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,6 +20,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.PlayMessages;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
@@ -58,6 +60,9 @@ import java.util.function.Function;
  * 舵量目标 = 弹体当前朝向 + 偏移——偏移保持则持续转向（摇杆拉住），偏移回中则直飞。</p>
  */
 public class RVP_MissileEntity extends RVP_BaseBullet {
+
+    /** 仅供本实体的客户端事件，复用原版实体事件通道。 */
+    private static final byte HITL_DETONATION_EVENT = 101;
 
     public static final int HITL_MODE_COLOR = RVP_TvVideoModeMask.COLOR;
     public static final int HITL_MODE_BW = RVP_TvVideoModeMask.BW;
@@ -134,6 +139,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     @Override
     protected boolean tryEnterVirtualMidcourse() {
+        if (isOpticalMissile()) return false;
         // 调用阶段 B 服务端管理器；管理器完成资格、快照、SavedData 注册后才移除本实体。
         return RVP_VirtualMissileManager.tryVirtualize(this);
     }
@@ -142,6 +148,10 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
     public void initFromWeapon(RVP_WeaponData data, RVP_EnumWeaponKind kind, AbstractVehicle vehicle, LivingEntity shooter,
                                Vec3 spawnPos, AimRot aim, Vec3 initialMotion) {
         super.initFromWeapon(data, kind, vehicle, shooter, spawnPos, aim, initialMotion);
+        if (data != null && org.ywzj.rvp.guidance.RVP_OpticalTargeting.isOptical(
+                data.getGuidanceData().getGuidanceType())) {
+            hitlVideoModeMask = HITL_MODE_COLOR | HITL_MODE_BW;
+        }
         if (data == null
                 || !(data.getGuidanceData() instanceof RVP_GuidanceDataHITL hitl)) {
             return;
@@ -196,6 +206,11 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     @Override
     protected void tickGuidance() {
+        if (isOpticalMissile()) {
+            super.tickGuidance();
+            if (!level().isClientSide() && opticalViewer) tickOpticalVideo();
+            return;
+        }
         if (!level().isClientSide() && hitlRemoteConfigured && !hitlRemoteAttempted && hitlEnabled) {
             hitlRemoteAttempted = true;
             // 只有显式配置的弹体申请额外观察，服务端负责人数/距离/母车身份门控。
@@ -245,6 +260,19 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                             targetEntity == null ? "null" : targetEntity.getClass().getSimpleName(),
                             targetPos == null ? "null" : String.format("%.1f,%.1f,%.1f",
                                     targetPos.x, targetPos.y, targetPos.z));
+        }
+    }
+
+    /** 完成本刻飞行后只向仍在母车上的操作者发送镜头姿态，不扩大其他玩家的同步范围。 */
+    @Override
+    public void tick() {
+        // 调用既有飞行、碰撞和制导结算；镜头消息不能反过来改变弹体运动。
+        super.tick();
+        if (!level().isClientSide() && isAlive() && (rvp$isHitlActive() || opticalViewer)
+                && getOwner() instanceof ServerPlayer player && getShooterVehicle() != null
+                && player.getVehicle() == getShooterVehicle()) {
+            RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new org.ywzj.rvp.network.S2CHitlCameraRotation(getId(), level().getGameTime(), getYRot(), getXRot()));
         }
     }
 
@@ -910,7 +938,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     private void syncHitlState(boolean force) {
         // 普通导弹不发送 TV 状态，沿用显式 HITL 能力门。
-        if (level().isClientSide() || rvpData == null || !rvpData.hasHumanInTheLoop()) return;
+        if (level().isClientSide() || rvpData == null || !(rvpData.hasHumanInTheLoop() || opticalViewer)) return;
         boolean dircm = dircmJammed && dircmHitlTemporary;
         var lock = rvp$getHitlLockSnapshot();
         boolean lockChanged = !lock.sameIdentity(hitlLastSentLock)
@@ -935,6 +963,11 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     /** 双端安全的只读快照；禁锁期间不泄露后台残留目标坐标。 */
     public org.ywzj.rvp.hitl.RVP_HitlLockSnapshot rvp$getHitlLockSnapshot() {
+        if (isOpticalMissile()) {
+            if (hitlLinkBlocked) return org.ywzj.rvp.hitl.RVP_HitlLockSnapshot.EMPTY;
+            // 光学视角复用电视白闪状态，并在干扰期间清空客户端锁框。
+            if (!dircmJammed) return opticalTrack.snapshot();
+        }
         var status = org.ywzj.rvp.hitl.RVP_HitlLockSnapshot.Status.NONE;
         if (dircmJammed || dircmNoRedesignateTick > 0) {
             return new org.ywzj.rvp.hitl.RVP_HitlLockSnapshot(
@@ -1038,6 +1071,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         // 调用弹体存档，再保存 TV 骨身份，重载后不退回车体中心。
         super.addAdditionalSaveData(tag);
         tag.putBoolean("rvp_air_loss_timer_armed", airLossTimerArmed);
+        if (isOpticalMissile()) opticalTrack.save(tag);
         if (hitlTargetObb != null && hitlObbTargetUuid != null) {
             tag.putString("rvp_hitl_target_bone", hitlTargetObb.bone());
             tag.putInt("rvp_hitl_target_cube", hitlTargetObb.index());
@@ -1049,6 +1083,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
     protected void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         airLossTimerArmed = tag.getBoolean("rvp_air_loss_timer_armed");
+        opticalTrack.load(tag);
         hitlTargetObb = null; hitlObbTargetUuid = null;
         if (tag.hasUUID("rvp_hitl_target_uuid")) {
             String bone = tag.getString("rvp_hitl_target_bone");
@@ -1132,13 +1167,77 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         }
     }
 
+    private final org.ywzj.rvp.guidance.RVP_OpticalTrack opticalTrack = new org.ywzj.rvp.guidance.RVP_OpticalTrack();
+    private boolean opticalViewer;
+
+    public org.ywzj.rvp.guidance.RVP_OpticalTrack opticalTrack() {
+        return opticalTrack;
+    }
+
+    public boolean isOpticalMissile() {
+        RVP_WeaponData data = getResolvedWeaponConfig();
+        return data != null && org.ywzj.rvp.guidance.RVP_OpticalTargeting.isOptical(
+                data.getGuidanceData().getGuidanceType());
+    }
+
+    public void beginOpticalView(net.minecraft.server.level.ServerPlayer player) {
+        if (!isOpticalMissile() || !rvpData.getGuidanceData().allowsMissileView() || !isAlive()
+                || getOwner() != player || shooterVehicle == null || player.getVehicle() != shooterVehicle) return;
+        opticalViewer = true;
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                org.ywzj.rvp.network.S2CEnterHitlView.of(getId(), RVP_EnumHitlControlMode.VIEW));
+        updateOpticalVideoPath(player.serverLevel());
+        rvp$syncHitlState();
+    }
+
+    private void tickOpticalVideo() {
+        if (!(level() instanceof net.minecraft.server.level.ServerLevel server)
+                || !(getOwner() instanceof net.minecraft.server.level.ServerPlayer player)
+                || shooterVehicle == null || player.getVehicle() != shooterVehicle) {
+            opticalViewer = false;
+            return;
+        }
+        if (tickCount % 4 == 0) updateOpticalVideoPath(server);
+        syncHitlState(false);
+    }
+
+    private void updateOpticalVideoPath(net.minecraft.server.level.ServerLevel level) {
+        hitlLinkBlocked = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.check(level, this,
+                shooterVehicle.getBoundingBox().getCenter(), position())
+                != org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.Result.CLEAR;
+    }
+
     public void rvp$exitHitl() {
         this.hitlEnabled = false;
+        this.opticalViewer = false;
     }
 
     /** 该导弹配置为"右键提前引爆"模式且 HITL 制导仍激活（客户端据此决定右键动作）。 */
     public boolean rvp$isHitlRightClickDetonate() {
         return hitlEnabled && hitlRightClickDetonate;
+    }
+
+    /** 在原版移除弹体之前，通知仍在观看本弹的操作者发生了爆炸。 */
+    @Override
+    protected void triggerExplosion(Vec3 pos, FuseDetonation kind, @Nullable Entity excludeEntity,
+                                    @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
+        if ((rvp$isHitlActive() || opticalViewer) && explosion != null && explosion.explode && getOwner() instanceof ServerPlayer player
+                && getShooterVehicle() != null && player.getVehicle() == getShooterVehicle()) {
+            player.connection.send(new ClientboundEntityEventPacket(this, HITL_DETONATION_EVENT));
+        }
+        // 调用原爆炸结算；电视显示事件只给操作者，不参与伤害或引信判断。
+        super.triggerExplosion(pos, kind, excludeEntity, impactTarget, impactVelocity);
+    }
+
+    @Override
+    public void handleEntityEvent(byte event) {
+        if (event == HITL_DETONATION_EVENT) {
+            // 调用分端安全桥，客户端按当前导弹 ID 接纳爆炸通知。
+            RVP_ClientActionsAccess.onHitlDetonation(getId());
+        } else {
+            // 其余实体事件沿用继承链。
+            super.handleEntityEvent(event);
+        }
     }
 
     /** 人在回路模式下玩家右键提前引爆（仅服务端）：在导弹当前位置走正常爆炸链。 */

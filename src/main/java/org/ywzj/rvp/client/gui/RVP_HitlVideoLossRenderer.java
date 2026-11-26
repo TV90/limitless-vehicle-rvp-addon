@@ -1,18 +1,35 @@
 package org.ywzj.rvp.client.gui;
 
-import org.ywzj.rvp.client.performance.RVP_RenderMetric;
-import org.ywzj.rvp.client.performance.RVP_RenderStage;
-import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RegisterShadersEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.performance.RVP_RenderMetric;
+import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
+import org.ywzj.rvp.client.performance.RVP_RenderStage;
+import org.ywzj.rvp.client.render.RVP_BlendModeState;
+import org.ywzj.rvp.client.render.RVP_GlStateSync;
 
-/** 遮挡与终结共用原有雪花纹理效果，尺寸跟随视口；无效视频不伪装成仍有实时图像。 */
+import java.io.IOException;
+
+/** TV 信号失效时的模拟电视雪花，保持 CRT 黑框与滚动的失同步暗带。 */
+@Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class RVP_HitlVideoLossRenderer {
-    private RVP_HitlVideoLossRenderer() { }
+    /** 由 Minecraft 着色器重载管理释放和替换，不分配整屏 CPU 图像或动态纹理。 */
+    private static ShaderInstance snowShader;
 
     /** 噪点独立随机源，遮挡和终结效果共用，不消耗世界随机数。 */
     private static final net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create();
@@ -25,43 +42,97 @@ public final class RVP_HitlVideoLossRenderer {
     /** 噪点纹理重绘间隔（tick）：每 4 tick 重绘一次模拟雪花闪动，避免逐帧重绘。 */
     private static final int SNOW_REGEN_INTERVAL = 4;
 
-    /** 终结画面只绘制雪花及失图文字，不继续显示已经失效的飞行读数。 */
-    public static void draw(GuiGraphics graphics, Font font, long tick) {
-        // 调用既有雪花屏和共用居中提示，两个 HITL 控制模式使用同一视觉出口。
-        drawSnow(graphics, tick);
-        drawCaption(graphics, font);
+    private RVP_HitlVideoLossRenderer() { }
+
+    @SubscribeEvent
+    public static void registerShader(RegisterShadersEvent event) throws IOException {
+        // 资源包可省略新雪花描述，省略时继续使用原有噪点纹理。
+        if (event.getResourceProvider().getResource(RVP_MOD.modLocation("shaders/core/tv_snow.json")).isEmpty()) {
+            snowShader = null;
+            return;
+        }
+        event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("tv_snow"),
+                DefaultVertexFormat.POSITION_TEX), shader -> snowShader = shader);
     }
 
-    /** 仅居中位置随视口变化，失图提示也沿用原生 GUI 字号。 */
+    /** 无效视频不保留飞行读数；继续沿用原有失图文字和终结时长。 */
     public static void drawCaption(GuiGraphics graphics, Font font) {
         if (graphics.guiWidth() <= 0 || graphics.guiHeight() <= 0) return;
         var pose = graphics.pose();
         pose.pushPose();
         pose.translate(graphics.guiWidth() * 0.5, graphics.guiHeight() * 0.5 - font.lineHeight * 0.5, 0);
-        int half = font.width("NO IMAGE") / 2;
-        graphics.drawString(font, "NO IMAGE", -half, 0, 0xFFFF6060, true);
+        graphics.drawString(font, "NO IMAGE", -font.width("NO IMAGE") / 2, 0, 0xFFFF6060, true);
         pose.popPose();
     }
 
-    /** 链路被阻时的干扰滤镜：黑底 + 整屏贴一张预生成雪花噪点纹理。
-     * 由原来的「每帧循环数千次 fill 小矩形」改为「黑底一次 draw + 噪点纹理一次 blit」，
-     * 消除逐像素顶点提交导致的客户端 FPS 骤降。 */
-    public static void drawSnow(GuiGraphics gg, long tick) {
-        // 调用通用性能范围，默认关闭时不申请显卡查询；所有提前返回和异常均自动封口。
-        try (var performance = RVP_RenderPerformance.gui(RVP_RenderStage.VIDEO_SNOW, gg)) {
-            int w = gg.guiWidth();
-            int h = gg.guiHeight();
-            // 提交背景前后都 flush，禁止噪点批次延迟到展板模型之后才绘制。
-            gg.flush();
-            RVP_RenderPerformance.guiQuad(gg, w, h);
-            gg.fill(0, 0, w, h, 0xFF000000); // 黑底（单次 draw）
-            ResourceLocation loc = ensureSnowTexture(tick, w, h);
-            if (loc != null) {
-                // 整屏贴噪点纹理：单次 draw（替代原来数千次 2×2 fill）
-                RVP_RenderPerformance.guiQuad(gg, w, h);
-                gg.blit(loc, 0, 0, 0, 0, w, h, w, h);
+    /** 一次 GPU 绘制，弧形黑框保持实色，内框雪花按失图进度和视频叠加。 */
+    public static void drawSnow(GuiGraphics graphics, float opacity) {
+        if (graphics.guiWidth() <= 0 || graphics.guiHeight() <= 0) return;
+        if (snowShader == null) {
+            drawFallbackSnow(graphics, opacity);
+            return;
+        }
+        try (var performance = RVP_RenderPerformance.gui(RVP_RenderStage.VIDEO_SNOW, graphics)) {
+            graphics.flush();
+            var main = Minecraft.getInstance().getMainRenderTarget();
+            snowShader.getUniform("Time").set((System.nanoTime() % 120_000_000_000L) / 1.0e9F);
+            snowShader.getUniform("Resolution").set((float) main.viewWidth, (float) main.viewHeight);
+            snowShader.getUniform("Opacity").set(opacity);
+            boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+            int sourceRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+            int destinationRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+            int sourceAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+            int destinationAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+            int equationRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
+            int equationAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+            // 调用共用 GL 状态交接，避免雪花的透明混合影响后续 HUD。
+            var previousBlendMode = RVP_BlendModeState.capture();
+            var previousShader = RenderSystem.getShader();
+            RenderSystem.disableDepthTest();
+            try {
+                RVP_GlStateSync.restoreBlend(true, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                        GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
+                RenderSystem.setShader(() -> snowShader);
+                var pose = graphics.pose().last().pose();
+                var buffer = Tesselator.getInstance().getBuilder();
+                buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+                buffer.vertex(pose, 0, 0, 0).uv(0, 0).endVertex();
+                buffer.vertex(pose, 0, graphics.guiHeight(), 0).uv(0, 1).endVertex();
+                buffer.vertex(pose, graphics.guiWidth(), graphics.guiHeight(), 0).uv(1, 1).endVertex();
+                buffer.vertex(pose, graphics.guiWidth(), 0, 0).uv(1, 0).endVertex();
+                BufferUploader.drawWithShader(buffer.end());
+                // 复用原 GUI 绘制统计，只提交一个四边形，没有纹理上传。
+                RVP_RenderPerformance.guiQuad(graphics, graphics.guiWidth(), graphics.guiHeight());
+            } finally {
+                if (depth) RenderSystem.enableDepthTest();
+                RVP_GlStateSync.restoreBlend(blend, sourceRgb, destinationRgb, sourceAlpha,
+                        destinationAlpha, equationRgb, equationAlpha);
+                previousBlendMode.restore();
+                RenderSystem.setShader(() -> previousShader);
             }
-            gg.flush();
+        }
+    }
+
+    /** 复用旧雪花纹理，沿用当前覆盖层的透明度。 */
+    private static void drawFallbackSnow(GuiGraphics graphics, float opacity) {
+        var level = Minecraft.getInstance().level;
+        if (level == null) return;
+        int width = graphics.guiWidth();
+        int height = graphics.guiHeight();
+        try (var performance = RVP_RenderPerformance.gui(RVP_RenderStage.VIDEO_SNOW, graphics)) {
+            ResourceLocation texture = ensureSnowTexture(level.getGameTime(), width, height);
+            if (texture == null) return;
+            graphics.flush();
+            float[] color = RenderSystem.getShaderColor().clone();
+            try {
+                graphics.setColor(1f, 1f, 1f, opacity);
+                graphics.blit(texture, 0, 0, 0, 0, width, height, width, height);
+                graphics.flush();
+                RVP_RenderPerformance.guiQuad(graphics, width, height);
+            } finally {
+                graphics.setColor(color[0], color[1], color[2], color[3]);
+            }
         }
     }
 
@@ -103,5 +174,4 @@ public final class RVP_HitlVideoLossRenderer {
         snowRegenTick = gameTick;
         return snowTextureLocation;
     }
-
 }

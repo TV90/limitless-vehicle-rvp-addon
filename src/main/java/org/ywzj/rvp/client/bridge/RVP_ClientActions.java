@@ -150,6 +150,12 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public void playVehicleReloadSound(org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon<?> weapon) {
+        // 调用定位播放入口，以武器站为换弹声源。
+        org.ywzj.rvp.client.RVP_ClientVehicleSound.playReload(weapon);
+    }
+
+    @Override
     public void acceptSmallCaliberSound(org.ywzj.rvp.network.S2CSmallCaliberSound message) {
         // 调用本项目客户端播放器，播放服务端确认的小口径声音。
         org.ywzj.rvp.client.RVP_ClientSmallCaliberSound.accept(message);
@@ -334,6 +340,12 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     @Override
     public boolean shouldSuppressTrailParticleNearHitlMissile(double x, double y, double z) {
         return org.ywzj.rvp.client.state.RVP_ClientHitlState.shouldSuppressParticleNearActiveMissile(x, y, z);
+    }
+
+    @Override
+    public void onHitlDetonation(int missileId) {
+        // 调用 TV 会话的引爆入口；其它弹体或已退出的视角不会盖上雪花。
+        org.ywzj.rvp.client.state.RVP_ClientHitlState.onDetonation(missileId);
     }
 
     /** 本地操作者是否处于 SCOPE（开镜）视角：读取本体本地玩家状态并比对视角类型。 */
