@@ -4,6 +4,7 @@ import com.github.mcmodderanchor.simplebedrockmodel.v1.common.animation.BedrockA
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.BedrockModelPOJO;
 import org.ywzj.vehicle.api.scripts.ScriptContextFactory;
 import org.ywzj.vehicle.client.resource.ScriptManager;
+import org.ywzj.rvp.client.render.animation.runner.RVP_RadarLoopSwitchableRunner;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
@@ -34,6 +35,8 @@ public class RVP_TrackedVehicleDisplay extends TrackedVehicleDisplay implements 
     protected final List<RVP_LodModel> lodModels;
 
     private final TrackConfig trackConfig;
+    // 由显示配置指定哪些扫描动画需要等待收拢轨道。
+    private final Map<String, RVP_TrackedVehicleDisplayPojo.RadarScanGate> radarScanGates;
     private BedrockAnimation leftTrackAnimation;
     private BedrockAnimation rightTrackAnimation;
 
@@ -59,6 +62,7 @@ public class RVP_TrackedVehicleDisplay extends TrackedVehicleDisplay implements 
             this.modelPath = pojo.model;
         }
         this.trackConfig = pojo.trackConfig;
+        this.radarScanGates = pojo.radarScanGates == null ? Map.of() : pojo.radarScanGates;
         if (deferredModel == null) {
             bindTrackAnimations();
         }
@@ -136,8 +140,20 @@ public class RVP_TrackedVehicleDisplay extends TrackedVehicleDisplay implements 
             }
             entity.getPartUnit(partId).ifPresent(part -> {
                 if (part instanceof RadarUnit radarUnit) {
-                    context.addSwitchableRunner(key, RVP_SwitchableRunnerFactory.create(
-                            new RadarUnitSwitchableAdapter(radarUnit), anim, invert));
+                    RadarUnitSwitchableAdapter adapter = new RadarUnitSwitchableAdapter(radarUnit);
+                    var gate = radarScanGates.get(key);
+                    if (!invert && gate != null && gate.switchable() != null && !key.equals(gate.switchable())
+                            && Float.isFinite(gate.maxProgressSeconds()) && gate.maxProgressSeconds() >= 0) {
+                        // 按引用读取同车的基座轨道，收拢和扫描的装配顺序可以独立。
+                        context.addSwitchableRunner(key, new RVP_RadarLoopSwitchableRunner(adapter, anim, false,
+                                () -> context.getSwitchableRunner(gate.switchable())
+                                        instanceof RVP_RadarLoopSwitchableRunner fold
+                                        && fold.getProgressInSecond() <= gate.maxProgressSeconds(),
+                                gate.sweepReturnSeconds()));
+                    } else {
+                        // 让未配置门槛的轨道使用原有播放器。
+                        context.addSwitchableRunner(key, RVP_SwitchableRunnerFactory.create(adapter, anim, invert));
+                    }
                 }
             });
         }
