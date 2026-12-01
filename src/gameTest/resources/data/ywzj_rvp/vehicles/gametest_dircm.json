@@ -1,0 +1,18 @@
+{
+  "type": "ywzj_vehicle:wheeled_vehicle",
+  "structure_model": "ywzj_vehicle:vehicle/motorcycle",
+  "attributes": {},
+  "bone_modules": {
+    "emitter": {
+      "modules": ["dircm"],
+      "dircm": {
+        "laser_part": "emitter",
+        "scan_fov": 360,
+        "detect_radius": 8,
+        "approach_angle": 180,
+        "scan_interval_tick": 1,
+        "charge_tick": 1
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 package org.ywzj.rvp.entity.projectile;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
@@ -154,6 +155,17 @@ class RVP_OpticalGameplayTest {
         applyDircm(target, groundShot);
         for (var missile : List.of(entityShot, groundShot)) {
             assertOpticalJam(missile);
+            // 按实体 NBT 读回同配置新弹，仍可见的旧目标和旧定点都不能在下一刻重新出现。
+            var tag = missile.saveWithoutId(new CompoundTag());
+            assertFalse(tag.hasUUID("rvp_optical_target"));
+            assertFalse(tag.contains("rvp_optical_ground_x"));
+            var restored = new Missile(level, "TV");
+            restored.load(tag);
+            restored.guide(1);
+            assertNull(restored.getTargetEntity());
+            assertNull(restored.getTargetPos());
+            assertNull(restored.getLastGuidancePos());
+            assertEquals(RVP_HitlLockSnapshot.EMPTY, restored.opticalTrack().snapshot());
             for (int tick = 6; tick < 65; tick++) {
                 RVP_DircmRuntimeManager.tickJammedProjectile(missile);
                 missile.guide(tick);
@@ -167,6 +179,33 @@ class RVP_OpticalGameplayTest {
             assertNull(missile.getTargetEntity());
             assertNull(missile.getTargetPos());
         }
+    }
+
+    @Test
+    void expiringDircmClearsOnlyTheCurrentTargetAndMemory() throws ReflectiveOperationException {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var target = vehicle(level, 0, 40, false);
+        var missile = new Missile(level, "TV");
+        applyDircm(target, missile);
+        for (int tick = 1; tick < 60; tick++) RVP_DircmRuntimeManager.tickJammedProjectile(missile);
+        assertEquals(1, missile.dircmJamRemainTick);
+        // 在结束边界置入彼此可辨的状态；只清当前目标与记忆的分支应保留另两处身份。
+        missile.rvp$setActiveSeekerDesignatedTarget(target);
+        missile.setTargetPos(target.position());
+        missile.opticalTrack().designate(target, null, false);
+        RVP_DircmRuntimeManager.tickJammedProjectile(missile);
+        assertFalse(missile.dircmJammed);
+        assertFalse(missile.dircmHitlTemporary);
+        assertEquals(0, missile.dircmJamRemainTick);
+        assertEquals(0.0, missile.jammingStrength);
+        assertEquals(0.0, missile.jammingSideSign);
+        assertNull(missile.getTargetEntity());
+        assertNull(missile.getTargetPos());
+        assertNull(missile.getLastGuidancePos());
+        assertSame(target, missile.rvp$getActiveSeekerDesignatedTargetEntity());
+        var track = new CompoundTag();
+        missile.opticalTrack().save(track);
+        assertEquals(target.getUUID(), track.getUUID("rvp_optical_target"));
     }
 
     @Test
@@ -211,6 +250,7 @@ class RVP_OpticalGameplayTest {
         assertEquals(-1, missile.rvp$getHitlLockSnapshot().entityId());
         assertNull(missile.getTargetEntity());
         assertNull(missile.getTargetPos());
+        assertNull(missile.getLastGuidancePos());
     }
 
     @Test

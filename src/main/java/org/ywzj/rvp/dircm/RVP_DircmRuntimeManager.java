@@ -702,19 +702,8 @@ public final class RVP_DircmRuntimeManager {
         target.jammingOffsetAngleDeg = 8.0;
         target.jammingOffsetBaseBlocks = 20.0;
         target.jammingOffsetDownBlocks = 12.0;
-        // 清理目标锁定：被干扰弹体丢制导
-        target.clearTarget();
-        // 清制导记忆点：避免干扰期间/结束后惯性制导沿原目标位置追踪
-        target.clearGuidanceMemory();
-        // HITL/主动导引头弹的指定目标也需释放（clearTarget 不清 activeSeekerDesignatedTargetId），
-        // 否则人在回路电视弹截获目标后仍保持锁定
-        if (target instanceof org.ywzj.rvp.entity.projectile.RVP_MissileEntity missile) {
-            missile.rvp$setActiveSeekerDesignatedTarget(null);
-            if (optical) {
-                // 清掉图像跟踪器保存的预瞄目标和最后可见点，ATV 恢复后重新搜索。
-                missile.opticalTrack().clear();
-            }
-        }
+        // 先由弹体清除本次照射涉及的目标状态，再按原顺序写地面点和通知玩家。
+        target.clearTargetsOnDircmJam(optical);
         if (!optical) {
             // 保留现有红外和人在回路弹的对地偏转目标。
             forceGroundTarget(target);
@@ -832,9 +821,8 @@ public final class RVP_DircmRuntimeManager {
             bullet.dircmHitlTemporary = false;
             bullet.jammingStrength = 0.0;
             bullet.jammingSideSign = 0.0;
-            bullet.clearTarget();
-            // 清制导记忆点：防止惯性制导（enableInertialGuidance）沿保留的目标位置继续追踪
-            bullet.clearGuidanceMemory();
+            // 到期只释放当前锁和记忆，不重复执行开始照射时的指定清理。
+            bullet.clearTargetAndGuidanceMemory();
         }
     }
 

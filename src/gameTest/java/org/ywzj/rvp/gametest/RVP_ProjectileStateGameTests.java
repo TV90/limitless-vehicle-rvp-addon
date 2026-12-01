@@ -1,0 +1,328 @@
+package org.ywzj.rvp.gametest;
+
+import com.mojang.authlib.GameProfile;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.common.util.FakePlayerFactory;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.countermeasure.RVP_CountermeasureDecoyData;
+import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
+import org.ywzj.rvp.dircm.RVP_DircmRuntimeManager;
+import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
+import org.ywzj.rvp.virtualflight.common.RVP_VirtualFlightPhase;
+import org.ywzj.rvp.virtualflight.server.RVP_EntityTrajectoryIntegrator;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileSavedData;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileState;
+import org.ywzj.rvp.weapon.core.RVP_ProjectileChunkLoadingPolicy;
+import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawnContext;
+import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawner;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.weapon.gps.RVP_GPSRadarUplinkManager;
+import org.ywzj.vehicle.custom.CommonAssetsManager;
+import org.ywzj.vehicle.custom.serialize.GsonUtil;
+
+import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.BOMB;
+import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
+
+/** 在真实服务端的生产入口观察弹体持有的目标和记忆。 */
+@GameTestHolder(RVP_MOD.MOD_ID)
+@PrefixGameTestTemplate(false)
+public class RVP_ProjectileStateGameTests {
+    @GameTest(template = "empty")
+    public static void launchTargetState(GameTestHelper helper) {
+        var target = RVP_MissileAlertGameTests.spawnTargetVehicle(helper.getLevel(), helper.absoluteVec(new Vec3(1, 8, 10)));
+        var rider = helper.spawn(EntityType.ARMOR_STAND, 1, 8, 10);
+        helper.assertTrue(rider.startRiding(target, true), "未建立乘员关系");
+        Vec3 center = target.getBoundingBox().getCenter();
+        Vec3 point = center.add(3, 2, 4);
+
+        // 同一乘员锁分别走主动指定、IR 快照和炸弹路径。非 GPS 的显式坐标只填空位。
+        assertLaunch(helper, spawn(helper, MISSILE, "ARH", rider, point), target, target, center, -1);
+        assertLaunch(helper, spawn(helper, MISSILE, "AIR", null, null), null, null, null, -1);
+        assertLaunch(helper, spawn(helper, MISSILE, "IR", rider, point), target, null, center, 10);
+        assertLaunch(helper, spawn(helper, BOMB, "IR", rider, point), target, null, point, -1);
+        assertLaunch(helper, spawn(helper, BOMB, "ARH", rider, null), target, null, null, -1);
+        for (String type : new String[]{"SACLOS", "LBR"}) {
+            assertLaunch(helper, spawn(helper, MISSILE, type, rider, point), null, null, point, -1);
+        }
+
+        // TV 单独指定原乘员，ATV 自主搜索；两者在首刻前都没有普通实体锁。
+        for (String type : new String[]{"TV", "ATV"}) {
+            var shot = (RVP_MissileEntity) spawn(helper, MISSILE, type, rider, point);
+            var tag = new CompoundTag();
+            shot.opticalTrack().save(tag);
+            helper.assertTrue(type.equals("TV") ? tag.hasUUID("rvp_optical_target")
+                    && tag.getUUID("rvp_optical_target").equals(rider.getUUID()) : !tag.hasUUID("rvp_optical_target"),
+                    type + " 光学指定身份错误");
+            assertLaunch(helper, shot, null, null, point, -1);
+        }
+
+        // GPS 主段配 ARH 末段：实体身份与显式 GPS 点同时保留。炸弹的制导点独自应用本发散布。
+        var missile = spawn(helper, MISSILE, "GPS", rider, point);
+        helper.assertTrue(point.equals(submunitionPoint(missile)), "导弹子弹药未保留原始点");
+        assertLaunch(helper, missile, target, target, point, -1);
+        var bomb = spawn(helper, BOMB, "GPS", rider, point);
+        Vec3 offset = bomb.createVirtualMidcourseSnapshot().gpsTargetOffset();
+        helper.assertTrue(offset != null && point.equals(submunitionPoint(bomb)), "炸弹散布或原始点错误");
+        assertLaunch(helper, bomb, target, null, point.add(offset), -1);
+        rider.discard();
+        target.discard();
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_air_timeout", timeoutTicks = 120)
+    public static void airCatchesOnTimeoutTick(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absoluteVec(new Vec3(1, 0, 1));
+        Vec3 start = new Vec3(origin.x, level.getMaxBuildHeight() - 16, origin.z);
+        var data = GsonUtil.GSON.fromJson("""
+                {"life":120,"projectile_data":{"velocity":0.25,"gravity":0,"block_collision_safe_tick":100},
+                 "fuse_data":{"entity_collision_safe_tick":100},
+                 "guidance_data":{"guidance_type":"AIR","scan_interval_tick":2,"active_radar_activation_range":100,
+                 "guidance_target_distance_range":"[[0,64]]","enable_inertial_guidance":true}}
+                """, RVP_WeaponData.class);
+        var shot = spawn(helper, MISSILE, data, start, null, start.add(0, 0, 50));
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(shot.getFlightTickCount() == 59, "等待第 59 飞行刻");
+        }).thenExecute(() -> {
+            helper.assertTrue(shot.getTargetEntity() == null && !shot.hasAutonomousSeekerCatch()
+                    && shot.getAutonomousSeekerLostTargetTick() == 59, "第 59 刻丢失计时错误");
+            // 第 60 刻开始前才在实际飞行方向上放置红外候选，捕获和超时由世界 tick 决定先后。
+            var flare = helper.spawn(RVP_Entities.RVP_DECOY.get(), 1, 8, 1);
+            flare.initDecoy(RVP_EnumCountermeasureType.FLARE,
+                    GsonUtil.GSON.fromJson("{\"gravity\":0}", RVP_CountermeasureDecoyData.class));
+            flare.setPos(shot.position().add(shot.getDeltaMovement().normalize().scale(12)));
+            helper.runAfterDelay(1, () -> {
+                helper.assertTrue(shot.isAlive() && shot.getFlightTickCount() == 60 && shot.getTargetEntity() == flare
+                        && shot.hasAutonomousSeekerCatch() && shot.getAutonomousSeekerLostTargetTick() == 0,
+                        "第 60 刻未在超时前捕获：" + shot.getFlightTickCount() + "/" + shot.getAutonomousSeekerLostTargetTick());
+                flare.discard();
+                shot.discard();
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(template = "empty", batch = "rvp_dircm_state")
+    public static void dircmChannelClearsLaunchTargets(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var source = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 8, 5)));
+        source.setVehicleId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_dircm"));
+        helper.assertTrue(CommonAssetsManager.vehicleDataManager().getVehicleData(source.getVehicleId()).isPresent(),
+                "本体未加载 DIRCM 测试车配置");
+        source.setPower(100);
+        var driver = new NoticePlayer(level, "dircm_driver");
+        var shooter = new NoticePlayer(level, "dircm_shooter");
+        source.controlUnit.setOperator(driver);
+        for (String type : List.of("IR", "TV", "HITL_TV", "HITL_CLOS_TV")) {
+            var shot = (RVP_MissileEntity) spawn(helper, MISSILE, type, source, source.position());
+            shot.setOwner(shooter);
+            // 让每个分支都有可辨别的当前目标、实时坐标和指定身份；TV 另有发射时的光学锁。
+            shot.rvp$setActiveSeekerDesignatedTarget(source);
+            shot.setGuidanceTargetPos(source.position());
+            int prior = shooter.messages.size();
+            boolean hitl = shot.rvp$isHitlActive();
+            helper.assertTrue(hitl == type.startsWith("HITL"), type + " 初始会话状态错误");
+            // 通过配置的照射通道自行扫描并建立会话，观察通知发出时弹上已经最终生效的状态。
+            RVP_DircmRuntimeManager.tick(source);
+            helper.assertTrue(shot.dircmJammed && shot.dircmSourceVehicleId == source.getId()
+                    && RVP_DircmRuntimeManager.isIrradiating(source.getUUID(), "emitter"), type + " 未建立照射");
+            helper.assertTrue(shot.getTargetEntity() == null && !shot.rvp$hasActiveSeekerDesignation(),
+                    type + " 旧实体或指定身份仍在");
+            boolean optical = type.equals("TV");
+            Vec3 ground = new Vec3(shot.getX(), level.getHeight(Heightmap.Types.MOTION_BLOCKING,
+                    shot.blockPosition().getX(), shot.blockPosition().getZ()) + 1, shot.getZ());
+            Vec3 expected = optical ? null : ground;
+            helper.assertTrue(Objects.equals(expected, shot.getTargetPos()) && Objects.equals(expected, shot.getLastGuidancePos()),
+                    type + " 生效当刻的最终制导点或记忆错误");
+            var tracker = new CompoundTag();
+            shot.opticalTrack().save(tracker);
+            helper.assertTrue(!tracker.hasUUID("rvp_optical_target") && !tracker.contains("rvp_optical_ground_x"),
+                    type + " 残留光学目标");
+            int duration = switch (type) { case "IR" -> 0; case "HITL_CLOS_TV" -> 120; default -> 60; };
+            helper.assertTrue(shot.dircmHitlTemporary == (duration > 0) && shot.dircmJamRemainTick == duration
+                    && shot.dircmSelfDestructTick == (duration == 0 ? 200 : 0)
+                    && shot.dircmNoRedesignateTick == (optical ? 0 : 120)
+                    && shot.rvp$isHitlActive() == hitl, type + " 干扰时钟或会话被改写");
+            helper.assertTrue(shooter.messages.size() == prior + 1
+                    && shooter.messages.get(prior).equals(Component.translatable("message.ywzj_rvp.dircm_jammed"))
+                    && driver.messages.equals(List.of(Component.translatable("message.ywzj_rvp.dircm_irradiate"))),
+                    type + " 建立照射时未通知或驾驶员未节流");
+            RVP_DircmRuntimeManager.tick(source);
+            helper.assertTrue(shooter.messages.size() == prior + 1 && driver.messages.size() == 1,
+                    type + " 维持同一照射时重复通知");
+            if (hitl) {
+                // 单独推进正常的弹体干扰时钟，核对两个 HITL 分支的最后一刻与剩余禁锁时间。
+                for (int tick = 1; tick < duration; tick++) RVP_DircmRuntimeManager.tickJammedProjectile(shot);
+                helper.assertTrue(shot.dircmJammed && shot.dircmJamRemainTick == 1
+                        && ground.equals(shot.getLastGuidancePos()), type + " 提前清掉地面记忆");
+                RVP_DircmRuntimeManager.tickJammedProjectile(shot);
+                helper.assertTrue(!shot.dircmJammed && shot.dircmNoRedesignateTick == 120 - duration
+                        && shot.getTargetEntity() == null && shot.getTargetPos() == null
+                        && shot.getLastGuidancePos() == null && shot.rvp$isHitlActive(), type + " 到期状态错误");
+            }
+            shot.discard();
+        }
+        // 非导弹共用基类的清理，对地坐标仍在清理之后写入。
+        var bomb = spawn(helper, BOMB, "IR", source, source.position());
+        RVP_DircmRuntimeManager.tick(source);
+        helper.assertTrue(bomb.dircmJammed && bomb.getTargetEntity() == null && bomb.getTargetPos() != null
+                && bomb.getTargetPos().equals(bomb.getLastGuidancePos())
+                && !source.position().equals(bomb.getTargetPos()), "炸弹干扰后仍沿用旧锁点");
+        bomb.discard();
+        source.discard();
+        helper.succeed();
+    }
+
+    /** 只记录实际送到玩家的动作栏消息。 */
+    private static final class NoticePlayer extends FakePlayer {
+        /** 按发送顺序保存本次场景的消息。 */
+        final List<Component> messages = new ArrayList<>();
+
+        NoticePlayer(ServerLevel level, String name) {
+            super(level, new GameProfile(UUID.randomUUID(), name));
+        }
+
+        @Override public void displayClientMessage(Component message, boolean actionBar) {
+            if (actionBar) messages.add(message);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "rvp_gps_uplink")
+    public static void gpsUplinkWritesNowOrQueuesForNextTick(GameTestHelper helper) throws ReflectiveOperationException {
+        var level = helper.getLevel();
+        var owner = FakePlayerFactory.getMinecraft(level);
+        Vec3 launch = new Vec3(20, 75, 30);
+        Vec3 update = new Vec3(17, 83, -51);
+        var bomb = spawn(helper, BOMB, "GPS", null, launch);
+        bomb.radarUplinkTargeting = true;
+        helper.assertTrue(bomb.consumeGPSCruiseVerticalResetPending(), "发射时应允许一次巡航重置");
+        // 实体用有发射散布的炸弹，能区分上行真值与再次调用发射点写入。
+        provideUplink("updateEntityMissiles", "ENTITY_LAST_UPDATE", bomb.getId(), owner, update);
+        helper.assertTrue(update.equals(bomb.getTargetPos()) && update.equals(bomb.getLastGuidancePos())
+                && update.equals(submunitionPoint(bomb)) && !bomb.consumeGPSCruiseVerticalResetPending(),
+                "实体上行未立即写原始点或重开了巡航重置");
+        bomb.discard();
+
+        var shot = (RVP_MissileEntity) spawn(helper, MISSILE, "GPS", null, launch);
+        shot.radarUplinkTargeting = true;
+        var data = shot.getRvpData();
+        var state = new RVP_VirtualMissileState(shot.getUUID(), level.dimension().location(), shot.getWeaponId(),
+                owner.getUUID(), null, shot.position(), shot.createVirtualMidcourseSnapshot(), shot.createVirtualMidcourseKinematics(),
+                shot.getId(), 0, 0, 0, RVP_EntityTrajectoryIntegrator.ID, RVP_EntityTrajectoryIntegrator.VERSION,
+                RVP_VirtualFlightPhase.VIRTUAL_CRUISE, 0, 0, 0, 0);
+        state.runtimeData = shot.saveVirtualRuntimeData();
+        state.radarUplinkTargeting = shot.radarUplinkTargeting;
+        shot.discard();
+        var storage = RVP_VirtualMissileSavedData.get(level);
+        helper.assertTrue(storage.add(state), "虚拟记录未注册");
+        try {
+            var cached = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(level, state, data, null, owner);
+            provideUplink("updateVirtualMissiles", "VIRTUAL_LAST_UPDATE", state.flightUuid, owner, update);
+            // 从服务端 SavedData 存读整条记录，排队时缓存对象仍须保留旧点。
+            var loaded = RVP_VirtualMissileSavedData.load(storage.save(new CompoundTag())).get(state.flightUuid);
+            helper.assertTrue(loaded != null && loaded.save().getBoolean("guidanceTargetOverridePending")
+                    && update.equals(loaded.snapshot.targetPosition()) && launch.equals(cached.getTargetPos())
+                    && launch.equals(submunitionPoint(cached)), "虚拟上行提前消费或存档丢失");
+            var resumed = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(level, loaded, data, null, owner);
+            helper.assertTrue(update.equals(submunitionPoint(resumed)) && loaded.save().getBoolean("guidanceTargetOverridePending"),
+                    "重建未补子弹药点或提前消费");
+            RVP_EntityTrajectoryIntegrator.step(level, loaded, data, null, owner);
+            helper.assertTrue(update.equals(resumed.getTargetPos()) && update.equals(submunitionPoint(resumed))
+                    && !loaded.save().getBoolean("guidanceTargetOverridePending"), "首刻未消费排队坐标");
+        } finally {
+            storage.remove(state.flightUuid);
+        }
+        helper.succeed();
+    }
+
+    /** 直接给管理器本轮坐标与一条已到期的游标，独立验证更新分支。 */
+    @SuppressWarnings("unchecked")
+    private static void provideUplink(String method, String cursor, Object key, ServerPlayer player, Vec3 point)
+            throws ReflectiveOperationException {
+        var manager = RVP_GPSRadarUplinkManager.class;
+        var field = manager.getDeclaredField(cursor);
+        field.setAccessible(true);
+        var stamps = (Map<Object, Long>) field.get(null);
+        Long previous = stamps.put(key, player.level().getGameTime() - 200);
+        try {
+            var update = manager.getDeclaredMethod(method, ServerPlayer.class, ServerLevel.class, Vec3.class);
+            update.setAccessible(true);
+            update.invoke(null, player, player.serverLevel(), point);
+        } finally {
+            if (previous == null) stamps.remove(key);
+            else stamps.put(key, previous);
+        }
+    }
+
+    /** 发射初值用固定坐标和数据，覆盖当前 schema 的锁、光学与 GPS 分支。 */
+    private static RVP_BaseBullet spawn(GameTestHelper helper, RVP_EnumWeaponKind kind, String type,
+                                        Entity lock, Vec3 point) {
+        String gps = type.equals("GPS") ? """
+                ,"gps_spread_radius":4,"terminal_guidance":{"guidance_type":"ARH"}
+                """ : "";
+        var data = GsonUtil.GSON.fromJson("""
+                {"life":100,"fire_data":{"require_lock":false},"submunition_data":{"gps_release_max_distance":20},
+                 "guidance_data":{"guidance_type":"%s","scan_interval_tick":5%s}}
+                """.formatted(type, gps), RVP_WeaponData.class);
+        return spawn(helper, kind, data, helper.absoluteVec(new Vec3(1, 8, 1)), lock, point);
+    }
+
+    /** 让统一生成器完成正常初始化和入世，世界逐刻场景可单独指定起点。 */
+    private static RVP_BaseBullet spawn(GameTestHelper helper, RVP_EnumWeaponKind kind, RVP_WeaponData data,
+                                        Vec3 start, Entity lock, Vec3 point) {
+        data.setWeaponKind(kind);
+        data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_projectile_state"));
+        var level = helper.getLevel();
+        var result = RVP_ProjectileSpawner.spawn(new RVP_ProjectileSpawnContext(level, data, kind, null, null, null,
+                null, FakePlayerFactory.getMinecraft(level), start,
+                new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, .25), lock, point,
+                false, false, null, RVP_ProjectileChunkLoadingPolicy.DEFAULT));
+        helper.assertTrue(result.spawned(), "测试弹入世失败：" + result.status());
+        return result.projectile();
+    }
+
+    /** 从持久化入口读取子弹药的原始坐标，避免为测试增加生产 getter。 */
+    private static Vec3 submunitionPoint(RVP_BaseBullet shot) {
+        var tag = shot.saveVirtualRuntimeData();
+        if (!tag.contains("submunitionGpsTarget")) return null;
+        var point = tag.getCompound("submunitionGpsTarget");
+        return new Vec3(point.getDouble("x"), point.getDouble("y"), point.getDouble("z"));
+    }
+
+    /** 对照当前锁、指定身份、制导点、IR 快照及精确到期刻。 */
+    private static void assertLaunch(GameTestHelper helper, RVP_BaseBullet shot, Entity current, Entity designated,
+                                     Vec3 point, int grace) {
+        String label = shot.getWeaponKind() + "/" + shot.getActiveSourceType();
+        helper.assertTrue(shot.getTargetEntity() == current, label + " 当前目标错误");
+        if (shot instanceof RVP_MissileEntity missile) {
+            helper.assertTrue(missile.rvp$getActiveSeekerDesignatedTargetEntity() == designated
+                    && missile.rvp$hasActiveSeekerDesignation() == (designated != null), label + " 指定身份错误");
+        }
+        helper.assertTrue(Objects.equals(shot.getTargetPos(), point), label + " 目标点错误：" + shot.getTargetPos());
+        helper.assertTrue(shot.hasLaunchTargetSnapshot() == (grace >= 0), label + " IR 快照错误");
+        helper.assertTrue(shot.createVirtualMidcourseSnapshot().irSeekerGraceUntilTick()
+                == (grace < 0 ? Integer.MIN_VALUE : grace), label + " IR 宽限期错误");
+        shot.discard();
+    }
+}
