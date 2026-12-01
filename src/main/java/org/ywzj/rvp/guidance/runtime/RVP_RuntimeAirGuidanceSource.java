@@ -24,8 +24,8 @@ public final class RVP_RuntimeAirGuidanceSource implements RVP_RuntimeGuidanceSo
                 // 调用红外跟踪与干扰检查，已捕获目标不再依赖机载雷达或 RCS。
                 Entity tracked = RVP_RuntimeSeekerSupport.validateEntity(missile, target, type(), context.active());
                 if (tracked != null) return RVP_GuidanceIntent.entity(tracked, false, 1.0, type());
-                missile.setTargetEntity(null);
-                missile.clearAutonomousSeekerCatch();
+                // 结束本次跟踪后，仍按原时点检查反制状态并尝试重捕。
+                missile.loseAutonomousSeekerTarget();
                 blocked = missile.isSeekerShutOff() || missile.isJamGracePeriodActive() || missile.hasSmokeBreakLock();
             }
             if (!blocked) {
@@ -67,8 +67,8 @@ public final class RVP_RuntimeAirGuidanceSource implements RVP_RuntimeGuidanceSo
                 return RVP_GuidanceIntent.entity(designated, false, 1.0, type());
             }
         }
-        missile.setTargetEntity(null);
-        missile.clearAutonomousSeekerCatch();
+        // 中继也不可用时放开当前目标，下一步仍可取原记忆点。
+        missile.loseAutonomousSeekerTarget();
         Vec3 memory = missile.hasSmokeBreakLock() && missile.getSmokeInertialPoint() != null
                 ? missile.getSmokeInertialPoint()
                 : missile.getTargetPos() != null ? missile.getTargetPos() : missile.getLastGuidancePos();

@@ -37,9 +37,8 @@ import java.util.UUID;
  *       {@code RVP_ProjectileSpawner} 置位），不误伤其它模式/其它武器发射的 GPS 弹；</li>
  *   <li>目标位置每轮都过 <b>25 格离地门</b>（{@code RVP_ProjectileSpawner.RADAR_UPLINK_MAX_HEIGHT_ABOVE_GROUND}）：
  *       锁目标爬高（如舰载机起飞）超过门限即停止更新，各弹保持最后坐标，重新压低后自动恢复；</li>
- *   <li>覆盖实体态与虚拟中段（超视距）弹：实体态 {@code setGuidanceTargetPos} 直写（GPS 源
- *       每 tick 现读），虚拟态 {@code RVP_VirtualMissileState.updateTargetPosition} 替换
- *       snapshot 目标（积分器每 tick 现读）——两态同源，恢复实体无轨迹折线；</li>
+ *   <li>实体立即调用 {@code applyGPSUplink}；虚拟记录由 {@code updateTargetPosition}
+ *       排队并保存待消费坐标，积分器在下一飞行刻交给弹体。</li>
  *   <li>更新写"修正真值"，不经 {@code setTargetPos}（不重掷 GPS CEP 散布）。</li>
  * </ul>
  *
@@ -124,9 +123,8 @@ public final class RVP_GPSRadarUplinkManager {
             if (gameTime - last < intervalTicks) {
                 continue;
             }
-            // 修正真值直写：不经 setTargetPos（避免重掷 GPS CEP 散布），GPS 制导源下一 tick 即读
-            bullet.setGuidanceTargetPos(targetPos);
-            bullet.setSubmunitionGPSTarget(targetPos);
+            // 弹体立即将上行真值写入制导点和子弹药距离门。
+            bullet.applyGPSUplink(targetPos);
             if (ENTITY_LAST_UPDATE.size() >= STAMP_MAP_MAX) {
                 ENTITY_LAST_UPDATE.clear();
             }

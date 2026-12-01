@@ -173,7 +173,7 @@ public final class RVP_VirtualMissileState {
     /**
      * [RVP] RADAR 上行改靶（2026-10-02）：仅替换权威目标点与最近制导点，其余快照字段原样
      * 保留；本方法不推进飞行、不重置弹载子系统，也不改变已冻结的 PRESET 参考点。
-     * 积分器每 tick 从 {@code snapshot.targetPosition()} 现读（替换后下一 tick 生效），
+     * 积分器在下一飞行刻消费待更新坐标一次，
      * 恢复触发判定同源，因此超视距虚拟弹同样被改靶。新点为雷达修正真值，不再叠加 GPS 散布。
      * 调用方负责对所属 SavedData 标脏。
      */

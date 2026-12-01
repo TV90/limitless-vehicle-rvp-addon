@@ -240,6 +240,54 @@ class RVP_VirtualMissileRuntimeTransferTest {
     }
 
     @Test
+    void lostAirCatchKeepsDesignationMemoryAndHandoffAcrossRebuild() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var missile = initializeMissile(new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level, WEAPON_ID), """
+                {"life":100,"projectile_data":{"velocity":4,"gravity":0},
+                 "guidance_data":{"guidance_type":"AIR","scan_interval_tick":1,"active_radar_activation_range":100,
+                  "guidance_target_distance_range":"[[0,100]]","enable_inertial_guidance":true}}
+                """);
+        var target = new Marker(EntityType.MARKER, level);
+        target.setPos(0, 100, 50);
+        level.addObserver(target);
+        // 单独置入已有的末段锁存，区分它与下一刻由主段 AIR 实际获得的本次捕获。
+        var runtime = missile.saveVirtualRuntimeData();
+        runtime.putBoolean("terminalSeekerCaptured", true);
+        missile.restoreVirtualRuntimeData(runtime);
+        // 由实际制导刻捕获一个失锁后仍可按 UUID 解析的指定目标。
+        missile.rvp$setActiveSeekerDesignatedTarget(target);
+        missile.setTargetPos(target.position());
+        missile.tickVirtualMidcourseFlight();
+        assertSame(target, missile.getTargetEntity());
+        assertTrue(missile.hasAutonomousSeekerCatch());
+        assertTrue(missile.hasTerminalSeekerCaptured());
+        assertEquals(target.position(), missile.getTargetPos());
+        // 失锁当刻父类先采样仍存活的当前目标，随后 AIR 才清捕获；下刻不再读取目标的新位置。
+        Vec3 memory = new Vec3(500, 100, 200);
+        target.setPos(memory);
+        missile.tickVirtualMidcourseFlight();
+        assertLostAirState(missile, target, memory);
+        target.setPos(650, 100, 200);
+
+        // 用生产存读档及积分器重绑同一指定身份，复验下一刻不会恢复已丢失的捕获。
+        var loaded = RVP_VirtualMissileState.load(state(missile).save()).orElseThrow();
+        var restored = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(level, loaded, missile.getRvpData(), null, null);
+        assertLostAirState(restored, target, memory);
+        RVP_EntityTrajectoryIntegrator.step(level, loaded, missile.getRvpData(), null, null);
+        assertEquals(3, restored.getFlightTickCount());
+        assertLostAirState(restored, target, memory);
+    }
+
+    private static void assertLostAirState(RVP_MissileEntity missile, Entity designated, Vec3 memory) {
+        assertNull(missile.getTargetEntity());
+        assertSame(designated, missile.rvp$getActiveSeekerDesignatedTargetEntity());
+        assertEquals(memory, missile.getTargetPos());
+        assertEquals(memory, missile.getLastGuidancePos());
+        assertFalse(missile.hasAutonomousSeekerCatch());
+        assertTrue(missile.hasTerminalSeekerCaptured());
+    }
+
+    @Test
     void virtualRightClickDetonationWaitsForRealWorldRestoration() {
         var missile = missile("HITL_CLOS_TV");
         missile.setVirtualMidcourseTarget(true);
@@ -258,6 +306,7 @@ class RVP_VirtualMissileRuntimeTransferTest {
         state.phase = RVP_VirtualFlightPhase.RESTORE_WAITING_CHUNKS;
         Vec3 designated = new Vec3(500, 200, 700);
         cached.setGuidanceTargetPos(designated);
+        cached.setSubmunitionGPSTarget(designated);
         // 等待期间没有任何飞行 Tick，新的指定点也必须进入实际存档和配置重建。
         var saved = RVP_VirtualMissileState.load(state.save()).orElseThrow();
         assertEquals(designated, saved.snapshot.targetPosition());
@@ -268,14 +317,27 @@ class RVP_VirtualMissileRuntimeTransferTest {
         Vec3 uplink = new Vec3(-100, 180, 900);
         state.updateTargetPosition(uplink);
         // 调用真实存读档，保留已排队的坐标和待消费标志，原计算对象仍停在上一帧。
-        var pending = RVP_VirtualMissileState.load(state.save()).orElseThrow();
+        var queued = state.save();
+        var pending = RVP_VirtualMissileState.load(queued).orElseThrow();
         assertTrue(pending.save().getBoolean("guidanceTargetOverridePending"));
         assertEquals(uplink, pending.snapshot.targetPosition());
-        assertEquals(designated, cached.getTargetPos(), "存档不得偷偷执行尚未提交的上行命令");
+        assertEquals(uplink, pending.snapshot.lastGuidancePosition());
+        assertUplinkTargets(cached, designated);
+
+        // 用有效但不同的记忆点辨别重建写入：若在补子弹药点时也重写制导点，会覆盖这份记忆。
+        var probe = queued.copy();
+        probe.getCompound("snapshot").getCompound("lastGuidancePosition").putDouble("y", 181);
+        var distinct = RVP_VirtualMissileState.load(probe).orElseThrow();
+        var restored = RVP_EntityTrajectoryIntegrator.createEntity(missile.level(), distinct, missile.getRvpData(), null, null);
+        assertUplinkTargets(restored, uplink);
+        assertEquals(new Vec3(-100, 181, 900), restored.getLastGuidancePos());
+        assertTrue(distinct.save().getBoolean("guidanceTargetOverridePending"));
 
         // 调用生产重建后先写一个不同的点，下一刻只有消费了待更新坐标才会回到 uplink。
         var resumed = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(
                 missile.level(), pending, missile.getRvpData(), null, null);
+        assertUplinkTargets(resumed, uplink);
+        assertTrue(pending.save().getBoolean("guidanceTargetOverridePending"));
         resumed.setGuidanceTargetPos(designated);
         resumed.setSubmunitionGPSTarget(designated);
         RVP_EntityTrajectoryIntegrator.step(missile.level(), pending, missile.getRvpData(), null, null);

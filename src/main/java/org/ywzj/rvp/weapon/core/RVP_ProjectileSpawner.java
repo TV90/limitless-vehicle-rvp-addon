@@ -10,7 +10,6 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
-import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.debug.RVP_WeaponOriginDebug;
 import org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug;
 import org.ywzj.rvp.config.RVP_SightFireDisguiseConfig;
@@ -199,24 +198,8 @@ public final class RVP_ProjectileSpawner {
             projectile.bindProgrammableAirburstRange(context.sourceWeaponUnit(), weaponIndex);
         }
 
-        if (projectile instanceof RVP_MissileEntity missile && missile.isOpticalMissile()) {
-            if (context.weaponData().getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.TV) {
-                // 每发 TV 独立保存本次指示使用的识别模式。
-                boolean thermal = org.ywzj.rvp.guidance.RVP_OpticalLock.usesThermal(
-                        context.owner(), context.sourceWeaponUnit(), context.weaponData());
-                missile.opticalTrack().designate(context.lockTarget(), context.designatedTarget(), thermal);
-            }
-        } else {
-            applyLockTarget(projectile, context);
-        }
-        boolean gpsGuided = context.weaponData().usesGuidanceType(RVP_EnumGuidanceType.GPS);
-        if (context.designatedTarget() != null && (gpsGuided || projectile.getTargetPos() == null)) {
-            // GPS 坐标优先于实体锁定。布撒门槛读取原始坐标，制导仍使用既有散布。
-            projectile.setTargetPos(context.designatedTarget());
-            if (gpsGuided) {
-                projectile.setSubmunitionGPSTarget(context.designatedTarget());
-            }
-        }
+        // 将本次已经获准的指示交给弹体，在入世和速度继承前写入发射初值。
+        projectile.initializeLaunchTarget(context.lockTarget(), context.designatedTarget(), context.owner());
         Vec3 launchVehicleVelocity = context.inheritVehicleVelocity() && context.sourceVehicle() != null
                 ? context.sourceVehicle().getDeltaMovement()
                 : Vec3.ZERO;
@@ -283,34 +266,6 @@ public final class RVP_ProjectileSpawner {
             }
         }
         return -1;
-    }
-
-    private static void applyLockTarget(RVP_BaseBullet projectile, RVP_ProjectileSpawnContext context) {
-        Entity lockTarget = context.lockTarget();
-        if (lockTarget == null) return;
-        RVP_WeaponData data = context.weaponData();
-        // 目的：视线类制导（SACLOS 视线指令 / LBR 驾束）不接收发射锁定——光束与视线严格跟随
-        // 操作手鼠标瞄准线，弹体不持 targetEntity（否则 tickGuidance 实体追踪与近炸锁定分支
-        // 会让导弹偏向发射时锁定的目标）；ARH/SARH/IR/LH/SALH/TV 等其他弹型传锁不变。
-        if (data.isLineOfSightGuided()) {
-            return;
-        }
-        // 兜底归一：锁到载具乘员时改为所属载具，保持原载具射击与反制判定语义。
-        Entity lockVehicle = lockTarget.getVehicle();
-        if (lockVehicle instanceof AbstractVehicle) lockTarget = lockVehicle;
-        projectile.setTargetEntity(lockTarget);
-        if (projectile instanceof RVP_MissileEntity missile
-                && (data.usesGuidanceType(RVP_EnumGuidanceType.ARH)
-                || data.usesGuidanceType(RVP_EnumGuidanceType.AIR))) {
-            missile.rvp$setActiveSeekerDesignatedTarget(lockTarget);
-            projectile.setTargetPos(lockTarget.getBoundingBox().getCenter());
-        }
-        if (context.weaponKind() == RVP_EnumWeaponKind.MISSILE
-                && data.usesGuidanceType(RVP_EnumGuidanceType.IR)) {
-            projectile.setTargetPos(lockTarget.getBoundingBox().getCenter());
-            projectile.markLaunchTargetSnapshot();
-            projectile.beginIrSeekerGrace(Math.max(6, data.resolveGuidanceScanIntervalTick() * 2));
-        }
     }
 
     /** 旧入口 designatedTarget 解析结果：坐标 + 是否为 RADAR 模式雷达锁上行点（供弹体打改靶标记）。 */

@@ -35,8 +35,7 @@ public final class RVP_EntityTrajectoryIntegrator {
         // 调用无散布目标写入入口，使 GPS 雷达上行更新与实体态一样从下一刻正式制导开始生效。
         // 仅外部上行改坐标时覆盖；电视操控或导引头刚写入原对象的实时目标不能被旧快照冲掉。
         if (state.guidanceTargetOverridePending) {
-            missile.setGuidanceTargetPos(state.snapshot.targetPosition());
-            missile.setSubmunitionGPSTarget(state.snapshot.targetPosition());
+            missile.applyGPSUplink(state.snapshot.targetPosition());
             state.guidanceTargetOverridePending = false;
         }
         // 调用真实实体的专用飞行入口；制导、攻角兜底、受力和运动分派保持与实体 Tick 一致。
@@ -101,6 +100,7 @@ public final class RVP_EntityTrajectoryIntegrator {
         missile.restoreVirtualRuntimeData(state.trajectoryEntity == null
                 ? state.runtimeData : state.trajectoryEntity.saveVirtualRuntimeData());
         if (state.guidanceTargetOverridePending) {
+            // 快照已分别恢复制导点和记忆，此处只补子弹药点，待消费标志留给 step。
             missile.setSubmunitionGPSTarget(state.snapshot.targetPosition());
         }
         missile.radarUplinkTargeting = state.radarUplinkTargeting;

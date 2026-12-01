@@ -38,6 +38,7 @@ import org.ywzj.rvp.all.RVP_TracerGhostOptions;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
+import org.ywzj.rvp.guidance.RVP_OpticalLock;
 import org.ywzj.rvp.guidance.RVP_GuidanceController;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug;
@@ -1433,6 +1434,45 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return targetEntity;
     }
 
+    /** 接收本次发射的实体锁与显式坐标。先处理锁，再决定是否用坐标覆盖目标点。 */
+    public void initializeLaunchTarget(@Nullable Entity lock, @Nullable Vec3 point, LivingEntity shooter) {
+        if (this instanceof RVP_MissileEntity missile && missile.isOpticalMissile()) {
+            if (rvpData.getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.TV) {
+                // 每发 TV 保存本站已确认的目标和识别模式；ATV 留到飞行中自主搜索。
+                missile.opticalTrack().designate(lock, point, RVP_OpticalLock.usesThermal(shooter, shooterWeaponUnit, rvpData));
+            }
+        } else {
+            // 普通锁按弹种写入目标、指定身份及发射快照。
+            initializeLaunchLock(lock);
+        }
+        boolean gps = rvpData.usesGuidanceType(RVP_EnumGuidanceType.GPS);
+        if (point != null && (gps || getTargetPos() == null)) {
+            // 发射点沿用本发 GPS 散布，子弹药距离门保存原始点。
+            setTargetPos(point);
+            if (gps) setSubmunitionGPSTarget(point);
+        }
+    }
+
+    private void initializeLaunchLock(@Nullable Entity lock) {
+        // SACLOS 和 LBR 随操作手视线飞行，不继承实体锁。
+        if (lock == null || rvpData.isLineOfSightGuided()) return;
+        Entity target = lock.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : lock;
+        // 锁到乘员时以所属载具作为当前目标，保留原有目标运动记忆的更新。
+        setTargetEntity(target);
+        if (this instanceof RVP_MissileEntity missile && (rvpData.usesGuidanceType(RVP_EnumGuidanceType.ARH)
+                || rvpData.usesGuidanceType(RVP_EnumGuidanceType.AIR))) {
+            // 主动导引头另存指定身份和锁定中心，供中继恢复使用。
+            missile.rvp$setActiveSeekerDesignatedTarget(target);
+            setTargetPos(target.getBoundingBox().getCenter());
+        }
+        if (weaponKind == RVP_EnumWeaponKind.MISSILE && rvpData.usesGuidanceType(RVP_EnumGuidanceType.IR)) {
+            // IR 导弹以目标中心建立发射快照，至少保留六个飞行刻的宽限。
+            setTargetPos(target.getBoundingBox().getCenter());
+            markLaunchTargetSnapshot();
+            beginIrSeekerGrace(Math.max(6, rvpData.resolveGuidanceScanIntervalTick() * 2));
+        }
+    }
+
     public void setTargetEntity(@Nullable Entity target) {
         if (target == null) {
             noteDecoyTargetLost();
@@ -1481,6 +1521,13 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
     }
 
+    /** 消费一条在途 GPS 上行坐标，保留发射时的散布和巡航重置状态。 */
+    public void applyGPSUplink(@Nullable Vec3 point) {
+        // 制导和已启用的子弹药距离门按原顺序接收同一个无散布坐标。
+        setGuidanceTargetPos(point);
+        setSubmunitionGPSTarget(point);
+    }
+
     @Nullable
     public Vec3 getLastGuidancePos() {
         return lastGuidancePos;
@@ -1500,6 +1547,23 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     public void clearGuidanceMemory() {
         this.lastGuidancePos = null;
         resetGuidanceTargetMotion();
+    }
+
+    /** 临时干扰到期时释放当前锁及制导记忆，指定身份和光学跟踪器各自保留。 */
+    public void clearTargetAndGuidanceMemory() {
+        // 保留清目标时的诱饵、IR 宽限期和运动采样副作用，再清最后的制导点。
+        clearTarget();
+        clearGuidanceMemory();
+    }
+
+    /** DIRCM 开始照射时还须释放导弹的指定身份，并按本刻制导类型清理光学跟踪器。 */
+    public void clearTargetsOnDircmJam(boolean optical) {
+        clearTargetAndGuidanceMemory();
+        if (this instanceof RVP_MissileEntity missile) {
+            // 显式撤销指定沿用导弹原有的清锁副作用，之后才释放本发的光学预瞄和记忆。
+            missile.rvp$setActiveSeekerDesignatedTarget(null);
+            if (optical) missile.opticalTrack().clear();
+        }
     }
 
     /**
@@ -1957,6 +2021,13 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     public void clearAutonomousSeekerCatch() {
         this.activeRadarCatch = false;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, false);
+    }
+
+    /** AIR 失去本次捕获，保留指定身份、记忆点及已经完成的末段接管。 */
+    public void loseAutonomousSeekerTarget() {
+        // 先结束当前目标的运动采样，再同步本次捕获标志。
+        setTargetEntity(null);
+        clearAutonomousSeekerCatch();
     }
 
     public void incrementAutonomousSeekerLostTargetTick() {
