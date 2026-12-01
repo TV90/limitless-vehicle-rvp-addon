@@ -1,5 +1,13 @@
-- 本项目为`ywzj_vehicle`的Submod`limitless-vehicle-rvp-addon`,均在Gradle,Minecraft 1.20.1-Forge下开发
+
+## 文档与代码注释
+
 - docs目录下为项目文档，入口见 [docs/README.md](docs/README.md)；新计划放在 `docs/plan/<创建日期 YYYY-MM-DD>/`。按任务阅读，文档维护见 [文档治理](docs/规范/文档治理.md)；纯文档修订检查内容、路径和链接，涉及程序读取的示例或 Schema 时核对实际读取方。
+- 现行文档和代码注释只描述当前确认的规则、计划、实现及验证状态，明确标注预留、待实施和待验证的范围。更新决策时直接替换旧口径，删除作废方案、过期状态和 AI 代码助手的修改过程。日期可用于标识适用版本或验收证据。
+- 发现代码、配置或验证结果与现行规则可能不一致时，保留已确认规则，在[待核对的实现偏差](docs/README.md#待核对的实现偏差)单列观察、依据和待确认项。结论确认后再按结论修复实现或更新规则，禁止把未确认的偏差写成业务规则。
+
+## 开发约定
+
+- 本项目为`ywzj_vehicle`的Submod`limitless-vehicle-rvp-addon`,均在Gradle,Minecraft 1.20.1-Forge下开发
 - 命名时武器名称要使用AntiRadiation、TVMissile这种正规写法，并且如GPS等缩写不要写成Gps
 - 代码中必须包含清晰的中文注释，每个使用的字段也必须注释，在方法中调用其他本项目(`limitless-vehicle-rvp-addon`)以及本体(`ywzj_vehicle`)的方法时必须注释调用目的
 
