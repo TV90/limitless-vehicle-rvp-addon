@@ -18,6 +18,9 @@ import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 真导弹、真主段及末段制导；仅用可指定方向的武器站替代操作手外部输入。 */
@@ -174,6 +177,53 @@ class RVP_TerminalSeekerHandoffTest {
         f.guide(40);
         assertTrue(f.m.isTerminalSeekerHandoffPending());
         assertSame(RVP_EnumGuidanceType.SACLOS, f.m.getActiveSourceType());
+    }
+
+    /** 普通制导和末段试探应调用同一个 ARM 注册项，试探的临时目标不能留给主段。 */
+    @Test void registeredArmHandlesMainAndPendingTerminalSearch() {
+        var main = new Fixture("ARM", "IR", "");
+        var terminal = new Fixture("GPS", "ARM", "");
+        // 给主段两个可区分的值，检查失败后恢复的是原实体和原坐标。
+        Marker target = terminal.target(0, 75);
+        terminal.m.setTargetEntity(target);
+        Vec3 point = terminal.m.getTargetPos();
+        List<RVP_GuidancePhase> calls = new ArrayList<>();
+        var original = RVP_RuntimeGuidanceSourceRegistry.get(RVP_EnumGuidanceType.ARM);
+        assertNotNull(original);
+        try {
+            // 仅替换生产注册项，两次调用都由实体控制器选择当前阶段。
+            RVP_RuntimeGuidanceSourceRegistry.register(new RVP_RuntimeGuidanceSource() {
+                @Override public RVP_EnumGuidanceType type() { return RVP_EnumGuidanceType.ARM; }
+
+                @Override public RVP_GuidanceIntent evaluate(RVP_GuidanceRuntimeContext context) {
+                    calls.add(context.active().phase());
+                    var projectile = context.projectile();
+                    if (projectile.isTerminalSeekerHandoffPending()) {
+                        // 模拟失败试探写过的目标和已开始的反制计时。
+                        projectile.setTargetEntity(null);
+                        projectile.setGuidanceTargetPos(Vec3.ZERO);
+                        projectile.markJamGracePeriod();
+                    }
+                    return RVP_GuidanceIntent.failed(RVP_EnumGuidanceType.ARM);
+                }
+            });
+            // 39 刻仍在主段，40 刻另一枚弹刚进入末段搜索。
+            main.m.tickCount = 39;
+            RVP_GuidanceRuntimeController.tick(main.m);
+            assertEquals(List.of(RVP_GuidancePhase.MAIN), calls);
+            terminal.m.tickCount = 40;
+            RVP_GuidanceRuntimeController.tick(terminal.m);
+            assertEquals(List.of(RVP_GuidancePhase.MAIN, RVP_GuidancePhase.TERMINAL), calls);
+            // 控制器恢复主段的两个目标字段，保留末段试探推进的计时。
+            assertTrue(terminal.m.isTerminalSeekerHandoffPending());
+            assertSame(RVP_EnumGuidanceType.GPS, terminal.m.getActiveSourceType());
+            assertSame(target, terminal.m.getTargetEntity());
+            assertEquals(point, terminal.m.getTargetPos());
+            assertTrue(terminal.m.isJamGracePeriodActive());
+        } finally {
+            // 即使断言失败，也把共享注册表恢复为本用例进入时的实现。
+            RVP_RuntimeGuidanceSourceRegistry.register(original);
+        }
     }
 
     @Test void failedTerminalSearchDoesNotApplyGPSDispersionAgainEveryTick() {

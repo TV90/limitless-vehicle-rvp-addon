@@ -20,8 +20,9 @@ public final class RVP_RuntimeTerminalSeekerHandoff {
             return RVP_GuidanceIntent.failed(type);
         }
         if (type == RVP_EnumGuidanceType.ARM) {
-            // 调用反辐射原入口；等待接管时该入口只允许本刻真实辐射源成功。
-            return new RVP_RuntimeArmGuidanceSource().evaluate(context);
+            // 使用普通制导的 ARM 注册项，在当前末段上下文中判定是否捕获。
+            RVP_RuntimeGuidanceSource source = RVP_RuntimeGuidanceSourceRegistry.get(type);
+            return source == null ? RVP_GuidanceIntent.failed(type) : source.evaluate(context);
         }
         if (type != RVP_EnumGuidanceType.IR && type != RVP_EnumGuidanceType.ARH) {
             return RVP_GuidanceIntent.failed(type);
