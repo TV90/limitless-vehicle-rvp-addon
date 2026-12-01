@@ -42,7 +42,8 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
         }
 
         AntiRadiationSeekerHelper.AntiRadiationEmitter best = null;
-        int interval = context.active().scanIntervalTick() != null ? context.active().scanIntervalTick() : 2;
+        // 先取本段常规间隔，预选目标沿用下方的逐刻搜索。
+        int interval = context.active().resolveScanIntervalTick();
         // [RVP] 目的：独占窗口内（或预选未截获时）保持每 tick 急扫描，避免错过预选雷达
         // 间歇性波束扫过的短窗口
         if (exclusive || (!projectile.hasAntiRadiationSignalAcquired() && projectile.getPreselectedVehicleId() >= 0)) {
