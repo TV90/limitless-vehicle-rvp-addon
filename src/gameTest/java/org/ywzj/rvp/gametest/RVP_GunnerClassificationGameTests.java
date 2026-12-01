@@ -1,0 +1,110 @@
+package org.ywzj.rvp.gametest;
+
+import java.util.List;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.util.FakePlayerFactory;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfile;
+import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
+import org.ywzj.rvp.entity.gunner.behavior.action.RVP_GunnerActionGateway;
+import org.ywzj.rvp.entity.gunner.behavior.action.RVP_GunnerActionResult;
+import org.ywzj.rvp.entity.gunner.behavior.config.RVP_GunnerBehaviorPlan;
+import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
+import org.ywzj.rvp.weapon.core.RVP_ProjectileWeapon;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.custom.part.data.RadarUnitData;
+import org.ywzj.vehicle.custom.part.data.RadarUnitPojo;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitPojo;
+import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.part.RadarUnit;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.weapon.VehicleWeaponAgent;
+
+/** 从 Gunner 实际发射事务观察自导分类的结果，再单独验证玩家的服务端发射许可。 */
+@GameTestHolder(RVP_MOD.MOD_ID)
+@PrefixGameTestTemplate(false)
+public class RVP_GunnerClassificationGameTests {
+    @GameTest(template = "empty", batch = "rvp_gunner_classification")
+    public static void engageClassifiesTheSelectedProxyWeapon(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 8, 1)));
+        var profile = new GunnerProfile("gametest", RVP_EnumGunnerFaction.FRIENDLY, RVP_GunnerBehaviorPlan.empty());
+        var target = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level,
+                ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_ciws_target"));
+        target.setPos(vehicle.position().add(0, 240, 0));
+        helper.assertTrue(level.addFreshEntity(target), "CIWS 测试目标未入世");
+        for (String type : List.of("SARH", "ARH", "IR", "AIR", "NONE")) {
+            boolean guided = !type.equals("NONE");
+            // CIWS 在 200 格外选择制导弹，近处选择普通弹；同一列内改变高度，避开远方区块。
+            target.setPos(vehicle.position().add(0, guided ? 240 : 40, 0));
+            var gunner = helper.spawn(RVP_Entities.GUNNER.get(), 1, 8, 1);
+            var root = station(vehicle, 0);
+            var leaf = station(vehicle, 1);
+            root.getRadarUnits().add(new RadarUnit(2, vehicle, new RadarUnitData(new RadarUnitPojo())));
+            var weapon = weapon(leaf, "{\"guidance_type\":\"" + type + "\",\"guidance_target_distance_range\":\"[[0,512]]\"}", false);
+            // 使用本体的真实代理及展开路径，分类只在 engage 的 CIWS 目标冷却中显现。
+            root.indexedWeapons.add(new VehicleWeaponAgent(vehicle, leaf, 0));
+            var result = RVP_GunnerActionGateway.INSTANCE.weapons().engage(gunner, root, target, profile, true);
+            helper.assertTrue(result == RVP_GunnerActionResult.DISPATCHED, type + " 未发出：" + result);
+            helper.assertTrue(weapon.getRemainAmmo() == 0, type + " 代理武器未实际出弹");
+            helper.assertTrue(gunner.isCiwsTargetOnCooldown(target) == guided, type + " CIWS 自导分类错误");
+            var fired = level.getEntitiesOfClass(RVP_MissileEntity.class, vehicle.getBoundingBox().inflate(5),
+                    missile -> missile.getOwner() == gunner && missile.getRvpData() == weapon.getData());
+            helper.assertTrue(fired.size() == 1, type + " 未找到本次发射实体");
+            fired.get(0).discard();
+            gunner.discard();
+        }
+        target.discard();
+        vehicle.discard();
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_gunner_classification")
+    public static void gpsLaunchWithTerminalRadarNeedsNoEntityLock(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 8, 1)));
+        var unit = station(vehicle, 0);
+        var mixed = weapon(unit, "{\"guidance_type\":\"GPS\",\"terminal_guidance\":{\"guidance_type\":\"ARH\"}}", true);
+        var player = FakePlayerFactory.getMinecraft(level);
+        helper.assertTrue(unit.getLockedEntity() == null && mixed.getData().isHomingProjectile()
+                && !mixed.getData().launchPhaseRequiresSeekerLock(), "混合配置的能力或初始锁错误");
+        helper.assertTrue(mixed.shoot(List.of(unit.aimContext()), player) && mixed.getRemainAmmo() == 0,
+                "GPS 主段在服务端被要求先锁实体");
+        var fired = level.getEntitiesOfClass(RVP_MissileEntity.class, vehicle.getBoundingBox().inflate(5),
+                missile -> missile.getOwner() == player && missile.getRvpData() == mixed.getData());
+        helper.assertTrue(fired.size() == 1 && fired.get(0).getTargetEntity() == null, "无锁服务端发射未生成本发实体");
+        fired.get(0).discard();
+        vehicle.discard();
+        helper.succeed();
+    }
+
+    /** 按本体部件构造器建立带默认枪口的武器站。 */
+    private static WeaponUnit station(AbstractVehicle vehicle, int index) {
+        var pojo = new WeaponUnitPojo();
+        pojo.id = "station_" + index;
+        return new WeaponUnit(index, vehicle, new WeaponUnitData(pojo));
+    }
+
+    /** 真实 RVP 武器装一发弹，让代理解包和服务端扣弹都能从同一对象核验。 */
+    private static RVP_ProjectileWeapon weapon(WeaponUnit unit, String guidance, boolean requireLock) {
+        var data = GsonUtil.GSON.fromJson("""
+                {"life":40,"projectile_data":{"velocity":1},"guidance_data":%s,"fire_data":{"require_lock":%s}}
+                """.formatted(guidance, requireLock), RVP_WeaponData.class);
+        data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_gunner_weapon"));
+        var weapon = new RVP_ProjectileWeapon(unit.getVehicle(), unit, 0, data, "test", RVP_Entities.RVP_MISSILE::get);
+        weapon.setRemainAmmo(1);
+        unit.weapons.add(weapon);
+        unit.indexedWeapons.add(weapon);
+        return weapon;
+    }
+}
