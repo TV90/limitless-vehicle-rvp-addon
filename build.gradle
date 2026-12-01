@@ -53,7 +53,6 @@ minecraft {
                     '--launchTarget', 'forgeclientuserdev',
                     '--version', 'MOD_DEV',
                     '--assetIndex', '5',
-                    '--assetsDir', 'C:\\Users\\MECHREVO\\.gradle\\caches\\forge_gradle\\assets',
                     '--gameDir', '.',
                     '--fml.forgeVersion', '47.4.13',
                     '--fml.mcVersion', '1.20.1',
