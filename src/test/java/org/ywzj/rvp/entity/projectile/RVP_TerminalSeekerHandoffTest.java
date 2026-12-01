@@ -7,25 +7,95 @@ import net.minecraft.world.entity.Marker;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.client.state.RVP_ClientSaclosGuidance;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.guidance.*;
 import org.ywzj.rvp.guidance.runtime.RVP_RuntimeTerminalSeekerHandoff;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.custom.weapon.VehicleWeaponIndex;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 真导弹、真主段及末段制导；仅用可指定方向的武器站替代操作手外部输入。 */
 class RVP_TerminalSeekerHandoffTest {
     @BeforeAll static void initialize() { RVP_ProjectileSimulationBootstrap.initialize(); }
+
+    /** 同一飞行刻反复查询，实体与 HUD 只读相同输入，搜索阶段仍可与实际操纵段不同。 */
+    @ParameterizedTest
+    @CsvSource({"MAIN,false,true,SALH", "TERMINAL,false,true,SALH",
+            "TERMINAL,true,true,ARH", "TERMINAL,false,false,ARH"})
+    void entityAndHudReadEffectiveStage(RVP_GuidancePhase search, boolean captured,
+                                       boolean retainMain, RVP_EnumGuidanceType expected) {
+        Fixture f = new Fixture("SALH", "ARH", ",\"retain_main_guidance_until_capture\":" + retainMain);
+        f.m.tickCount = 40;
+        // 搜索门此刻已经满足，只读查询本身不能推进 MAIN 或触发捕获。
+        f.m.getGuidancePhaseState().restore(search);
+        if (captured) f.m.markTerminalSeekerCaptured();
+        for (int read = 0; read < 2; read++) {
+            // 走弹体基类、导弹子类与实际 HUD 三个生产入口。
+            assertEquals(expected, f.m.resolveEffectiveGuidanceType());
+            assertEquals(expected, f.m.getActiveGuidanceType());
+            assertEquals(expected == RVP_EnumGuidanceType.SALH, f.m.rvp$isInSaclosGuidanceStage());
+            assertEquals(expected == RVP_EnumGuidanceType.SALH, RVP_ClientSaclosGuidance.isInSaclosPhase(f.m));
+            // 搜索段与配置快照分别断言，能发现类型正确但返回了错误阶段的情况。
+            var config = f.m.getGuidancePhaseState().resolveEffectiveConfig(f.data, captured);
+            assertEquals(expected == RVP_EnumGuidanceType.SALH ? RVP_GuidancePhase.MAIN : RVP_GuidancePhase.TERMINAL,
+                    config.phase());
+            assertEquals(search, f.m.getGuidancePhaseState().phase());
+            assertEquals(captured, f.m.hasTerminalSeekerCaptured());
+        }
+    }
+
+    /** 给只有武器 ID 的显示实体提供真实索引条目，查询结束后还原原索引。 */
+    @Test void indexedWeaponSuppliesHandoffPolicyToEntityAndHud() {
+        Fixture f = new Fixture("SALH", "ARH", "");
+        var id = f.data.getWeaponId();
+        var proxy = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), f.level, id);
+        var manager = CommonAssetsManager.vehicleWeaponManager();
+        var indexes = manager.getIndexes();
+        try {
+            RVP_ProjectileSimulationBootstrap.write(manager.getClass(), manager, "indexes",
+                    Map.of(id, new VehicleWeaponIndex<>(id, null, f.data)));
+            proxy.tickCount = 40;
+            proxy.getGuidancePhaseState().restore(RVP_GuidancePhase.TERMINAL);
+            assertNull(proxy.getRvpData());
+            assertSame(f.data, RVP_ClientSaclosGuidance.resolveWeaponData(proxy));
+            // 缺少发射期配置时，仍按索引中的等待规则和本地交接标志判断。
+            assertAll(() -> assertTrue(proxy.rvp$isInSaclosGuidanceStage()),
+                    () -> assertTrue(RVP_ClientSaclosGuidance.isInSaclosPhase(proxy)));
+            proxy.markTerminalSeekerCaptured();
+            assertFalse(proxy.rvp$isInSaclosGuidanceStage());
+            assertFalse(RVP_ClientSaclosGuidance.isInSaclosPhase(proxy));
+        } finally {
+            RVP_ProjectileSimulationBootstrap.write(manager.getClass(), manager, "indexes", indexes);
+        }
+    }
+
+    /** 保留双方自己的类型表，以及主段飞行刻范围的下界。 */
+    @ParameterizedTest
+    @CsvSource({"LH,true,true", "LBR,false,true", "HITL_TV,true,false", "SACLOS,false,false"})
+    void entityAndHudKeepTheirOwnTypeAndFlightTickGates(String main, boolean entity, boolean hud) {
+        Fixture f = new Fixture(main, "ARH", "");
+        f.m.tickCount = 10;
+        assertFalse(f.m.rvp$isInSaclosGuidanceStage());
+        assertFalse(RVP_ClientSaclosGuidance.isInSaclosPhase(f.m));
+        f.m.tickCount = 11;
+        assertEquals(entity, f.m.rvp$isInSaclosGuidanceStage());
+        assertEquals(hud, RVP_ClientSaclosGuidance.isInSaclosPhase(f.m));
+    }
 
     @Test void infraredSearchStartsAtTwoSecondsAndDoesNotInterruptLiveCommandBeforeCapture() {
         Fixture f = new Fixture("SACLOS", "IR", "");

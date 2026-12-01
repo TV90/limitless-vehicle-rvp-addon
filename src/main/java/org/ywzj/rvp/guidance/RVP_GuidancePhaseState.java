@@ -1,10 +1,12 @@
 package org.ywzj.rvp.guidance;
 
 import org.ywzj.rvp.weapon.data.RVP_TerminalGuidanceData;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 
 /** Owns the one-way MAIN to TERMINAL transition for one projectile. */
 public final class RVP_GuidancePhaseState {
 
+    /** 当前搜索阶段；开始末段搜索后，操纵权可能仍在主段。 */
     private RVP_GuidancePhase phase = RVP_GuidancePhase.MAIN;
 
     public RVP_GuidancePhase phase() {
@@ -13,6 +15,25 @@ public final class RVP_GuidancePhaseState {
 
     public boolean isTerminal() {
         return phase == RVP_GuidancePhase.TERMINAL;
+    }
+
+    /** 只读本刻生效的完整配置。调用方可传入发射配置或从客户端武器索引补取的配置。 */
+    public RVP_GuidanceActiveConfig resolveEffectiveConfig(RVP_WeaponData data, boolean captured) {
+        // 只选择要读取的段；搜索阶段和交接标志仍由飞行控制器推进。
+        var effective = !captured && usesTerminalSeekerHandoff(data) ? RVP_GuidancePhase.MAIN : phase;
+        return RVP_GuidanceModelResolver.resolveActive(data, effective);
+    }
+
+    /** 已进入需要捕获才接管的末段；捕获后仍保留这一配置语义。 */
+    public boolean usesTerminalSeekerHandoff(RVP_WeaponData data) {
+        if (!isTerminal() || data == null) return false;
+        var terminal = data.getGuidanceData().getTerminalGuidance();
+        if (terminal == null || !terminal.isRetainMainGuidanceUntilCapture()) return false;
+        // 使用配置规范化后的类型，末段 AIR 与 IR 共用同一交接规则。
+        return switch (terminal.getGuidanceType()) {
+            case IR, ARH, ARM -> true;
+            default -> false;
+        };
     }
 
     /**

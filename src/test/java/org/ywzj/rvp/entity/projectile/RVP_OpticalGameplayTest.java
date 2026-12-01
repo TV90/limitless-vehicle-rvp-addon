@@ -37,6 +37,31 @@ class RVP_OpticalGameplayTest {
         RVP_ProjectileSimulationBootstrap.initialize();
     }
 
+    /** RADIO 链路刚被阻断及持续到切断时都先同步会话，然后在父类制导前退出。 */
+    @Test
+    void blockedAndSeveredHitlLinkSyncsBeforeReturningFromGuidance() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var missile = new Missile(level, "HITL_TV");
+        var target = vehicle(level, 0, 40, false);
+        // 由生产的无线链路检查设置阻断与切断标志；当前目标用来区分两次状态变化。
+        missile.setTargetEntity(target);
+        missile.ecmActiveJamRemainTick = 40;
+        missile.guide(4);
+        assertTrue(missile.rvp$isHitlActive());
+        assertSame(target, missile.getTargetEntity());
+        assertEquals(RVP_HitlLockSnapshot.EMPTY, missile.rvp$getHitlLockSnapshot());
+        assertNull(missile.getActiveSourceType());
+        assertEquals(4, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, missile, "hitlLastSentLockTick"));
+
+        for (int tick = 5; tick <= 43; tick++) missile.guide(tick);
+        // 第 40 个阻断刻清目标、关闭会话，并同步切断边沿；期间未执行父类的 HITL 制导源。
+        assertFalse(missile.rvp$isHitlActive());
+        assertNull(missile.getTargetEntity());
+        assertNull(missile.getActiveSourceType());
+        assertEquals(true, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, missile, "hitlLinkLastSentSevered"));
+        assertEquals(43, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, missile, "hitlLastSentLockTick"));
+    }
+
     @Test
     void consecutiveTvShotsRetainTheirOwnTargetsAndTrackThroughVideoLoss() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);

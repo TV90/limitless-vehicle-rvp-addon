@@ -18,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 真导弹、真制导源与原世界实体查询；只把外部雷达观测作为环境输入。 */
 class RVP_AirGuidanceRuntimeTest {
     @BeforeAll static void initialize() { RVP_ProjectileSimulationBootstrap.initialize(); }
+
+    /** 直接核对每刻制导入口的客户端分支；普通客户端实体的完整 tick 更早在粒子分支返回。 */
+    @Test void clientGuidanceDelegatesToParentAndSkipsServerSeekerManagement() {
+        var f = new Fixture();
+        // 复用独立世界的原版分端标志，在告警周期刻给出本该触发服务端搜索和计时的输入。
+        RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.level.Level.class, f.level, "isClientSide", true);
+        f.m.setTargetPos(new Vec3(0, 100, 50));
+        f.m.tickCount = 3;
+        assertTrue(f.level.isClientSide());
+        f.step();
+        // 父类执行过本刻制导，主动导引头管理和 AIR 丢失结算只在服务端运行。
+        assertEquals(RVP_EnumGuidanceType.AIR, f.m.getActiveSourceType());
+        assertFalse(f.m.isAutonomousSeekerOn());
+        assertEquals(0, f.m.getAutonomousSeekerLostTargetTick());
+    }
+
     @Test void earlySearchKeepsMemoryFrozenAndDefersBothLossTimers() {
         var f = new Fixture(); var t = f.target(1000, 0); f.designate(t);
         for (int i = 0; i < 80; i++) f.step();

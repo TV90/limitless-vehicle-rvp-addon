@@ -64,7 +64,8 @@ public final class RVP_GuidanceRuntimeController {
                 // 失败的末段试探不能清掉主段目标；反制计时本身仍保留在导引头状态里。
                 projectile.setTargetEntity(previousEntity);
                 projectile.setGuidanceTargetPos(previousPoint);
-                active = RVP_GuidanceModelResolver.resolveActive(guidance, RVP_GuidancePhase.MAIN);
+                // 试探仍按末段配置，未捕获时再按共同的只读规则取本刻操纵段。
+                active = projectile.getGuidancePhaseState().resolveEffectiveConfig(data, projectile.hasTerminalSeekerCaptured());
             }
         }
         projectile.setActiveStageName(projectile.getGuidancePhaseState().phase().name());
