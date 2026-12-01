@@ -1,7 +1,7 @@
 # PIP / PPN 六类连续目标机动矩阵
 
 `matrix.json` 只配置试验初态和目标运动，不覆盖武器参数；权威武器从项目根 `limitless_vehicle/rvp/data/rvp/weapons/` 读取。
-本轮不修改游戏内制导律。
+本目录保存连续机动矩阵输入与历史对照方法；当前生产控制链已增加前馈等行为，旧数值不代表当前结果。
 
 - 6 把武器：MICA-NG、FIM-92、9M317M、IRIS-T SL、AIM-120D、PL-15；后两把保留高抛配置。
 - 每把 3 个原包络内的初始距离、3 个目标档位、左右镜像。
@@ -13,11 +13,7 @@
 变向角 60° / -90° / 180°，分别在 60 / 40 / 60 Tick 内连续完成；镜像时初始横向速度和转角同时反号。
 速度、航向在段连接处连续，位置由同一速度函数解析积分；最后一段后保持末速度和末航向。
 
-运行（项目根，使用 `agents.md` 指定 Java 环境）：
-
-```powershell
-./gradlew build guidanceManeuverComparison
-```
+当前 `build.gradle` 没有注册历史批量主类的 `guidanceManeuverComparison` 任务，也不读取 `projectileGuidance` 属性；不能用旧命令直接运行六类矩阵或切换 PIP／PPN。现有矩阵、评分器、基线脚本及构建接线缺口见[现状对照说明](../../../../docs/现状/弹体与制导/PIP与PPN连续机动对照.md)。
 
 输出默认位于 `build/projectile-maneuver-comparison/`。`plan.json`、`scenarios/` 保存全部初态；
 `pip.json`、`ppn.json` 保存原始武器快照、实际制导 class 指纹和逐场景结果；
@@ -26,13 +22,12 @@
 PIP 基线从 Git 固定源码对象 `974ba042786f8f7b455f868a7400bf2a87734357` 提取到 `build/`，
 单独编译并仅在 PIP 测试进程中优先加载；实际加载内容必须与编译输出的 SHA-256 文件内容指纹一致。
 PPN 使用当前生产类。两者共用相同实体、机头惯量、气动、发动机、门控和目标脚本。
-基线复现已与前一轮 14 个 PIP 回放逐帧完全一致。引用对象需要存在于 Git 历史中，缺失时任务直接失败，不使用替代实现。
+旧批次记录中的 14 个 PIP 回放逐帧一致只适用于当时输入和实现；本轮未重新执行。引用对象需要存在于 Git 历史中，缺失时不能使用替代实现冒充固定基线。
 
-单个场景也可复现：
+当前生产控制链的单场景可用已注册任务导出；这不会切换旧 PIP 算法：
 
 ```powershell
-./gradlew projectileSimulation "-PprojectileGuidance=PIP" "-PprojectileScenario=build/projectile-maneuver-comparison/scenarios/场景ID.json" "-PprojectileOutput=build/single-pip"
-./gradlew projectileSimulation "-PprojectileGuidance=PPN" "-PprojectileScenario=build/projectile-maneuver-comparison/scenarios/场景ID.json" "-PprojectileOutput=build/single-ppn"
+./gradlew projectileSimulation "-PprojectileScenario=src/test/resources/projectile-ppn-simulation" "-PprojectileOutput=build/projectile-ppn-current"
 ```
 
 批量评分从首次有效制导后识别首次接近，在距离开始回升后结束，不评分发射等待波动或绕圈后的再次接近。
@@ -41,4 +36,4 @@ PPN 使用当前生产类。两者共用相同实体、机头惯量、气动、�
 工作台可直接显示生成回放中的实际轨迹帧；本轮没有扩展图形场景编辑器的机动参数面板。
 
 测试源码、矩阵和脚本保留在开发仓库，不打入发行 JAR；原 PIP 基准仅在隔离的测试进程加载。
-完整设计与归档图表见 [实施与数值对照](../../../../docs/RVP弹体-fish/RVPPIP与PPN六类连续机动交会误差对照_20261105.md)。
+完整方法、历史数值适用条件与当前接线状态见 [PIP 与 PPN 连续机动对照](../../../../docs/现状/弹体与制导/PIP与PPN连续机动对照.md)。

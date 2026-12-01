@@ -2,7 +2,7 @@
 
 状态：**旧逻辑梳理完成；公共飞行能力与Gunner新分支已实现，默认开关关闭，验证记录见配套公共计划第11节。**
 
-2026-11-02 方案修订与实施：按“业务参数化调用公共能力”的方向实现。第 1～4 节保留现状梳理；公共控制/执行合同见 [通用固定翼飞行控制器与执行器设计计划](RVP通用固定翼飞行控制器与执行器设计计划_20261102.md)，本文第 5～9 节描述 Gunner 接入和业务行为；第1～4节记录保留的旧分支，不能当作新分支行为。
+2026-11-02 方案修订与实施：按“业务参数化调用公共能力”的方向实现。第 1～4 节保留现状梳理；公共控制/执行合同见 [通用固定翼飞行控制器与执行器设计计划](../../现状/Gunner与无人载具/公共固定翼飞控与执行器.md)，本文第 5～9 节描述 Gunner 接入和业务行为；第1～4节记录保留的旧分支，不能当作新分支行为。
 
 寻路现状补充：当前旧/新Gunner固定翼及地面、旋翼驾驶均未接入A*绕障搜索；新公共飞控提供目标/轨迹跟随和有限地形保护。拟新增的独立公共寻路层见 [Gunner通用A*寻路设计计划](RVP_Gunner通用AStar寻路设计计划_20261102.md)，其中说明体积与转弯约束、路线/任务版本分离及尽量执行规则；该方案尚未实现。
 
@@ -436,4 +436,4 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 本体 `FixedWingVehicle.java:252、317` | 油门、目标角度操纵与实际气动 |
 | 本体 `ControlUnit.java:61`、`EntityUtil.java:190` | 输入归零规则、向下查询地面 |
 
-上表未写完整前缀的 Gunner 文件，均在 `src/main/java/org/ywzj/rvp/entity/gunner/` 下；其他 RVP 文件在 `src/main/java/org/ywzj/rvp/` 下。相关旧说明见 [Gunner JSON 配置指南](RVP_Gunner_JSON配置现状与详细指南_20260928.md)，当前行为以本次核对的源码为准。
+上表未写完整前缀的 Gunner 文件，均在 `src/main/java/org/ywzj/rvp/entity/gunner/` 下；其他 RVP 文件在 `src/main/java/org/ywzj/rvp/` 下。相关旧说明见 [Gunner JSON 配置指南](../../现状/Gunner与无人载具/Gunner_JSON配置指南.md)，当前行为以本次核对的源码为准。
