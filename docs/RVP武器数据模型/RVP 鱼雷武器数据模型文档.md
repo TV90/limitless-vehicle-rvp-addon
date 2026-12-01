@@ -1,8 +1,8 @@
-注：表格中的字段名称为java类中使用的驼峰命名法，在json中需使用全小写+下划线连接的格式
+表格以 Java 字段名展示。填写 JSON 时以对应 `@SerializedName` 的原始键名为准，保留实际大小写；字段维护要求见[数据字段说明规范](../规范/数据字段说明规范.md)，专题入口见[开发总索引](../README.md)。
 
 注：本武器速度单位均为格/tick（20 tick = 1 秒，1 格 = 1 米），距离单位为格；如 `waterSpeed: 1.5` 即水中巡航 30 格/秒。
 
-> 配套设计文档：`docs/plan/RVP鱼雷武器实现方案_20261002.md`（调研结论、实现方案、注册清单、验证计划；**截至 2026-10-02 尚未实施**，本文档为设计定稿）。
+> 配套设计见[鱼雷实现方案（历史）](../归档/plan/RVP鱼雷武器实现方案_20261002.md)。当前已有 `rvp:torpedo` 注册与弹体实现，字段见 [RVP_TorpedoData](../../src/main/java/org/ywzj/rvp/weapon/data/RVP_TorpedoData.java)；历史设计日期不代表当前实现或验证状态。
 
 # RVP_TorpedoData
 
