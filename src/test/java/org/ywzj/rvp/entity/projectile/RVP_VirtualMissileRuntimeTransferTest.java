@@ -1,6 +1,7 @@
 package org.ywzj.rvp.entity.projectile;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -14,6 +15,7 @@ import net.minecraft.world.level.entity.Visibility;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidancePhase;
 import org.ywzj.rvp.hitl.RVP_HitlLockSnapshot.Status;
 import org.ywzj.rvp.virtualflight.common.RVP_VirtualFlightPhase;
@@ -23,16 +25,69 @@ import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证真实原版索引移出/重入、全类型运行态交接、空目标和实际操控序号，不依赖游戏窗口。 */
 class RVP_VirtualMissileRuntimeTransferTest {
+    /** 内存测试配置的武器标识，与第 0 批固化样本一致。 */
+    private static final ResourceLocation WEAPON_ID = ResourceLocation.tryParse("rvp:runtime_transfer_test");
+    /** 两份基线存档中同一枚弹体的稳定身份。 */
+    private static final UUID BASELINE_FLIGHT = UUID.fromString("00000000-0000-0000-0000-000000000042");
+    /** 捕获刻及读档后重新加入场景的 Marker 身份。 */
+    private static final UUID BASELINE_TARGET = UUID.fromString("00000000-0000-0000-0000-000000000043");
+
     /** 独立运行交接测试也先准备真实注册表元信息。 */
     @org.junit.jupiter.api.BeforeAll
     static void initialize() { RVP_ProjectileSimulationBootstrap.initialize(); }
+
+    /** 显式实体 NBT 保留阶段和末段接管锁存；飞行龄、自主捕获和实时目标由新实体重新开始。 */
+    @Test
+    void baselineEntityNbtKeepsHandoffAndUsesTerminalSourceOnItsNextTick() throws Exception {
+        // 复用无网络参考实体，调用原版 load 读入基线版本 saveWithoutId 写出的全部字段。
+        var missile = baselineMissile();
+        missile.load(readBaseline("entity-captured.snbt"));
+        assertCapturedFlight(missile, 0, 16);
+        assertFalse(missile.hasAutonomousSeekerCatch());
+        assertNull(missile.getTargetEntity());
+        assertNull(missile.getTargetPos());
+        assertEquals(0, missile.getAutonomousSeekerLostTargetTick());
+
+        // 按世界调度顺序推进一刻，完整实体 tick 自己选择制导源并结算失去目标的计时。
+        missile.setOldPosAndRot();
+        missile.tickCount++;
+        ((RVP_ProjectileSimulationLevel) missile.level()).observeTick(5);
+        missile.tick();
+        assertCapturedFlight(missile, 1, 20);
+        assertEquals(RVP_EnumGuidanceType.ARH, missile.getActiveSourceType());
+        assertNull(missile.getTargetEntity());
+        assertNull(missile.getTargetPos());
+        assertFalse(missile.hasAutonomousSeekerCatch());
+        assertEquals(1, missile.getAutonomousSeekerLostTargetTick());
+    }
+
+    /** 虚拟记录使用相同捕获刻，读回后仍按 UUID 绑定目标，并接续原有飞行龄。 */
+    @Test
+    void baselineVirtualStateRebindsCapturedTargetAndContinuesItsNextTick() throws Exception {
+        var fixture = baselineMissile();
+        // 调用虚拟记录读取和积分器重建入口；期望值直接来自固化样本，测试不重新保存输入。
+        var saved = RVP_VirtualMissileState.load(readBaseline("virtual-captured.snbt")).orElseThrow();
+        var missile = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(
+                fixture.level(), saved, fixture.getRvpData(), null, null);
+        assertCapturedFlight(missile, 4, 16);
+        assertTrackedBaselineTarget(missile);
+
+        // 调用生产虚拟积分器推进第 5 刻，从实际分派结果核对制导源。
+        ((RVP_ProjectileSimulationLevel) fixture.level()).observeTick(5);
+        RVP_EntityTrajectoryIntegrator.step(fixture.level(), saved, fixture.getRvpData(), null, null);
+        assertCapturedFlight(missile, 5, 20);
+        assertTrackedBaselineTarget(missile);
+        assertEquals(RVP_EnumGuidanceType.ARH, missile.getActiveSourceType());
+    }
 
     @Test
     void originalObjectLeavesVanillaTrackingAndTickingThenRejoinsWithTheSameIdentity() {
@@ -196,7 +251,7 @@ class RVP_VirtualMissileRuntimeTransferTest {
 
     @Test
     void pausedDesignationAndPendingUplinkSurviveSaveAndConfigurationRebuild() {
-        var missile = missile("HITL_TV");
+        var missile = missile("HITL_TV", "\"submunition_data\":{\"gps_release_max_distance\":10}");
         var state = state(missile);
         var cached = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(
                 missile.level(), state, missile.getRvpData(), null, null);
@@ -212,8 +267,32 @@ class RVP_VirtualMissileRuntimeTransferTest {
 
         Vec3 uplink = new Vec3(-100, 180, 900);
         state.updateTargetPosition(uplink);
-        assertEquals(uplink, RVP_VirtualMissileState.load(state.save()).orElseThrow().snapshot.targetPosition());
+        // 调用真实存读档，保留已排队的坐标和待消费标志，原计算对象仍停在上一帧。
+        var pending = RVP_VirtualMissileState.load(state.save()).orElseThrow();
+        assertTrue(pending.save().getBoolean("guidanceTargetOverridePending"));
+        assertEquals(uplink, pending.snapshot.targetPosition());
         assertEquals(designated, cached.getTargetPos(), "存档不得偷偷执行尚未提交的上行命令");
+
+        // 调用生产重建后先写一个不同的点，下一刻只有消费了待更新坐标才会回到 uplink。
+        var resumed = RVP_EntityTrajectoryIntegrator.getOrCreateEntity(
+                missile.level(), pending, missile.getRvpData(), null, null);
+        resumed.setGuidanceTargetPos(designated);
+        resumed.setSubmunitionGPSTarget(designated);
+        RVP_EntityTrajectoryIntegrator.step(missile.level(), pending, missile.getRvpData(), null, null);
+        assertFalse(pending.save().getBoolean("guidanceTargetOverridePending"));
+        assertUplinkTargets(resumed, uplink);
+        // 调用相同飞行入口再推进一刻，已消费的上行不能覆盖后到的指定点。
+        resumed.setGuidanceTargetPos(designated);
+        resumed.setSubmunitionGPSTarget(designated);
+        RVP_EntityTrajectoryIntegrator.step(missile.level(), pending, missile.getRvpData(), null, null);
+        assertUplinkTargets(resumed, designated);
+    }
+
+    /** 从实际制导点和虚拟运行态中的子弹药 GPS 点，分别检查本刻消费的坐标。 */
+    private static void assertUplinkTargets(RVP_MissileEntity missile, Vec3 expected) {
+        assertEquals(expected, missile.getTargetPos());
+        var gps = missile.saveVirtualRuntimeData().getCompound("submunitionGpsTarget");
+        assertEquals(expected, new Vec3(gps.getDouble("x"), gps.getDouble("y"), gps.getDouble("z")));
     }
 
     @Test
@@ -315,6 +394,51 @@ class RVP_VirtualMissileRuntimeTransferTest {
         assertTrue(RVP_VirtualMissileState.load(gps).isPresent(), "原有 GPS 存档无需迁移即可继续读取");
     }
 
+    /** 直接读固定 SNBT，由原版解析器保留整数、字节、数组及浮点类型。 */
+    private static CompoundTag readBaseline(String file) throws Exception {
+        try (var input = RVP_VirtualMissileRuntimeTransferTest.class.getResourceAsStream("/guidance/baseline/" + file)) {
+            assertNotNull(input, file);
+            return TagParser.parseTag(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    /** 两种存档共享第 4 刻的 GPS/ARH 配置，世界只提供该刻已移动至 z=65 的原目标。 */
+    private static RVP_MissileEntity baselineMissile() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var target = new Marker(EntityType.MARKER, level);
+        target.setUUID(BASELINE_TARGET);
+        target.setPos(0, 100, 65);
+        // 提供同 UUID 的目标，真实读档逻辑决定是否按身份重绑。
+        level.addObserver(target);
+        var missile = new RVP_VirtualEntityTrajectoryParityTest.ReferenceMissile(RVP_Entities.RVP_MISSILE.get(), level, WEAPON_ID);
+        return initializeMissile(missile, """
+                {"type":"rvp:missile","life":10000,"projectile_data":{"velocity":4,"gravity":0},
+                 "guidance_data":{"guidance_type":"GPS","terminal_guidance":{"guidance_type":"ARH",
+                   "guidance_start_tick":2,"scan_interval_tick":2,"active_radar_activation_range":100}},
+                 "virtual_midcourse_data":{"enabled":true}}
+                """);
+    }
+
+    /** 核对两条路径都保存的状态；实际分派记录要等恢复后执行制导才会产生。 */
+    private static void assertCapturedFlight(RVP_MissileEntity missile, int tick, int z) {
+        assertEquals(BASELINE_FLIGHT, missile.getUUID());
+        assertEquals(RVP_GuidancePhase.TERMINAL, missile.getGuidancePhaseState().phase());
+        assertTrue(missile.hasTerminalSeekerCaptured());
+        assertEquals(RVP_EnumGuidanceType.ARH, missile.getActiveGuidanceType());
+        assertEquals(tick, missile.getFlightTickCount());
+        assertEquals(new Vec3(0, 100, z), missile.position());
+        assertEquals(new Vec3(0, 0, 4), missile.getDeltaMovement());
+    }
+
+    /** 虚拟记录恢复捕获标志、目标身份与末次坐标，丢失计时仍为零。 */
+    private static void assertTrackedBaselineTarget(RVP_MissileEntity missile) {
+        assertTrue(missile.hasAutonomousSeekerCatch());
+        assertNotNull(missile.getTargetEntity());
+        assertEquals(BASELINE_TARGET, missile.getTargetEntity().getUUID());
+        assertEquals(new Vec3(0, 100, 65), missile.getTargetPos());
+        assertEquals(0, missile.getAutonomousSeekerLostTargetTick());
+    }
+
     /** 当前 schema 的真实配置，所有武器只存在测试内存，不修改权威载具包。 */
     private static RVP_MissileEntity missile(String guidance) {
         return missile(guidance, "");
@@ -323,16 +447,21 @@ class RVP_VirtualMissileRuntimeTransferTest {
     /** 可附加真实引信/布撒配置，让恢复预检实际读取正式数据而非测试开关。 */
     private static RVP_MissileEntity missile(String guidance, String extra) {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
-        var data = GsonUtil.GSON.fromJson("""
+        var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level, WEAPON_ID);
+        return initializeMissile(missile, """
                 {"type":"rvp:missile","life":10000,
                  "projectile_data":{"velocity":4,"gravity":0},
                  "guidance_data":{"guidance_type":"%s","hitl_right_click_detonate":true},
                  %s
                  "virtual_midcourse_data":{"enabled":true}}
-                """.formatted(guidance, extra.isBlank() ? "" : extra + ","), RVP_WeaponData.class);
+                """.formatted(guidance, extra.isBlank() ? "" : extra + ","));
+    }
+
+    /** 用正式配置解析与发射初始化，为读档前的新对象建立相同的武器配置和初值。 */
+    private static RVP_MissileEntity initializeMissile(RVP_MissileEntity missile, String json) {
+        var data = GsonUtil.GSON.fromJson(json, RVP_WeaponData.class);
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
-        data.setWeaponId(ResourceLocation.tryParse("rvp:runtime_transfer_test"));
-        var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level, data.getWeaponId());
+        data.setWeaponId(WEAPON_ID);
         missile.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, null, null, new Vec3(0, 100, 0),
                 new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, 4));
         return missile;

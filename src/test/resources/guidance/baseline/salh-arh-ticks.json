@@ -1,0 +1,50 @@
+[
+  {
+    "tick": 24, "phase": "MAIN", "source": "SALH", "target": null,
+    "targetPos": [35, 110, 1020], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [3.52869611486212, 102.2763310079412, 105.56538888248258],
+    "velocity": [0.1951169982145521, 0.04788962962954522, 5.669956118249333]
+  },
+  {
+    "tick": 25, "phase": "MAIN", "source": "SALH", "target": null,
+    "targetPos": [35, 110, 1020], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [3.7274921989323953, 102.3251234894274, 111.34224372756357],
+    "velocity": [0.19879608407027524, 0.04879248148620414, 5.77685484508099]
+  },
+  {
+    "tick": 49, "phase": "MAIN", "source": "SALH", "target": null,
+    "targetPos": [-500, 130, 4500], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [-5.451351500260953, 103.47239052922562, 272.17913936315153],
+    "velocity": [-0.813217909262065, 0.043623820477778144, 6.952465288970694]
+  },
+  {
+    "tick": 50, "phase": "MAIN", "source": "SALH", "target": null,
+    "targetPos": [-500, 130, 4500], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [-6.264584708468751, 103.51601414891438, 279.13160286387364],
+    "velocity": [-0.8132332082077982, 0.043623619688763667, 6.9524635007221205]
+  },
+  {
+    "tick": 98, "phase": "MAIN", "source": "SALH", "target": null,
+    "targetPos": [-500, 130, 4500], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [-36.696684110961016, 108.2342836173881, 577.7631434001523],
+    "velocity": [-0.655997601536813, 0.030818380212386434, 5.553549656020732]
+  },
+  {
+    "tick": 99, "phase": "TERMINAL", "source": "SALH", "target": null,
+    "targetPos": [-500, 130, 4500], "captured": false, "seekerCatch": false, "lostTicks": 0,
+    "position": [-37.349638670114366, 108.26495903726503, 583.2909312440225],
+    "velocity": [-0.6529545591533514, 0.030675419876923408, 5.527787843870243]
+  },
+  {
+    "tick": 100, "phase": "TERMINAL", "source": "ARH", "target": "00000000-0000-02d1-0000-000000000001",
+    "targetPos": [35, 110, 1020], "captured": true, "seekerCatch": true, "lostTicks": 0,
+    "position": [-37.220548620825646, 108.2913456438126, 588.8299684874298],
+    "velocity": [0.12909004928872178, 0.026386606547571977, 5.539037243407283]
+  },
+  {
+    "tick": 101, "phase": "TERMINAL", "source": "ARH", "target": "00000000-0000-02d1-0000-000000000001",
+    "targetPos": [35, 110, 1020], "captured": true, "seekerCatch": true, "lostTicks": 0,
+    "position": [-36.69943416418123, 108.31531684570555, 594.3203854307834],
+    "velocity": [0.5211144566444158, 0.023971201892953126, 5.4904169433535985]
+  }
+]

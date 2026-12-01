@@ -11,10 +11,8 @@ import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.guidance.*;
-import org.ywzj.rvp.guidance.runtime.RVP_RuntimeAirGuidanceSource;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
-import java.lang.reflect.Method;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 真导弹、真制导源与原世界实体查询；只把外部雷达观测作为环境输入。 */
@@ -31,6 +29,25 @@ class RVP_AirGuidanceRuntimeTest {
         f.m.setPos(0, 100, 0); f.step(); assertEquals(2, f.m.getAutonomousSeekerLostTargetTick());
         for (int i = 0; i < 58; i++) f.step();
         assertEquals(0, f.m.lifeLeft());
+    }
+    @Test void captureOnLastTickResetsLossBeforeTimeout() {
+        var f = new Fixture();
+        // 用近处坐标启动丢失计时，第 59 刻结束时场景中仍无候选实体。
+        f.m.setTargetPos(new Vec3(0, 100, 50));
+        for (int tick = 1; tick <= 59; tick++) f.step();
+        assertNull(f.m.getTargetEntity());
+        assertFalse(f.m.hasAutonomousSeekerCatch());
+        assertEquals(59, f.m.getAutonomousSeekerLostTargetTick());
+
+        var flare = new Decoy(f.level, RVP_EnumCountermeasureType.FLARE);
+        flare.setPos(0, 100, 45);
+        // 第 60 刻只增加场景观测，超时和捕获的先后由导弹本身决定。
+        f.level.addObserver(flare);
+        f.step();
+        assertSame(flare, f.m.getTargetEntity());
+        assertTrue(f.m.hasAutonomousSeekerCatch());
+        assertEquals(0, f.m.getAutonomousSeekerLostTargetTick());
+        assertTrue(f.m.lifeLeft() > 0);
     }
     @Test void radarCanRecoverAndLoseOriginalTargetWithoutLeakingNewCoordinates() {
         var f = new Fixture(); var t = f.target(1000, 0); f.designate(t); f.step();
@@ -190,15 +207,9 @@ class RVP_AirGuidanceRuntimeTest {
 
         void designate(Entity t) { m.rvp$setActiveSeekerDesignatedTarget(t);m.setTargetPos(t.position()); }
         void step() {
-            m.tickCount++;level.observeTick(m.tickCount);
-            invoke("tickActiveSeekerTargetManagement",new Class<?>[]{RVP_EnumGuidanceType.class},RVP_EnumGuidanceType.AIR);
-            new RVP_RuntimeAirGuidanceSource().evaluate(new RVP_GuidanceRuntimeContext(m,data,
-                    RVP_GuidanceModelResolver.resolveActive(data,RVP_GuidancePhase.MAIN)));
-            invoke("tickAirTargetLoss",new Class<?>[0]);
-        }
-        void invoke(String name,Class<?>[] parameters,Object... args) {
-            try { Method method=RVP_MissileEntity.class.getDeclaredMethod(name,parameters);method.setAccessible(true);method.invoke(m,args); }
-            catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+            level.observeTick(++m.tickCount);
+            // 调用导弹每刻的生产入口，由它决定本刻先更新目标还是先结算丢失计时。
+            m.tickGuidance();
         }
     }
     /** 只替换外部雷达是否看见目标的观测；目标选择和状态更新仍执行生产方法。 */

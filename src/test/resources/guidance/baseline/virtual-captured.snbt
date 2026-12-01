@@ -1,0 +1,250 @@
+{
+    coldLaunchTimeTick: 0,
+    dimension: "minecraft:overworld",
+    enteredGameTime: 4L,
+    flightUuid: [I; 0, 0, 0, 66],
+    guidanceTargetOverridePending: 0b,
+    kinematics: {
+        coldLaunchVelocity: {
+            x: 0.0d,
+            y: -1.0d,
+            z: 0.0d
+        },
+        currentFlightSpeed: 4.0d,
+        inheritedWindDirection: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        launchVehicleVelocity: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        presetGuidanceAppliedDuringLaunch: 0b,
+        presetInitialized: 0b,
+        previousVerticalSpeed: 0.0d,
+        previousVerticalSpeedValid: 0b,
+        updateCount: 4
+    },
+    lastUpdatedGameTime: 4L,
+    launchPosition: {
+        x: 0.0d,
+        y: 100.0d,
+        z: 0.0d
+    },
+    originalEntityId: 42,
+    phase: "VIRTUAL_CRUISE",
+    restoreAttemptCount: 0,
+    restoreRequestedGameTime: 0L,
+    restoreWaitTicks: 0,
+    runtimeData: {
+        activeSeekerRelayLost: 0b,
+        activeSeekerRelayLostTicks: 0,
+        airLossTimerArmed: 0b,
+        airburstDist: 0,
+        airburstTravelled: 0.0d,
+        airburstTriggered: 0b,
+        antiRadiationLostPermanent: 0b,
+        antiRadiationMemoryLeftTick: 0,
+        antiRadiationNextScanTick: 0,
+        antiRadiationSignalAcquired: 0b,
+        armPreselectExclusiveLeftTick: 0,
+        bounceFuseCountdown: -1,
+        bounceLeft: 0,
+        bouncesConsumed: 0,
+        chunkWaitTotal: 0,
+        countermeasurePhaseActive: 0b,
+        dircmDeflectStrength: 1.0d,
+        dircmHitlTemporary: 0b,
+        dircmJamRemainTick: 0,
+        dircmJammed: 0b,
+        dircmNoRedesignateTick: 0,
+        dircmSelfDestructTick: 0,
+        directHit: [],
+        ecmActiveJamRemainTick: 0,
+        ecmActiveNoReacquire: 0b,
+        ecmGpsOffsetApplied: 0b,
+        entityTickCount: 4,
+        guidanceMotionAcceleration: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        guidanceMotionConfidence: 0.75d,
+        guidanceMotionPosition: {
+            x: 0.0d,
+            y: 100.0d,
+            z: 65.0d
+        },
+        guidanceMotionSampleTick: 4,
+        guidanceMotionTargetUuid: [I; 0, 0, 0, 67],
+        guidanceMotionVelocity: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        guidanceOverlapResolveIndex: -1,
+        guidanceStageEnteredTick: 0,
+        guidanceStageIndex: -1,
+        hitlControlMode: "VIEW",
+        hitlEnabled: 0b,
+        hitlInputPitch: 0.0f,
+        hitlInputSeq: -2147483648,
+        hitlInputYaw: 0.0f,
+        hitlLife: 200,
+        hitlLinkBlocked: 0b,
+        hitlLinkBlockedTicks: 0,
+        hitlLinkSevered: 0b,
+        hitlPointStatus: "POINT",
+        hitlRemoteAttempted: 0b,
+        hitlRemoteNextRadioCheck: 0,
+        hitlRemoteRadioBlocked: 0b,
+        hitlSignalSource: "RADIO",
+        hitlSteeringPitch: 0.0f,
+        hitlSteeringYaw: 0.0f,
+        jamGracePeriodUntilTick: -2147483648,
+        jamVehicleNoCollisionUntilTick: -2147483648,
+        jammingExpireTick: -2147483648,
+        jammingGraceExpireTick: -2147483648,
+        jammingHeadingRate: 2.0d,
+        jammingNextScanTick: -2147483648,
+        jammingOffsetAngleDeg: 8.0d,
+        jammingOffsetBaseBlocks: 20.0d,
+        jammingOffsetDir: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        jammingOffsetDownBlocks: 12.0d,
+        jammingOffsetRefreshTick: -2147483648,
+        jammingSideSign: 0.0d,
+        jammingStrength: 0.0d,
+        launchTargetSnapshot: 0b,
+        livingPenetrationLeft: 0,
+        motorIgnitionStartTick: 0,
+        penetrationDamageMultiplier: 1.0f,
+        penetrationEventCount: 0,
+        penetrationSpeedMultiplier: 1.0f,
+        piercedLiving: [],
+        preselectedRadarIndex: -1,
+        proximityDamaged: [],
+        radarUplinkTargeting: 0b,
+        radiationPulseTicks: [],
+        relayLostSelfDestructTicks: 0,
+        runtimeVersion: 1,
+        saclosLastPhysVec: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        saclosOffsetVec: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        saclosVelVec: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        seekerShutOffUntilTick: -2147483648,
+        selfDestructTravelled: 0.0d,
+        selfDestructTriggered: 0b,
+        smokeBreakLock: 0b,
+        stageEnteredTicks: {},
+        stickyPhases: [I;],
+        submunitionDepth: 0,
+        submunitionRunner: {
+            disabled: 0b,
+            waves: []
+        },
+        targetEntityUuid: [I; 0, 0, 0, 67],
+        terminalIrTargetAcquired: 0b,
+        terminalSeekerCaptured: 1b,
+        virtualHitlDetonationPending: 0b,
+        virtualLifeEndPending: 0b,
+        virtualReentryFlightTick: 0,
+        wallPenetrationLeft: 0,
+        wireBoltIndex: -1,
+        wirePivot: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        wirePivotBase: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        wirePivotLocal: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        wirePivotLocalPrev: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        wirePivotPrev: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        }
+    },
+    snapshot: {
+        activeRadarCatch: 1b,
+        activeRadarLostTargetTick: 0,
+        activeRadarOn: 1b,
+        flightDistance: 16.0d,
+        flightTick: 4,
+        gpsCruiseVerticalResetApplied: 0b,
+        gpsTargetOffsetResolved: 0b,
+        guidancePhase: "TERMINAL",
+        irSeekerGraceUntilTick: -2147483648,
+        irSeekerLossGraceStarted: 0b,
+        lastGuidancePosition: {
+            x: 0.0d,
+            y: 100.0d,
+            z: 65.0d
+        },
+        lastKnownTargetVelocity: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 0.0d
+        },
+        motorBurnEndTick: 2147483647,
+        peakFlightSpeed: 4.0d,
+        pitchRateDeg: 0.0d,
+        position: {
+            x: 0.0d,
+            y: 100.0d,
+            z: 16.0d
+        },
+        remainingLife: 9996,
+        secondPulseBurnTimeTick: 0,
+        secondPulseStartTick: -1,
+        targetEntityUuid: [I; 0, 0, 0, 67],
+        targetPosition: {
+            x: 0.0d,
+            y: 100.0d,
+            z: 65.0d
+        },
+        topAttackApexReached: 0b,
+        topAttackTriggerTick: -1,
+        velocity: {
+            x: 0.0d,
+            y: 0.0d,
+            z: 4.0d
+        },
+        xRot: 0.0f,
+        yRot: 0.0f,
+        yawRateDeg: 0.0d
+    },
+    stateSchemaVersion: 2,
+    trajectoryImplementationId: "rvp_entity",
+    trajectoryStateVersion: 1,
+    virtualFlightTicks: 0,
+    weaponId: "rvp:runtime_transfer_test"
+}
