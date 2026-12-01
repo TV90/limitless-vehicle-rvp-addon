@@ -77,6 +77,14 @@ public final class RVP_GuidanceDataAdapter
         }
 
         JsonObject object = json.getAsJsonObject().deepCopy();
+        // 不支持的包装字段必须显式报错，避免 Gson 忽略整段配置后按 NONE 运行。
+        for (String field : Set.of("stages", "phases", "stage_policy", "phase_resolve_policy",
+                "steering_data", "seeker_data", "human_in_the_loop")) {
+            if (object.has(field)) {
+                throw new JsonParseException("Unsupported guidance_data field: " + field
+                        + "; configure guidance_type and optional terminal_guidance directly");
+            }
+        }
         if (!object.has("guidance_type")) {
             rejectSubtypeFieldsWithoutType(object);
             return context.deserialize(object, RVP_GuidanceData.class);
@@ -87,10 +95,6 @@ public final class RVP_GuidanceDataAdapter
             throw new JsonParseException("IOG is not a public guidance_type in the new schema");
         }
         boolean hasHitlFields = containsAny(object, HITL_FIELDS);
-        // Older TV records with explicit manual controls are HITL; plain TV uses the independent optical track.
-        if (type == RVP_EnumGuidanceType.TV && hasHitlFields && !object.has("hitl_remote_view")) {
-            type = RVP_EnumGuidanceType.HITL_TV;
-        }
         object.addProperty("guidance_type", type.name());
         normalizeTerminalType(object);
         boolean hasArmFields = containsAny(object, ARM_FIELDS);

@@ -38,7 +38,7 @@
 
 若要给RVP_EnumGuidanceType中的每个制导方式提供扩展的data，用于区分不同制导类型弹药的运动逻辑，可在代码中分别继承RVP_GuidanceData基类并加入所需字段，实际使用的是RVP_GuidanceData的子类，扩展的data将应用在各个制导方式单独的算法中
 
-TV、HITL_TV、HITL_CLOS_TV模式下定义了RVP_GuidanceDataHITL数据模型，继承自RVP_GuidanceData
+`HITL_TV`、`HITL_CLOS_TV` 使用继承自 `RVP_GuidanceData` 的 `RVP_GuidanceDataHITL`。`TV` 使用独立光学寻的模型，不能填写 `hitl_*` 或 `signal_source` 手控字段；需要手动操控时必须显式选择 HITL 类型。
 
 
 

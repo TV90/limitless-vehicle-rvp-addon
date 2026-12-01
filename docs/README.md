@@ -23,7 +23,7 @@
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。
 
-构建入口在项目根执行，按当前 `agents.md` 的 JDK 要求：
+构建入口在项目根执行，Java 17 要求见 [build.gradle](../build.gradle) 的工具链配置。以下为 Windows 本机环境示例，JDK 安装路径和短临时目录按实际环境调整：
 
 ```powershell
 $env:JAVA_HOME='C:\Users\FishKing0721\.jdks\ms-17.0.16'
@@ -49,12 +49,13 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 ## 待核对的实现偏差
 
-此处保留已确认规则，登记观察依据和后续核验方式。本轮文档治理不修改代码、测试、运行配置或 Schema。
+此处保留已确认规则，登记观察依据和后续核验方式；待确认项不作为新的配置规则。
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
-| 武器加载期旧键转换 | `agents.md` 要求只接受当前 schema，禁止旧键别名与加载期迁移 | [RVP_WeaponTypes](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java)的 `normalizeGuidanceData` 仍有 `phases`、`stage_policy` 等旧键重排，`normalizeProjectileData` 仍搬入顶层 `velocity`。需核对受影响配置和测试后修正实现；这些观察不构成允许新配置继续使用旧键的规则 |
-| 数据类字段注释覆盖 | 每个 `@SerializedName` 字段都说明中文用途、单位、默认值与生效条件 | [RVP_FireData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_FireData.java)有部分字段缺少完整中文 JavaDoc；按[字段规范](规范/数据字段说明规范.md)随相应代码任务补齐，本轮未改源码 |
+| 顶层初速回退与加载期搬运 | 新配置的初速写在 `projectile_data.velocity`；禁止旧键别名与加载期迁移 | [RVP_WeaponTypes](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java)仍会将顶层 `velocity` 补入 `projectile_data`；[RVP_WeaponData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_WeaponData.java)的 `getProjectileVelocity`、`resolveMuzzleSpeed` 自身也支持顶层初速回退，[RVP_ProjectileData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_ProjectileData.java)字段注释记载了该回退。权威包的 `052d_yu7.json`、`ddg51_mk46.json` 使用顶层初速。待确认基础字段回退与禁止加载期迁移的边界；确认前保留当前实现与这两份配置 |
+| RCS 对 Gunner 索敌的作用范围 | [字段手册](RVP武器数据模型/RVP包新增参数字段说明.md)记载 `rvp_radar_rcs_factor` 不影响 Gunner AI | [GunnerTargeting](../src/main/java/org/ywzj/rvp/entity/gunner/ai/GunnerTargeting.java)的目标收集调用 `passesAspectPerception`，实际按 `RVP_AspectRcs.detectionFactor` 缩小索敌半径。待确认 Gunner 索敌是否应受隐身影响，再决定修正实现或规则；确认前保留既有规则与实现 |
+| 数据类字段注释覆盖 | 每个 `@SerializedName` 字段都说明中文用途、单位、默认值与生效条件 | [RVP_FireData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_FireData.java)有部分字段缺少完整中文 JavaDoc；按[字段规范](规范/数据字段说明规范.md)随相应代码任务补齐 |
 | 空中投送阶段约定 | 历史技术指南约定 `air_strike` 主阶段 `base_multiplier: 1.0` | 当前解析、请求校验与通用调度未见对单阶段和倍率 `1.0` 的专用强制校验。需确认历史约定是否继续作为强制规则，再决定修正实现或说明；配置作者的现行说明见[炮火支援指南](配置/炮火支援.md) |
 
 ## 目录与后续维护
@@ -71,5 +72,3 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 - [字段手册历史草案摘录](归档/配置/2026-12-01/新增参数字段说明_历史草案摘录.md)：炮火支援 v1 草案及旧字段转换表，仅供历史追溯。
 
 历史计划是否已完成、历史指南是否仍然有效，均按生产调用、权威配置和相应验证证据判断。仍有待验范围的文件继续提供明确交接入口，归档位置本身不代表完成或失效。
-
-资源测试中的 `RUNTIME_PROFILE` 是指向 `run/client_1` 的未使用常量，当前测试方法未读取它；实际文档输入为 `docs/examples` 和 `docs/schemas`。该遗留路径不构成对当前权威配置的验证，也不代表测试正在依赖沙盒数据。

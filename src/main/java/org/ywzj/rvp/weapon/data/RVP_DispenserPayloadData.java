@@ -18,8 +18,8 @@ public class RVP_DispenserPayloadData {
     @SerializedName("damage")
     private int damage = 0;
 
-    /** Horizontal / primary spread radius in blocks (MCH {@code DispenseRange}). */
-    @SerializedName(value = "place_radius", alternate = {"radius", "spread_radius"})
+    /** 物品布撒的水平主半径，单位格，默认 1，读取时限制为 1～24；存在有效 item 且触发布撒时生效。 */
+    @SerializedName("place_radius")
     private int placeRadius = 1;
 
     /**

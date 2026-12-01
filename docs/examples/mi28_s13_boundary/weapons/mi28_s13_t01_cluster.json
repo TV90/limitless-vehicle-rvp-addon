@@ -1,16 +1,22 @@
 {
   "type": "rvp:missile",
-  "name": "T01 ARH+人在回路 (VIEW)",
+  "name": "T01 ARH 主动雷达制导",
   "shoot_interval": 800,
   "max_capacity": 4,
   "reload": { "time": 60, "ammo": "ywzj_vehicle:ammo_missile" },
-  "require_lock": false,
-  "fire_data": { "spread": 0.05, "fire_mode": "FULL_AUTO" },
+  "fire_data": {
+    "spread": 0.05,
+    "fire_mode": "FULL_AUTO",
+    "require_lock": false
+  },
   "projectile_data": {
     "velocity": 2.5,
     "constant_speed": true,
     "rotate_to_motion": true,
-    "max_speed": 3.5
+    "max_speed": 3.5,
+    "turning_factor": {
+      "[[0,inf]]": 0.45
+    }
   },
   "fuse_data": {
     "delay_tick": 0,
@@ -18,47 +24,16 @@
     "detonate_on_life_end": false
   },
   "guidance_data": {
-    "human_in_the_loop": {
-      "enabled": true,
-      "control_mode": "VIEW",
-      "control_range": 2000,
-      "timeout_tick": 300,
-      "video_modes": ["COLOR", "BW", "THERMAL"]
-    },
-    "stages": [
-      {
-        "name": "arh",
-        "activation": { "start_tick": 0 },
-        "seeker": {
-          "fov": 30,
-          "range": 320,
-          "scan_interval_tick": 4,
-          "jam_resistance": 0.45,
-          "home_on_jam": true,
-          "ignore_chaff": false
-        },
-        "steering_data": {
-          "turning_factor": 0.45,
-          "max_degree_of_missile": 70,
-          "predict_target_pos": true
-        },
-        "sources": [
-          {
-            "type": "ARH",
-            "priority": 100,
-            "composite_mode": "primary",
-            "fallback_on_jammed": true,
-            "params": { "reacquire": true, "vehicle_only": false }
-          },
-          {
-            "type": "IOG",
-            "priority": 10,
-            "composite_mode": "primary",
-            "params": { "use_last_guidance": true, "memory_tick": 40 }
-          }
-        ]
-      }
-    ]
+    "guidance_type": "ARH",
+    "guidance_tick_range": "[[0,inf]]",
+    "guidance_target_distance_range": "[[0,320]]",
+    "lock_target_distance_range": "[[0,320]]",
+    "max_lock_angle": 30,
+    "max_guidance_angle": 70,
+    "scan_interval_tick": 4,
+    "predict_target_pos": true,
+    "enable_inertial_guidance": true,
+    "active_radar_activation_range": 320
   },
   "effects_data": {
     "trajectory_particle": "minecraft:large_smoke",
@@ -70,8 +45,6 @@
       "explode": true,
       "damage": 120,
       "radius": 5,
-      "proximity_fuze": true,
-      "proximity_radius": 2.5,
       "destroy_block": false
     }
   },
