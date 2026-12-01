@@ -51,6 +51,8 @@ public class RVP_GuidanceGameTests {
                    "max_lock_angle":90,"max_guidance_angle":80,"guidance_target_distance_range":"[[0,32]]"}}}
                 """, RVP_WeaponData.class);
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        // 同一测试维度可以有跟踪玩家，本体生成包需要实际武器 ID。
+        data.setWeaponId(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("rvp", "gametest_handoff"));
         Vec3 start = helper.absoluteVec(new Vec3(1.5, 8, 1.5));
         Vec3 gpsPoint = start.add(2, 0, 20);
         // 正常发射入口负责选注册类型、写 GPS 初值、入世和预热区块；场景仅提供操作手与游戏坐标。

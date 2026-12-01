@@ -24,7 +24,6 @@ import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
-import org.ywzj.rvp.guidance.RVP_GuidanceModelResolver;
 import org.ywzj.rvp.guidance.RVP_HitlSteeringMath;
 import org.ywzj.rvp.guidance.RVP_TvVideoModeMask;
 import org.ywzj.rvp.guidance.runtime.RVP_ActiveSeekerRelayPolicy;
@@ -36,19 +35,16 @@ import org.ywzj.rvp.radar.RVP_RadarScanHelper;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CEnterHitlView;
 import org.ywzj.rvp.network.S2CHitlLinkState;
-import org.ywzj.rvp.network.S2CMissileTrackAlert;
+import org.ywzj.rvp.server.warn.RVP_MissileWarnService;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceDataHITL;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileManager;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
-import org.ywzj.vehicle.network.Channel;
-import org.ywzj.vehicle.network.message.ServerVehicleWarn;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
-import org.ywzj.vehicle.vehicle.pojo.WarnType;
 import java.util.List;
 import java.util.function.Function;
 
@@ -233,11 +229,15 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         RVP_EnumGuidanceType activeType = resolveNewActiveSeekerType();
         if (activeType == RVP_EnumGuidanceType.ARH || activeType == RVP_EnumGuidanceType.AIR) {
             tickActiveSeekerTargetManagement(activeType);
-            // 主动导引头开机/锁定时向目标播报本体 RWR 告警（对标本体 MissileEntity.tickTrack）
-            tickRwrMissileLaunchWarn(activeType);
         }
-        // ARH / AIR / IR（含红外家族导引头）锁定目标时向目标播报 RVP 专用追踪告警
-        tickMissileTrackAlert(activeType);
+        if (activeType == RVP_EnumGuidanceType.ARH) {
+            // 当前实体为空时才解析原指定目标，干扰判定段与已开机都可触发 RWR。
+            Entity radarTarget = targetEntity != null ? targetEntity : rvp$getActiveSeekerDesignatedTargetEntity();
+            RVP_MissileWarnService.tickRwr(this, radarTarget, countermeasurePhaseActive || activeRadarOn);
+        }
+        // 通知使用父类制导前这一刻的目标与捕获状态；父类刚取得的目标从后续发送刻起可见。
+        RVP_MissileWarnService.tickTracking(this, activeType, getTargetEntity(),
+                isAutonomousSeekerOn() && hasAutonomousSeekerCatch(), hasSmokeBreakLock());
 
         super.tickGuidance();
         // AIR 本刻完成红外捕获或雷达更新后再计时，避免边界 tick 先自毁再捕获。
@@ -488,110 +488,6 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         return rvp$hasActiveSeekerDesignation() && !activeSeekerRelayLost;
     }
 
-    /**
-     * 主动雷达(ARH)导弹弹载导引头开机并锁定目标时，向目标播报本体 RWR 的
-     * MISSILE_LAUNCH 告警（"MSL"）。对标本体 {@code MissileEntity.tickTrack()} 每 2 tick
-     * 发送一次，保证目标 WarningReceiver 500ms 告警窗口不中断，RWR 显示"导弹来袭"。
-     * AIR（主动红外）不播报此告警——RWR 只响应雷达威胁，AIR 的来袭提示由 IR 告警承担。
-     *
-     * @param activeType 当前已解析的主动导引头类型（仅 ARH 生效）
-     */
-    private void tickRwrMissileLaunchWarn(RVP_EnumGuidanceType activeType) {
-        // 只从服务端发告警；告警目标过滤（必须是本地驾驶的载具、俯仰角 ≤45°）由本体
-        // WarningReceiver.handle 客户端处理。
-        if (level().isClientSide()) {
-            return;
-        }
-        // 防御性校验：仅主动雷达(ARH)导引头才向目标播报 RWR MISSILE_LAUNCH 告警。
-        // AIR 是红外型导引头，RWR（雷达告警接收机）不响应红外威胁，其来袭由 RVP 的 IR 告警
-        // 音效/血条提示承担——否则 AIR 会同时响起"导弹发射告警"与"IR 告警"双响。
-        if (activeType != RVP_EnumGuidanceType.ARH) {
-            return;
-        }
-        // 目的：告警闸门前移（2026-09-16 分角度 RCS）——进入干扰判定段（原定开机距离内）
-        // 即开始 MSL 告警，不等到隐身缩减后的真开机距离；目标优先取当前锁定实体，
-        // 中继被箔条断掉（targetEntity 置空）时回退指定目标实体。
-        Entity warnTarget = targetEntity != null ? targetEntity
-                : rvp$getActiveSeekerDesignatedTargetEntity();
-        if (!(countermeasurePhaseActive || activeRadarOn) || warnTarget == null || !warnTarget.isAlive()) {
-            return;
-        }
-        // 对标本体 MissileEntity.java:400：每 2 tick 广播一次 MISSILE_LAUNCH 给跟踪目标的玩家。
-        if (tickCount % 2 == 0) {
-            ServerVehicleWarn packet = new ServerVehicleWarn(
-                    this.getId(), warnTarget.getId(), WarnType.MISSILE_LAUNCH, "MSL");
-            // 调用本体网络通道，向所有跟踪目标实体的玩家广播告警包。
-            Channel.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> warnTarget), packet);
-            // RVP 无钳制补发：直接向目标载具乘客发 RVP 告警包，客户端写入 targets 后
-            // 即使目标相对本机俯仰角超 ±45°（本体 WarningReceiver 会丢弃）也能告警。
-            if (warnTarget instanceof AbstractVehicle target) {
-                for (Entity passenger : target.getPassengers()) {
-                    // 仅向服务端玩家乘客补发（RVP 包不能进本体 Channel，走自有频道）
-                    if (passenger instanceof ServerPlayer player) {
-                        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                                new org.ywzj.rvp.network.S2CRvpWarn(
-                                        this.getId(), target.getId(), WarnType.MISSILE_LAUNCH, "MSL"));
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * 弹载导引头锁定目标时，向目标周期发送 {@link S2CMissileTrackAlert}（驱动血条上方提示
-     * 文案与 IR/AIR 告警音效）。覆盖 ARH（箔条规避提示）与 IR/AIR（热焰弹规避提示），
-     * 约每 0.5s 一次，形成持续追踪提示。
-     *
-     * <p>注意走 RVP 自己的频道 {@link RVP_Network#CHANNEL}（RVP 包不能进本体
-     * {@code Channel} 频道，否则 Forge 报 Invalid message）。</p>
-     */
-    private void tickMissileTrackAlert(RVP_EnumGuidanceType activeType) {
-        // 本维度没有玩家就没有实体追踪接收者，跳过无用的告警包构造和发送。
-        if (level().isClientSide() || level().players().isEmpty()) {
-            return;
-        }
-        byte typeCode = switch (activeType) {
-            case ARH -> S2CMissileTrackAlert.TYPE_ARH;
-            case AIR -> S2CMissileTrackAlert.TYPE_AIR;
-            case IR -> S2CMissileTrackAlert.TYPE_IR;
-            case HITL_TV -> S2CMissileTrackAlert.TYPE_HITL_TV;
-            default -> 0;
-        };
-        if (typeCode == 0 || !isSeekerTracking(activeType)) {
-            return;
-        }
-        // 发送频率必须小于 IR 红外捕获宽限期（max(6, scan_interval×2) ≥ 6 tick），
-        // 否则 IR 告警会在宽限期内（<10 tick）连一次发送都赶不上而永远不触发。
-        if (tickCount % 4 != 0) {
-            return;
-        }
-        Entity target = getTargetEntity();
-        if (target == null || !target.isAlive()) {
-            return;
-        }
-        RVP_Network.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> target),
-                new S2CMissileTrackAlert(getId(), target.getId(), typeCode));
-    }
-
-    /** 导引头是否正在追踪存活目标（ARH/AIR 用自主导引头截获态，IR 用红外捕获宽限期）。 */
-    private boolean isSeekerTracking(RVP_EnumGuidanceType activeType) {
-        if (activeType == RVP_EnumGuidanceType.ARH || activeType == RVP_EnumGuidanceType.AIR) {
-            return isAutonomousSeekerOn() && hasAutonomousSeekerCatch()
-                    && getTargetEntity() != null && getTargetEntity().isAlive();
-        }
-        if (activeType == RVP_EnumGuidanceType.IR) {
-            // 持续跟踪判定：目标存活且未因烟雾/光学遮挡脱锁即视为正在被跟踪（脱锁前持续告警）。
-            // 不能用 hasIrSeekerGrace：跟踪确认时 resetIrSeekerGrace 会把宽限禁用（MIN_VALUE），
-            // 宽限只在"刚锁定/脱锁缓冲"几 tick 为 true，用它判断会在持续跟踪期间漏报。
-            return getTargetEntity() != null && getTargetEntity().isAlive() && !hasSmokeBreakLock();
-        }
-        if (activeType == RVP_EnumGuidanceType.HITL_TV) {
-            // 人在回路电视制导：被指定（designate）锁定目标即视为正在追踪
-            return getTargetEntity() != null && getTargetEntity().isAlive();
-        }
-        return false;
-    }
-
     private void notifyActiveSeekerOnline(RVP_EnumGuidanceType type) {
         // 捕获接管模式禁止开机提示；只由真实捕获边沿发送捕获提示。
         if (usesTerminalSeekerHandoff()) return;
@@ -776,15 +672,8 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     @Nullable
     private RVP_GuidanceActiveConfig resolveNewActiveConfig() {
-        if (rvpData == null) {
-            return null;
-        }
-        return RVP_GuidanceModelResolver.resolveActive(
-                rvpData.getGuidanceData(),
-                // 未捕获时仍管理主段导引头，不能因末段搜索而中断原雷达中继或提前开启末段计时。
-                isTerminalSeekerHandoffPending() ? org.ywzj.rvp.guidance.RVP_GuidancePhase.MAIN
-                        : getGuidancePhaseState().phase()
-        );
+        // 导引头与弹体读同一操纵段，保留调用方对缺少发射配置的空值判断。
+        return rvpData == null ? null : resolveActiveGuidanceConfig();
     }
 
     @Override

@@ -1089,8 +1089,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (data == null) {
             return false;
         }
-        RVP_GuidanceActiveConfig config = RVP_GuidanceModelResolver.resolveActive(
-                data, isTerminalSeekerHandoffPending() ? org.ywzj.rvp.guidance.RVP_GuidancePhase.MAIN : guidancePhaseState.phase());
+        // 用刚解析的配置判断交接，包括只有武器索引的显示实体。
+        RVP_GuidanceActiveConfig config = guidancePhaseState.resolveEffectiveConfig(data, terminalSeekerCaptured);
         if (config.tickRange() != null && !config.tickRange().contains(getFlightTickCount())) {
             return false;
         }
@@ -1243,10 +1243,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return rvpData == null ? 1f : resolveActiveGuidanceConfig().cruiseGravityScale();
     }
 
-    private RVP_GuidanceActiveConfig resolveActiveGuidanceConfig() {
-        // 搜索与操纵分开：末段未捕获时，重力/巡航/线缆等仍读取主制导的完整快照。
-        return RVP_GuidanceModelResolver.resolveActive(rvpData, isTerminalSeekerHandoffPending()
-                ? org.ywzj.rvp.guidance.RVP_GuidancePhase.MAIN : guidancePhaseState.phase());
+    protected RVP_GuidanceActiveConfig resolveActiveGuidanceConfig() {
+        // 飞行及导引头管理都使用本刻实际操纵段的完整配置。
+        return guidancePhaseState.resolveEffectiveConfig(rvpData, terminalSeekerCaptured);
     }
 
     public double horizontalDistanceTo(Vec3 pos) {
@@ -1695,14 +1694,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     /** 当前末段是否使用捕获后接管；只有自主导引头类型参与，其他末段保留原行为。 */
     public boolean usesTerminalSeekerHandoff() {
-        if (rvpData == null || !guidancePhaseState.isTerminal()) return false;
-        var terminal = rvpData.getGuidanceData().getTerminalGuidance();
-        if (terminal == null || !terminal.isRetainMainGuidanceUntilCapture()) return false;
-        // 调用末段规范化出口，使 AIR 仍沿统一 IR 通道工作。
-        return switch (terminal.getGuidanceType()) {
-            case IR, ARH, ARM -> true;
-            default -> false;
-        };
+        // 飞行端与客户端按同一配置规则判断是否需要捕获交接。
+        return guidancePhaseState.usesTerminalSeekerHandoff(rvpData);
     }
 
     /** 开机搜索但未捕获时，原主制导仍拥有本刻操纵权。 */
@@ -2183,7 +2176,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     /**
-     * 解析当前阶段（MAIN/TERMINAL）的<b>有效制导类型</b>（含阶段迁移），供外部判断威胁类型
+     * 只读当前操纵段的<b>有效制导类型</b>，供外部判断威胁类型
      * （如 DIRCM 判定目标是否可被干扰：IR/AIR/ARH/HITL 族）。纯数据解析，双端安全。
      *
      * @return 当前有效制导类型；无武器配置或解析失败返回 {@code NONE}

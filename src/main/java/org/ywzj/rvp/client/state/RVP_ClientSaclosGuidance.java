@@ -1,21 +1,15 @@
 package org.ywzj.rvp.client.state;
 
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
-import org.ywzj.rvp.guidance.RVP_GuidanceModelResolver;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
-import org.ywzj.vehicle.custom.CommonAssetsManager;
 
-/**
- * Client-only SACLOS in-flight detection. Avoids {@link RVP_BaseBullet#rvp$isInSaclosGuidanceStage()}
- * which mutates guidance state and may disagree with the server on the client copy.
- */
+/** 操作者 HUD 使用本地弹体的生效段，再按显示支持的类型及飞行刻范围判断。 */
 public final class RVP_ClientSaclosGuidance {
 
     private RVP_ClientSaclosGuidance() {}
@@ -62,8 +56,9 @@ public final class RVP_ClientSaclosGuidance {
         if (data == null) {
             return false;
         }
-        RVP_GuidanceActiveConfig config = RVP_GuidanceModelResolver.resolveActive(
-                data, bullet.getGuidancePhaseState().phase());
+        // 普通弹体与显示代理都按本地交接标志读取操纵段，等待捕获时继续检查主段范围。
+        RVP_GuidanceActiveConfig config = bullet.getGuidancePhaseState()
+                .resolveEffectiveConfig(data, bullet.hasTerminalSeekerCaptured());
         if (config.tickRange() != null && !config.tickRange().contains(bullet.getFlightTickCount())) {
             return false;
         }
@@ -90,16 +85,7 @@ public final class RVP_ClientSaclosGuidance {
 
     @Nullable
     public static RVP_WeaponData resolveWeaponData(RVP_BaseBullet bullet) {
-        RVP_WeaponData data = bullet.getRvpData();
-        if (data != null) {
-            return data;
-        }
-        ResourceLocation id = bullet.getWeaponId();
-        if (id == null) {
-            return null;
-        }
-        return CommonAssetsManager.vehicleWeaponManager().getIndex(id)
-                .map(index -> index.data() instanceof RVP_WeaponData weaponData ? weaponData : null)
-                .orElse(null);
+        // 复用弹体的只读入口，客户端缺少发射配置时按同步的武器 ID 查索引。
+        return bullet.getResolvedWeaponConfig();
     }
 }
