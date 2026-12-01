@@ -626,12 +626,8 @@ public final class RVP_GunnerWeaponActions {
         if (!(weapon instanceof RVP_WeaponBase rvpWeapon) || rvpWeapon.getData() == null) {
             return false;
         }
-        RVP_WeaponData data = rvpWeapon.getData();
-        return data.isHomingProjectile()
-                || data.usesGuidanceType(RVP_EnumGuidanceType.SARH)
-                || data.usesGuidanceType(RVP_EnumGuidanceType.ARH)
-                || data.usesGuidanceType(RVP_EnumGuidanceType.IR)
-                || data.usesGuidanceType(RVP_EnumGuidanceType.AIR);
+        // CIWS 目标冷却读取整发武器的寻的能力，发射许可另按主段判断。
+        return rvpWeapon.getData().isHomingProjectile();
     }
 
     /** 判断武器是否使用 GPS 制导。 */

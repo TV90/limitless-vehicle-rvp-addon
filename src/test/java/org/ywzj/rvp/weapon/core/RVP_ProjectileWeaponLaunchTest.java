@@ -3,6 +3,7 @@ package org.ywzj.rvp.weapon.core;
 import com.google.gson.Gson;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.fml.loading.FMLPaths;
+import org.ywzj.rvp.entity.gunner.behavior.action.RVP_GunnerWeaponActions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -15,6 +16,8 @@ import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
+import org.ywzj.vehicle.vehicle.weapon.VehicleGrenade;
+import org.ywzj.vehicle.vehicle.weapon.VehicleWeaponAgent;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -59,6 +62,13 @@ class RVP_ProjectileWeaponLaunchTest {
                         RVP_GuidanceDataGPS.class));
         set(RVP_WeaponData.class, gpsData, "fireData",
                 gson.fromJson("{\"require_lock\":true}", RVP_FireData.class));
+        gpsData.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        TestWeapon playerWeapon = weapon();
+        set(AbstractVehicleWeapon.class, playerWeapon, "data", gpsData);
+        // 执行玩家侧正常射击使用的锁定门；本场景无站级、红外或外部实体锁。
+        assertTrue(gpsData.isHomingProjectile());
+        assertFalse(playerWeapon.requiresEntityLock(gpsData));
+        assertTrue(playerWeapon.passesShootLockGates());
         assertTrue(gpsData.isGPSMissile());
         assertTrue(gpsData.isRadarHoming(), "末端 ARH 会让 GPS 弹也被判为雷达制导");
         assertFalse(gpsData.launchPhaseRequiresSeekerLock(), "只按发射段制导判定，末端 ARH 不改变发射门");
@@ -85,6 +95,28 @@ class RVP_ProjectileWeaponLaunchTest {
         set(RVP_WeaponData.class, armData, "fireData",
                 gson.fromJson("{\"require_lock\":true}", RVP_FireData.class));
         assertFalse(armData.launchPhaseRequiresSeekerLock());
+    }
+
+    @Test
+    void gunnerClassificationPreservesProxyAndEmptyDataResults() throws Exception {
+        TestWeapon leaf = weapon();
+        WeaponUnit station = leaf.getWeaponUnit();
+        set(WeaponUnit.class, station, "weapons", List.of(leaf));
+        VehicleWeaponAgent agent = allocate(VehicleWeaponAgent.class);
+        set(AbstractVehicleWeapon.class, agent, "weaponUnit", station);
+        // 与 engage 相同的分类入口，解包走本体 proxyWeapon；空数据无法进入 engage 的选弹分支。
+        Method classify = RVP_GunnerWeaponActions.class.getDeclaredMethod("isSelfGuidedMissile",
+                WeaponUnit.class, AbstractVehicleWeapon.class);
+        classify.setAccessible(true);
+        for (String type : List.of("SARH", "ARH", "IR", "AIR", "NONE")) {
+            set(RVP_WeaponData.class, leaf.getData(), "guidanceData",
+                    new Gson().fromJson("{\"guidance_type\":\"" + type + "\"}", RVP_GuidanceData.class));
+            assertEquals(!type.equals("NONE"), classify.invoke(null, station, agent), type);
+        }
+        set(AbstractVehicleWeapon.class, leaf, "data", null);
+        assertEquals(false, classify.invoke(null, station, agent));
+        assertEquals(false, classify.invoke(null, station, allocate(VehicleGrenade.class)));
+        assertEquals(false, classify.invoke(null, station, null));
     }
 
     @Test
