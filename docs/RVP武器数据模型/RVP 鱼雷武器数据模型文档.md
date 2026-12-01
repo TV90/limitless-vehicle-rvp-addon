@@ -171,12 +171,14 @@
 }
 ```
 
-324mm 轻型反潜鱼雷（感应引信版）差异段（其余同上）：
+324mm 轻型反潜鱼雷（感应引信版）顶层对象片段（替换上例对应字段，其余同上）：
 
 ```json
+{
   "torpedo_data": { "water_speed": 2.0, "depth_damping": 0.7 },
   "fuse_data": { "delay_tick": 0, "proximity_radius": 4, "proximity_fuse_tick": 15, "detonate_on_life_end": true },
   "detonate_data": { "explosion_data": { "explode": true, "damage": 1200, "radius": 6, "destroy_block": false } }
+}
 ```
 
 字段语义速记：`velocity`/`damage`（顶层）= 出管初速/直击伤害；`explosion_data.damage` = 爆炸伤害；`delay_tick` 是定时引信（飞行 N tick 后自爆）——碰炸鱼雷必须保持 0；水中航程 = `life` × `water_speed`。

@@ -1,6 +1,7 @@
 package org.ywzj.rvp.guidance;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.ywzj.rvp.weapon.data.RVP_GuidanceDataAdapter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_RuntimeGuidanceRegistryTest {
@@ -56,11 +58,10 @@ class RVP_RuntimeGuidanceRegistryTest {
         assertFalse(atv.allowsMissileView());
         assertEquals(8, atv.getRecognitionHoldTicks());
 
-        var legacyTv = parse("""
+        // 调用制导解析入口，TV 中混入手控字段必须报错，不能静默改变制导类型。
+        assertThrows(JsonParseException.class, () -> parse("""
                 {"guidance_type":"TV","hitl_max_control_tick":400}
-                """);
-        assertEquals(RVP_EnumGuidanceType.HITL_TV, legacyTv.getGuidanceType());
-        assertTrue(legacyTv instanceof org.ywzj.rvp.weapon.data.RVP_GuidanceDataHITL);
+                """));
     }
 
     @Test

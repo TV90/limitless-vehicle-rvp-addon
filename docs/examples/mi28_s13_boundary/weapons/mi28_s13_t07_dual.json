@@ -1,53 +1,34 @@
 {
   "type": "rvp:missile",
-  "name": "T07 GPS+人在回路 (VIEW)",
+  "name": "T07 GPS 坐标制导",
   "shoot_interval": 800,
   "max_capacity": 4,
   "reload": { "time": 60, "ammo": "ywzj_vehicle:ammo_missile" },
-  "require_lock": false,
-  "fire_data": { "spread": 0.05, "fire_mode": "FULL_AUTO" },
+  "fire_data": {
+    "spread": 0.05,
+    "fire_mode": "FULL_AUTO",
+    "require_lock": false
+  },
   "projectile_data": {
     "velocity": 2.8,
     "gravity": -0.008,
     "constant_speed": false,
     "rotate_to_motion": true,
-    "max_speed": 3.2
+    "max_speed": 3.2,
+    "turning_factor": {
+      "[[0,inf]]": 0.3
+    }
   },
   "fuse_data": { "delay_tick": 0, "detonate_on_life_end": false },
   "guidance_data": {
-    "human_in_the_loop": {
-      "enabled": true,
-      "control_mode": "VIEW",
-      "control_range": 3000,
-      "timeout_tick": 400,
-      "video_modes": ["COLOR", "BW"]
-    },
-    "stages": [
-      {
-        "name": "gps",
-        "activation": { "start_tick": 0, "require_target": true },
-        "seeker": { "range": 2000, "fov": 60 },
-        "steering_data": {
-          "turning_factor": 0.3,
-          "max_degree_of_missile": 50,
-          "predict_target_pos": true
-        },
-        "sources": [
-          {
-            "type": "GPS",
-            "priority": 100,
-            "composite_mode": "primary",
-            "params": { "use_target_pos": true }
-          },
-          {
-            "type": "IOG",
-            "priority": 10,
-            "composite_mode": "primary",
-            "params": { "use_last_guidance": true }
-          }
-        ]
-      }
-    ]
+    "guidance_type": "GPS",
+    "guidance_tick_range": "[[0,inf]]",
+    "guidance_target_distance_range": "[[0,2000]]",
+    "lock_target_distance_range": "[[0,2000]]",
+    "max_lock_angle": 60,
+    "max_guidance_angle": 50,
+    "predict_target_pos": true,
+    "enable_inertial_guidance": true
   },
   "effects_data": {
     "trajectory_particle": "minecraft:cloud",

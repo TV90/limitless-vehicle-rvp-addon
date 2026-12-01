@@ -139,24 +139,32 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 蓄力激光示例：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "fire_data": {
   "fire_mode": "CHARGE",
   "charge_tick": 10,
   "charge_decay_tick": 2,
   "charge_power_scale": 2.0
 }
+}
 ```
 
 多弹丸散布示例：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "fire_data": {
   "fire_mode": "FULL_AUTO",
   "canister_count": 12,
   "canister_type": 1,
   "canister_diff": 1.5,
   "canister_burst_delay_time": 0
+}
 }
 ```
 
@@ -238,8 +246,12 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 示例：
 
+`projectile_data` 对象片段（合并到武器的 `projectile_data` 内）：
+
 ```json
+{
 "altitude_max_speed_factor": { "[[-64,100]]": 0.8, "[[100,inf]]": 1.15 }
+}
 ```
 
 
@@ -265,7 +277,10 @@ totalVelocity = baseVelocity + deploymentXZ(t) + deploymentY(t) + windContributi
 
 示例：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "projectile_data": {
   "velocity": 3.2,
   "has_rocket_engine": true,
@@ -277,6 +292,7 @@ totalVelocity = baseVelocity + deploymentXZ(t) + deploymentY(t) + windContributi
   "second_pulse_thrust": 5.2,
   "second_pulse_burn_time": 24,
   "altitude_drag_factor": {}
+}
 }
 ```
 
@@ -315,7 +331,10 @@ fixedWind = normalize(sin(angle), 0, -cos(angle))
 
 典型配置：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "projectile_data": {
   "gravity": -0.045,
   "drag": 0.008,
@@ -329,12 +348,17 @@ fixedWind = normalize(sin(angle), 0, -cos(angle))
     "turbulence_frequency": 0.02
   }
 }
+}
 ```
 
 固定东方风向只需把模式改为：
 
+`projectile_data.wind_data` 对象片段（合并到对应风漂对象内）：
+
 ```json
+{
 "direction_mode": "north:+90"
+}
 ```
 
 #### 火箭发动机与推进回退
@@ -476,8 +500,12 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 写在**载具 JSON 顶层**（`data/rvp/vehicles/<id>.json` 的 RVP 扩展字段，非武器侧）：
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "rvp_armor_type": "ywzj_vehicle:wheeled_vehicle"
+}
 ```
 
 - 语义：该载具被命中时，攻击方武器的 `direct_damage_factor` 与 `explosion_damage_factor` 里
@@ -493,8 +521,12 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 写在**载具 JSON 顶层**（`data/rvp/vehicles/<id>.json` 的 RVP 扩展字段，非武器侧）：
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "rvp_max_incidence_angle": 35
+}
 ```
 
 - 语义：命中该载具（含部件实体归并到根载具）时，入射角在**记录点**钳到
@@ -528,7 +560,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 30mm 低速榴弹示例（距离 + 入射角 + 跳弹）：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "collision_data": {
   "direct_damage": 30,
   "damage_decay": [
@@ -539,6 +574,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
   ],
   "bounce": 2,
   "bounce_incidence_angle": 80
+}
 }
 ```
 
@@ -557,12 +593,16 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 示例（毒镖弹：直击中毒 II + 缓速）：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "collision_data": {
   "hit_potion_effects": [
     { "effect": "minecraft:poison", "duration_ticks": 200, "amplifier": 1 },
     { "effect": "minecraft:slowness", "duration_ticks": 150 }
   ]
+}
 }
 ```
 
@@ -621,7 +661,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 `trail_initial_extra_count`、`trail_initial_extra_ticks` 与 `trail_initial_spread` 必须同时大于 0 才启用初段增密；任一字段关闭时保持旧行为，不生成附加点也不额外消耗随机数。
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "effects_data": {
   "trajectory_particle": "none",
   "impact_particle": "none",
@@ -654,6 +697,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
     "trail_end_color": "#7A3512"
   }
 }
+}
 ```
 
 #### 导弹原生尾焰（`missile_native_trail_*`）
@@ -683,7 +727,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 机枪曳光示例：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "effects_data": {
   "trajectory_particle": "none",
   "impact_particle": "minecraft:block",
@@ -693,6 +740,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
   "tracer_r": 1.0,
   "tracer_g": 0.5,
   "tracer_b": 0.1
+}
 }
 ```
 
@@ -744,7 +792,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 9M723 示例（杀伤 64、地形爆破 33）：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "detonate_data": {
   "explosion_data": {
     "explode": true,
@@ -754,11 +805,15 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
     "destroy_radius": 33
   }
 }
+}
 ```
 
 燃烧弹示例（先点火再小爆炸）：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "detonate_data": {
   "effects_before_explosion": true,
   "explosion_data": {
@@ -769,6 +824,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
   },
   "fire_data": { "radius": 2, "chance": 0.85 },
   "ignite_entity_data": { "radius": 2.5, "seconds": 6, "targets": "living" }
+}
 }
 ```
 
@@ -919,7 +975,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 爆心覆盖层与中心上升层会从基础云团中按角度、径向距离和原始索引确定一对跨帧固定锚点。若锚点当前 billboard 已重叠则不追加粒子；若存在实际三维间隙，则沿中心线派生连接粒子，并在达到内部数量上限时扩大粒子尺寸以维持连续覆盖。该行为没有新增 JSON 字段，不改变伤害、寿命、颜色或原三层运动曲线。
 
 温压弹配置示例
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "detonate_data": {
         
   "visual_effect_data": [
@@ -989,6 +1048,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
     }
   ]
 }
+}
 ```
 
 ##### `rvp:mchr_explosion` 内置默认爆炸（MCHR 风格）
@@ -1012,11 +1072,15 @@ RVP 武器（机枪/火箭/导弹/炸弹）爆炸的**默认视觉**，不需要
 - 任一 `visual_effect_data` 条目 `suppress_rvp_default_explosion: true`（显式走本体视觉）。
 
 仅屏蔽默认视觉的写法（条目无 `effect_type`、不启用）：
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "detonate_data": {
   "visual_effect_data": [
     { "suppress_rvp_default_explosion": true }
   ]
+}
 }
 ```
 
@@ -1143,11 +1207,15 @@ RVP 武器（机枪/火箭/导弹/炸弹）爆炸的**默认视觉**，不需要
 
 `cloud_radial_horizontal` 在位置散布全部完成后，使用“最终出生位置 − 当波母弹释放位置”的 X/Z 投影作为基础外向方向，再应用方向与速度扰动。若投影长度接近 0、只有 Y 偏移或包含非有限值，会随机选择一个有限水平单位方向。该模式输出 Y 恒为 0；散布与父弹水平继承形成的 X/Z 会进入部署分量并受 `deployment_horizontal_half_life_ticks` 衰减，纵向运动由 `payloads_velocity`、重力和其他基础弹道外力负责。
 
+`submunition_data.releases[].payloads[]` 对象片段（合并到单个子体载荷条目内）：
+
 ```json
+{
 "spread": {
   "mode": "cloud_radial_horizontal",
   "cloud_direction_jitter": 15.0,
   "cloud_speed_jitter": 0.25
+}
 }
 ```
 
@@ -1160,7 +1228,10 @@ velocity = worldDown × cos(theta) × launch_speed
 
 若要求权威弹道斜向下快速散开，应省略 `cone_radial_speed`，让径向与向下分量共同使用 `launch_speed`，保持圆锥速度模长一致。只有确实需要独立 X/Z、Y 尺度时才配置该字段；例如 `launch_speed=0.2`、`cone_radial_speed=1.5` 会产生近水平高速、向下低速的轨迹。若同时配置 `canister_type: 0` 且 `canister_diff > 0`，位置阶段仍会应用 canister 偏移；只需要纯分层圆锥时应保持 `canister_type: 1`（默认）或显式把 `canister_diff` 设为 `0`。
 
+`submunition_data.releases[].payloads[]` 对象片段（合并到单个子体载荷条目内）：
+
 ```json
+{
 "spread": {
   "mode": "stratified_cone",
   "cone_half_angle": 72.0,
@@ -1169,6 +1240,7 @@ velocity = worldDown × cos(theta) × launch_speed
   "cone_azimuth_mode": "spawn_radial",
   "azimuth_jitter": 0.0,
   "radial_jitter": 0.08
+}
 }
 ```
 
@@ -1183,7 +1255,10 @@ velocity = worldDown × cos(theta) × launch_speed
 | APFSDS 弹托 | `in_flight` + `entity` 载荷（装饰实体）+ `rvp_weapon` 穿甲杆，`discard_on_first_spawn` 仅脱托。                   |
 | 撞击抛洒 | `triggers: ["on_impact"]`，`release_events: 1`。                                                    |
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "submunition_data": {
   "releases": [
     {
@@ -1202,6 +1277,7 @@ velocity = worldDown × cos(theta) × launch_speed
       ]
     }
   ]
+}
 }
 ```
 
@@ -1250,7 +1326,10 @@ velocity = worldDown × cos(theta) × launch_speed
 
 **满密度球形骨粉（MI-28 默认绿化）：**
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "dispenser_data": {
   "item": "minecraft:bone_meal",
   "place_radius": 4,
@@ -1261,11 +1340,15 @@ velocity = worldDown × cos(theta) × launch_speed
   "place_on_impact": true,
   "surface_only": true
 }
+}
 ```
 
 **单点测试（密集度 1）：**
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "dispenser_data": {
   "item": "minecraft:glowstone",
   "place_radius": 6,
@@ -1274,11 +1357,15 @@ velocity = worldDown × cos(theta) × launch_speed
   "distribution": "uniform",
   "surface_only": true
 }
+}
 ```
 
 **环带分布：**
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "dispenser_data": {
   "item": "minecraft:redstone_block",
   "place_radius": 5,
@@ -1286,6 +1373,7 @@ velocity = worldDown × cos(theta) × launch_speed
   "shape": "circle",
   "distribution": "ring",
   "surface_only": true
+}
 }
 ```
 
@@ -1302,7 +1390,10 @@ velocity = worldDown × cos(theta) × launch_speed
 | `ammo_radar_rcs_factor` | **弹药分角度雷达信号因子 `[迎头, 侧向, 尾向]`**（2026-09-17 取代旧 `signal_intensity_factor_on_radar` 均匀倍率，字段名含 ammo 与载具的 `rvp_radar_rcs_factor` 区分）：雷达探测该弹药的距程 = 雷达 `max_scan_distance` × 按弹体速度方向插值的方向因子（与战机同款 sin³ 曲线，迎头最小、侧掠居中、尾向最大，可 >1 增透）；未配置等效 `[1,1,1]`（与旧默认 1.0 行为一致），单档钳 `[0.01, 10]`。 | `float[3]` | `[0.08, 0.35, 0.18]`（隐身巡航弹）／`[1, 1, 1]`（默认） |
 | `artillery_map` | 是否作为火炮地图弹药（在战术地图上绘制弹道/落点）。 | `boolean` | `false` |
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "misc_data": {
   "missile_name_on_hud": {
     "[[0,500]]": "MSL",
@@ -1314,17 +1405,18 @@ velocity = worldDown × cos(theta) × launch_speed
   "ammo_radar_rcs_factor": [0.08, 0.35, 0.18],
   "artillery_map": false
 }
+}
 ```
 
 ### 1.13 `guidance_data` 制导数据模型
 
-`guidance_data` 按本节的数据模型字段配置。新配置只使用当前 schema；加载器中残留的旧键重排见[待核对的实现偏差](../README.md#待核对的实现偏差)。
+`guidance_data` 必须为对象，主制导参数直接写在本对象中，可选末端参数写在 `terminal_guidance`；旧分段包装键会在加载时报错，不进行转换。
 
 本文档以下表格中的字段名使用 **JSON 写法**（全小写 + 下划线）。Java 类中的对应模型分别为：
 
 - `RVP_GuidanceData`（主模型）
 - `RVP_GuidanceDataSACLOS`（`guidance_type: SACLOS`）
-- `RVP_GuidanceDataHITL`（TV / HITL_TV / HITL_CLOS_TV）
+- `RVP_GuidanceDataHITL`（HITL_TV / HITL_CLOS_TV）
 - `RVP_GuidanceDataGPS`（`guidance_type: GPS`）
 - `RVP_GuidanceDataARM`（`guidance_type: ARM`）
 - `RVP_TerminalGuidanceData`（`terminal_guidance`）
@@ -1350,8 +1442,6 @@ velocity = worldDown × cos(theta) × launch_speed
 | `max_lock_angle` | 导引头搜索视场角（完整 FOV，度）。用于“开机但未锁定”的扫描阶段。 | `int` | `5` |
 | `max_off_axis_lock_angle` | 锁定后允许保持的最大离轴角（单侧角度，度）。 | `int` | `60` |
 | `off_axis_stacks_with_station_rotation` | 头瞄离轴角是否与**武器站旋转叠加**。`false`（默认）：离轴锥以武器站**中立安装轴** `worldVec(0,0)` 为基准，忽略武器站自身 `xRot/yRot` 伺服旋转，炮塔转动**不**扩大 IR 锁定覆盖。`true`：离轴锥以武器站**当前朝向** `worldVec()`（含 `xRot/yRot`）为基准，离轴范围与武器站已转过的角度**叠加**——炮塔转到哪，离轴锥中心跟到哪。用于地对空红外导弹。HUD 限位圈与锁定保持判定共用本基准（2026-09-15 修复：此前限位圈恒按 `true` 基准绘制、与 `false` 判定锥错位，导致大离轴"圈内却脱锁"、锁定音消失）。 | `boolean` | `false` |
-| `rvp_radar_rcs_factor` | 载具顶层 RVP 扩展字段，分角度 RCS 雷达隐身（借鉴 MCH-Reforged）。`[front, side, rear]` 三档因子：方位角 = 载具 yRot 前向与"载具→雷达站"水平连线夹角，段内（0~90°、90~180°）按 sin³ 缓动插值（曲线强度 CURVE_POWER 类内常量可调）。雷达有效发现距离 = `max_scan_distance` × 因子（× 本体 `radar_cross_section` × 开启弹舱 `open_radar_rcs_multiplier` 连乘）。作用范围：玩家车客户端雷达探测表（mechanical/phase 通用）与来袭 ARH 主动雷达弹导引头获取距离；gunner AI、RADAR_SEARCH 告警、AIR 主动红外不受影响；已锁定目标跟踪保持不乘因子。各因子与弹舱增幅连乘后**封顶 1**（隐身只能回退到不隐身基准，不会反向增透）。缺省 `[1,1,1]`。 | `[1,1,1]` |
-| `open_radar_rcs_multiplier` | 弹舱部件条目字段（weapon_bay 的 parts 条目）：该弹舱**开启时**的 RCS 增幅倍率，逐弹舱独立设置（如隐身化侧弹舱 1.2、主弹舱 3.0），多弹舱全开连乘，连乘结果与分角度因子相乘后**封顶 1**。缺省 `1.0`（开舱无影响）。 | `1.0` |
 | `predict_target_pos` | 是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `predict_target_pos_gain` | 比例制导增益系数（收敛速度）。 | `float` | `3.0` |
 | `predict_target_pos_start_tick` | 预测制导生效的起始 tick（发射后多久才开始预测）。 | `int` | `10` |
@@ -1362,7 +1452,6 @@ velocity = worldDown × cos(theta) × launch_speed
 | `loft_end_distance` | loft 退坡完成水平距离（格）：弹与目标水平距离低于本值后偏置归零、纯原生比例引导，默认 `0`。 | `float` | `0` |
 | `loft_blend_distance` | loft 退坡区间长度（格）：水平距离在 `[loft_end_distance, +本值]` 区间内按 smoothstep 过渡，默认 `0`（出区间立即归零）。推荐与 end_distance 组合如 300/400。 | `float` | `0` |
 | `anti_ship_seeker` | 反舰导引头（2026-10-05）：`true` 时该弹只能攻击 **RCS 综合值 ≥500**（`SCAN_SEA_RCS_THRESHOLD`，与 scan_sea 海面搜索同门限）的大型目标（舰船）。五重收口：①客户端发射终检拒射（锁定目标不足/无锁定，提示 `ui.rvp.target_rcs_below_sea_threshold`）；②服务端 dispatchShots 权威终检（防改包客户端，不耗弹）；③ARH/AIR 指定目标截获拒绝（雷达/RF 硬锁指定的不达标目标不会被导引头自动套上）；④主动段开机自由扫描只寻的达标载具；⑤SARH 照射目标不达标转惯性直飞。适用 ARH/AIR/SARH 等主段型（TERMINAL 段暂不消费）；非载具目标一律视为不满足。 | `boolean` | `false` |
-| `rvp_auto_collective` | 直升机自动总距模式参数（2026-10-05，顶层嵌套对象，**未配置 = 该载具不支持**）。字段：`enabled`（默认 true，写了本块即启用）、`threshold_climb`（爬升介入阈值，格/tick，默认 0.3）、`threshold_descent`（下坠介入阈值，默认 0.3）、`rate_per_tick`（总距调整速率，点/tick，默认 1.0）。V 键三态循环（常规→自动总距→悬停→常规）切到自动总距态后：`RVP_AutoCollectiveHandler` 在 VehicleMoveEvent 每 tick 镜像本体悬停阻尼语义（`vy = airSpeed.y - G`）——爬升过快收总距、下坠过快补总距，**不锁姿态**（区别于悬停模式），玩家按 SPACE/SHIFT 时让位、悬停开着时跳过。现役直升机未配置零变化。 | `object` | 无 |
 | `cruise_start_tick` | 多少 tick 后进入巡航段。激光架束、人在回路、指令线类通常不使用。 | `Integer` | `null` |
 | `cruise_end_horizontal_dist` | 距目标水平距离小于该值后退出巡航，进入末端。 | `float` | `10` |
 | `cruise_gravity_scale` | 巡航段重力系数。 | `float` | `1.0` |
@@ -1378,7 +1467,7 @@ velocity = worldDown × cos(theta) × launch_speed
 
 - `gps_spread_radius` / `gps_modes` / `multi_max_points` / `radar_update_interval_second` 仅 `GPS` 可用。
 - `radiation_pulse_memory_tick` / `arm_memory_tick` / `arm_locked_emitter_bonus` 仅 `ARM` 可用。
-- `hitl_*` / `signal_source` 仅 TV / HITL_TV / HITL_CLOS_TV 可用。
+- `hitl_*` / `signal_source` 仅 `HITL_TV` / `HITL_CLOS_TV` 可用；`TV` 不能填写这些手控字段。
 - `semi_correction_*` 仅 `SACLOS` 可用。
 - 写了以上子类型字段但未写 `guidance_type`（或类型不匹配）会在加载时报错。
 
@@ -1402,7 +1491,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `SACLOS` | 视线指令制导。启用 `semi_correction_*` 后为“半自动修正”模型（模拟射手遥测 + 弹性修正），见下方 SACLOS 小节。 |
 | `LBR` | 预留。 |
 | `LH` | 激光点制导（载具照射点）。 |
-| `TV` | 电视寻的（人在回路）。 |
+| `TV` | 独立电视光学寻的；可用 `allow_missile_view` 开启弹头观察，观察不授予手动操控权。 |
 | `HITL_TV` | 人在回路电视制导。 |
 | `HITL_CLOS_TV` | 人在回路指令线电视制导。 |
 | `ATV` | 主动电视制导（末端）。 |
@@ -1426,7 +1515,7 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 | `semi_correction_damping` | 修正阻尼：抑制震荡。 | `float` | `0.05` |
 | `semi_correction_wobble` | 弹体抖动幅度（模拟指令噪声/摆动）。 | `float` | `0.5` |
 
-#### `RVP_GuidanceDataHITL`（TV / HITL_TV / HITL_CLOS_TV）
+#### `RVP_GuidanceDataHITL`（HITL_TV / HITL_CLOS_TV）
 
 **操控模型（2026-09-10 起，HITL_CLOS_TV 鼠标直控）**：虚拟摇杆——鼠标增量累加为**相对弹体朝向的转向偏移**（上限 ±45°），舵量目标 = 弹体当前朝向 + 偏移。偏移保持 = 持续转向（摇杆拉住不放）；偏移回中（反向甩鼠标）= 直飞。偏移恒在锥角内，不会触发超角拒转。
 
@@ -1539,7 +1628,10 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 
 GPS 滑翔炸弹 + 末端红外：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "guidance_data": {
   "guidance_type": "GPS",
   "guidance_tick_range": "[[0,inf]]",
@@ -1556,11 +1648,15 @@ GPS 滑翔炸弹 + 末端红外：
     "scan_interval_tick": 2
   }
 }
+}
 ```
 
 SACLOS 反坦克导弹（半自动修正）：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "guidance_data": {
   "guidance_type": "SACLOS",
   "semi_correction_enabled": true,
@@ -1570,11 +1666,15 @@ SACLOS 反坦克导弹（半自动修正）：
   "max_guidance_angle": 30,
   "max_off_axis_lock_angle": 45
 }
+}
 ```
 
 人在回路 TV 导弹：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "guidance_data": {
   "guidance_type": "HITL_CLOS_TV",
   "hitl_max_turn_deg_per_tick": 2,
@@ -1584,11 +1684,15 @@ SACLOS 反坦克导弹（半自动修正）：
   "hitl_max_look_offset": 30,
   "hitl_video_modes": ["MONO", "THERMAL"]
 }
+}
 ```
 
 反辐射导弹：
 
+武器 JSON 顶层对象片段（合并到对应武器文件）：
+
 ```json
+{
 "guidance_data": {
   "guidance_type": "ARM",
   "max_lock_angle": 35,
@@ -1598,6 +1702,7 @@ SACLOS 反坦克导弹（半自动修正）：
   "radiation_pulse_memory_tick": 30,
   "arm_memory_tick": 60,
   "arm_locked_emitter_bonus": 1.0
+}
 }
 ```
 
@@ -1746,6 +1851,17 @@ SACLOS 反坦克导弹（半自动修正）：
 | `hide_passenger` | 是否隐藏乘客渲染（由 `RVP_VehicleHitboxFactorManager` 读取）。 | `false` |
 | `rvp_hide_in_creative` | 是否从创造模式物品栏隐藏该载具的生成物（载具页与搜索页一并生效）。用于仅由母车部署的辅助载具（雷达车 / 随车无人机）：载具实体、数据与母车放飞链路完全不变。由 `RVP_VehicleSupplementListener` 解析、`RVP_CreativeTabEvents` 在客户端移除。 | `false` |
 
+#### 雷达隐身与弹舱 RCS
+
+`rvp_radar_rcs_factor` 写在载具 JSON 顶层；`parts[].open_radar_rcs_multiplier` 写在 `parts[]` 中 `type: "ywzj_vehicle:weapon_bay"` 的弹舱部件对象内。两者均不属于武器的 `guidance_data`。
+
+| 字段路径 | 说明 | 默认值 |
+| --- | --- | --- |
+| `rvp_radar_rcs_factor` | 载具顶层 RVP 扩展字段，分角度 RCS 雷达隐身（借鉴 MCH-Reforged）。`[front, side, rear]` 三档因子：方位角 = 载具 yRot 前向与"载具→雷达站"水平连线夹角，段内（0~90°、90~180°）按 sin³ 缓动插值（曲线强度 CURVE_POWER 类内常量可调）。雷达有效发现距离 = `max_scan_distance` × 因子（× 本体 `radar_cross_section` × 开启弹舱 `open_radar_rcs_multiplier` 连乘）。作用范围：玩家车客户端雷达探测表（mechanical/phase 通用）与来袭 ARH 主动雷达弹导引头获取距离；gunner AI、RADAR_SEARCH 告警、AIR 主动红外不受影响；已锁定目标跟踪保持不乘因子。各因子与弹舱增幅连乘后**封顶 1**（隐身只能回退到不隐身基准，不会反向增透）。缺省 `[1,1,1]`。 | `[1,1,1]` |
+| `parts[].open_radar_rcs_multiplier` | 弹舱部件条目字段（weapon_bay 的 parts 条目）：该弹舱**开启时**的 RCS 增幅倍率，逐弹舱独立设置（如隐身化侧弹舱 1.2、主弹舱 3.0），多弹舱全开连乘，连乘结果与分角度因子相乘后**封顶 1**。缺省 `1.0`（开舱无影响）。 | `1.0` |
+
+Gunner 索敌实现与本表口径的差异仍待确认，见[待核对的实现偏差](../README.md#待核对的实现偏差)。
+
 ### 2.2 武器槽位过热（写在武器条目内）
 
 过热字段**不是**写在载具顶层，而是写在 `parts[].weapons[]` 的**武器对象条目**内（与 `id`、`secondary` 等同级），按「部件 id + 主/副通道 + 槽位索引」匹配（解析见 `RVP_VehicleWeaponHeatConfigCache`）：
@@ -1756,7 +1872,10 @@ SACLOS 反坦克导弹（半自动修正）：
 | `vehicle_heat_count` | 初始热量值。 | `0` |
 | `vehicle_overheat_extra_heat` | 过热惩罚热量：开火后达到或超过上限时额外追加，模拟过热锁死后需要更久冷却。 | `30` |
 
+载具 `parts[]` 部件对象片段（合并到对应武器站内）：
+
 ```json
+{
 "weapons": [
   {
     "id": "rvp:machinegun",
@@ -1765,6 +1884,7 @@ SACLOS 反坦克导弹（半自动修正）：
     "vehicle_overheat_extra_heat": 30
   }
 ]
+}
 ```
 
 > 注意：这是**武器槽位级**过热，与武器 JSON 内 `fire_data.heat_count` / `max_heat_count`（武器自身过热）相互独立；武器射速由本体字段 `shoot_interval`（武器 JSON 顶层）控制。
@@ -1802,7 +1922,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 >
 > **全模块累计化（2026-09-28）**：全部模块（含 ERA）失效均由**累计实际到骨伤害**达到 `min_damage` 驱动（原单发直毁废除；引擎/炮管阈值仍在各自子对象）；爆炸百分比破坏仅 ERA 保留（HE 炸多块）。辅助设备面板各模块行显示**虚拟血量**"现存/阈值"（阈值−已累计，经 S2CBoneDamageProgress 差分同步）；累计中间量不持久化（停服清零，失效状态随失效表保持）。
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "structure_model": "rvp:t90m_structure",
 "hitbox_damage_factor": {
   "turret": 0.6,
@@ -1816,6 +1939,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 },
 "hitbox_display_name": { "turret_barrel": "Main Gun" },
 "hitbox_display_name_CN": { "turret_barrel": "主炮" }
+}
 ```
 
 > 机制说明：直击命中 ERA 骨骼且伤害超过 `min_trigger_damage` 时消耗该骨骼（同骨骼冷却期内不再触发）并播放松散特效；附近爆炸（非直击）按爆炸半径阈值表按百分比破坏 ERA（≤5 格不破坏、5–8 格 10%、8–12 格 25%、12–18 格 50%、>18 格全毁，直击至少 1 块保底）。配置过 `physics_info.physics_only_bone(s)` 时，若命中只落在“仅物理”碰撞体上则本次伤害判定被禁用。
@@ -1845,7 +1969,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `projectile_speed_max` | 可拦截射弹最大速度（< min 时取 min）。 | `80.0` |
 | `exclude_owner_projectile` | 是否不拦截本车自己发射的射弹。 | `true` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "aps_sensor_right": {
     "modules": ["aps"],
@@ -1866,6 +1993,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
       "exclude_owner_projectile": true
     }
   }
+}
 }
 ```
 
@@ -1918,17 +2046,29 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 **手动收放覆盖**：玩家一旦手动操作起落架（收放按键），该载具即进入**手动覆盖模式**，自动收放逻辑完全停用（覆盖式，最高优先级），直到该载具销毁。
 
+#### 直升机自动总距（`rvp_auto_collective`）
+
+`rvp_auto_collective` 是载具 JSON 顶层对象，与 `parts`、`physics_info` 同级，不属于武器的 `guidance_data`。对象内字段的完整路径为 `rvp_auto_collective.enabled`、`rvp_auto_collective.threshold_climb`、`rvp_auto_collective.threshold_descent` 和 `rvp_auto_collective.rate_per_tick`。
+
+| 字段路径 | 说明 | 默认值 |
+| --- | --- | --- |
+| `rvp_auto_collective` | 直升机自动总距模式参数（2026-10-05，顶层嵌套对象，**未配置 = 该载具不支持**）。字段：`enabled`（默认 true，写了本块即启用）、`threshold_climb`（爬升介入阈值，格/tick，默认 0.3）、`threshold_descent`（下坠介入阈值，默认 0.3）、`rate_per_tick`（总距调整速率，点/tick，默认 1.0）。V 键三态循环（常规→自动总距→悬停→常规）切到自动总距态后：`RVP_AutoCollectiveHandler` 在 VehicleMoveEvent 每 tick 镜像本体悬停阻尼语义（`vy = airSpeed.y - G`）——爬升过快收总距、下坠过快补总距，**不锁姿态**（区别于悬停模式），玩家按 SPACE/SHIFT 时让位、悬停开着时跳过。现役直升机未配置零变化。 | 无 |
+
 ### 2.8 物理与结构扩展
 
 由 `RVP_VehicleExtendedConfigManager` 读取：
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "physics_info": {
   "ground_contact_part_ids": ["wheel_l", "wheel_r"],
   "physics_only_bone": "main_body",
   "physics_only_bones": ["b1", "b2"]
 },
 "structure_model": "yourmod:models/vehicle/fighter.obj"
+}
 ```
 
 | 字段 | 说明 |
@@ -1958,7 +2098,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `save_id` | 该槽位的存档标识字符串（`RVP_VehicleExtendedConfigManager` 按「部件 id + 槽位索引」登记）。用于多武器槽位在存档/改装工具侧的稳定标识，避免仅靠索引在改配置后错位。 | 空 |
 | `rvp_full_salvo_immune` | 该武器条目**免疫**所在武器站的 full_salvo 齐射接管（2026-10-05；未配置 = 本体原行为参与齐射）。 | `false` |
 
+载具 `parts[]` 部件对象片段（合并到对应武器站内）：
+
 ```json
+{
 "weapons": [
   {
     "ids": ["rvp:missile", "rvp:missile"],
@@ -1969,6 +2112,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
     "merge_into_previous_slot": true
   }
 ]
+}
 ```
 
 > 联动规则：若槽位 A 为 `modding_only_multi` 且槽位 B（A 的下一个索引）为 `merge_into_previous_slot`，则 A、B 构成“分组槽位”（共享武器循环）；仅 A 为 modding 而 B 未合并时，A 在运行时武器循环中被跳过。
@@ -1977,7 +2121,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 客户端渲染自定义挂架/导弹模型，数组形式，见源码 `RVP_CustomMountConfig`：
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "rvp_custom_mounts": [
   {
     "part_unit_id": "wing_hardpoint_1",
@@ -1994,6 +2141,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
     "scale": [1, 1, 1]
   }
 ]
+}
 ```
 
 | 字段 | 说明 |
@@ -2035,7 +2183,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `stowed_pitch` | 收纳俯仰角（度）。 | `0.0` |
 | `deployed_pitch` | 展开俯仰角（度）。 | `88.0` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "rvp_launcher_deploy": {
   "part_unit_id": "launcher_unit",
   "weapon_unit_ids": ["launcher_unit"],
@@ -2046,6 +2197,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
   "block_fire_when_closed": true,
   "stowed_pitch": 0,
   "deployed_pitch": 88
+}
 }
 ```
 
@@ -2147,7 +2299,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `scan_interval_tick` | 扫描节流间隔（tick）。 | `5` |
 | `exclude_owner_projectile` | 是否忽略本车自己发射的弹体。 | `true` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "dircm_l": {
     "modules": ["dircm"],
@@ -2164,6 +2319,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
     }
   },
   "dircm_r": { "...": "同上，facing_yaw: 90.0" }
+}
 }
 ```
 
@@ -2200,7 +2356,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `era_recover_min` | ERA 单次维修至少恢复块数。 | `1` |
 | `device_recover_chance` | 设备类确定性配额比例：每次快修恢复 `ceil(已毁设备骨数 × 本值)` 台（队列优先）。 | `0.25` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "__vehicle__": {
     "modules": ["MAINTENANCE"],
@@ -2218,6 +2377,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
       }
     }
   }
+}
 }
 ```
 
@@ -2277,7 +2437,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 配置示例（热焰 + 箔条 + 烟雾）：
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "countermeasure": {
   "flare": {
     "launcher_parts": ["decoy_flare_barrel"],
@@ -2299,6 +2462,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
     "smoke": { "lifetime_tick": 100, "radius": 10.0, "speed": 1.0, "gravity": 0.01, "explode_tick": 10, "rise_speed": 0.0, "opacity": 1.0, "drift": 0.0 },
     "decoy": { "glow_color": 16777215, "halo_scale": 4.0 }
   }
+}
 }
 ```
 
@@ -2327,8 +2491,12 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `rvp_sight_fire_disguise.blend_ticks` | 合流 tick：伪装位置向真实弹道 smoothstep 过渡时长（0 钳为 1）。 | `3` |
 | `rvp_sight_fire_disguise.max_distance` | 服务端防滥用距离帽：观瞄射出点距载具原点超过该值（格）的覆盖请求被拒绝。 | `32.0` |
 
+载具 `parts[]` 武器站对象片段（合并到对应武器站内）：
+
 ```json
+{
 "rvp_sight_fire_disguise": { "disguise_ticks": 1, "blend_ticks": 3, "max_distance": 32.0 }
+}
 ```
 
 ### 2.16 引擎部件（`bone_modules.<骨>.engine`，模块 `ENGINE` / 运行时标记 `ENGINE_DAMAGED`）
@@ -2348,12 +2516,16 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `threshold_heavy` | 瘫痪档累计伤害阈值（≥ 重创档，写反自动抬升）。 | `150` |
 | `power_multiplier_damaged` | 重创档极速/转向上限倍率（动力路恒 ≥0.75，不随此字段）。 | `0.5` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "Engine": {
     "modules": ["engine"],
     "engine": { "threshold_light": 550, "threshold_heavy": 800 }
   }
+}
 }
 ```
 
@@ -2376,12 +2548,16 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `threshold` | 炮管彻底损坏累计伤害阈值（实际到骨伤害，无衰减永久）。 | `300` |
 | `threshold_light` | 可选受损档阈值（2026-09-28 两档炮管）：累计达到 → 炮管受损，此后每次射击 1/3 正常（散布 ×10）/ 1/3 哑火 / 1/3 炸膛（爆炸特效 + 直接彻底损坏）。**缺省 0 = 单档**（无受损档，直接损坏）。 | `0` |
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "turret_barrel": {
     "modules": ["barrel"],
     "barrel": { "threshold": 300 }
   }
+}
 }
 ```
 
@@ -2391,9 +2567,13 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 `bone_modules.<骨块名>` 条目的顶层布尔字段（2026-09-28）：该骨模块失效后是否在骨的实时命中 OBB 内生成损坏黑烟（引擎骨：重创黑烟/瘫痪火星火焰；含炮管/雷达/APS 等全部模块）。**缺省 `true`**（不写即冒烟）。
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "bone_modules": {
   "turret_barrel": { "modules": ["barrel"], "barrel": { "threshold": 300 }, "smoke": false }
+}
 }
 ```
 
@@ -2403,9 +2583,13 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 载具 JSON **顶层**对象（与 `parts` 同级），由 `VehicleDataManagerMixin` 在数据包 apply 阶段解析进 `RVP_PartHiddenBonesCache`，**残件（脱落部件/飞头）渲染器** `RVP_VehiclePartRender` 消费：渲染该部件残件前，把列出的渲染模型骨 `BoneState.visible` 置 `false`——渲染库在画几何与子树递归之前检查该标志，**本骨连同整棵子树一并跳过**。用途：坦克飞头后炮口焰骨（如 `turret_muzzle_flash`）会跟着残件画出来（残件不走整车渲染的 `setSpecialBoneVisible(false)`、也不跑动画，`static` 动画压不下去），本字段在数据层隐藏之。
 
+载具 JSON 顶层对象片段（合并到对应载具文件）：
+
 ```json
+{
 "rvp_part_hidden_bones": {
   "turret": ["turret_muzzle_flash"]
+}
 }
 ```
 

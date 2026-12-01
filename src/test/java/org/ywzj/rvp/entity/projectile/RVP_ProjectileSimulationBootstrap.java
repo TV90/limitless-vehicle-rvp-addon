@@ -3,9 +3,12 @@ package org.ywzj.rvp.entity.projectile;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Item;
 import net.minecraftforge.common.ForgeMod;
+import net.minecraftforge.common.crafting.CraftingHelper;
+import net.minecraftforge.common.crafting.VanillaIngredientSerializer;
 import net.minecraftforge.fluids.FluidType;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.registries.DeferredRegister;
@@ -18,6 +21,7 @@ import org.ywzj.vehicle.all.AllItems;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -37,6 +41,8 @@ public final class RVP_ProjectileSimulationBootstrap {
         if (BuiltInRegistries.REGISTRY.keySet().isEmpty()) throw new IllegalStateException("原版注册表未建立");
         // 调用生产延迟注册表中的工厂，保留每一种真实 RVP EntityType 的尺寸和类型定义。
         bindProjectileTypes();
+        // 调用本体弹药注册工厂，在原版冻结注册表前准备默认 reload 与 JSON 所引用的真实物品。
+        bindAmmoItems();
         BuiltInRegistries.bootStrap();
         // 测试不执行世界资源重载，显式绑定原版水标签；鱼雷仍读取真实 FluidState.is(WATER)。
         BuiltInRegistries.FLUID.bindTags(Map.of(net.minecraft.tags.FluidTags.WATER, java.util.List.of(
@@ -48,8 +54,10 @@ public final class RVP_ProjectileSimulationBootstrap {
         } catch (ReflectiveOperationException error) { throw new IllegalStateException("无法准备测试流体注册表", error); }
         // 实体构造器需要“眼部为空气”的初值；水/空气查询由场景世界提供，不由该占位对象计算运动。
         write(RegistryObject.class, ForgeMod.EMPTY_TYPE, "value", new FluidType(FluidType.Properties.create()) {});
-        // 本体武器构造器总会建立 reload；弹药物品不参与飞行，用已有物品占位，所有物理默认值由真构造器建立。
-        write(RegistryObject.class, AllItems.AMMO_AUTO_CANNON, "value", Items.ARROW);
+        // 独立测试不经过 Forge 材料注册事件；补上本体 IngredientSerializer 使用的原版解析器。
+        if (CraftingHelper.getID(VanillaIngredientSerializer.INSTANCE) == null) {
+            CraftingHelper.register(new ResourceLocation("minecraft", "item"), VanillaIngredientSerializer.INSTANCE);
+        }
         FMLPaths.loadAbsolutePaths(Path.of("build/projectile-simulation-environment"));
         initialized = true;
     }
@@ -62,6 +70,22 @@ public final class RVP_ProjectileSimulationBootstrap {
             Object type = entry.getValue().get();
             Registry.register((Registry) BuiltInRegistries.ENTITY_TYPE, entry.getKey().getId(), type);
             write(RegistryObject.class, entry.getKey(), "value", type);
+        }
+    }
+
+    /** 仅构造配置引用的八种真实弹药，不触发其他本体物品、方块或客户端初始化。 */
+    @SuppressWarnings("unchecked")
+    private static void bindAmmoItems() {
+        // 调用既有只读观察入口，取得生产延迟注册工厂，避免在测试里复制弹药属性。
+        Map<RegistryObject<Item>, Supplier<? extends Item>> factories =
+                (Map<RegistryObject<Item>, Supplier<? extends Item>>) read(DeferredRegister.class, AllItems.ITEMS, "entries");
+        for (RegistryObject<Item> entry : List.of(AllItems.AMMO_CREATIVE, AllItems.AMMO_MACHINE_GUN,
+                AllItems.AMMO_AUTO_CANNON, AllItems.AMMO_GRENADE, AllItems.AMMO_ARTILLERY,
+                AllItems.AMMO_ROCKET, AllItems.AMMO_AERIAL_BOMB, AllItems.AMMO_MISSILE)) {
+            Item item = factories.get(entry).get();
+            Registry.register(BuiltInRegistries.ITEM, entry.getId(), item);
+            // 调用环境边界写入入口，让本体默认值与材料解析引用同一个真实弹药对象。
+            write(RegistryObject.class, entry, "value", item);
         }
     }
 

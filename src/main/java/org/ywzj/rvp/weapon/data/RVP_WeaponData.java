@@ -96,7 +96,7 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
     @SerializedName("dispenser_data")
     private RVP_DispenserPayloadData dispenserData = new RVP_DispenserPayloadData();
 
-    /** 分段制导阶段与源（含 ARM/TV 专用参数），见 {@link RVP_GuidanceData}。 */
+    /** 主制导与可选末段参数（含 ARM/TV 专用配置），见 {@link RVP_GuidanceData}。 */
     @SerializedName("guidance_data")
     @JsonAdapter(RVP_GuidanceDataAdapter.class)
     private RVP_GuidanceData guidanceData = new RVP_GuidanceData();
