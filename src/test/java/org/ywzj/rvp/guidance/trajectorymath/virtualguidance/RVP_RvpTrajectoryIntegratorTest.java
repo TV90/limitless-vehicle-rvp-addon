@@ -172,9 +172,9 @@ class RVP_RvpTrajectoryIntegratorTest {
         Vec3 velocity = new Vec3(1, 0, 0);
         Vec3 target = new Vec3(1000, 100, 0);
 
-        Vec3 holding = RVP_BallisticTrajectoryMath.steerGpsCruise(
+        Vec3 holding = RVP_BallisticTrajectoryMath.steerGPSCruise(
                 position, velocity, target, null, 18.0);
-        Vec3 climbing = RVP_BallisticTrajectoryMath.steerGpsCruise(
+        Vec3 climbing = RVP_BallisticTrajectoryMath.steerGPSCruise(
                 position, velocity, target, 300.0, 18.0);
 
         assertEquals(0.0, holding.y, EPSILON);
@@ -194,9 +194,9 @@ class RVP_RvpTrajectoryIntegratorTest {
         Vec3 position = new Vec3(0, 50, 0);
         Vec3 velocity = new Vec3(5, 0, 0);
 
-        Vec3 farCommand = RVP_BallisticTrajectoryMath.steerGpsCruise(
+        Vec3 farCommand = RVP_BallisticTrajectoryMath.steerGPSCruise(
                 position, velocity, new Vec3(300, 0, 0), 50.0, 10.0);
-        Vec3 nearCommand = RVP_BallisticTrajectoryMath.steerGpsCruise(
+        Vec3 nearCommand = RVP_BallisticTrajectoryMath.steerGPSCruise(
                 position, velocity, new Vec3(80, 0, 0), 50.0, 10.0);
 
         assertEquals(0.0, farCommand.y, EPSILON);
@@ -220,7 +220,7 @@ class RVP_RvpTrajectoryIntegratorTest {
         double closestDistance = position.distanceTo(target);
 
         for (int tick = 0; tick < 120; tick++) {
-            velocity = RVP_BallisticTrajectoryMath.steerGpsCruise(
+            velocity = RVP_BallisticTrajectoryMath.steerGPSCruise(
                     position, velocity, target, 500.0, 2.0);
             position = position.add(velocity);
             peakAltitude = Math.max(peakAltitude, position.y);

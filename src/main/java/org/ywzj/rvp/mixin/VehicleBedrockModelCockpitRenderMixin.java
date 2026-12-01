@@ -50,12 +50,6 @@ public abstract class VehicleBedrockModelCockpitRenderMixin {
     private static final StringBuilder diagLine = new StringBuilder();
 
     /**
-     * 二分定位开关：true=屏骨画无纹理洋红 quad（零纹理采样依赖），
-     * 用于劈开"渲染路径 vs 纹理采样"的问题域；定位完成后置 false。
-     */
-    private static boolean PURE_COLOR_TEST = true;
-
-    /**
      * @author Codex
      * @reason Keep RVP transparent/cockpit rendering on top of the latest baked SBM pipeline while letting non-RVP displays use the base render behavior.
      */

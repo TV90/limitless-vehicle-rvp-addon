@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** GPS 模式参数化：客户端状态机的 FIFO 上限、FAST/RADAR 清点与 fastSet 语义测试。 */
-class RVP_ClientGpsStateModesTest {
+class RVP_ClientGPSStateModesTest {
 
     private static final ResourceLocation DIM =
             new ResourceLocation("minecraft", "overworld");

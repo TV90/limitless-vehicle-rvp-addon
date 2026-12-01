@@ -7,93 +7,71 @@ import com.google.gson.annotations.SerializedName;
  */
 public class RVP_FuseData {
 
-    /** 定时引信：飞行 tick 达到该值后引爆；0 表示不启用。 */
+    /** 定时引信的飞行时间，单位 Tick，默认 0，负值按 0；正值到时在当前位置起爆，0 不启用该引信。 */
     @SerializedName("delay_tick")
     private int delayTick = 0;
 
-    /** 可编程空爆（MCH）：测距有效时沿弹道累计距离达到 {@code 测距 + airburst_offset} 米时引爆。 */
+    /** 手动定距空爆开关，无单位，默认 false；完成有效测距后，沿弹道累计距离达到测距值加 airburst_offset 时起爆，与 AHEAD 自动装订独立。 */
     @SerializedName("programmable_airburst")
     private boolean programmableAirburst = false;
 
-    /** Enables automatic AHEAD programming. This remains independent from manual programmable airburst. */
+    /** AHEAD 自动可编程空爆开关，无单位，默认 false；仅 rvp:machinegun 的自动装订入口使用，不替代手动 programmable_airburst 开关。 */
     @SerializedName("ahead_enabled")
     private boolean aheadEnabled = false;
 
+    /** AHEAD 预瞄点前的提前起爆距离，单位格（米），默认 3，负值按 0；自动装订时从解算航程减去本值，最终距离仍须通过测距上下限。 */
     @SerializedName("ahead_burst_offset_meters")
     private float aheadBurstOffsetMeters = 3f;
 
+    /** AHEAD 自动装订是否必须有有效锁定解算，无单位，默认 true；false 时无预瞄解可回退当前命中点，仍需有效参考点和装订距离。 */
     @SerializedName("ahead_require_lock")
     private boolean aheadRequireLock = true;
 
+    /** AHEAD 起爆点的最低离地高度，单位格（米），默认 0，负值按 0；0 不限制，低于正阈值时取消此次自动空爆并继续飞行或碰撞。 */
     @SerializedName("ahead_min_ground_clearance")
     private float aheadMinGroundClearance = 0f;
 
+    /** 手动定距空爆相对测距值的附加航程，单位格（米），默认 3，负值按 0；仅有效手动测距与对应空爆链路使用。 */
     @SerializedName("airburst_offset")
     private float airburstOffset = 3f;
 
+    /** 允许装订的测距下限，单位格（米），默认 5，负值按 0；手动测距与 AHEAD 共用，AHEAD 装订距离须严格大于本值。 */
     @SerializedName("airburst_measure_min")
     private int airburstMeasureMin = 5;
 
+    /** 允许装订的测距上限，单位格（米），默认 300，非正值回退 300；手动测距与 AHEAD 共用，AHEAD 装订距离须严格小于本值。 */
     @SerializedName("airburst_measure_max")
     private int airburstMeasureMax = 300;
 
-    /** 可编程空爆默认可对实体测距，显式关闭后只对方块测距。 */
+    /** 手动可编程空爆是否允许对实体碰撞箱测距，无单位，默认 true；false 时仅保留方块测距，不改变 AHEAD 自动目标解算。 */
     @SerializedName("airburst_measure_entities")
     private boolean airburstMeasureEntities = true;
 
-    /** 空爆专用爆炸伤害；未写时使用 {@code detonate_data.explosion_data.damage}。 */
+    /** 定距空爆专用爆炸伤害，单位伤害点，默认 null，回退 detonate_data.explosion_data.damage；非 null 时直接覆盖对应空爆伤害。 */
     @SerializedName("airburst_explosion_damage")
     private Float airburstExplosionDamage;
 
-    /** 空爆专用爆炸半径；未写时使用 {@code detonate_data.explosion_data.radius}。 */
+    /** 定距空爆专用爆炸半径，单位格，默认 null，回退 detonate_data.explosion_data.radius；非 null 时直接覆盖对应空爆半径。 */
     @SerializedName("airburst_explosion_radius")
     private Float airburstExplosionRadius;
 
-    /** 近炸引信：出生后至少经过多少 tick 才启用；&lt;0 表示不限制（默认 -1）。 */
+    /** 实体近炸的最早启用飞行时间，单位 Tick，默认 -1；负值不增加解保限制，非负值在到时后才允许相应近炸检测。 */
     @SerializedName("proximity_fuse_tick")
     private int proximityFuseTick = -1;
 
-    /**
-     * 近炸目标最低高度（格）：目标贴地或脚下该深度内有实心方块时不触发（默认 20）。
-     */
+    /** 普通近炸目标的最低离地高度检查深度，单位格，默认 20，负值按 0；近地或该深度内有实心方块时拒绝触发，反鱼雷模式跳过该门控。 */
     @SerializedName("proximity_fuse_height")
     private int proximityFuseHeight = 20;
 
-    /**
-     * 反鱼雷近炸引信（2026-10-03，反潜深弹/反鱼雷拦截弹用），默认 {@code false}。
-     * 生效条件：{@code proximity_radius > 0} 时本字段才有意义。开启后：
-     * <ul>
-     * <li>近炸<b>不受离地高度限制</b>——水中/贴水底目标（离地高度为负）不再被
-     * {@code proximity_fuse_height} 贴地保护门过滤；</li>
-     * <li>且<b>仅鱼雷弹体</b>（{@code rvp:torpedo} 武器弹体）可触发近炸——地面/空中目标、
-     * 载具、其它弹药一律不触发，避免误伤。</li>
-     * </ul>
-     * 未开启时近炸行为与现状完全一致。
-     */
+    /** 反鱼雷近炸开关，无单位，默认 false；有效近炸半径为正时生效，只允许鱼雷弹体触发并跳过普通近地保护，不允许其他实体触发。 */
     @SerializedName("proximity_fuse_anti_torpedo")
     private boolean proximityFuseAntiTorpedo = false;
 
-    /**
-     * 近炸引信半径（米），0 表示不启用 RVP 近炸检测。
-     * 未写时可读 {@code detonate_data.explosion_data.proximity_radius}。
-     */
+    /** 本组近炸检测半径，单位格（米），默认 0，负值按 0；为正时优先使用本值，否则武器解析仍可回退爆炸组已启用的近炸半径。 */
     @SerializedName("proximity_radius")
     private float proximityRadius = 0f;
 
-    /**
-     * 对弹药目标的近炸半径倍率（无因次，默认 {@code 1.0} = 行为与旧版完全一致）。
-     *
-     * <p>生效条件：{@code proximity_radius > 0} 且近炸候选目标为
-     * <b>导弹/火箭/炸弹/鱼雷</b>类 RVP 弹药（{@code weapon_kind} 精确判，不含机枪弹丸、
-     * 不含本体 AmmoEntity）时，近炸触发半径 = {@code proximity_radius × 本倍率}；
-     * 对载具/生物目标恒用原半径，触发行为逐位不变。仅支持放大（值域 ≥1，写入更小值
-     * 按 1.0 生效）。</p>
-     *
-     * <p>动机（2026-10-05 用户需求）：载具 AABB 动辄数格半轴，近炸"贴上就炸"观感范围大；
-     * 弹药 AABB 仅 1/16 格，等效触发距离几乎就是 {@code proximity_radius} 本身，
-     * 高速交汇的拦截几何窗口太小。弹药目标触发即无条件强制引爆（无伤害数字结算），
-     * 本倍率只放大拦截触发窗口，不影响伤害。</p>
-     */
+    /** 针对导弹、火箭、炸弹、鱼雷目标的近炸半径倍率，无单位，默认 1，读取时至少为 1；仅有效近炸检测且命中这些 RVP 弹药类别时放大，不改变伤害。 */
     @SerializedName("proximity_radius_ammo_factor")
     private float proximityRadiusAmmoFactor = 1.0f;
 
@@ -111,92 +89,71 @@ public class RVP_FuseData {
         return proximityFuseAntiTorpedo;
     }
 
-    /**
-     * 近炸引信是否要求目标为当前有效雷达锁定目标（默认 {@code false}）。
-     *
-     * <p>生效条件：{@code proximity_radius > 0} 时本字段才有意义。开启后，近炸仅能被
-     * "当前有效雷达锁定目标"触发，判定口径与 SARH 半主动照射源一致
-     * （{@code RVP_RuntimeSarhGuidanceSource}）：发射武器站根的手动雷达锁
-     * （{@code RadarUnit.lockedEntity}）或外置雷达锁（{@code RVP_WeaponLockStateTable}）；
-     * 雷达 TWS 自动跟踪与导引头自锁带来的目标不算数。ECM 干扰期近炸本就被诱饵干扰
-     * 抑制关闭，无需重复判定。</p>
-     */
+    /** 近炸是否仅允许当前有效雷达锁定目标触发，无单位，默认 false；有效近炸检测中使用手动或外置雷达锁口径，TWS 和导引头自锁不算。 */
     @SerializedName("proximity_fuse_require_radar_lock")
     private boolean proximityFuseRequireRadarLock = false;
 
-    /**
-     * 近地引信检测高度（格）：沿世界系绝对 {@code -Y} 检测可碰撞方块，忽略流体；
-     * {@code 0} 表示不启用。解保后，弹体当前位置或本 Tick 运动段达到该离地高度时触发。
-     */
+    /** 近地引信的检测高度，单位格，默认 0，非有限值或负值按 0；正值时沿世界 -Y 检测可碰撞方块、忽略流体，并受解保时间限制。 */
     @SerializedName("ground_proximity_fuse_distance")
     private float groundProximityFuseDistance = 0f;
 
-    /**
-     * 近地引信解保时间（tick）：弹体 {@code updateCount} 达到该值后开始检测；
-     * 默认 {@code 0}，表示出生后立即允许检测，仅在 {@code ground_proximity_fuse_distance > 0} 时生效。
-     */
+    /** 近地引信的解保时间，单位 Tick，默认 0，负值按 0；仅 ground_proximity_fuse_distance 为正时生效，0 允许出生后立即检测。 */
     @SerializedName("ground_proximity_fuse_arm_tick")
     private int groundProximityFuseArmTick = 0;
 
-    /**
-     * 攻顶引信：检测弹体正下方（世界系绝对 -Y 轴，不随弹体姿态变化）半锥角区域内的实体。
-     * 命中后触发引信（复用近炸全额伤害与 {@code on_fuse} 子母弹链路）。
-     */
+    /** 攻顶引信开关，无单位，默认 false；开启后在弹体正下方世界 -Y 半锥中检测实体，满足解保、距离与视场条件后进入起爆或智能引信流程。 */
     @SerializedName("top_attack_fuse_enabled")
     private boolean topAttackFuseEnabled = false;
 
-    /** 攻顶引信从弹体向正下方的最大检测距离（米）。 */
+    /** 攻顶引信向正下方的最大检测距离，单位格（米），默认 6，负值按 0；仅攻顶引信启用后生效。 */
     @SerializedName("top_attack_fuse_distance")
     private float topAttackFuseDistance = 6f;
 
-    /** 攻顶引信检测半锥角（度）：实体与正下方方向的偏移角上限。 */
+    /** 攻顶引信的检测半锥角，单位度，默认 25，负值按 0；仅攻顶引信启用后限制目标相对世界正下方向的偏角。 */
     @SerializedName("top_attack_fuse_fov")
     private float topAttackFuseFov = 25f;
 
-    /** 攻顶引信探测到目标后延时起爆的 tick 数；0 = 立即触发。 */
+    /** 普通攻顶引信探测成功到起爆的延迟，单位 Tick，默认 0，负值按 0；0 立即触发，智能引信接管时由目标到达条件决定起爆。 */
     @SerializedName("top_attack_fuse_delay_tick")
     private int topAttackFuseDelayTick = 0;
 
-    /** 攻顶引信解保 tick：出生后至少经过该 tick 才启用；0 = 不限制（默认）。 */
+    /** 攻顶引信的最早启用飞行时间，单位 Tick，默认 0，负值按 0；仅攻顶引信启用时生效，0 不额外等待。 */
     @SerializedName("top_attack_fuse_arm_tick")
     private int topAttackFuseArmTick = 0;
 
-    /**
-     * 智能引信模式（默认开启）：攻顶探测命中后不立即引爆，而是记录检测点（目标 AABB 中心），
-     * 解除当前制导并改飞向「检测点正上方 ±{@code top_attack_smart_target_radius} 圆内、
-     * 高度为触发时刻导弹高度」的目标点，到达后再引爆，缓解 fov 圈过大导致的偏爆。
-     */
+    /** 智能攻顶引信开关，无单位，默认 true；仅攻顶探测命中后生效，改飞向检测目标上方的选定点并在到达后起爆。 */
     @SerializedName("top_attack_smart_enabled")
     private boolean topAttackSmartEnabled = true;
 
-    /** 智能引信目标点水平随机半径（米）。 */
+    /** 智能攻顶目标点的水平随机半径，单位格（米），默认 0.5，负值按 0；仅智能攻顶引信选定目标点时使用。 */
     @SerializedName("top_attack_smart_target_radius")
     private float topAttackSmartTargetRadius = 0.5f;
 
-    /** 智能引信到达判定：水平距离 ≤ 该值（米）且垂直高度差 ≤ {@code arrive_vertical} 时引爆。 */
+    /** 智能攻顶引信的水平到达距离，单位格（米），默认 0.5，负值按 0；须与垂直到达条件同时满足后起爆。 */
     @SerializedName("top_attack_smart_arrive_horizontal")
     private float topAttackSmartArriveHorizontal = 0.5f;
 
-    /** 智能引信到达判定：垂直高度差 ≤ 该值（米）。 */
+    /** 智能攻顶引信的垂直到达距离，单位格（米），默认 1，负值按 0；仅智能引信接管后与水平到达条件同时判定。 */
     @SerializedName("top_attack_smart_arrive_vertical")
     private float topAttackSmartArriveVertical = 1.0f;
 
-    /** 近炸对命中实体的直接伤害（MCH {@code ProximityFuseDamage}）；未写为 0。 */
+    /** 近炸选中实体的直接伤害覆盖值，单位伤害点，默认 null，实际回退 0，显式负值按 0；仅对应实体近炸命中结算使用。 */
     @SerializedName("proximity_fuse_damage")
     private Float proximityFuseDamage;
 
-    /** 近炸专用爆炸伤害；未写时使用 {@code detonate_data.explosion_data.damage}。 */
+    /** 实体近炸的专用爆炸伤害，单位伤害点，默认 null，回退 detonate_data.explosion_data.damage；非 null 时覆盖对应近炸爆炸伤害。 */
     @SerializedName("proximity_fuse_explosion_damage")
     private Float proximityFuseExplosionDamage;
 
-    /** 近炸专用爆炸半径；未写时使用 {@code detonate_data.explosion_data.radius}。 */
+    /** 实体近炸的专用爆炸半径，单位格，默认 null，回退 detonate_data.explosion_data.radius；非 null 时覆盖对应近炸爆炸半径。 */
     @SerializedName("proximity_fuse_explosion_radius")
     private Float proximityFuseExplosionRadius;
 
-    /** 生命周期结束时是否爆炸；false 时只消失。 */
+    /** 弹体寿命耗尽时是否起爆，无单位，默认 false；true 进入寿终爆炸链，false 仅消失，实际寿命由武器 life 配置。 */
     @SerializedName("detonate_on_life_end")
     private boolean detonateOnLifeEnd = false;
 
+    /** 实体碰撞与实体近炸的安全时间覆盖值，单位 Tick，默认 null；缺省导弹 3、炸弹 20、其他 0，Gunner 垂发至少 10；显式值负数按 0，可覆盖类型默认值。 */
     @SerializedName("entity_collision_safe_tick")
     private Integer entityCollisionSafeTick;
 

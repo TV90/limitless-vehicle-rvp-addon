@@ -302,7 +302,7 @@ class RVP_VirtualMissileRuntimeTransferTest {
     }
 
     @Test
-    void corruptedRuntimeSteeringAndMissingOptionalGpsExtensionAreHandled() {
+    void corruptedRuntimeSteeringAndMissingOptionalGPSExtensionAreHandled() {
         var missile = missile("HITL_CLOS_TV");
         var saved = state(missile).save();
         saved.getCompound("runtimeData").putFloat("hitlInputYaw", Float.NaN);

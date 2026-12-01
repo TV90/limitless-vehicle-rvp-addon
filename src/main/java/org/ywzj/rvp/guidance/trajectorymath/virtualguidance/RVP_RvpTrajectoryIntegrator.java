@@ -76,7 +76,7 @@ public final class RVP_RvpTrajectoryIntegrator implements RVP_VirtualTrajectoryI
                     aeroLimits);
         } else {
             // 调用本项目弹道数学工具，为固定 GPS 目标按同一气动预算生成高度闭环速度。
-            steeringSolution = RVP_BallisticTrajectoryMath.steerGpsCruise(
+            steeringSolution = RVP_BallisticTrajectoryMath.steerGPSCruise(
                     state.position(), velocity, target, parameters.cruiseAltitude(),
                     aeroLimits);
         }

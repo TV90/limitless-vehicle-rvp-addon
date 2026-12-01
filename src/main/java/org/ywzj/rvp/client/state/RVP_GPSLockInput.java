@@ -15,9 +15,9 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
  *   <li>SINGLE/MULTI——原行为：观瞄射线取点写入 GPS 目标。</li>
  * </ul>
  */
-public final class RVP_GpsLockInput {
+public final class RVP_GPSLockInput {
 
-    private RVP_GpsLockInput() {}
+    private RVP_GPSLockInput() {}
 
     /**
      * @return true 表示已处理 GPS 目标设置，调用方应跳过 {@link WeaponUnit#fireControlLock()}。
@@ -45,7 +45,7 @@ public final class RVP_GpsLockInput {
             mc.player.displayClientMessage(Component.translatable("message.ywzj_rvp.gps.no_block"), true);
             return true;
         }
-        RVP_ClientGPSUtil.setGpsTarget(mc.player, mc.player.level().dimension().location(), target);
+        RVP_ClientGPSUtil.setGPSTarget(mc.player, mc.player.level().dimension().location(), target);
         return true;
     }
 }

@@ -181,9 +181,9 @@ public final class RVP_BallisticTrajectoryMath {
      * @param maxGs 最大法向过载，单位 G
      * @return 保持当前速率、方向变化不超过最大 G 值的新速度
      */
-    public static Vec3 steerGpsCruise(Vec3 position, Vec3 velocity, Vec3 target,
+    public static Vec3 steerGPSCruise(Vec3 position, Vec3 velocity, Vec3 target,
                                       Double configuredCruiseAltitude, double maxGs) {
-        return steerGpsCruise(
+        return steerGPSCruise(
                 position, velocity, target, configuredCruiseAltitude, maxGs, 0.5F);
     }
 
@@ -198,13 +198,13 @@ public final class RVP_BallisticTrajectoryMath {
      * @param turningFactor 未配置 RVP 最大法向过载时使用的方向插值强度
      * @return 保持当前速率并受选定转向算法约束的新速度
      */
-    public static Vec3 steerGpsCruise(Vec3 position, Vec3 velocity, Vec3 target,
+    public static Vec3 steerGPSCruise(Vec3 position, Vec3 velocity, Vec3 target,
                                       Double configuredCruiseAltitude, Double rvpMaxGs,
                                       float turningFactor) {
         RVP_AeroSteeringLimits legacyLimits = new RVP_AeroSteeringLimits(
                 rvpMaxGs, turningFactor, 0.0, 1.0, 0.0, 0.0, false);
         // 调用本项目气动版 GPS 巡航入口的关闭分支，维持原有公有方法的旧语义。
-        return steerGpsCruise(
+        return steerGPSCruise(
                 position, velocity, target, configuredCruiseAltitude, legacyLimits).velocity();
     }
 
@@ -218,7 +218,7 @@ public final class RVP_BallisticTrajectoryMath {
      * @param limits 当前 Tick 已冻结的气动转向限制
      * @return 包含巡航转向速度与载荷因子的统一求解结果
      */
-    public static RVP_AeroSteeringSolution steerGpsCruise(
+    public static RVP_AeroSteeringSolution steerGPSCruise(
             Vec3 position, Vec3 velocity, Vec3 target,
             Double configuredCruiseAltitude, RVP_AeroSteeringLimits limits) {
         // 调用本项目方向生成器与原气动裁决器，保持未启用攻角时的原有求解顺序。

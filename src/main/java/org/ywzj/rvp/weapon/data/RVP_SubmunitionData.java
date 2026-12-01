@@ -16,15 +16,15 @@ import java.util.List;
  */
 public class RVP_SubmunitionData {
 
-    /** 释放方案列表。每条可绑定不同触发器、节奏与多种 {@link RVP_SubmunitionPayloadData}。 */
+    /** 子弹药释放方案列表，无单位，默认空列表；仅包含有效载荷的方案生效，null 或空列表关闭释放，每条方案可独立设置触发器、时序和载荷。 */
     @SerializedName("releases")
     private List<RVP_SubmunitionReleaseData> releases = new ArrayList<>();
 
-    /** 近地引信和布撒共用的 GPS 三维距离上限，单位格；为 0 时沿用原触发条件。 */
+    /** 近地引信和子弹药布撒共用的 GPS 三维距离上限，单位格，默认 0；正值启用距离门，非有限或负值按 0，0 沿用原触发条件。 */
     @SerializedName("gps_release_max_distance")
     private float gpsReleaseMaxDistance;
 
-    public float getGpsReleaseMaxDistance() {
+    public float getGPSReleaseMaxDistance() {
         return Float.isFinite(gpsReleaseMaxDistance) ? Math.max(0f, gpsReleaseMaxDistance) : 0f;
     }
 

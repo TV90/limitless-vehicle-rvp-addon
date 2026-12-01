@@ -65,7 +65,7 @@ public final class RVP_VirtualMissileState {
     public long lastUpdatedGameTime;
     /**
      * [RVP] RADAR 模式上行改靶标记（2026-10-02）：发射时射者处于 GPS RADAR 模式并成功标记
-     * 雷达锁目标（≤25 格离地门）则为 true；{@code RVP_GpsRadarUplinkManager} 只对置位的
+     * 雷达锁目标（≤25 格离地门）则为 true；{@code RVP_GPSRadarUplinkManager} 只对置位的
      * 虚拟弹按 {@link #radarUplinkIntervalSecond} 周期替换 snapshot 目标点。
      * 随额外运行态保存，读档后继续按当前武器参数和已加载雷达来源处理。
      */

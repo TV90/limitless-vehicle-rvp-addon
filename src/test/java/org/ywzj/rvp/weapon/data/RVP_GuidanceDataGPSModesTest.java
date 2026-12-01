@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** GPS 模式参数化数据解析（gps_modes/multi_max_points/radar_update_interval_second）纯逻辑测试。 */
-class RVP_GuidanceDataGpsModesTest {
+class RVP_GuidanceDataGPSModesTest {
 
     private static RVP_GuidanceDataGPS parse(String json) {
         return new Gson().fromJson(json, RVP_GuidanceDataGPS.class);
@@ -61,7 +61,7 @@ class RVP_GuidanceDataGpsModesTest {
 
     /** 非 GPS 数据实例（含 null）双端解析回退默认。 */
     @Test
-    void resolveHelpersFallBackOnNonGpsData() {
+    void resolveHelpersFallBackOnNonGPSData() {
         RVP_GuidanceData plain = new RVP_GuidanceData();
         assertEquals(List.of(Mode.SINGLE, Mode.MULTI),
                 RVP_GuidanceDataGPS.resolveConfiguredModes(plain));

@@ -91,7 +91,7 @@ public final class RVP_GuidanceModelResolver {
                 arm == null ? 0 : arm.getRadiationPulseMemoryTick(),
                 arm == null ? 0 : arm.getArmMemoryTick(),
                 arm == null ? 0f : arm.getArmLockedEmitterBonus(),
-                gps == null ? 0f : gps.getGpsSpreadRadius(),
+                gps == null ? 0f : gps.getGPSSpreadRadius(),
                 hitl == null ? 0 : hitl.getHitlMaxTurnDegPerTick(),
                 hitl == null ? "RADIO" : hitl.getSignalSource(),
                 hitl == null ? 0 : hitl.getHitlMaxControlDist(),

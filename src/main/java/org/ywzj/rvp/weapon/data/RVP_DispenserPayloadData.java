@@ -11,10 +11,11 @@ import org.jetbrains.annotations.Nullable;
  */
 public class RVP_DispenserPayloadData {
 
-    /** Item id to place/use, e.g. {@code minecraft:bone_meal}. */
+    /** 待布撒或使用的物品资源 ID，无单位，默认空串；空白时不布撒，可省略 minecraft 命名空间，必须解析到有效物品。 */
     @SerializedName("item")
     private String item = "";
 
+    /** 布撒物品的伤害/耐久值，无单位，默认 0，读取时最小为 0；创建布撒物品栈时生效，不代表实体伤害。 */
     @SerializedName("damage")
     private int damage = 0;
 
@@ -22,32 +23,27 @@ public class RVP_DispenserPayloadData {
     @SerializedName("place_radius")
     private int placeRadius = 1;
 
-    /**
-     * Vertical half-height for {@link RVP_EnumSpreadShape#usesYRadius()} shapes;
-     * {@code -1} uses shape-specific defaults.
-     */
+    /** 布撒形状的竖直半高，单位格，默认 -1；球体、立方体和菱形始终使用主半径，其他形状显式非负值限制为 0～24，未指定时圆柱使用主半径、平面形状使用 0。 */
     @SerializedName("y_radius")
     private int yRadius = -1;
 
-    /** Placement density 1–100: 100 = every cell in shape, 1 = a single cell. */
+    /** 候选布撒位置的采样密度，无单位，默认 100，读取时限制为 1～100；有效物品布撒时与 distribution 一起决定位置采样。 */
     @SerializedName("density")
     private int density = 100;
 
+    /** 布撒形状名，无单位，默认 circle；有效物品布撒时生效，使用 RVP_EnumSpreadShape 接受的形状，非法值回退 circle。 */
     @SerializedName("shape")
     private String shape = RVP_EnumSpreadShape.CIRCLE.getSerializedName();
 
-    /** Spread density within {@link #shape}; see {@link RVP_EnumSpreadDistribution}. */
+    /** 布撒位置的采样分布名，无单位，默认 uniform；有效物品布撒时生效，非法值回退 uniform。 */
     @SerializedName("distribution")
     private String distribution = RVP_EnumSpreadDistribution.UNIFORM.getSerializedName();
 
-    /**
-     * When true (default), impact triggers {@link org.ywzj.rvp.weapon.effects.RVP_DispenserPlacement}
-     * instead of only {@code explosion}.
-     */
+    /** 命中时布撒物品的开关，无单位，默认 true；存在有效 item 且发生对应命中时生效，false 不进入物品布撒路径。 */
     @SerializedName("place_on_impact")
     private boolean placeOnImpact = true;
 
-    /** If true, only attempt placement on blocks with air above (surface). */
+    /** 仅在上方为空气的表面位置布撒开关，无单位，默认 false；有效物品布撒时过滤候选位置。 */
     @SerializedName("surface_only")
     private boolean surfaceOnly = false;
 

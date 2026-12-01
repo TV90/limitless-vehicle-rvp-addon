@@ -518,12 +518,12 @@ public final class RVP_GunnerWeaponActions {
         double distance = weaponPosition.distanceTo(target.getBoundingBox().getCenter());
         boolean targetIsAmmo = target instanceof AmmoEntity;
 
-        if (profile != null && profile.isGpsPreferFarthest()) {
+        if (profile != null && profile.isGPSPreferFarthest()) {
             for (int index = 0; index < weaponUnit.getIndexedWeapons().size(); index++) {
                 AbstractVehicleWeapon<?> rawWeapon = weaponUnit.getIndexedWeapons().get(index);
                 AbstractVehicleWeapon<?> weapon = weaponUnit.proxyWeapon(rawWeapon);
                 if (weapon.hasAmmo() && !weapon.isCoolingDown() && !weapon.isReloading()
-                        && !isCountermeasureWeapon(weapon) && isGpsWeapon(weapon)
+                        && !isCountermeasureWeapon(weapon) && isGPSWeapon(weapon)
                         && GunnerWeaponSuitability.canSelectForTarget(weaponUnit, rawWeapon, target)) {
                     return index;
                 }
@@ -564,7 +564,7 @@ public final class RVP_GunnerWeaponActions {
             return -1;
         }
         RVP_WeaponData data = rvpWeapon.getData();
-        if (data.isGpsMissile()) return 1;
+        if (data.isGPSMissile()) return 1;
         if (data.isAntiRadiationMissile()) return 2;
         if (data.usesGuidanceType(RVP_EnumGuidanceType.IR)
                 || data.usesGuidanceType(RVP_EnumGuidanceType.AIR)) return 3;
@@ -635,8 +635,8 @@ public final class RVP_GunnerWeaponActions {
     }
 
     /** 判断武器是否使用 GPS 制导。 */
-    private static boolean isGpsWeapon(AbstractVehicleWeapon<?> weapon) {
+    private static boolean isGPSWeapon(AbstractVehicleWeapon<?> weapon) {
         return weapon instanceof RVP_WeaponBase rvpWeapon
-                && rvpWeapon.getData() != null && rvpWeapon.getData().isGpsMissile();
+                && rvpWeapon.getData() != null && rvpWeapon.getData().isGPSMissile();
     }
 }

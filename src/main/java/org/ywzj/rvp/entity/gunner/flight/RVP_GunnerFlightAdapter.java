@@ -101,7 +101,7 @@ public final class RVP_GunnerFlightAdapter {
                 var selected = RVP_WeaponResolveHelper.unwrap(weapons.proxyWeapon(weapons.getIndexedWeapons().get(index)));
                 if (selected instanceof RVP_WeaponBase weapon) {
                     RVP_WeaponData data = weapon.getData();
-                    guided = data.isHomingProjectile() || data.isGpsMissile();
+                    guided = data.isHomingProjectile() || data.isGPSMissile();
                     var range = data.resolveLaunchGuidanceConfig().targetDistanceRange();
                     if (range != null) {
                         var intervals = range.intervals();

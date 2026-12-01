@@ -21,22 +21,18 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * [RVP] IR 导引头连续跟踪 tracker（客户端权威，2026-10-21）。
+ * IR 导引头连续跟踪器，维护客户端候选、驻留进度和已授权锁定。
  *
- * <p>语义（方案 D1/D2）：IR 锁定（armed）= 同一目标连续 {@code seeker_lock_dwell_tick} tick
+ * <p>IR 锁定（armed）要求同一目标连续 {@code seeker_lock_dwell_tick} tick
  * 待在该导引头自己的跟踪包线内；dwell 满才写站级锁 + 发 C2SIrSeekerArmed + 出现锁定视觉。
  * 目标离开包线进宽限，超宽限清零；armed 后由 {@link #tick(Minecraft)} 做 hold 包线保活。</p>
  *
- * <p><b>炮塔不参与</b>（2026-10-21 用户定）：本类从不写 {@code xAimRot/yAimRot}——
+ * <p>本类不写 {@code xAimRot/yAimRot}：
  * 追踪期与锁定后炮塔都保持玩家鼠标控制，只有头瞄框（视觉层）跟随目标。</p>
  *
- * <p><b>2026-10-21 夜间修复（详见 docs/plan/IR导引头锁定失效诊断_20261021.md）</b>：
- * ① 状态键统一归一到根武器站（与发射门/HUD/服务端表同口径）；
- * ② 保活解包 agent / 多弹种包装后再判 RVP_WeaponBase（否则 armed 下一 tick 被当"武器没了"清掉）；
- * ③ 实现 C2SIrSeekerArmed 上报（原为空实现，服务端表永远为空 ⇒ 全部拒射）；
- * ④ dwell 按真实 tick 差累加（HMD 每 2 tick 扫一次，原实现延迟翻倍）；
- * ⑤ 炮塔全程不强制转向目标：IR 通道只维护候选/dwell/armed，头瞄框跟随由 HMD 视觉层负责；
- *    本体火控的站级锁定瞄准在 IR 通道占用期间被屏蔽（见 {@link #isIrLockActive}）。</p>
+ * <p>状态键归一到根武器站，保活前解包实际武器；驻留时间按真实 tick 差累加，
+ * 锁定通过 C2SIrSeekerArmed 上报服务端。IR 通道占用期间屏蔽本体站级锁定瞄准，
+ * 见 {@link #isIrLockActive}。</p>
  */
 public final class RVP_IrSeekerTracker {
 

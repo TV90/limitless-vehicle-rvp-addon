@@ -29,9 +29,9 @@ import java.util.List;
  * <p>双端可用：客户端用于模式循环切换与 UI，服务端用于 {@code C2SSetGPSTarget.SET_MODE}
  * 校验（非法模式忽略并回发快照）。</p>
  */
-public final class RVP_GpsModeSupport {
+public final class RVP_GPSModeSupport {
 
-    private RVP_GpsModeSupport() {}
+    private RVP_GPSModeSupport() {}
 
     /** 当前武器实际可用的模式序列（配置列表 ∩ 传感器门禁，保配置顺序）。 */
     public static List<Mode> availableModes(@Nullable WeaponUnit unit, @Nullable RVP_WeaponData weaponData) {

@@ -12,14 +12,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-public class S2CGpsStateSync {
+public class S2CGPSStateSync {
 
     public RVP_ClientGPSState.Mode mode;
     public List<RVP_ClientGPSState.Point> points = List.of();
     public int nextIndex;
 
-    public static S2CGpsStateSync of(GPSTargetManager.Snapshot snapshot) {
-        S2CGpsStateSync msg = new S2CGpsStateSync();
+    public static S2CGPSStateSync of(GPSTargetManager.Snapshot snapshot) {
+        S2CGPSStateSync msg = new S2CGPSStateSync();
         msg.mode = snapshot.mode();
         msg.nextIndex = snapshot.nextIndex();
         msg.points = snapshot.points().stream()
@@ -28,7 +28,7 @@ public class S2CGpsStateSync {
         return msg;
     }
 
-    public static void encode(S2CGpsStateSync msg, FriendlyByteBuf buf) {
+    public static void encode(S2CGPSStateSync msg, FriendlyByteBuf buf) {
         buf.writeEnum(msg.mode);
         buf.writeInt(msg.nextIndex);
         buf.writeInt(msg.points.size());
@@ -40,8 +40,8 @@ public class S2CGpsStateSync {
         }
     }
 
-    public static S2CGpsStateSync decode(FriendlyByteBuf buf) {
-        S2CGpsStateSync msg = new S2CGpsStateSync();
+    public static S2CGPSStateSync decode(FriendlyByteBuf buf) {
+        S2CGPSStateSync msg = new S2CGPSStateSync();
         msg.mode = buf.readEnum(RVP_ClientGPSState.Mode.class);
         msg.nextIndex = buf.readInt();
         int count = buf.readInt();
@@ -56,7 +56,7 @@ public class S2CGpsStateSync {
         return msg;
     }
 
-    public static void handle(S2CGpsStateSync msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+    public static void handle(S2CGPSStateSync msg, Supplier<NetworkEvent.Context> ctxSupplier) {
         NetworkEvent.Context ctx = ctxSupplier.get();
         ctx.setPacketHandled(true);
         ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->

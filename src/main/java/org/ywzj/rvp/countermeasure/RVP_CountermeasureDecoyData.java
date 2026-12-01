@@ -5,36 +5,35 @@ import com.google.gson.annotations.SerializedName;
 /**
  * 干扰物实体属性（RVP_CountermeasureDecoyData）。
  *
- * <p>字段说明见 {@code docs/plan/RVP干扰物重构数据模型/RVP 干扰物重构数据模型文档.md}
- * 的 RVP_CountermeasureDecoyData 表（驼峰字段名 ↔ JSON 全小写+下划线）。</p>
+ * <p>由 {@link RVP_CountermeasureSystemData} 的 decoy 字段引用，仅热焰弹和箔条使用。</p>
  */
 public final class RVP_CountermeasureDecoyData {
 
-    /** 单发干扰物存活 tick（有效干扰窗口）。 */
+    /** 单发热焰弹或箔条的寿命，单位 Tick，默认 160，读取时最小为 1；实体存活期间提供干扰。 */
     @SerializedName("lifetime_tick")
     private int lifetimeTick = 160;
 
-    /** 出膛初速（m/tick，沿发射装置瞄准方向，叠加载具速度）。 */
+    /** 热焰弹或箔条出膛速度，单位格/Tick，默认 0.5；发射时沿发射器方向叠加载具速度，负值按 0，非有限值回退默认值。 */
     @SerializedName("speed")
     private float speed = 0.5F;
 
-    /** 下落加速度（热焰弹建议 0.02 漂浮更久；箔条建议 0 悬浮）。 */
+    /** 热焰弹或箔条每 Tick 的向下速度增量，单位格/Tick²，默认 0.02；实体飞行时生效，负值可向上加速，非有限值回退默认值。 */
     @SerializedName("gravity")
     private float gravity = 0.02F;
 
-    /** 空气阻力系数，速度按 {@code velocity *= (1 - drag)} 衰减。 */
+    /** 热焰弹或箔条的空气阻力比例，无单位，默认 0.05；飞行时速度按阻力衰减，负值按 0，非有限值回退默认值。 */
     @SerializedName("drag")
     private float drag = 0.05F;
 
-    /** 发射散布半径（格，发射时随机偏移）。 */
+    /** 出生点各坐标轴的随机偏移半宽，单位格，默认 1；每次发射热焰弹或箔条时生效，负值按 0，非有限值回退默认值。 */
     @SerializedName("spread")
     private float spread = 1.0F;
 
-    /** 发光颜色（0xRRGGBB），作用于 billboard 贴图的颜色倍乘。 */
+    /** 干扰物 billboard 的 RGB 颜色乘数，无单位，默认 0xFFFFFF；仅热焰弹或箔条客户端渲染生效。 */
     @SerializedName("glow_color")
     private int glowColor = 0xFFFFFF;
 
-    /** 光晕/billboard 尺寸倍率（光圈大小）。 */
+    /** 干扰物光晕尺寸倍率，无单位，默认 1；仅热焰弹或箔条客户端渲染生效，读取时最小为 0.05，非有限值回退默认值。 */
     @SerializedName("halo_scale")
     private float haloScale = 1.0F;
 

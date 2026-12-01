@@ -23,7 +23,7 @@ class RVP_VirtualMissileEligibilityTest {
     private final Gson gson = new Gson();
 
     @Test
-    void acceptsExplicitFixedGpsConfiguration() {
+    void acceptsExplicitFixedGPSConfiguration() {
         assertEquals(RVP_VirtualMissileEligibility.Result.ELIGIBLE,
                 evaluate(config("{\"enabled\":true}"), gps(), new RVP_FuseData()));
     }

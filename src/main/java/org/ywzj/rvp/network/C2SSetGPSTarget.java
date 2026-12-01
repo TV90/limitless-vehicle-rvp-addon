@@ -8,7 +8,7 @@ import net.minecraftforge.network.NetworkEvent;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.gps.GPSTargetManager;
-import org.ywzj.rvp.weapon.gps.RVP_GpsModeSupport;
+import org.ywzj.rvp.weapon.gps.RVP_GPSModeSupport;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.function.Supplier;
@@ -112,19 +112,19 @@ public class C2SSetGPSTarget {
             GPSTargetManager.Snapshot snapshot;
             if (msg.action == Action.CLEAR_ALL) {
                 snapshot = GPSTargetManager.clear(player);
-                RVP_Network.CHANNEL.sendTo(S2CGpsStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
+                RVP_Network.CHANNEL.sendTo(S2CGPSStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
                 return;
             }
             if (msg.action == Action.SET_MODE) {
                 // [RVP] 服务端权威校验：模式必须在当前武器配置列表内且过传感器门禁，非法忽略并回发快照
-                WeaponUnit unit = RVP_GpsModeSupport.operatedWeaponUnit(player);
-                RVP_WeaponData weaponData = RVP_GpsModeSupport.currentRvpWeaponData(unit);
-                if (!RVP_GpsModeSupport.isAvailable(unit, weaponData, msg.mode)) {
+                WeaponUnit unit = RVP_GPSModeSupport.operatedWeaponUnit(player);
+                RVP_WeaponData weaponData = RVP_GPSModeSupport.currentRvpWeaponData(unit);
+                if (!RVP_GPSModeSupport.isAvailable(unit, weaponData, msg.mode)) {
                     snapshot = GPSTargetManager.snapshot(player);
                 } else {
                     snapshot = GPSTargetManager.setMode(player, msg.mode);
                 }
-                RVP_Network.CHANNEL.sendTo(S2CGpsStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
+                RVP_Network.CHANNEL.sendTo(S2CGPSStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
                 return;
             }
             // GPS距离最大半径限制
@@ -132,7 +132,7 @@ public class C2SSetGPSTarget {
             Vec3 target = new Vec3(msg.x, msg.y, msg.z);
             if (player.position().distanceToSqr(target) > maxDist * maxDist) {
                 snapshot = GPSTargetManager.snapshot(player);
-                RVP_Network.CHANNEL.sendTo(S2CGpsStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
+                RVP_Network.CHANNEL.sendTo(S2CGPSStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
                 return;
             }
             if (msg.action == Action.FAST_SET) {
@@ -140,13 +140,13 @@ public class C2SSetGPSTarget {
                 snapshot = GPSTargetManager.fastSet(player, msg.dimension, target);
             } else {
                 // [RVP] MULTI 追加上限取发送者当前武器配置（非 GPS 武器/无武器走默认 8）
-                WeaponUnit unit = RVP_GpsModeSupport.operatedWeaponUnit(player);
-                int maxPoints = RVP_GpsModeSupport.multiMaxPoints(RVP_GpsModeSupport.currentRvpWeaponData(unit));
+                WeaponUnit unit = RVP_GPSModeSupport.operatedWeaponUnit(player);
+                int maxPoints = RVP_GPSModeSupport.multiMaxPoints(RVP_GPSModeSupport.currentRvpWeaponData(unit));
                 snapshot = msg.action == Action.ADD_POINT
                         ? GPSTargetManager.add(player, msg.dimension, target, maxPoints)
                         : GPSTargetManager.set(player, msg.dimension, target);
             }
-            RVP_Network.CHANNEL.sendTo(S2CGpsStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
+            RVP_Network.CHANNEL.sendTo(S2CGPSStateSync.of(snapshot), player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
         });
     }
 }

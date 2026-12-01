@@ -409,7 +409,7 @@ public final class RVP_EcmActiveManager {
                         bullet.ecmActiveJamRemainTick = Math.max(bullet.ecmActiveJamRemainTick, 20);
                     }
                 } else if (type == RVP_EnumGuidanceType.GPS) {
-                    if (!bullet.ecmGpsOffsetApplied && bullet.getTargetPos() != null) {
+                    if (!bullet.ecmGPSOffsetApplied && bullet.getTargetPos() != null) {
                         Vec3 orig = bullet.getTargetPos();
                         double r = cfg.gpsOffsetMeters();
                         if (r > 0) {
@@ -417,7 +417,7 @@ public final class RVP_EcmActiveManager {
                             double rad = Math.sqrt(level.random.nextDouble()) * r;
                             Vec3 offset = new Vec3(Math.cos(angle) * rad, 0.0D, Math.sin(angle) * rad);
                             bullet.setTargetPos(orig.add(offset));
-                            bullet.ecmGpsOffsetApplied = true;
+                            bullet.ecmGPSOffsetApplied = true;
                         }
                     }
                 } else if (type == RVP_EnumGuidanceType.ARM) {

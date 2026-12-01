@@ -10,7 +10,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.network.RVP_Network;
-import org.ywzj.rvp.network.S2CGpsStateSync;
+import org.ywzj.rvp.network.S2CGPSStateSync;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.rvp.weapon.data.RVP_TargetingPodData;
@@ -192,11 +192,11 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
                 net.minecraftforge.network.PacketDistributor.ALL.noArg(), msg);
 
         // 可选写入 GPS 目标点
-        if (podData.isWriteGpsTarget()) {
+        if (podData.isWriteGPSTarget()) {
             var snapshot = GPSTargetManager.applyCurrentMode(
                     player, player.level().dimension().location(), target);
             RVP_Network.CHANNEL.sendTo(
-                    S2CGpsStateSync.of(snapshot),
+                    S2CGPSStateSync.of(snapshot),
                     player.connection.connection,
                     net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT
             );

@@ -137,9 +137,9 @@ public final class GunnerTargeting {
         if (tier.isEmpty()) {
             return null;
         }
-        if (profile.isGpsPreferFarthest()) {
+        if (profile.isGPSPreferFarthest()) {
             List<Entity> gpsTargets = tier.stream()
-                    .filter(entity -> GunnerWeaponSuitability.hasUsableGpsWeaponForTarget(weaponUnit, entity))
+                    .filter(entity -> GunnerWeaponSuitability.hasUsableGPSWeaponForTarget(weaponUnit, entity))
                     .toList();
             if (!gpsTargets.isEmpty()) {
                 return gpsTargets.stream()

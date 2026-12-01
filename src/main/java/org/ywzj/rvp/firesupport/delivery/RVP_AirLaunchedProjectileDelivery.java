@@ -22,7 +22,7 @@ public final class RVP_AirLaunchedProjectileDelivery implements RVP_FireSupportD
             new RVP_BallisticAirstrikeRoutePlanningStrategy();
     /** GPS 主制导或末段制导弹体使用的固定前置航点规划实现。 */
     private static final RVP_AirstrikeRoutePlanningStrategy GPS_ROUTE_PLANNER =
-            new RVP_GpsAirstrikeRoutePlanningStrategy();
+            new RVP_GPSAirstrikeRoutePlanningStrategy();
     /** 已严格解析且冻结的空投参数。 */ private final RVP_FireSupportDeliveryTypes.AirLaunchedProjectileData data;
     /** 最近一次轮次的确定性空投解算缓存。 */ private int cachedRoundIndex = -1;
     /** 最近一次轮次的空投计划；不可达时为 null。 */ private AirPlan cachedPlan;
@@ -91,7 +91,7 @@ public final class RVP_AirLaunchedProjectileDelivery implements RVP_FireSupportD
     /** 计算挂架弹体初速度；GPS 弹继承实时载机速度，非 GPS 弹沿用既有弹道解或武器初速。 */
     private Vec3 resolveProjectileMotion(RVP_FireSupportDeliveryContext context, AirPlan plan) {
         // GPS 空射已经在计划中保留实时载机速度，交给本项目原生制导接管，禁止退化为 0.01 最小武器初速。
-        if (selectRoutePlanner(context.weaponData()) instanceof RVP_GpsAirstrikeRoutePlanningStrategy) {
+        if (selectRoutePlanner(context.weaponData()) instanceof RVP_GPSAirstrikeRoutePlanningStrategy) {
             return plan.motion();
         }
         if (plan.actualSolution() != null) return plan.actualSolution().initializedMotion();

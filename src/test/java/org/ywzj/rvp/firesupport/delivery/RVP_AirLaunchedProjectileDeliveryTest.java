@@ -16,26 +16,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 空射航点策略选择、GPS 固定释放几何与载机速度继承回归。 */
 class RVP_AirLaunchedProjectileDeliveryTest {
     @Test
-    void routePlannerSelectsGpsForPrimaryAndTerminalGuidanceButBallisticForUnguidedWeapons() {
-        RVP_WeaponData primaryGps = weapon(RVP_EnumGuidanceType.GPS, null);
-        RVP_WeaponData terminalGps = weapon(RVP_EnumGuidanceType.NONE, RVP_EnumGuidanceType.GPS);
+    void routePlannerSelectsGPSForPrimaryAndTerminalGuidanceButBallisticForUnguidedWeapons() {
+        RVP_WeaponData primaryGPS = weapon(RVP_EnumGuidanceType.GPS, null);
+        RVP_WeaponData terminalGPS = weapon(RVP_EnumGuidanceType.NONE, RVP_EnumGuidanceType.GPS);
         RVP_WeaponData unguided = weapon(RVP_EnumGuidanceType.NONE, null);
 
-        assertTrue(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(primaryGps)
-                instanceof RVP_GpsAirstrikeRoutePlanningStrategy);
-        assertTrue(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(terminalGps)
-                instanceof RVP_GpsAirstrikeRoutePlanningStrategy);
+        assertTrue(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(primaryGPS)
+                instanceof RVP_GPSAirstrikeRoutePlanningStrategy);
+        assertTrue(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(terminalGPS)
+                instanceof RVP_GPSAirstrikeRoutePlanningStrategy);
         assertTrue(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(unguided)
                 instanceof RVP_BallisticAirstrikeRoutePlanningStrategy);
         assertFalse(RVP_AirLaunchedProjectileDelivery.selectRoutePlanner(unguided)
-                instanceof RVP_GpsAirstrikeRoutePlanningStrategy);
+                instanceof RVP_GPSAirstrikeRoutePlanningStrategy);
     }
 
     @Test
     void gpsReleasePointUsesFixedUpstreamDistanceAndConfiguredAltitude() {
         Vec3 direction = new Vec3(0.6D, 0.0D, 0.8D);
 
-        Vec3 release = RVP_GpsAirstrikeRoutePlanningStrategy.resolveReleasePosition(
+        Vec3 release = RVP_GPSAirstrikeRoutePlanningStrategy.resolveReleasePosition(
                 1000.0D, -200.0D, 72.0D, 256.0D, direction, 768.0D);
 
         assertEquals(539.2D, release.x, 1.0E-9D);
@@ -46,7 +46,7 @@ class RVP_AirLaunchedProjectileDeliveryTest {
     @Test
     void gpsReferencePlannerRejectsAltitudeBelowMinimumWithDiagnostic() {
         RVP_AirstrikeRoutePlanningResult result =
-                RVP_GpsAirstrikeRoutePlanningStrategy.planReference(
+                RVP_GPSAirstrikeRoutePlanningStrategy.planReference(
                         100.0D, 200.0D, 64.0D,
                         256.0D, 31.0D, 32.0D,
                         new Vec3(1.0D, 0.0D, 0.0D), 768.0D, 2.5D,
@@ -59,7 +59,7 @@ class RVP_AirLaunchedProjectileDeliveryTest {
     @Test
     void gpsReferencePlannerRejectsOutOfBorderFixedReleaseWithoutShorteningDistance() {
         RVP_AirstrikeRoutePlanningResult result =
-                RVP_GpsAirstrikeRoutePlanningStrategy.planReference(
+                RVP_GPSAirstrikeRoutePlanningStrategy.planReference(
                         100.0D, 200.0D, 64.0D,
                         256.0D, 256.0D, 32.0D,
                         new Vec3(1.0D, 0.0D, 0.0D), 768.0D, 2.5D,
@@ -73,7 +73,7 @@ class RVP_AirLaunchedProjectileDeliveryTest {
     @Test
     void gpsReferencePlannerReturnsConfiguredMotionAndClampedAltitude() {
         RVP_AirstrikeRoutePlanningResult result =
-                RVP_GpsAirstrikeRoutePlanningStrategy.planReference(
+                RVP_GPSAirstrikeRoutePlanningStrategy.planReference(
                         1000.0D, -200.0D, 72.0D,
                         300.0D, 256.0D, 32.0D,
                         new Vec3(0.6D, 0.0D, 0.8D), 768.0D, 2.5D,
@@ -96,7 +96,7 @@ class RVP_AirLaunchedProjectileDeliveryTest {
     void gpsInitialMotionPreservesActualCarrierMotionIncludingVerticalComponent() {
         Vec3 carrierMotion = new Vec3(2.1D, 0.35D, -0.7D);
 
-        Vec3 resolved = RVP_GpsAirstrikeRoutePlanningStrategy.resolveInitialMotion(
+        Vec3 resolved = RVP_GPSAirstrikeRoutePlanningStrategy.resolveInitialMotion(
                 carrierMotion, new Vec3(0.0D, 0.0D, 1.0D), 2.5D);
 
         assertEquals(carrierMotion, resolved);
@@ -107,11 +107,11 @@ class RVP_AirLaunchedProjectileDeliveryTest {
         Vec3 direction = new Vec3(3.0D, 4.0D, 4.0D);
         Vec3 expected = new Vec3(1.5D, 0.0D, 2.0D);
 
-        assertEquals(expected, RVP_GpsAirstrikeRoutePlanningStrategy.resolveInitialMotion(
+        assertEquals(expected, RVP_GPSAirstrikeRoutePlanningStrategy.resolveInitialMotion(
                 null, direction, 2.5D));
-        assertEquals(expected, RVP_GpsAirstrikeRoutePlanningStrategy.resolveInitialMotion(
+        assertEquals(expected, RVP_GPSAirstrikeRoutePlanningStrategy.resolveInitialMotion(
                 Vec3.ZERO, direction, 2.5D));
-        assertEquals(expected, RVP_GpsAirstrikeRoutePlanningStrategy.resolveInitialMotion(
+        assertEquals(expected, RVP_GPSAirstrikeRoutePlanningStrategy.resolveInitialMotion(
                 new Vec3(Double.NaN, 0.0D, 0.0D), direction, 2.5D));
     }
 

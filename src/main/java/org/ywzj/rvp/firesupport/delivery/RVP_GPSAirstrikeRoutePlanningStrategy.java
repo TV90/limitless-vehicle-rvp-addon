@@ -7,7 +7,7 @@ import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.firesupport.api.RVP_FireSupportDeliveryContext;
 
 /** GPS 主制导或末段制导弹体的固定前置空投航点实现。 */
-final class RVP_GpsAirstrikeRoutePlanningStrategy implements RVP_AirstrikeRoutePlanningStrategy {
+final class RVP_GPSAirstrikeRoutePlanningStrategy implements RVP_AirstrikeRoutePlanningStrategy {
     /** 判断实时速度可用性的最小平方长度。 */
     private static final double MIN_MOTION_LENGTH_SQR = 1.0E-8D;
 

@@ -1,21 +1,44 @@
-表格以 Java 字段名展示。填写 JSON 时以对应 `@SerializedName` 的原始键名为准，保留实际大小写；字段维护要求见[数据字段说明规范](../规范/数据字段说明规范.md)，专题入口见[开发总索引](../README.md)。
+本页统一维护 `targeting_pod_data` 及其内联支援条目的字段表，使用实际 JSON 键。通用字段见[参数字段手册](RVP包新增参数字段说明.md)，字段维护要求见[数据字段说明规范](../规范/数据字段说明规范.md)。
 
 # RVP_TargetingPodData
 
-目标指示吊舱数据模型，JSON键 `targeting_pod_data`，适用于 `type: "rvp:targeting_pod"` 武器
+目标指示吊舱数据模型，JSON键 `targeting_pod_data`，适用于 `type: "rvp:targetingpod"` 武器
 
 目标指示吊舱是一种不发射弹体的特殊武器，按下发射键时执行一次标记扫描。标记分为实体标记和方块标记两大类，被标记的实体和方块会在 RVP 战术地图和炮兵地图上点亮显示，方块标记同时写入 GPS 目标点供 GPS 制导武器使用。
 
 | RVP_TargetingPodData字段 | 解释 | 类型 | 默认值 |
 | ------------------------ | ---- | ---- | ------ |
-| mode | 标记模式。`"entity"`=仅实体标记，`"block"`=仅方块标记，`"both"`=同时执行实体和方块标记 | String | "entity" |
-| spotRange | 实体标记扫描距离（格），锥形扫描的最大作用距离 | float | 200 |
-| spotAngle | 实体标记锥形半角（度）。瞄准方向为中心，水平角和垂直角均小于此值的实体才会被标记 | float | 15 |
-| markDuration | 标记持续时间（tick），被标记的实体/方块在此时间后自动从地图上消失。20tick=1秒 | int | 600 |
-| targetFilter | 实体标记的目标类型过滤，字符串列表。可选值：`"vehicle"`=载具（AbstractVehicle），`"player"`=玩家，`"living"`=生物（LivingEntity）。仅列表中指定类型的实体会被标记 | List\<String\> | ["vehicle"] |
-| blockRange | 方块标记射线最大距离（格），射线检测到此距离内的方块即为标记点。为null时使用 `laser_data.range` | Float | null |
-| writeGpsTarget | 方块标记是否同时写入 GPS 目标点，使 GPS 制导武器可瞄准该坐标。多次标记会覆盖上一个 GPS 目标点 | boolean | true |
-| teamShare | 标记是否共享给同队玩家。true=同队玩家都能在地图上看到标记，false=仅标记者可见 | boolean | true |
+| `mode` | 标记模式。`"entity"`=仅实体标记，`"block"`=仅方块标记，`"both"`=同时执行实体和方块标记 | String | "entity" |
+| `spot_range` | 实体标记扫描距离（格），锥形扫描的最大作用距离，读取最小为 `1` | float | 200 |
+| `spot_angle` | 实体标记锥形半角（度）。瞄准方向为中心，水平角和垂直角均小于此值的实体才会被标记，读取最小为 `1` | float | 15 |
+| `mark_duration` | 标记持续时间（tick），被标记的实体/方块在此时间后自动从地图上消失。20tick=1秒，读取最小为 `1` | int | 600 |
+| `target_filter` | 实体标记的目标类型过滤，字符串列表。可选值：`"vehicle"`=载具（AbstractVehicle），`"player"`=玩家，`"living"`=生物（LivingEntity）。仅列表中指定类型的实体会被标记；`null` 回退默认，空列表不选实体 | List\<String\> | ["vehicle"] |
+| `block_range` | 方块标记射线最大距离（格），射线检测到此距离内的方块即为标记点。`null` 时回退 `laser_data.range`；其有效值不大于 `1` 时再回退 `8192` | Float | null |
+| `write_gps_target` | 方块标记是否同时写入 GPS 目标点，使 GPS 制导武器可瞄准该坐标。多次标记会覆盖上一个 GPS 目标点 | boolean | true |
+| `team_share` | 标记是否共享给同队玩家。true=同队玩家都能在地图上看到标记，false=仅标记者可见 | boolean | true |
+| `rvp_fire_support` | 内联火力支援条目数组，见下节；空列表不提供打击能力。 | `List<RVP_PodFireSupportEntryData>` | `[]` |
+
+`team_share` 的上述共享规则与当前读取方存在[待核对偏差](../README.md#待核对的实现偏差)，确认前不据此认定共享限制已生效。
+
+## 内联火力支援（`rvp_fire_support`）
+
+条目写在 `targeting_pod_data.rvp_fire_support[]`。数据加载时转换为运行时隐藏 profile，ID 为 `rvp:pod/<武器>/<条目>`；它不进入终端 profile 快照。方块标记成功后按已保存的条目选择提交呼叫，复用呼叫、排程、投送、冷却和幂等处理。
+
+| 字段 | 作用、单位与条件 | 默认值 |
+| --- | --- | --- |
+| `id` | 同一武器内唯一的条目 ID，无单位；必填，参与运行时 profile ID 和玩家选择存储。 | 空（无效） |
+| `display_CN` | UI 显示文本；空白时回退到 `id`。 | `id` |
+| `weapon` | 投送武器资源 ID，必须可解析；使用当前真实 RVP 武器。 | 空（无效） |
+| `call_duration_ticks` | 呼叫引导时长（Tick），读取最小 `20`。 | `200` |
+| `max_target_distance_m` | 目标点距玩家的最大水平距离（米/格），负值按 `0`。 | `2048` |
+| `max_rounds` | 单次呼叫弹数保护上限，无单位，读取最小 `1`。 | `8` |
+| `rounds_per_call` | 单次实际投送弹数，无单位，读取最小 `1`，仍受呼叫上限校验。 | `1` |
+| `interval_ticks` | 多发时相邻投送的间隔（Tick），`null` 回退默认，读取最小 `1`。 | `40` |
+| `scatter_radius_m` | 命中点散布半径（米/格），负值按 `0`。 | `8` |
+| `inbound_heading_degrees` | 弹体飞向目标的入场航向（度），`null` 回退 `0`；空射投送按场景配置。 | `0`（北） |
+| `delivery` | 投送定义对象，至少包含有效 `type`，投送数据结构见[炮火支援指南](../配置/炮火支援.md)。 | `null`（无效） |
+
+实际读取与编译见 [RVP_PodFireSupportEntryData](../../src/main/java/org/ywzj/rvp/weapon/data/RVP_PodFireSupportEntryData.java)和 [RVP_PodFireSupportRegistry](../../src/main/java/org/ywzj/rvp/firesupport/server/RVP_PodFireSupportRegistry.java)。
 
 ## 标记模式说明
 
@@ -24,11 +47,11 @@
 按下发射键时，以武器站瞄准方向为中心轴，执行锥形扫描：
 
 1. 获取瞄准方向向量
-2. 在 `spotRange` 范围内获取所有 `targetFilter` 指定类型的实体
+2. 在 `spot_range` 范围内获取所有 `target_filter` 指定类型的实体
 3. 对每个实体执行 IFF 判断（友军跳过）
 4. 视线检查（ClipContext，方块遮挡则跳过）
-5. 锥形角度检查：实体相对瞄准方向的水平偏角和垂直偏角均需小于 `spotAngle`
-6. 通过检查的实体加入标记列表，持续 `markDuration` tick
+5. 锥形角度检查：实体相对瞄准方向的水平偏角和垂直偏角均需小于 `spot_angle`
+6. 通过检查的实体加入标记列表，持续 `mark_duration` tick
 7. 标记列表通过 `S2CTacticalRevealSnapshot.markedRevealIds` 同步到客户端
 8. 战术地图/炮兵地图自动点亮被标记的实体
 
@@ -36,11 +59,13 @@
 
 按下发射键时，沿瞄准方向执行射线检测：
 
-1. 从武器站位置沿瞄准方向发射射线，最大距离 `blockRange`
-2. 命中方块 → 记录坐标为方块标记点
-3. 若 `writeGpsTarget=true`，同时通过 `GPSTargetManager` 写入 GPS 目标点
+1. 从武器站位置沿瞄准方向发射射线，最大距离 `block_range`
+2. 按命中方块记录坐标的约定生成方块标记点；射线未命中时的实现行为见下方待核对说明
+3. 若 `write_gps_target=true`，同时通过 `GPSTargetManager` 写入 GPS 目标点
 4. 方块标记通过 `S2CMarkedBlockSync` 同步到客户端
 5. 战术地图/炮兵地图以菱形标记显示方块位置
+
+方块标记的命中约定与当前 `performBlockMark` 在未命中时仍使用射线终点的行为存在[待核对偏差](../README.md#待核对的实现偏差)，确认前不将未命中可标记写成新规则。
 
 ### 同时标记（mode="both"）
 
@@ -52,7 +77,7 @@
 | -------- | ---- |
 | 战术地图 | 被标记的实体自动通过 `RVP_ClientTacticalRevealState.isVisible()` 在地图上点亮，无需修改地图代码 |
 | 炮兵地图 | 同战术地图，被标记实体点亮显示 |
-| GPS制导 | `writeGpsTarget=true` 时方块标记直接写入 `GPSTargetManager`，GPS 导弹/炸弹可瞄准该坐标 |
+| GPS制导 | `write_gps_target=true` 时方块标记直接写入 `GPSTargetManager`，GPS 导弹/炸弹可瞄准该坐标 |
 | IFF系统 | 实体标记使用 RVP 现有的 IFF 6步优先级判断，友军不会被标记 |
 | 激光制导 | 方块标记写入的 GPS 目标点与 LH/SALH 激光照射点独立，不互通 |
 
@@ -62,7 +87,7 @@
 
 ```json
 {
-  "type": "rvp:targeting_pod",
+  "type": "rvp:targetingpod",
   "name": "Targeting Pod",
   "shoot_interval": 20,
   "max_capacity": -1,
@@ -81,7 +106,7 @@
 
 ```json
 {
-  "type": "rvp:targeting_pod",
+  "type": "rvp:targetingpod",
   "name": "Ground Target Pod",
   "shoot_interval": 20,
   "max_capacity": -1,
@@ -99,7 +124,7 @@
 
 ```json
 {
-  "type": "rvp:targeting_pod",
+  "type": "rvp:targetingpod",
   "name": "Multi-Mode Pod",
   "shoot_interval": 20,
   "max_capacity": -1,

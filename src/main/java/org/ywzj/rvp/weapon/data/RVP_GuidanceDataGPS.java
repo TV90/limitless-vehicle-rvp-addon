@@ -9,28 +9,26 @@ import java.util.List;
 
 public class RVP_GuidanceDataGPS extends RVP_GuidanceData {
 
-    /** GPS 定位点落散布半径（CEP，格）；发射时对目标点一次性偏移。 */
+    /** GPS 目标点落点散布半径，单位格，默认 0，负值按 0；发射时对指定坐标一次性偏移，0 不增加偏移。 */
     @SerializedName("gps_spread_radius")
     private float gpsSpreadRadius = 0f;
 
     /**
-     * GPS 目标模式列表（{@code gps_modes}）：可选 SINGLE/MULTI/FAST/RADAR，忽略大小写、
-     * 未知值丢弃、去重、最多取前 4 个；解析后为空或缺省 → 默认 [SINGLE, MULTI]（存量行为不变）。
-     * FAST/RADAR 还受武器传感器门禁（FAST 要求 {@code rvp_fire_control_sensor_mode: "eo_ccip"}、
-     * RADAR 要求 RF 传感器，见 {@code RVP_GpsModeSupport}），不满足时循环切换会跳过该模式。
+     * GPS 目标模式列表，无单位，默认 null，缺省或解析后为空时回退 SINGLE、MULTI。
+     * 支持 SINGLE/MULTI/FAST/RADAR，忽略大小写、未知值丢弃、去重并最多取 4 项；FAST 需 EO_CCIP 传感器，RADAR 需 RF 传感器，门禁不符时循环跳过。
      */
     @SerializedName("gps_modes")
     private List<String> gpsModes;
 
-    /** MULTI 模式目标点上限（{@code multi_max_points}，默认 8）：标满后再标点为滑动窗口——新点变末位、其余前移、最旧丢弃。 */
+    /** GPS MULTI 模式的目标点数量上限，无单位，默认 8，读取限制为 1～64；达到上限后新增标记挤掉最旧目标点。 */
     @SerializedName("multi_max_points")
     private int multiMaxPoints = 8;
 
-    /** RADAR 模式在途改靶间隔（{@code radar_update_interval_second}，秒，默认 5）：雷达锁定期间按该周期刷新已发射弹的 GPS 目标点。 */
+    /** GPS RADAR 模式的在途改靶间隔，单位秒，默认 5，读取限制为 0.5～60；平台保持雷达锁定时按周期刷新已发射弹的目标点。 */
     @SerializedName("radar_update_interval_second")
     private float radarUpdateIntervalSecond = 5.0f;
 
-    public float getGpsSpreadRadius() {
+    public float getGPSSpreadRadius() {
         return Math.max(gpsSpreadRadius, 0f);
     }
 

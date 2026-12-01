@@ -84,7 +84,7 @@ class RVP_GuidanceDataAdapterTest {
     }
 
     @Test
-    void loadsGpsSubtype() {
+    void loadsGPSSubtype() {
         RVP_GuidanceData guidance = parseGuidance("""
                 {
                   "guidance_type": "GPS",
@@ -95,7 +95,7 @@ class RVP_GuidanceDataAdapterTest {
 
         RVP_GuidanceDataGPS gps = assertInstanceOf(RVP_GuidanceDataGPS.class, guidance);
         assertEquals(RVP_EnumGuidanceType.GPS, gps.getGuidanceType());
-        assertEquals(6.5f, gps.getGpsSpreadRadius());
+        assertEquals(6.5f, gps.getGPSSpreadRadius());
     }
 
     @Test
@@ -165,7 +165,7 @@ class RVP_GuidanceDataAdapterTest {
     }
 
     @Test
-    void allowsInfraredTerminalGuidanceAfterGpsMidcourse() {
+    void allowsInfraredTerminalGuidanceAfterGPSMidcourse() {
         RVP_GuidanceData guidance = parseGuidance("""
                 {
                   "guidance_type":"GPS",
@@ -198,8 +198,8 @@ class RVP_GuidanceDataAdapterTest {
         RVP_GuidanceData plain = parseGuidance("""
                 {"guidance_type":"GPS","gps_spread_radius":4}
                 """);
-        RVP_GuidanceDataGPS plainGps = assertInstanceOf(RVP_GuidanceDataGPS.class, plain);
-        assertEquals(4f, plainGps.getGpsSpreadRadius());
+        RVP_GuidanceDataGPS plainGPS = assertInstanceOf(RVP_GuidanceDataGPS.class, plain);
+        assertEquals(4f, plainGPS.getGPSSpreadRadius());
         assertThrows(JsonParseException.class, () -> parseGuidance("""
                 {
                   "guidance_type":"GPS",

@@ -11,23 +11,23 @@ import java.util.Optional;
  */
 public final class RVP_VisualEffectData {
 
-    /** 为 {@code true} 时启用该视觉；默认 {@code false}，且仅在 {@link #effectType} 合法时生效。 */
+    /** 无单位；为 {@code true} 时启用该视觉；默认 {@code false}，且仅在 {@link #effectType} 合法时生效。 */
     @SerializedName("enabled")
     private boolean enabled = false;
 
-    /** 效果类型资源 ID；默认空，仅作为客户端工厂类型，不得用于区分武器 ID。 */
+    /** 无单位；效果类型资源 ID；默认空，仅作为客户端工厂类型，不得用于区分武器 ID。 */
     @SerializedName("effect_type")
     private String effectType = "";
 
-    /** 客户端预设资源 ID；默认 {@code rvp:default}，工厂无法识别时由对应工厂回退。 */
+    /** 无单位；客户端预设资源 ID；默认 {@code rvp:default}，工厂无法识别时由对应工厂回退。 */
     @SerializedName("preset")
     private String preset = "rvp:default";
 
-    /** 视觉尺寸倍率；默认 {@code 1.0}，接受大于等于 {@code 0} 的有限值，不改变爆炸伤害与半径。 */
+    /** 无单位；视觉尺寸倍率；默认 {@code 1.0}，接受大于等于 {@code 0} 的有限值，不改变爆炸伤害与半径。 */
     @SerializedName("scale")
     private float scale = 1.0F;
 
-    /** 服务端允许的视觉密度倍率；默认 {@code 1.0}，接受大于等于 {@code 0} 的有限值。 */
+    /** 无单位；服务端允许的视觉密度倍率；默认 {@code 1.0}，接受大于等于 {@code 0} 的有限值。 */
     @SerializedName("density")
     private float density = 1.0F;
 
@@ -39,25 +39,27 @@ public final class RVP_VisualEffectData {
     @SerializedName("broadcast_range")
     private double broadcastRange = 8192.0D;
 
-    /** 是否允许客户端播放该视觉的声音；默认 {@code true}，客户端设置仍可关闭。 */
+    /** 无单位；是否允许客户端播放该视觉的声音；默认 {@code true}，客户端设置仍可关闭。 */
     @SerializedName("sound")
     private boolean sound = true;
 
-    /** 是否允许客户端显示近距离闪光；默认 {@code true}，客户端无障碍设置仍可关闭。 */
+    /** 无单位；是否允许客户端显示近距离闪光；默认 {@code true}，客户端无障碍设置仍可关闭。 */
     @SerializedName("flash")
     private boolean flash = true;
 
-    /** 是否允许客户端施加镜头震动；默认 {@code true}，客户端设置仍可关闭或缩放。 */
+    /** 无单位；是否允许客户端施加镜头震动；默认 {@code true}，客户端设置仍可关闭或缩放。 */
     @SerializedName("shake")
     private boolean shake = true;
 
     /**
+     * 无单位。
      * 视觉事件成功发布后是否屏蔽本体普通爆炸视觉；默认 {@code true}，不影响本体伤害与方块破坏。
      */
     @SerializedName("suppress_native_explosion_effect")
     private boolean suppressNativeExplosionEffect = true;
 
     /**
+     * 无单位。
      * 为 true 时屏蔽 RVP 内置默认爆炸视觉（MCHR 风格，按爆炸半径自动计算），
      * 该武器改走本体 ywzj_vehicle 爆炸视觉；默认 {@code false}。
      * 该标记的读取不受 {@code enabled} 门控——本条目可以只作为屏蔽标记存在（无 effect_type）。
@@ -66,6 +68,7 @@ public final class RVP_VisualEffectData {
     private boolean suppressRvpDefaultExplosion = false;
 
     /**
+     * 无单位。
      * 当前 schema 的实验性视觉行为配置；默认所有实验均关闭。仅显式配置的当前字段生效，
      * 为 {@code null} 或缺失时必须保持既有视觉行为。
      */
@@ -74,6 +77,7 @@ public final class RVP_VisualEffectData {
             new RVP_VisualEffectExperimentalData();
 
     /**
+     * 无单位。
      * 与 {@link #preset} 所指预设使用相同 schema 的稀疏覆盖对象；默认空对象，仅由对应客户端工厂类型化校验。
      */
     @SerializedName("preset_data")

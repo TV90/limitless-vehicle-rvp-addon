@@ -44,7 +44,7 @@ import org.ywzj.rvp.weapon.data.RVP_WeaponData;
  * 参数解析点生效。运动仅服务端执行（对标本体 MissileEntity：客户端用同步位置）；
  * 入水花与水中气泡尾迹由<b>客户端本地</b>判定入水状态生成，零网络包。</p>
  *
- * <p>设计文档：{@code docs/plan/RVP鱼雷武器实现方案_20261002.md}。</p>
+ * <p>当前配置说明：{@code docs/RVP武器数据模型/RVP 鱼雷武器数据模型文档.md}。</p>
  */
 public class RVP_TorpedoEntity extends RVP_BaseBullet {
 

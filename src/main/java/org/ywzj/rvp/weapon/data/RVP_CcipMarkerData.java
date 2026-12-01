@@ -16,7 +16,7 @@ public class RVP_CcipMarkerData {
     /** 未配置 {@code ccip_marker_data} 时使用的默认外观（与旧硬编码数值一致）。 */
     public static final RVP_CcipMarkerData DEFAULT = new RVP_CcipMarkerData();
 
-    /** 圆环半径 = 武器爆炸半径 × 本比例，默认 0.5（50%）。 */
+    /** 无单位；圆环半径 = 武器爆炸半径 × 本比例，默认 0.5（50%）。 */
     @SerializedName("radius_scale")
     private double radiusScale = 0.5D;
 
@@ -28,7 +28,7 @@ public class RVP_CcipMarkerData {
     @SerializedName("surface_lift")
     private double surfaceLift = 0.08D;
 
-    /** 远距圆环的软下限（占屏幕高度比例），默认 0.02；用平方和渐进托底，不破坏近大远小。 */
+    /** 无单位；远距圆环的软下限（占屏幕高度比例），默认 0.02；用平方和渐进托底，不破坏近大远小。 */
     @SerializedName("min_ring_screen_fraction")
     private double minRingScreenFraction = 0.02D;
 
@@ -56,7 +56,7 @@ public class RVP_CcipMarkerData {
     @SerializedName("line_max_width")
     private double lineMaxWidth = 0.5D;
 
-    /** 引线高度占屏幕高度的比例，默认 0.35；按 FOV 反算世界高度，远近等长。 */
+    /** 无单位；引线高度占屏幕高度的比例，默认 0.35；按 FOV 反算世界高度，远近等长。 */
     @SerializedName("line_height_screen_fraction")
     private double lineHeightScreenFraction = 0.35D;
 
@@ -68,15 +68,15 @@ public class RVP_CcipMarkerData {
     @SerializedName("line_max_height")
     private double lineMaxHeight = 400.0D;
 
-    /** 圆环颜色 AARRGGBB，默认 {@code 0xC800FF00}（半透明绿，与本体 CCIP 准星同色）。 */
+    /** 无单位；圆环颜色 AARRGGBB，默认 {@code 0xC800FF00}（半透明绿，与本体 CCIP 准星同色）。 */
     @SerializedName("ring_color")
     private String ringColor = "0xC800FF00";
 
-    /** 引线底端颜色 AARRGGBB，默认 {@code 0xC800FF00}。 */
+    /** 无单位；引线底端颜色 AARRGGBB，默认 {@code 0xC800FF00}。 */
     @SerializedName("line_bottom_color")
     private String lineBottomColor = "0xC800FF00";
 
-    /** 引线顶端颜色 AARRGGBB，默认 {@code 0x3000FF00}（渐隐到近透明）。 */
+    /** 无单位；引线顶端颜色 AARRGGBB，默认 {@code 0x3000FF00}（渐隐到近透明）。 */
     @SerializedName("line_top_color")
     private String lineTopColor = "0x3000FF00";
 

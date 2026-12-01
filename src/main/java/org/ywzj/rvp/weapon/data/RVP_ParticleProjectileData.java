@@ -7,19 +7,19 @@ import com.google.gson.annotations.SerializedName;
  */
 public class RVP_ParticleProjectileData {
 
-    /** 是否启用纯粒子弹体，默认 false；启用后类型化 Renderer 不绘制弹体模型。 */
+    /** 无单位；是否启用纯粒子弹体，默认 false；启用后类型化 Renderer 不绘制弹体模型。 */
     @SerializedName("enabled")
     private boolean enabled = false;
 
-    /** 粒子类型资源 ID，默认空；启用且 ID 已注册客户端发射器时生成主体和尾迹。 */
+    /** 无单位；粒子类型资源 ID，默认空；启用且 ID 已注册客户端发射器时生成主体和尾迹。 */
     @SerializedName("particle_type")
     private String particleType = "";
 
-    /** 主体和尾迹是否使用全亮光照，默认 true；纯粒子弹体启用时生效。 */
+    /** 无单位；主体和尾迹是否使用全亮光照，默认 true；纯粒子弹体启用时生效。 */
     @SerializedName("full_bright")
     private boolean fullBright = true;
 
-    /** 主体粒子尺寸倍率，默认 0.4；纯粒子弹体启用时限制为非负有限值。 */
+    /** 无单位；主体粒子尺寸倍率，默认 0.4；纯粒子弹体启用时限制为非负有限值。 */
     @SerializedName("body_scale")
     private float bodyScale = 0.4f;
 
@@ -31,15 +31,15 @@ public class RVP_ParticleProjectileData {
     @SerializedName("body_lifetime_ticks")
     private int bodyLifetimeTicks = 3;
 
-    /** 主体 RGB 十六进制颜色，默认 {@code #FFC247}；非法值回退默认颜色。 */
+    /** 无单位；主体 RGB 十六进制颜色，默认 {@code #FFC247}；非法值回退默认颜色。 */
     @SerializedName("body_color")
     private String bodyColor = "#FFC247";
 
-    /** 主体寿命末端 RGB 十六进制颜色，默认空（沿用 body_color）；纯粒子主体渐变时生效。 */
+    /** 无单位；主体寿命末端 RGB 十六进制颜色，默认空（沿用 body_color）；纯粒子主体渐变时生效。 */
     @SerializedName("body_end_color")
     private String bodyEndColor = "";
 
-    /** 主体尺寸随机闪烁比例，范围 0～1，默认 0.08；按闪动间隔刷新随机尺寸。 */
+    /** 无单位；主体尺寸随机闪烁比例，范围 0～1，默认 0.08；按闪动间隔刷新随机尺寸。 */
     @SerializedName("body_flicker")
     private float bodyFlicker = 0.08f;
 
@@ -75,7 +75,7 @@ public class RVP_ParticleProjectileData {
     @SerializedName("trail_lifetime_ticks")
     private int trailLifetimeTicks = 24;
 
-    /** 尾迹寿命是否从对应主体落地后开始计时，默认 false；启用尾迹时生效。 */
+    /** 无单位；尾迹寿命是否从对应主体落地后开始计时，默认 false；启用尾迹时生效。 */
     @SerializedName("trail_lifetime_start_on_landing")
     private boolean trailLifetimeStartOnLanding = false;
 
@@ -83,27 +83,27 @@ public class RVP_ParticleProjectileData {
     @SerializedName("trail_hot_phase_ticks")
     private int trailHotPhaseTicks = 0;
 
-    /** 尾迹高温阶段出生 RGB 十六进制颜色，默认 {@code #FFC247}；高温阶段大于 0 时生效。 */
+    /** 无单位；尾迹高温阶段出生 RGB 十六进制颜色，默认 {@code #FFC247}；高温阶段大于 0 时生效。 */
     @SerializedName("trail_hot_color")
     private String trailHotColor = "#FFC247";
 
-    /** 尾迹消失尺寸倍率，默认 0.02；启用尾迹时限制为非负有限值。 */
+    /** 无单位；尾迹消失尺寸倍率，默认 0.02；启用尾迹时限制为非负有限值。 */
     @SerializedName("trail_end_scale")
     private float trailEndScale = 0.02f;
 
-    /** 尾迹出生透明度，范围 0～1，默认 0.9；启用尾迹时生效。 */
+    /** 无单位；尾迹出生透明度，范围 0～1，默认 0.9；启用尾迹时生效。 */
     @SerializedName("trail_start_alpha")
     private float trailStartAlpha = 0.9f;
 
-    /** 尾迹消失透明度，范围 0～1，默认 0；启用尾迹时生效。 */
+    /** 无单位；尾迹消失透明度，范围 0～1，默认 0；启用尾迹时生效。 */
     @SerializedName("trail_end_alpha")
     private float trailEndAlpha = 0f;
 
-    /** 尾迹出生 RGB 十六进制颜色，默认白色；非法值回退白色。 */
+    /** 无单位；尾迹出生 RGB 十六进制颜色，默认白色；非法值回退白色。 */
     @SerializedName("trail_start_color")
     private String trailStartColor = "#FFFFFF";
 
-    /** 尾迹消失 RGB 十六进制颜色，默认白色；非法值回退白色。 */
+    /** 无单位；尾迹消失 RGB 十六进制颜色，默认白色；非法值回退白色。 */
     @SerializedName("trail_end_color")
     private String trailEndColor = "#FFFFFF";
 

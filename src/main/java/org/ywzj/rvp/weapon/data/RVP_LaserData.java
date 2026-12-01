@@ -8,23 +8,23 @@ import com.google.gson.annotations.SerializedName;
  */
 public class RVP_LaserData {
 
-    /** 射线最大射程（格）；亦用于瞄准吊舱射线长度。 */
+    /** 激光射线最大距离，单位格，默认 512，读取时最小为 1；仅激光射击及吊舱未配置 block_range 的方块射线生效。 */
     @SerializedName("range")
     private float range = 512f;
 
-    /** 激光致盲：触发致盲所需命中次数；**默认 0 = 关闭致盲功能**（仅显式配置 >0 的激光生效）。 */
+    /** 致盲所需累计命中次数，无单位，默认 0；大于 0 且命中符合致盲条件的目标时才累计，非正值关闭致盲。 */
     @SerializedName("blind_hit_count")
     private int blindHitCount = 0;
 
-    /** 激光致盲：命中累计窗口（tick，20tick=1秒），窗口内攒满次数才触发，超窗清零重计。 */
+    /** 致盲命中的累计窗口，单位 Tick，默认 100，读取时最小为 1；启用致盲后超出窗口会重新累计。 */
     @SerializedName("blind_hit_window_tick")
     private int blindHitWindowTick = 100;
 
-    /** 激光致盲：致盲时长（tick）；0 = 关闭。触发时命中计数清零重新累计。 */
+    /** 触发致盲后的持续时间，单位 Tick，默认 200，读取时最小为 0；需满足命中次数，0 关闭致盲。 */
     @SerializedName("blind_duration_tick")
     private int blindDurationTick = 200;
 
-    /** 光束颜色、宽度、停火残影 tick 等，见 {@link RVP_LaserVisualData}。 */
+    /** 激光光束视觉参数对象，无单位，默认使用完整默认对象；仅客户端绘制生效，显式 null 也回退默认对象。 */
     @SerializedName("visual_data")
     private RVP_LaserVisualData visualData = new RVP_LaserVisualData();
 

@@ -398,7 +398,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         xBox.setMaxLength(32);
         yBox.setMaxLength(32);
         zBox.setMaxLength(32);
-        if (draft == null) syncGpsFields();
+        if (draft == null) syncGPSFields();
         else {
             xBox.setValue(draft[0]);
             yBox.setValue(draft[1]);
@@ -413,13 +413,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         bindButton = addRenderableWidget(new TerminalButton(
                 0, 0, buttonWidth, 16,
                 Component.translatable("gui.ywzj_rvp.gps.bind"),
-                this::bindGps,
+                this::bindGPS,
                 () -> false
         ));
         clearButton = addRenderableWidget(new TerminalButton(
                 0, 0, buttonWidth, 16,
                 Component.translatable("gui.ywzj_rvp.gps.clear"),
-                this::clearGps,
+                this::clearGPS,
                 () -> false
         ));
         centerButton = addRenderableWidget(new TerminalButton(
@@ -481,7 +481,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 () -> {
                     Minecraft mc = Minecraft.getInstance();
                     if (mc.player != null) {
-                        RVP_ClientGPSUtil.toggleGpsMode(mc.player);
+                        RVP_ClientGPSUtil.toggleGPSMode(mc.player);
                     }
                 },
                 () -> RVP_ClientGPSState.getMode() != RVP_ClientGPSState.Mode.SINGLE
@@ -492,7 +492,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 () -> {
                     Minecraft mc = Minecraft.getInstance();
                     if (mc.player != null) {
-                        RVP_ClientGPSUtil.clearGpsTarget(mc.player);
+                        RVP_ClientGPSUtil.clearGPSTarget(mc.player);
                     }
                 },
                 () -> false
@@ -709,18 +709,18 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         trajectoryModeButton.visible = false;
         trajectoryModeButton.active = false;
-        boolean showGpsSidebar = sidebarVisible && sidebarMode == SidebarMode.GPS;
+        boolean showGPSSidebar = sidebarVisible && sidebarMode == SidebarMode.GPS;
         boolean showRadarSidebar = sidebarVisible && sidebarMode == SidebarMode.RADAR;
-        xBox.visible = showGpsSidebar;
-        yBox.visible = showGpsSidebar;
-        zBox.visible = showGpsSidebar;
-        xBox.setEditable(showGpsSidebar);
-        yBox.setEditable(showGpsSidebar);
-        zBox.setEditable(showGpsSidebar);
-        bindButton.visible = showGpsSidebar;
-        bindButton.active = showGpsSidebar;
-        clearButton.visible = showGpsSidebar;
-        clearButton.active = showGpsSidebar;
+        xBox.visible = showGPSSidebar;
+        yBox.visible = showGPSSidebar;
+        zBox.visible = showGPSSidebar;
+        xBox.setEditable(showGPSSidebar);
+        yBox.setEditable(showGPSSidebar);
+        zBox.setEditable(showGPSSidebar);
+        bindButton.visible = showGPSSidebar;
+        bindButton.active = showGPSSidebar;
+        clearButton.visible = showGPSSidebar;
+        clearButton.active = showGPSSidebar;
         gpsPanelButton.setMessage(gpsPanelLabel());
         radarPanelButton.setMessage(radarPanelLabel());
         followButton.setMessage(followLabel());
@@ -728,12 +728,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         gpsModeButton.setMessage(gpsModeLabel());
         gpsQuickMarkButton.setMessage(gpsQuickMarkLabel());
         radarHideFriendlyButton.setMessage(radarHideFriendlyLabel());
-        gpsModeButton.visible = showGpsSidebar;
-        gpsModeButton.active = showGpsSidebar;
-        gpsClearAllButton.visible = showGpsSidebar;
-        gpsClearAllButton.active = showGpsSidebar;
-        gpsQuickMarkButton.visible = showGpsSidebar;
-        gpsQuickMarkButton.active = showGpsSidebar;
+        gpsModeButton.visible = showGPSSidebar;
+        gpsModeButton.active = showGPSSidebar;
+        gpsClearAllButton.visible = showGPSSidebar;
+        gpsClearAllButton.active = showGPSSidebar;
+        gpsQuickMarkButton.visible = showGPSSidebar;
+        gpsQuickMarkButton.active = showGPSSidebar;
         radarHideFriendlyButton.visible = showRadarSidebar;
         radarHideFriendlyButton.active = showRadarSidebar;
     }
@@ -774,7 +774,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    private void syncGpsFields() {
+    private void syncGPSFields() {
         Minecraft mc = Minecraft.getInstance();
         Vec3 pos = null;
         if (RVP_ClientGPSState.isActive()) {
@@ -783,11 +783,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             pos = mc.player.position();
         }
         if (pos != null) {
-            setGpsFields(pos);
+            setGPSFields(pos);
         }
     }
 
-    private void setGpsFields(Vec3 pos) {
+    private void setGPSFields(Vec3 pos) {
         if (xBox != null) {
             xBox.setValue(String.format(Locale.ROOT, "%.2f", pos.x));
             yBox.setValue(String.format(Locale.ROOT, "%.2f", pos.y));
@@ -795,7 +795,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    private void bindGps() {
+    private void bindGPS() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             onClose();
@@ -807,19 +807,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             double z = Double.parseDouble(zBox.getValue().trim());
             ResourceLocation dim = mc.player.level().dimension().location();
             Vec3 pos = new Vec3(x, y, z);
-            RVP_ClientGPSUtil.setGpsTarget(mc.player, dim, pos);
+            RVP_ClientGPSUtil.setGPSTarget(mc.player, dim, pos);
         } catch (NumberFormatException e) {
             mc.player.displayClientMessage(Component.translatable("message.ywzj_rvp.gps.invalid_coords"), true);
         }
     }
 
-    private void clearGps() {
+    private void clearGPS() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             return;
         }
-        RVP_ClientGPSUtil.clearGpsTarget(mc.player);
-        setGpsFields(mc.player.position());
+        RVP_ClientGPSUtil.clearGPSTarget(mc.player);
+        setGPSFields(mc.player.position());
     }
 
     @Override
@@ -1013,8 +1013,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 Minecraft mc = Minecraft.getInstance();
                 if (mc.player != null) {
                     ResourceLocation dim = mc.player.level().dimension().location();
-                    setGpsFields(picked);
-                    RVP_ClientGPSUtil.setGpsTarget(mc.player, dim, picked);
+                    setGPSFields(picked);
+                    RVP_ClientGPSUtil.setGPSTarget(mc.player, dim, picked);
                 }
             }
             return true;
@@ -1210,7 +1210,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 在绘制界面之前采样地形与实际标记，整页共用一份模糊图像。
         RVP_MapFrost.capture(guiGraphics);
         RVP_TacticalViewport.scissor(guiGraphics, mapLeft,mapTop,mapRight,mapBottom);
-        renderGpsMarker(guiGraphics);
+        renderGPSMarker(guiGraphics);
         renderMarkedBlocks(guiGraphics);
         guiGraphics.disableScissor();
         renderMapHud(guiGraphics,mouseX,mouseY);
@@ -1310,7 +1310,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         markerHits.clear();
         beginTrackedAmmoFrame();
         if (!isArtilleryMode()) {
-            renderGpsAmmoLinks(guiGraphics);
+            renderGPSAmmoLinks(guiGraphics);
             renderArhAmmoLinks(guiGraphics);
         }
         renderLocalProjectiles(guiGraphics);
@@ -1351,7 +1351,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    private void renderGpsAmmoLinks(GuiGraphics guiGraphics) {
+    private void renderGPSAmmoLinks(GuiGraphics guiGraphics) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             return;
@@ -1362,7 +1362,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             if (!(entity instanceof RVP_BaseBullet bullet)) {
                 continue;
             }
-            if (!renderGpsAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
+            if (!renderGPSAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
                 continue;
             }
             renderedIds.add(entity.getId());
@@ -1377,7 +1377,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             if (renderedIds.contains(bullet.getId())) {
                 continue;
             }
-            if (!renderGpsAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
+            if (!renderGPSAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
                 continue;
             }
             renderedIds.add(bullet.getId());
@@ -1387,18 +1387,18 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             if (renderedIds.contains(entry.entityId())) {
                 continue;
             }
-            if (!renderRemoteGpsAmmoLink(guiGraphics, entry)) {
+            if (!renderRemoteGPSAmmoLink(guiGraphics, entry)) {
                 continue;
             }
             renderedIds.add(entry.entityId());
         }
     }
 
-    private boolean renderGpsAmmoLink(GuiGraphics guiGraphics, Entity player, AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
+    private boolean renderGPSAmmoLink(GuiGraphics guiGraphics, Entity player, AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
         if (!isOwnAmmo(player, playerVehicle, bullet)) {
             return false;
         }
-        if (!isGpsAmmo(bullet)) {
+        if (!isGPSAmmo(bullet)) {
             return false;
         }
         Vec3 target = bullet.getTargetPos();
@@ -1419,7 +1419,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return true;
     }
 
-    private boolean renderRemoteGpsAmmoLink(GuiGraphics guiGraphics, S2CRemoteAmmoSnapshot.Entry entry) {
+    private boolean renderRemoteGPSAmmoLink(GuiGraphics guiGraphics, S2CRemoteAmmoSnapshot.Entry entry) {
         if (entry.affiliation() != S2CRemoteAmmoSnapshot.Affiliation.OWN || !entry.gpsCapable() || entry.guidancePos() == null) {
             return false;
         }
@@ -1497,7 +1497,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return playerVehicle != null && bullet.getShooterVehicle() == playerVehicle;
     }
 
-    private boolean isGpsAmmo(RVP_BaseBullet bullet) {
+    private boolean isGPSAmmo(RVP_BaseBullet bullet) {
         ResourceLocation weaponId = bullet.getWeaponId();
         if (weaponId == null) {
             return false;
@@ -1939,7 +1939,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    private void renderGpsMarker(GuiGraphics guiGraphics) {
+    private void renderGPSMarker(GuiGraphics guiGraphics) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             return;
@@ -2353,13 +2353,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
 
         if (itemIndex == 0) {
-            setGpsFields(mapContextTarget);
-            bindGps();
+            setGPSFields(mapContextTarget);
+            bindGPS();
         } else if (itemIndex == 1) {
-            setGpsFields(mapContextTarget);
+            setGPSFields(mapContextTarget);
             openSidebar(SidebarMode.GPS);
         } else if (itemIndex == 2 && RVP_ClientGPSState.isActive()) {
-            clearGps();
+            clearGPS();
         } else {
             // 最后一项：设为盘旋圆心
             RVP_Network.CHANNEL.sendToServer(new C2SSetLoiterCenter(
@@ -2401,13 +2401,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (itemIndex == 0) {
             centerViewOn(focusPos);
         } else if (itemIndex == 1) {
-            applyGpsTarget(focusPos, false, true);
+            applyGPSTarget(focusPos, false, true);
         } else if (itemIndex == 2) {
-            applyGpsTarget(focusPos, true, false);
+            applyGPSTarget(focusPos, true, false);
         } else if (itemIndex == 3 && targetPos != null) {
-            applyGpsTarget(targetPos, false, true);
+            applyGPSTarget(targetPos, false, true);
         } else if (itemIndex == 4 && targetPos != null) {
-            applyGpsTarget(targetPos, true, false);
+            applyGPSTarget(targetPos, true, false);
         }
         closeEntityContextMenu();
         return true;
@@ -2442,13 +2442,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     private void renderSidePanel(GuiGraphics guiGraphics) {
         if (sidebarMode == SidebarMode.GPS) {
-            renderGpsSidePanel(guiGraphics);
+            renderGPSSidePanel(guiGraphics);
         } else if (sidebarMode == SidebarMode.RADAR) {
             renderRadarSidePanel(guiGraphics);
         }
     }
 
-    private void renderGpsSidePanel(GuiGraphics g) {
+    private void renderGPSSidePanel(GuiGraphics g) {
         int x = sidePanelContentX(), w = sidePanelContentWidth(), y = sidePanelTitleY();
         drawSidePanelTitle(g, x, y, w, Component.translatable("gui.ywzj_rvp.gps.title"));
         int infoTop = gpsModeButton.getY() + gpsModeButton.getHeight() + 3;
@@ -3938,7 +3938,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 new Vec3(worldX, worldY, worldZ), targetPos,
                 resolveMarkerDisplayName(entity),
                 resolveEntitySpeedKmh(entity),
-                isGpsMarker(entity),
+                isGPSMarker(entity),
                 resolveMarkerAccentColor(player, playerVehicle, entity, kind)));
     }
 
@@ -4114,8 +4114,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return entity.getDeltaMovement().length() * 72.0;
     }
 
-    private boolean isGpsMarker(Entity entity) {
-        return entity instanceof RVP_BaseBullet bullet && isGpsAmmo(bullet);
+    private boolean isGPSMarker(Entity entity) {
+        return entity instanceof RVP_BaseBullet bullet && isGPSAmmo(bullet);
     }
 
     private int resolveMarkerAccentColor(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle, Entity entity, MarkerKind kind) {
@@ -4137,13 +4137,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         viewWorldZ = pos.z;
     }
 
-    private void applyGpsTarget(Vec3 pos, boolean bindNow, boolean openPanel) {
-        setGpsFields(pos);
+    private void applyGPSTarget(Vec3 pos, boolean bindNow, boolean openPanel) {
+        setGPSFields(pos);
         if (openPanel) {
             openSidebar(SidebarMode.GPS);
         }
         if (bindNow) {
-            bindGps();
+            bindGPS();
         }
     }
 

@@ -256,7 +256,7 @@ public final class GunnerProfile {
     }
     public List<String> getTargetTypes() { return List.copyOf(targetTypes); }
     public int getEngagementNetCooldownTick() { return engagementNetCooldownTick; }
-    public boolean isGpsPreferFarthest() { return gpsPreferFarthest; }
+    public boolean isGPSPreferFarthest() { return gpsPreferFarthest; }
     public double getSearchRadius() { return searchRadius; }
     public int getScanIntervalTick() { return scanIntervalTick; }
     public float getFireWindowDeg() { return fireWindowDeg; }

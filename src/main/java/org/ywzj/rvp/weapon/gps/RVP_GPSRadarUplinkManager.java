@@ -47,7 +47,7 @@ import java.util.UUID;
  * 键为弹体 entityId / 虚拟 flightUuid，超限整体清空（代价仅一轮立即更新，无正确性影响）。</p>
  */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
-public final class RVP_GpsRadarUplinkManager {
+public final class RVP_GPSRadarUplinkManager {
 
     /** 扫描周期（tick）：5 秒级改靶精度足够，扫描本身很轻（每玩家一次雷达锁解析 + 一次实体查询）。 */
     private static final int SCAN_INTERVAL_TICK = 10;
@@ -62,7 +62,7 @@ public final class RVP_GpsRadarUplinkManager {
     private static final Map<UUID, Long> VIRTUAL_LAST_UPDATE = new HashMap<>();
     private static int tickCounter;
 
-    private RVP_GpsRadarUplinkManager() {}
+    private RVP_GPSRadarUplinkManager() {}
 
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
@@ -81,7 +81,7 @@ public final class RVP_GpsRadarUplinkManager {
             if (!GPSTargetManager.isMode(player, RVP_ClientGPSState.Mode.RADAR)) {
                 continue;
             }
-            WeaponUnit weaponUnit = RVP_GpsModeSupport.operatedWeaponUnit(player);
+            WeaponUnit weaponUnit = RVP_GPSModeSupport.operatedWeaponUnit(player);
             if (weaponUnit == null) {
                 continue;
             }
@@ -126,7 +126,7 @@ public final class RVP_GpsRadarUplinkManager {
             }
             // 修正真值直写：不经 setTargetPos（避免重掷 GPS CEP 散布），GPS 制导源下一 tick 即读
             bullet.setGuidanceTargetPos(targetPos);
-            bullet.setSubmunitionGpsTarget(targetPos);
+            bullet.setSubmunitionGPSTarget(targetPos);
             if (ENTITY_LAST_UPDATE.size() >= STAMP_MAP_MAX) {
                 ENTITY_LAST_UPDATE.clear();
             }

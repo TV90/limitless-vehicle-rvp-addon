@@ -9,7 +9,7 @@ import java.util.OptionalDouble;
  */
 public class RVP_WindData {
 
-    /** 是否启用风漂，默认 false；仅非机枪类 RVP 实体弹道生效。 */
+    /** 无单位；是否启用风漂，默认 false；仅非机枪类 RVP 实体弹道生效。 */
     @SerializedName("enabled")
     private boolean enabled = false;
 
@@ -28,7 +28,7 @@ public class RVP_WindData {
     @SerializedName("response")
     private float response = 0.03f;
 
-    /** 风向垂直分量保留比例，范围 0～1，默认 0；0 表示仅使用水平风向。 */
+    /** 无单位；风向垂直分量保留比例，范围 0～1，默认 0；0 表示仅使用水平风向。 */
     @SerializedName("vertical_factor")
     private float verticalFactor = 0f;
 

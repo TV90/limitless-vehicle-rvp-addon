@@ -104,7 +104,7 @@ class RVP_GuidanceRuntimeMathTest {
 
     @Test
     void gpsCruiseSteersHorizontallyAndLevelsPositiveClimb() {
-        Vec3 guided = RVP_GuidanceRuntimeMath.steerGpsCruise(
+        Vec3 guided = RVP_GuidanceRuntimeMath.steerGPSCruise(
                 new Vec3(1, 1, 0),
                 new Vec3(0, -20, 100),
                 1.5,
@@ -121,7 +121,7 @@ class RVP_GuidanceRuntimeMathTest {
     /** 巡航段对下降同样改平：攻角气动下进入巡航的 reset 不再瞬时清零速度。 */
     @Test
     void gpsCruiseLevelsNegativeClimbToo() {
-        Vec3 guided = RVP_GuidanceRuntimeMath.steerGpsCruise(
+        Vec3 guided = RVP_GuidanceRuntimeMath.steerGPSCruise(
                 new Vec3(1, -1, 0),
                 new Vec3(0, -20, 100),
                 1.5,
@@ -137,7 +137,7 @@ class RVP_GuidanceRuntimeMathTest {
 
     @Test
     void gpsCruiseResetsVerticalVelocityOnlyOnEntry() {
-        Vec3 guided = RVP_GuidanceRuntimeMath.steerGpsCruise(
+        Vec3 guided = RVP_GuidanceRuntimeMath.steerGPSCruise(
                 new Vec3(1, -0.4, 0),
                 new Vec3(100, -20, 0),
                 1.0,

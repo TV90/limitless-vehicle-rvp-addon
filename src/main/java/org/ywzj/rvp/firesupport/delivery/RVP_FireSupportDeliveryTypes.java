@@ -206,7 +206,7 @@ public final class RVP_FireSupportDeliveryTypes {
         public void validateWeapon(ResourceLocation weaponId, RVP_FireSupportResolvedWeapon data,
                                    RVP_FireSupportProblemCollector problems, String path) {
             if (data.gpsGuided()) {
-                validateGpsProjectile(weaponId, data, problems, path);
+                validateGPSProjectile(weaponId, data, problems, path);
                 return;
             }
             if (data.kind() != RVP_EnumWeaponKind.MACHINEGUN && data.kind() != RVP_EnumWeaponKind.ROCKET) {
@@ -319,7 +319,7 @@ public final class RVP_FireSupportDeliveryTypes {
     }
 
     /** GPS 已提供固定世界目标，允许弹体保留本体推进/恒速逻辑，但仍拒绝空对空和人工控制链路。 */
-    private static void validateGpsProjectile(ResourceLocation weaponId, RVP_FireSupportResolvedWeapon data,
+    private static void validateGPSProjectile(ResourceLocation weaponId, RVP_FireSupportResolvedWeapon data,
                                                RVP_FireSupportProblemCollector problems, String path) {
         if (data.kind() == null || data.kind() == RVP_EnumWeaponKind.LASER
                 || data.kind() == RVP_EnumWeaponKind.TARGETING_POD) {

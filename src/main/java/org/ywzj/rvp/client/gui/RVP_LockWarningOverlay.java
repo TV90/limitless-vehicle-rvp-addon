@@ -30,8 +30,7 @@ import org.ywzj.vehicle.vehicle.pojo.WarnType;
  *   <li>被 ARH 导弹追踪：提示按箔条键释放箔条规避；</li>
  *   <li>被雷达锁定：提示按箔条键释放箔条规避。</li>
  * </ul>
- * 地面载具不显示本告警（坦克的烟雾/ECM 告警走独立分支，见
- * {@code docs/plan/RVP干扰物重构数据模型/RVP告警系统方案_20260816.md}）。
+ * 地面载具不显示本告警，坦克的烟雾/ECM 告警走独立分支。
  * IR/AIR/ARH 追踪状态由 {@code S2CMissileTrackAlert} 写入 {@link RVP_ClientLockWarningState}，
  * 雷达锁定由本体 {@link WarningReceiver} 的 RADAR_LOCK 告警判定。位置/字号固定，按屏幕
  * 分辨率（GUI 像素）自适应。</p>
