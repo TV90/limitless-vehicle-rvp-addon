@@ -28,9 +28,8 @@ public final class RVP_RuntimeIrGuidanceSource implements RVP_RuntimeGuidanceSou
                 && !projectile.hasTerminalIrTargetAcquired()
                 && !projectile.isSeekerShutOff()
                 && !projectile.hasSmokeBreakLock()) {
-            int interval = context.active().scanIntervalTick() != null
-                    ? context.active().scanIntervalTick()
-                    : 2;
+            // 末段首次红外捕获按本段间隔尝试。
+            int interval = context.active().resolveScanIntervalTick();
             if (projectile.getFlightTickCount() % interval == 0) {
                 target = RVP_RuntimeSeekerSupport.scanInfraredTarget(projectile, context.active());
                 if (target != null) {

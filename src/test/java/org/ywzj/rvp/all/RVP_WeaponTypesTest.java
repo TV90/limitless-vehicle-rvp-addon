@@ -2,13 +2,26 @@ package org.ywzj.rvp.all;
 
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.annotations.SerializedName;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
+import org.ywzj.rvp.guidance.RVP_GuidancePhase;
+import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeController;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataAdapter;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.custom.serialize.GsonUtil;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +65,53 @@ class RVP_WeaponTypesTest {
         assertEquals(RVP_EnumGuidanceType.GPS, data.getGuidanceData().getGuidanceType());
         assertEquals(RVP_EnumGuidanceType.IR,
                 data.getGuidanceData().getTerminalGuidance().getGuidanceType());
+    }
+
+    /** 对照真实加载、JSON 写回，以及飞行控制器在两个阶段实际排定的下一次扫描。 */
+    @ParameterizedTest(name = "scan_interval_tick 主/末 {0}/{1}，飞行间隔 {2}/{3}")
+    @CsvSource({",,2,2", "5,5,5,5", "0,0,1,1", "3,7,3,7"})
+    void scanIntervalSurvivesLoadingAndFlight(Integer mainInput, Integer terminalInput,
+                                               int mainInterval, int terminalInterval) {
+        var json = JsonParser.parseString("""
+                {"guidance_data":{"guidance_type":"ARM","terminal_guidance":{
+                  "guidance_type":"ARM","guidance_start_tick":20,"retain_main_guidance_until_capture":false}}}
+                """).getAsJsonObject();
+        var main = json.getAsJsonObject("guidance_data");
+        var terminal = main.getAsJsonObject("terminal_guidance");
+        String key = "scan_interval_tick";
+        if (mainInput != null) main.addProperty(key, mainInput);
+        if (terminalInput != null) terminal.addProperty(key, terminalInput);
+
+        // 生产加载器保留缺省，显式零经主、末段各自的 getter 读为 1。
+        var data = RVP_WeaponTypes.deserialize(json, RVP_EnumWeaponKind.MISSILE);
+        var guidance = data.getGuidanceData();
+        assertEquals(mainInput == null ? null : mainInterval, guidance.getScanIntervalTick());
+        assertEquals(terminalInput == null ? null : terminalInterval, guidance.getTerminalGuidance().getScanIntervalTick());
+        // 活动快照保留可空读数，光学跟踪与发射初始化的既有入口只读主段。
+        assertEquals(guidance.getScanIntervalTick(), data.resolveActiveGuidanceConfig(RVP_GuidancePhase.MAIN).scanIntervalTick());
+        assertEquals(guidance.getTerminalGuidance().getScanIntervalTick(),
+                data.resolveActiveGuidanceConfig(RVP_GuidancePhase.TERMINAL).scanIntervalTick());
+        assertEquals(mainInterval, data.resolveGuidanceScanIntervalTick());
+
+        // 写回的两个原字段逐个与输入比对，再用写回的制导配置驱动实体。
+        var encoded = GsonUtil.GSON.toJsonTree(new GuidanceJson(guidance)).getAsJsonObject();
+        var savedMain = encoded.getAsJsonObject("guidance_data");
+        assertEquals(main.get(key), savedMain.get(key));
+        assertEquals(terminal.get(key), savedMain.getAsJsonObject("terminal_guidance").get(key));
+        var reloaded = RVP_WeaponTypes.deserialize(encoded, RVP_EnumWeaponKind.MISSILE);
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level);
+        missile.initFromWeapon(reloaded, RVP_EnumWeaponKind.MISSILE, null, null, new Vec3(0, 100, 0),
+                new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, 1));
+        // 读取 ARM 实际写入的下一扫描刻，分别检查主段和刚切入的末段。
+        missile.tickCount = 10;
+        RVP_GuidanceRuntimeController.tick(missile);
+        assertEquals(RVP_GuidancePhase.MAIN, missile.getGuidancePhaseState().phase());
+        assertEquals(10 + mainInterval, missile.getAntiRadiationNextScanTick());
+        missile.tickCount = 20;
+        RVP_GuidanceRuntimeController.tick(missile);
+        assertEquals(RVP_GuidancePhase.TERMINAL, missile.getGuidancePhaseState().phase());
+        assertEquals(20 + terminalInterval, missile.getAntiRadiationNextScanTick());
     }
 
     @Test
@@ -138,4 +198,9 @@ class RVP_WeaponTypesTest {
         // 调用各武器注册回调共用的解析方法，覆盖预处理和 Gson 适配器的完整链路。
         return RVP_WeaponTypes.deserialize(JsonParser.parseString(json), kind);
     }
+
+    /** 只写回本次对照的制导字段，沿用武器数据的字段适配器。 */
+    private record GuidanceJson(
+            /** 武器 JSON 中的主段及其嵌套的末段配置。 */
+            @SerializedName("guidance_data") @JsonAdapter(RVP_GuidanceDataAdapter.class) RVP_GuidanceData guidance) {}
 }

@@ -36,7 +36,8 @@ public final class RVP_RuntimeAirGuidanceSource implements RVP_RuntimeGuidanceSo
                     if (acquired != null) return acquired(missile, acquired);
                     blocked = missile.isSeekerShutOff() || missile.isJamGracePeriodActive() || missile.hasSmokeBreakLock();
                 }
-                int interval = context.active().scanIntervalTick() == null ? 2 : context.active().scanIntervalTick();
+                // 指定目标尝试完毕后，按本段间隔判断是否自由搜索。
+                int interval = context.active().resolveScanIntervalTick();
                 if (!blocked && missile.getFlightTickCount() % interval == 0) {
                     // 调用专用红外候选扫描；不使用 RCS 距离，也不纳入箔条。
                     Entity scanned = RVP_RuntimeSeekerSupport.scanActiveInfraredTarget(missile, context.active());

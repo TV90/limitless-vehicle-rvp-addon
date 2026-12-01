@@ -27,7 +27,8 @@ public final class RVP_RuntimeTerminalSeekerHandoff {
         if (type != RVP_EnumGuidanceType.IR && type != RVP_EnumGuidanceType.ARH) {
             return RVP_GuidanceIntent.failed(type);
         }
-        int interval = context.active().scanIntervalTick() == null ? 2 : context.active().scanIntervalTick();
+        // 等待交接时，读取正在搜索的末段间隔。
+        int interval = context.active().resolveScanIntervalTick();
         if (projectile.getFlightTickCount() % interval != 0) return RVP_GuidanceIntent.failed(type);
         // 主段指定身份只能作为搜索候选；必须重新通过末段捕获门，不能直接套用持续跟踪门。
         Entity candidate = projectile.getTargetEntity();

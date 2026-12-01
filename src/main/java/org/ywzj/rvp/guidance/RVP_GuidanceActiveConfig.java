@@ -105,6 +105,11 @@ public record RVP_GuidanceActiveConfig(
         return maxLockAngle * 0.5f;
     }
 
+    /** 飞行期本阶段的扫描间隔，单位为 tick。缺省时沿用 2 tick，配置读数仍可为空。 */
+    public int resolveScanIntervalTick() {
+        return scanIntervalTick == null ? 2 : scanIntervalTick;
+    }
+
     private static <K, V> Map<K, V> immutableMapAllowingNullValues(Map<K, V> source) {
         if (source == null) {
             return null;
