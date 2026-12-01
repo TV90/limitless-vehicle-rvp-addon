@@ -30,7 +30,7 @@
       （源自上游 Torex 核爆视觉行为）
     - `org.ywzj.rvp.client.nuclear.RVP_ExplosionVisualManager`
       （源自上游 `explosionSmall` / `explosionLarge` 视觉行为）
-  - **素材复制**（SHA-256 与路径明细见 `docs/RVP_HBM临时资产迁移清单.md`）：
+  - **素材复制**（SHA-256 与路径明细见 `docs/现状/渲染与声音/HBM资产来源与清单.md`）：
     - `assets/ywzj_rvp/textures/nuclear/particle_base.png`
     - `assets/ywzj_rvp/textures/nuclear/flare.png`（2026-09-20 于本项目内补全 alpha 通道）
     - `assets/ywzj_rvp/textures/nuclear/shockwave.png`
