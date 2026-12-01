@@ -4,96 +4,102 @@ import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 
 /**
- * Runtime model for {@code fire_data}.
+ * 开火、点射、霰弹与过热配置。JSON 键 {@code fire_data}。
  */
 public class RVP_FireData {
 
+    /** 发射锁定门开关，无单位，默认 true；仅需要导引头锁定的发射段检查有效目标，不替代各制导类型自身的目标或照射条件。 */
     @SerializedName("require_lock")
     private boolean requireLock = true;
 
+    /** 开火模式，无单位，默认 FULL_AUTO，null 同样回退该模式；控制扳机、点射、蓄力及转管的发射节奏。 */
     @SerializedName("fire_mode")
     @JsonAdapter(RVP_EnumFireModeAdapter.class)
     private RVP_EnumFireMode fireMode = RVP_EnumFireMode.FULL_AUTO;
 
-    /**
-     * Optional spread override in degrees. When omitted, the weapon-level spread is used.
-     */
+    /** 发射角散布覆盖值，单位度，默认 null；有值时优先于武器顶层 inaccuracy，实际散布的负值按 0。 */
     @SerializedName("spread")
     private Float spread;
 
+    /** 每轮点射发数，无单位，默认 1，读取时至少为 1；仅 BURST 模式生效，轮内仍按 shoot_interval 间隔发射。 */
     @SerializedName("burst_count")
     private int burstCount = 1;
 
+    /** 点射轮间暂停时间，单位毫秒，默认 0，负值按 0；仅 BURST 模式在一轮结束后生效。 */
     @SerializedName("burst_delay")
     private long burstDelay = 0L;
 
-    /**
-     * Charge-up / spool-up duration in ticks.
-     */
+    /** 蓄力或转管达到满状态所需时间，单位 Tick，默认 10，负值按 0；CHARGE、MINIGUN、RAILGUN 使用，0 表示不等待蓄力。 */
     @SerializedName("charge_tick")
     private int chargeTick = 10;
 
-    /**
-     * Total decay duration from full charge/spin back to zero.
-     */
+    /** 满蓄力或满转速退回零所需时间，单位 Tick，默认 2，读取时至少为 1；停止对应蓄力或转管输入后生效。 */
     @SerializedName("charge_decay_tick")
     private int chargeDecayTick = 2;
 
-    /**
-     * Linear damage / muzzle-speed multiplier scale for charge-based fire modes.
-     */
+    /** 满蓄力时伤害与初速的倍率，无单位，默认 1，负值按 0；蓄力/转速比例在 1 与本值间插值，值不大于 1 时不放大。 */
     @SerializedName("charge_power_scale")
     private float chargePowerScale = 1f;
 
+    /** 每次成功射击增加的热量，单位热量点，默认 0，负值按 0；武器级 max_heat_count 为正且未被载具级过热配置覆盖时生效。 */
     @SerializedName("heat_count")
     private int heatCount = 0;
 
+    /** 武器级过热阈值，单位热量点，默认 0，负值按 0；0 关闭武器级过热，载具级配置存在时优先采用载具配置。 */
     @SerializedName("max_heat_count")
     private int maxHeatCount = 0;
 
+    /** 达到过热阈值时额外追加的热量，单位热量点，默认 30，负值按 0；仅当前过热配置启用时生效。 */
     @SerializedName("overheat_extra_heat")
     private int overheatExtraHeat = 30;
 
-    /** 过热文案的翻译键（如 overlay.ywzj_rvp.heat.loader）；空 = 默认“过热”。 */
+    /** 过热提示的默认翻译键或文本，无单位，默认 null（读取为空串）；过热启用时使用，空值可回退中文文案或默认“过热”。 */
     @SerializedName("heat_label")
     private String heatLabel;
 
-    /** 过热文案中文翻译键/文本；空时回退 heat_label。 */
+    /** 过热提示的中文翻译键或文本，无单位，默认 null（读取为空串）；中文界面使用，空值回退 heat_label。 */
     @SerializedName("heat_label_CN")
     private String heatLabelCn;
 
-    /**
-     * 停火后的过热恢复加速：每停火 1 秒，冷却速度额外增加该值（热/tick）。
-     * 0 = 保持固定 1 热/tick 冷却；默认只在部分机炮上启用。
-     */
+    /** 停火冷却加速量，单位为每停火一秒增加的热量点/Tick，默认 0，负值按 0；停火超过 20 Tick 后生效，最终冷却速度封顶 20 热量点/Tick。 */
     @SerializedName("heat_decay_accel")
     private double heatDecayAccel = 0.0;
 
-    /**
-     * Maximum off-axis launch angle in degrees.
-     * {@code null} keeps legacy unrestricted firing.
-     */
+    /** 允许发射的最大离轴角，单位度，默认 null（不增加此发射限制）；有值时负值按 0，并在发射前对发射方向检查。 */
     @SerializedName("max_off_axis_shoot_angle")
     private Integer maxOffAxisShootAngle;
 
+    /** 霰弹单批弹丸数，无单位，默认 0；读取数量至少为 1，原始值大于 1 才启用霰弹散布，实际总数还乘 canister_burst_count。 */
     @SerializedName("canister_count")
     private int canisterCount = 0;
 
+    /** 霰弹散布方式，无单位，默认 1，读取限制为 0～2；0 使用出生位置散布，1 使用角度散布，2 还读取分批延时参数。 */
     @SerializedName("canister_type")
     private int canisterType = 1;
 
+    /** 霰弹采样分布，无单位，默认 uniform；仅霰弹散布生效，null 或未知值回退枚举默认分布。 */
     @SerializedName("canister_distribution")
     private String canisterDistribution = RVP_EnumSpreadDistribution.UNIFORM.getSerializedName();
 
+    /** 霰弹散布轮廓，无单位，默认 circle；仅霰弹采样生效，不支持的形状由霰弹形状解析器回退。 */
     @SerializedName("canister_shape")
     private String canisterShape = RVP_EnumSpreadShape.CIRCLE.getSerializedName();
 
+    /** 霰弹散布幅度，默认 0.3，负值按 0；canister_type 为 0 时单位格，为 1 或 2 时单位度，仅启用霰弹散布时生效。 */
     @SerializedName("canister_diff")
     private float canisterDiff = 0.3f;
 
+    /**
+     * 霰弹分批延时参数，约定单位 Tick，默认 0，负值按 0；仅 canister_type 为 2 且值为正时读取。
+     * 当前调用方将本值用于弹丸出生点前移，与延时约定不一致，实际语义待核对，见 docs/README.md 的待核对实现偏差。
+     */
     @SerializedName("canister_burst_delay_time")
     private float canisterBurstDelayTime = 0f;
 
+    /**
+     * 霰弹批次数，无单位，默认 1，读取时至少为 1；与 canister_count 共同决定发射数量。
+     * 当前实现将两者相乘后在同一次发射生成，分批时序与 canister_burst_delay_time 的约定一并待核对。
+     */
     @SerializedName("canister_burst_count")
     private int canisterBurstCount = 1;
 

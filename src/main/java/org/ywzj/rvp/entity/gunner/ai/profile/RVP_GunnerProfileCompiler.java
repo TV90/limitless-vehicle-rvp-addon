@@ -79,7 +79,7 @@ public final class RVP_GunnerProfileCompiler {
 
     /** 对每种行为显式读取其强类型字段；未列出的 JSON 键已在进入此方法前拒绝。 */
     private static GunnerProfile configure(GunnerProfile view, String type, JsonObject config, String path,
-                                           int inheritedCiwsCooldown, boolean inheritedGpsPreference,
+                                           int inheritedCiwsCooldown, boolean inheritedGPSPreference,
                                            int inheritedEngagementWindow) {
         validateOrderedRanges(type, config, path);
         return switch (type) {
@@ -94,7 +94,7 @@ public final class RVP_GunnerProfileCompiler {
                     integer(config, "engagement_net_cooldown_tick", 100, 0, 1200, path));
             case "weapon_engagement" -> view
                     .targeting(List.of("rvp:missile", "vehicle", "monster", "player"),
-                            inheritedGpsPreference, 96.0, 10, inheritedEngagementWindow)
+                            inheritedGPSPreference, 96.0, 10, inheritedEngagementWindow)
                     .weapon(
                     (float) decimal(config, "fire_window_deg", 6.0, 0.1, 180.0, path),
                     decimal(config, "lead_scale", 1.0, 0.0, 10.0, path),

@@ -11,55 +11,51 @@ import java.util.List;
  */
 public class RVP_DetonateData {
 
-    /**
-     * 为 {@code true} 时先执行本分组中的自定义效果（{@code fire_data} 等），再触发 {@link #explosionData}；
-     * 为 {@code false} 时先爆炸再自定义效果。默认 {@code true}（与历史行为一致）。
-     */
+    /** 自定义落点效果与爆炸的执行顺序开关，无单位，默认 true；true 先执行点火、药水等效果再爆炸，false 顺序相反，仅有相应效果时生效。 */
     @SerializedName("effects_before_explosion")
     private boolean effectsBeforeExplosion = true;
 
-    /** 爆炸参数（{@link RVP_Explosion}，继承本体 {@link org.ywzj.vehicle.vehicle.pojo.Explosion}）。 */
+    /** 爆炸参数对象，无单位，默认 null；只有非空且 explode=true 才执行，字段语义见 RVP_Explosion。 */
     @SerializedName("explosion_data")
     private RVP_Explosion explosionData;
 
-    /** 点燃方块：范围、概率、是否灵魂火等。 */
+    /** 方块点火参数对象，无单位，默认 null；非空且点火概率为正、命中类型开关允许时执行，不配置则不点火。 */
     @SerializedName("fire_data")
     private FireEffectData fireData;
 
-    /** 区域药水云（{@link net.minecraft.world.entity.AreaEffectCloud}）。 */
+    /** 区域药水云参数对象，无单位，默认 null；非空且 effect 为有效效果 ID 时生成 AreaEffectCloud，不配置则不生成。 */
     @SerializedName("potion_cloud_data")
     private PotionCloudEffectData potionCloudData;
 
-    /** 对范围内活体直接施加状态效果（不生成云）。 */
+    /** 直接施加药水效果的参数对象，无单位，默认 null；非空且 effect 为有效效果 ID 时作用于范围内目标，不生成药水云。 */
     @SerializedName("potion_effect_data")
     private PotionCloudEffectData potionEffectData;
 
-    /** 在落点放置方块。 */
+    /** 落点放置方块参数对象，无单位，默认 null；非空且 block 为有效方块 ID 时执行，不配置则不放置。 */
     @SerializedName("place_block_data")
     private PlaceBlockEffectData placeBlockData;
 
-    /** 召唤闪电。 */
+    /** 落点闪电参数对象，无单位，默认 null；配置非空对象即尝试生成闪电，未配置时不生成。 */
     @SerializedName("lightning_data")
     private LightningEffectData lightningData;
 
-    /** 点燃范围内实体。 */
+    /** 范围内实体点燃参数对象，无单位，默认 null；非空且 seconds、radius 均为正时执行。 */
     @SerializedName("ignite_entity_data")
     private IgniteEntityEffectData igniteEntityData;
 
-    /** 范围击退。 */
+    /** 范围击退参数对象，无单位，默认 null；非空且 strength、radius 均为正时执行。 */
     @SerializedName("knockback_data")
     private KnockbackEffectData knockbackData;
 
-    /** 清除范围内可替换植物（草、花、树叶等）。 */
+    /** 清除落点附近可替换植物的参数对象，无单位，默认 null；非空且 radius 为正时执行。 */
     @SerializedName("clear_plants_data")
     private RadiusEffectData clearPlantsData;
 
+    /** 大威力爆炸扩展参数对象，无单位，默认 null；非空且 enabled=true、存在有效效果时执行，null 访问时回退关闭的默认对象。 */
     @SerializedName("hbm_effect_data")
     private RVP_HbmEffectData hbmEffectData;
 
-    /**
-     * 爆炸视觉配置列表；默认空列表。每项仅在启用且效果类型合法时发布，不改变伤害、半径与方块破坏。
-     */
+    /** 独立爆炸视觉列表，无单位，默认空列表；只有启用且类型有效的项发布，null 按空列表处理、空项滤除，不改变伤害和方块破坏。 */
     @SerializedName("visual_effect_data")
     private List<RVP_VisualEffectData> visualEffectData = List.of();
 
@@ -163,23 +159,23 @@ public class RVP_DetonateData {
     }
 
     public static class FireEffectData {
-        /** 水平扩散半径（格）。0 = 仅在命中面相邻空气格点火。 */
+        /** 方块点火的水平半径，单位格，默认 0，读取时最小为 0；点火效果启用后生效，0 仅尝试命中面相邻点。 */
         @SerializedName("radius")
         private int radius = 0;
 
-        /** 每个候选格点火概率 0–1。 */
+        /** 每个候选方块的点火概率，无单位，默认 1，读取时限制为 0～1；原始值非正时点火效果不启用。 */
         @SerializedName("chance")
         private float chance = 1f;
 
-        /** 使用灵魂火。 */
+        /** 灵魂火开关，无单位，默认 false；方块点火效果启用后选择灵魂火，否则使用普通火。 */
         @SerializedName("soul_fire")
         private boolean soulFire = false;
 
-        /** 方块命中时生效。 */
+        /** 方块命中时执行点火的开关，无单位，默认 true；需同时配置有效点火效果。 */
         @SerializedName("on_block")
         private boolean onBlock = true;
 
-        /** 实体命中时生效（在实体脚下扩散）。 */
+        /** 实体命中时执行点火的开关，无单位，默认 true；需同时配置有效点火效果，在命中实体脚下扩散。 */
         @SerializedName("on_entity")
         private boolean onEntity = true;
 
@@ -209,37 +205,34 @@ public class RVP_DetonateData {
     }
 
   /**
-     * 药水云 / 直接上 debuff 共用字段；{@code cloud_duration_ticks > 0} 时生成云，否则仅
-     * 使用直接施加逻辑。
+     * 药水云与直接施加状态效果的共用字段；外层配置键决定执行路径，云寿命仅在药水云路径使用。
      */
     public static class PotionCloudEffectData {
-        /** 效果 ID，如 {@code minecraft:slowness} 或 {@code slowness}。 */
+        /** 药水效果资源 ID，无单位，默认空串；空白或未注册 ID 不生效，可省略 minecraft 命名空间，药水云和直接效果均使用。 */
         @SerializedName("effect")
         private String effect = "";
 
+        /** 药水效果等级索引，无单位，默认 0（一级），读取时最小为 0；有效药水云或直接效果生效。 */
         @SerializedName("amplifier")
         private int amplifier = 0;
 
-        /** 施加给实体的效果时长（tick）。 */
+        /** 施加给实体的药水效果持续时间，单位 Tick，默认 100，读取时最小为 1；有效药水云或直接效果生效。 */
         @SerializedName("duration_ticks")
         private int durationTicks = 100;
 
-        /** 云存在时间（tick）；仅 {@code potion_cloud} 使用。 */
+        /** 药水云存在时间，单位 Tick，默认 200，读取时最小为 1；仅 potion_cloud_data 生成云时使用，不切换直接施加模式。 */
         @SerializedName("cloud_duration_ticks")
         private int cloudDurationTicks = 200;
 
-        /** 云半径。 */
+        /** 药水作用半径，单位格，默认 3，读取时最小为 0.5；药水云用作云半径，直接效果用作目标收集范围。 */
         @SerializedName("radius")
         private float radius = 3f;
 
-        /** 云每秒收缩量（可为 0）。 */
+        /** 药水云每 Tick 的半径增量，单位格/Tick，默认 0；仅生成药水云时使用，正值扩张、负值收缩。 */
         @SerializedName("radius_per_tick")
         private float radiusPerTick = 0f;
 
-        /**
-         * 目标过滤：{@code all}、{@code living}、{@code players}、{@code hostile}、
-         * {@code non_allied}（排除发射者载具乘员与 owner）。
-         */
+        /** 直接施加药水的目标过滤名，无单位，默认 living；接受 all/living/players/hostile/non_allied，空白回退 living，药水云路径不读取此项。 */
         @SerializedName("targets")
         private String targets = "living";
 
@@ -278,22 +271,19 @@ public class RVP_DetonateData {
 
     /** 在落点周围放置方块（骨粉、TNT 等）。 */
     public static class PlaceBlockEffectData {
-        /** 方块 ID，如 {@code minecraft:tnt}。 */
+        /** 放置方块的资源 ID，无单位，默认空串；空白或未注册 ID 不生效，可省略 minecraft 命名空间。 */
         @SerializedName("block")
         private String block = "";
 
-        /** 水平放置半径。 */
+        /** 放置方块的水平半径，单位格，默认 0，读取时最小为 0；有效放置效果中 0 只尝试落点。 */
         @SerializedName("radius")
         private int radius = 0;
 
+        /** 每个候选位置的放置概率，无单位，默认 1，读取时限制为 0～1；有效放置效果中生效。 */
         @SerializedName("chance")
         private float chance = 1f;
 
-        /**
-         * {@code air_only}：仅空气；
-         * {@code replaceable}：可被替换的方块（草、雪等）；
-         * {@code always}：强制覆盖（慎用）。
-         */
+        /** 方块替换模式，无单位，默认 air_only，null 回退 air_only；air_only 仅空气、replaceable 允许可替换方块、always 允许覆盖，其他值按空气条件处理。 */
         @SerializedName("replace_mode")
         private String replaceMode = "air_only";
 
@@ -320,7 +310,7 @@ public class RVP_DetonateData {
 
     /** 在落点召唤闪电。 */
     public static class LightningEffectData {
-        /** 是否对击中的实体造成闪电伤害。 */
+        /** 闪电伤害开关，无单位，默认 true；配置 lightning_data 时决定闪电是否仅作视觉。 */
         @SerializedName("damage")
         private boolean damage = true;
 
@@ -334,6 +324,7 @@ public class RVP_DetonateData {
     }
 
     public static class IgniteEntityEffectData extends RadiusEffectData {
+        /** 实体着火时间，单位秒，默认 5；原始值为正且继承的 radius 为正时生效，访问值最小为 1。 */
         @SerializedName("seconds")
         private int seconds = 5;
 
@@ -348,6 +339,7 @@ public class RVP_DetonateData {
     }
 
     public static class KnockbackEffectData extends RadiusEffectData {
+        /** 范围击退强度，单位格/Tick 的速度增量，默认 1.2；原始值为正且 radius 为正时生效，读取时最小为 0.05。 */
         @SerializedName("strength")
         private float strength = 1.2f;
 
@@ -362,9 +354,11 @@ public class RVP_DetonateData {
     }
 
     public static class RadiusEffectData {
+        /** 范围效果半径，单位格，默认 3；原始值为正时效果启用，读取时最小为 0.5，供点燃、击退与植物清除使用。 */
         @SerializedName("radius")
         private float radius = 3f;
 
+        /** 范围实体效果的目标过滤名，无单位，默认 living；空白回退 living，点燃和击退读取，植物清除不读取。 */
         @SerializedName("targets")
         private String targets = "living";
 

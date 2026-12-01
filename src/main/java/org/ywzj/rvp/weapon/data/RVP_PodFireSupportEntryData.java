@@ -14,47 +14,47 @@ import net.minecraft.resources.ResourceLocation;
  */
 public class RVP_PodFireSupportEntryData {
 
-    /** 条目 ID；同一武器内必须唯一（进入运行时 profile ID 与玩家选择持久化键）。 */
+    /** 条目标识，无单位，默认 null（读取为空串）；同一吊舱内唯一且须匹配小写字母、数字、下划线、点或连字符，否则不注册运行 profile。 */
     @SerializedName("id")
     private String id;
 
-    /** UI 显示名（中文）；吊舱地图工具直接显示本字符串。 */
+    /** 条目的中文显示名，无单位，默认 null；吊舱选择和呼叫提示使用，空值回退条目 id。 */
     @SerializedName("display_CN")
     private String displayCn;
 
-    /** 呼叫引导时长（Tick）：接受后进入 CALLING 阶段，期间可被玩家死亡/断线取消。 */
+    /** 呼叫引导时间，单位 Tick，默认 200，读取时最小为 20；条目注册为 CALLING 阶段后生效，期间允许死亡或断线取消。 */
     @SerializedName("call_duration_ticks")
     private int callDurationTicks = 200;
 
-    /** 目标点距玩家最大水平距离（格）；最小距离固定 0。 */
+    /** 目标相对玩家的最大水平距离，单位格（米），默认 2048，读取时最小为 0；内联火力支援请求校验生效。 */
     @SerializedName("max_target_distance_m")
     private double maxTargetDistanceM = 2048.0;
 
-    /** 单次呼叫最大弹数上限（保护值；实际弹数由 rounds_per_call 决定）。 */
+    /** 单次呼叫弹数上限，无单位，默认 8，读取时最小为 1；运行 profile 取本值与 rounds_per_call 较大者，实际弹数由后者决定。 */
     @SerializedName("max_rounds")
     private int maxRounds = 8;
 
-    /** 使用的真实 RVP 武器资源 ID（如 {@code rvp:f14d_mk84}）。 */
+    /** 投送使用的武器资源 ID，无单位，默认 null；必须为可解析的资源 ID，缺省或非法时本条目无效。 */
     @SerializedName("weapon")
     private String weapon;
 
-    /** 单次呼叫投送的弹数。 */
+    /** 每次呼叫实际投送弹数，无单位，默认 1，读取时最小为 1；用于内联 profile 的固定弹数规则。 */
     @SerializedName("rounds_per_call")
     private int roundsPerCall = 1;
 
-    /** 多发时相邻两弹的间隔（Tick）。 */
+    /** 相邻投送弹的间隔，单位 Tick，默认 40，null 回退 40，读取时最小为 1；单次多发投送时生效。 */
     @SerializedName("interval_ticks")
     private Integer intervalTicks = 40;
 
-    /** 命中点散布半径（米）；point 几何参数 radius_m 的默认值。 */
+    /** 命中点散布半径，单位格（米），默认 8，读取时最小为 0；作为 point 几何 radius_m 的默认值。 */
     @SerializedName("scatter_radius_m")
     private double scatterRadiusM = 8.0;
 
-    /** 独立入场方向（度）：弹体从发射点飞向目标的航向；空射投送建议配置（默认 0=北）。 */
+    /** 弹体入场航向，单位度，默认 0（北），null 回退 0；呼叫请求将其交给投送实现，空射方向使用该值。 */
     @SerializedName("inbound_heading_degrees")
     private Double inboundHeadingDegrees = 0.0;
 
-    /** 投送定义：{@code type} = 投送工厂类型 ID，{@code data} = 投送参数（形态与终端 profile 的 delivery 完全一致）。 */
+    /** 投送定义对象，无单位，默认 null；必须包含可用的 type，data 按对应投送工厂解析，无效条目不注册。 */
     @SerializedName("delivery")
     private JsonObject delivery;
 

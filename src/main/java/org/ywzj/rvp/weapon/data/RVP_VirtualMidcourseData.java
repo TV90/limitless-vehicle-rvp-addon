@@ -5,11 +5,11 @@ import com.google.gson.annotations.SerializedName;
 /**
  * 所有 RVP 导弹共用的虚拟中段配置，默认关闭，按武器显式启用。
  *
- * <p>阶段 B 由服务器 SavedData 持久化运行状态；本类只定义准入、恢复和安全上限。
+ * <p>服务器由 SavedData 持久化运行状态；本类只定义准入、恢复和安全上限。
  * 转向约束统一读取 {@link RVP_ProjectileData}，避免真实态与虚拟态使用两套机动参数。</p>
  */
 public final class RVP_VirtualMidcourseData {
-    /** 是否启用虚拟中段；默认 false，只有显式启用的武器生效。 */
+    /** 无单位；是否启用虚拟中段；默认 false，只有显式启用的武器生效。 */
     @SerializedName("enabled") private boolean enabled = false;
     /** 允许进入虚拟态的最小飞行时间，单位 tick，默认 0；仅在 {@code enabled=true} 时参与准入。 */
     @SerializedName("entry_min_flight_tick") private int entryMinFlightTick = 0;
@@ -25,7 +25,7 @@ public final class RVP_VirtualMidcourseData {
     @SerializedName("restore_ticket_radius") private int restoreTicketRadius = 1;
     /** 等待恢复区块可承载实体的超时，单位 tick，默认 200；超时丢弃记录。 */
     @SerializedName("restore_wait_timeout_tick") private int restoreWaitTimeoutTick = 200;
-    /** 虚拟积分间隔，单位 tick，默认 1；阶段 B 固定按 1 使用，暂不启用批量积分。 */
+    /** 虚拟积分间隔，单位 tick，默认 1；当前固定按 1 使用，暂不启用批量积分。 */
     @SerializedName("virtual_update_interval_tick") private int virtualUpdateIntervalTick = 1;
     /** 单枚导弹最大虚拟飞行时间，单位 tick，默认 12000；超过后丢弃。 */
     @SerializedName("max_virtual_flight_tick") private int maxVirtualFlightTick = 12000;
@@ -40,7 +40,7 @@ public final class RVP_VirtualMidcourseData {
      * 仅在 enabled=true 时校验；实际追踪、电视操控和改靶仍由各制导源运行，不限制导弹类型。
      */
     @SerializedName("target_update_mode") private String targetUpdateMode = "FIXED_SNAPSHOT";
-    /** 恢复超时策略；默认 DISCARD，阶段 B 只接受该值。 */
+    /** 无单位；恢复超时策略；默认 DISCARD，当前只接受该值。 */
     @SerializedName("on_restore_timeout") private String onRestoreTimeout = "DISCARD";
 
     /** @return 武器是否显式允许进入虚拟中段。 */
@@ -59,7 +59,7 @@ public final class RVP_VirtualMidcourseData {
     public int getRestoreTicketRadius() { return Math.max(0, Math.min(restoreTicketRadius, 2)); }
     /** @return 至少为 1 的恢复等待超时 Tick。 */
     public int getRestoreWaitTimeoutTick() { return Math.max(restoreWaitTimeoutTick, 1); }
-    /** 阶段 B 仍逐逻辑 Tick 积分；保留字段是为了后续 schema 演进。 */
+    /** 当前逐逻辑 Tick 积分；配置值不改变积分间隔。 */
     public int getVirtualUpdateIntervalTick() { return 1; }
     /** @return 至少为 1 的单次虚拟飞行 Tick 上限。 */
     public int getMaxVirtualFlightTick() { return Math.max(maxVirtualFlightTick, 1); }
@@ -67,8 +67,8 @@ public final class RVP_VirtualMidcourseData {
     public Double getCruiseAltitude() {
         return cruiseAltitude != null && Double.isFinite(cruiseAltitude) ? cruiseAltitude : null;
     }
-    /** @return 目标模式是否为阶段 B 支持的固定快照。 */
+    /** @return 目标模式是否为当前支持的固定快照。 */
     public boolean usesFixedSnapshotTarget() { return "FIXED_SNAPSHOT".equalsIgnoreCase(targetUpdateMode); }
-    /** @return 恢复超时策略是否为阶段 B 唯一安全策略 DISCARD。 */
+    /** @return 恢复超时策略是否为当前唯一支持策略 DISCARD。 */
     public boolean discardsOnRestoreTimeout() { return "DISCARD".equalsIgnoreCase(onRestoreTimeout); }
 }

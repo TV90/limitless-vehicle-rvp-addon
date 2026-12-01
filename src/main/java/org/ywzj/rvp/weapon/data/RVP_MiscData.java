@@ -7,31 +7,27 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 【已封印参数】{@code signal_intensity_factor_on_radar}（均匀雷达信号倍率，距离分区 Map）：
- * 2026-09-17 由 {@code ammo_radar_rcs_factor}（分角度）取代并<b>全量删除，刻意不再支持</b>。
- * 该参数极易与分角度因子、探测半径平方公式纠缠出单位/语义错误——2026-09-19 中继链
- * 探测半径塌缩为 √maxScan 的 BVR 失效事故即源于对它的重写（开发者 dtc10 与其奋战一晚，
- * 最终采取土办法封印：即使武器 JSON 里写了该键，Gson 也按未知键静默忽略，等效恒 1）。
- * 请勿在解析器或任何探测链中恢复此参数；放大探测距离请直接调大 ammo_radar_rcs_factor。
+ * 弹药 HUD/雷达名称、分角度雷达信号与炮兵地图配置。雷达信号仅使用
+ * {@code ammo_radar_rcs_factor}，不支持均匀距离分区信号倍率。
  */
 public class RVP_MiscData {
 
+    /** 按观测距离选择的 HUD 名称表，距离单位格、名称无单位；默认 0～500 格显示 MSL、500 格以上为空，null 回退默认表，空表不显示，最新弹跟踪可回退此前非空名称。 */
     @SerializedName("missile_name_on_hud")
     private Map<RVP_Range<Float>, String> missileNameOnHud = createDefaultHudNames();
 
+    /** 按观测距离选择的雷达名称表，距离单位格、名称无单位；默认 20 格及以上显示 MSL，null 回退默认表，空表或未命中区间时不显示名称。 */
     @SerializedName("missile_name_on_radar")
     private Map<RVP_Range<Float>, String> missileNameOnRadar = createDefaultRadarNames();
 
     /**
-     * 弹药分角度雷达信号因子 [迎头, 侧向, 尾向]（2026-09-17 取代旧
-     * signal_intensity_factor_on_radar 均匀倍率）：雷达探测该弹药的距程 =
-     * 雷达 max_scan_distance × 按弹体速度方向插值出的方向因子（与战机
-     * rvp_radar_rcs_factor 同款 sin³ 曲线，字段名加 ammo 与载具区分）。
-     * null = 未配置（等效 [1,1,1]）；单档钳 [0.01, 10]，可大于 1 增透。
+     * 弹药分角度雷达信号倍率 [迎头,侧向,尾向]，无单位，默认 null（等效 [1,1,1]）。
+     * 雷达探测距离按弹体方向插值倍率缩放；每档限制为 0.01～10，可大于 1。数组少于三项或含非有限值时整体回退默认倍率。
      */
     @SerializedName("ammo_radar_rcs_factor")
     private float[] ammoRadarRcsFactor;
 
+    /** 炮兵地图火控开关，无单位，默认 false；启用时开放对应地图/HUD入口，并使用地图目标点进行火控、弹道和初始速度处理。 */
     @SerializedName("artillery_map")
     private boolean artilleryMap;
 

@@ -337,7 +337,7 @@ public final class RVP_FireSupportAirstrikeRoutePlanner {
                     Vec3 displacement = horizontalDirection(center.subtract(centers.get(index - 1)), null);
                     Vec3 incoming = displacement == null ? lastValidHeading : displacement;
                     if (incoming == null) incoming = preferred;
-                    double leadDistance = calculateGpsTurnLeadDistance(
+                    double leadDistance = calculateGPSTurnLeadDistance(
                             incoming, preferred, carrierSpeedMetersPerTick, dynamics);
                     if (leadDistance > EPSILON) {
                         anchors.add(center.subtract(preferred.scale(leadDistance)));
@@ -509,7 +509,7 @@ public final class RVP_FireSupportAirstrikeRoutePlanner {
     }
 
     /** 按当前固定翼偏航限速估算转向航程，并附加 1.5 倍安全余量。 */
-    static double calculateGpsTurnLeadDistance(Vec3 incomingDirection, Vec3 desiredDirection,
+    static double calculateGPSTurnLeadDistance(Vec3 incomingDirection, Vec3 desiredDirection,
                                                double speed, AircraftDynamics dynamics) {
         Vec3 incoming = horizontalDirection(incomingDirection, null);
         Vec3 desired = horizontalDirection(desiredDirection, null);

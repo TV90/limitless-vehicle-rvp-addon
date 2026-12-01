@@ -36,7 +36,7 @@ public final class RVP_SubmunitionRunner {
         for (RVP_SubmunitionReleaseData release : data.getReleases()) {
             states.add(new WaveState(release));
         }
-        return new RVP_SubmunitionRunner(states, data.getGpsReleaseMaxDistance());
+        return new RVP_SubmunitionRunner(states, data.getGPSReleaseMaxDistance());
     }
 
     public void disableAll() {

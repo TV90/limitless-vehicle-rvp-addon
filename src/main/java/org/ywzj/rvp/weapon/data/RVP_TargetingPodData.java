@@ -7,43 +7,43 @@ import java.util.List;
 
 /**
  * 目标指示吊舱数据模型。JSON键 {@code targeting_pod_data}。
- * 适用于 {@code type: "rvp:targeting_pod"} 武器。
+ * 适用于 {@code type: "rvp:targetingpod"} 武器。
  */
 public class RVP_TargetingPodData {
 
-    /** 标记模式："entity"=仅实体标记, "block"=仅方块标记, "both"=同时执行 */
+    /** 标记模式，无单位，默认 entity，null 同样回退 entity；entity 仅实体、block 仅方块、both 两者均执行，大小写不敏感，其他值不执行标记。 */
     @SerializedName("mode")
     private String mode = "entity";
 
-    /** 实体标记扫描距离（格） */
+    /** 实体标记扫描距离，单位格，默认 200，读取时最小为 1；仅 entity 或 both 模式生效。 */
     @SerializedName("spot_range")
     private float spotRange = 200f;
 
-    /** 实体标记锥形半角（度） */
+    /** 实体标记扫描锥的半角，单位度，默认 15，读取时最小为 1；仅 entity 或 both 模式生效。 */
     @SerializedName("spot_angle")
     private float spotAngle = 15f;
 
-    /** 标记持续时间（tick） */
+    /** 标记有效时长，单位 Tick，默认 600，读取时最小为 1；用于实体和方块标记的到期时间。 */
     @SerializedName("mark_duration")
     private int markDuration = 600;
 
-    /** 实体标记的目标类型过滤：vehicle/player/living */
+    /** 实体目标类别列表，无单位，默认 [vehicle]，null 回退同一默认列表；仅实体标记生效，接受 vehicle/player/living，空列表不选中任何类别。 */
     @SerializedName("target_filter")
     private List<String> targetFilter = new ArrayList<>(List.of("vehicle"));
 
-    /** 方块标记射线最大距离（格），null时使用 laser_data.range */
+    /** 方块标记射线距离，单位格，默认 null；仅 block 或 both 模式生效，null 时使用 laser_data.range。 */
     @SerializedName("block_range")
     private Float blockRange = null;
 
-    /** 方块标记是否同时写入 GPS 目标点 */
+    /** 方块标记同时写入 GPS 目标点的开关，无单位，默认 true；仅方块标记成功后生效。 */
     @SerializedName("write_gps_target")
-    private boolean writeGpsTarget = true;
+    private boolean writeGPSTarget = true;
 
-    /** 标记是否共享给同队玩家 */
+    /** 标记共享给同队玩家的配置开关，无单位，默认 true；当前 getter 未见生产调用，共享范围须按待核对的实现偏差确认。 */
     @SerializedName("team_share")
     private boolean teamShare = true;
 
-    /** 内联火力支援条目列表（2026-10-13 坐标指示吊舱×火力支援整合）；空列表 = 该吊舱无打击能力。 */
+    /** 吊舱内联火力支援条目列表，无单位，默认空列表；非空且方块标记成功时尝试呼叫，null 也按空列表处理，无效条目不注册。 */
     @SerializedName("rvp_fire_support")
     private List<RVP_PodFireSupportEntryData> fireSupport = new ArrayList<>();
 
@@ -93,8 +93,8 @@ public class RVP_TargetingPodData {
         return blockRange;
     }
 
-    public boolean isWriteGpsTarget() {
-        return writeGpsTarget;
+    public boolean isWriteGPSTarget() {
+        return writeGPSTarget;
     }
 
     public boolean isTeamShare() {

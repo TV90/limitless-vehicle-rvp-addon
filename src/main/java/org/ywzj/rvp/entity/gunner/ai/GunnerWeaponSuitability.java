@@ -61,7 +61,7 @@ public final class GunnerWeaponSuitability {
      * @param target   候选目标
      * @return 存在有弹药、非冷却/装填、且能打击该目标的 GPS 武器时为 true
      */
-    public static boolean hasUsableGpsWeaponForTarget(WeaponUnit rootUnit, Entity target) {
+    public static boolean hasUsableGPSWeaponForTarget(WeaponUnit rootUnit, Entity target) {
         for (AbstractVehicleWeapon<?> weapon : rootUnit.getIndexedWeapons()) {
             AbstractVehicleWeapon<?> proxyWeapon = rootUnit.proxyWeapon(weapon);
             if (proxyWeapon == null || proxyWeapon.getData() == null || proxyWeapon.getData().getWeaponId() == null) {
@@ -73,7 +73,7 @@ public final class GunnerWeaponSuitability {
             }
             if (proxyWeapon instanceof RVP_WeaponBase rvpWeapon
                     && rvpWeapon.getData() != null
-                    && rvpWeapon.getData().isGpsMissile()
+                    && rvpWeapon.getData().isGPSMissile()
                     && canSelectForTarget(rootUnit, weapon, target)) {
                 return true;
             }
@@ -118,7 +118,7 @@ public final class GunnerWeaponSuitability {
         }
         // GPS 制导只打离地 ≤5m 的贴地/地面目标（远程点打击，不打升高/悬浮目标）
         // 调用虚拟目标开关，关闭地形查询时不使用占位高度进行武器高度门判定。
-        if (data.isGpsMissile()
+        if (data.isGPSMissile()
                 && !org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.ignoresTerrainHeight(target)
                 && altitudeAgl(target) > GPS_MAX_TARGET_AGL) {
             return false;

@@ -296,7 +296,7 @@ public final class RVP_MiniArtilleryMapOverlay implements IGuiOverlay {
             drawEntities(gg, mc, player, context, center, midX, midY, blocksPerPixel, partialTick,
                     contentX0, contentY0, contentX1, contentY1);
 
-            drawGpsAndMarks(gg, player, center, midX, midY, blocksPerPixel,
+            drawGPSAndMarks(gg, player, center, midX, midY, blocksPerPixel,
                     contentX0, contentY0, contentX1, contentY1);
 
             // 落点圆环（套住白十字）+ 落点白十字（全屏炮兵地图 CCIP 标记同款，缩至 40%）。
@@ -419,7 +419,7 @@ public final class RVP_MiniArtilleryMapOverlay implements IGuiOverlay {
     }
 
     /** GPS 航点 + TGT 标记：全屏地图同款 gps.png 图标（GPS 黄，12→4.8px），无文字标签。 */
-    private static void drawGpsAndMarks(GuiGraphics gg, LocalPlayer player, Vec3 center, int midX, int midY,
+    private static void drawGPSAndMarks(GuiGraphics gg, LocalPlayer player, Vec3 center, int midX, int midY,
                                         double blocksPerPixel, int contentX0, int contentY0,
                                         int contentX1, int contentY1) {
         ResourceLocation dimension = player.level().dimension().location();

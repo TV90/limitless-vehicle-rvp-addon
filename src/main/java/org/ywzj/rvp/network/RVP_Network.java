@@ -91,10 +91,10 @@ public class RVP_Network {
                 .decoder(C2SSetGPSTarget::decode)
                 .consumerMainThread(C2SSetGPSTarget::handle)
                 .add();
-        CHANNEL.messageBuilder(S2CGpsStateSync.class, id++)
-                .encoder(S2CGpsStateSync::encode)
-                .decoder(S2CGpsStateSync::decode)
-                .consumerMainThread(S2CGpsStateSync::handle)
+        CHANNEL.messageBuilder(S2CGPSStateSync.class, id++)
+                .encoder(S2CGPSStateSync::encode)
+                .decoder(S2CGPSStateSync::decode)
+                .consumerMainThread(S2CGPSStateSync::handle)
                 .add();
         CHANNEL.messageBuilder(S2CEnterHitlView.class, id++)
                 .encoder(S2CEnterHitlView::encode)

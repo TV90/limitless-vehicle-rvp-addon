@@ -17,7 +17,7 @@ import org.ywzj.rvp.config.RVP_SightFireDisguiseConfig;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.network.RVP_Network;
-import org.ywzj.rvp.network.S2CGpsStateSync;
+import org.ywzj.rvp.network.S2CGPSStateSync;
 import org.ywzj.rvp.sight.RVP_SightFireDisguise;
 import org.ywzj.rvp.sight.RVP_ScopeViewStateTable;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -214,7 +214,7 @@ public final class RVP_ProjectileSpawner {
             // GPS 坐标优先于实体锁定。布撒门槛读取原始坐标，制导仍使用既有散布。
             projectile.setTargetPos(context.designatedTarget());
             if (gpsGuided) {
-                projectile.setSubmunitionGpsTarget(context.designatedTarget());
+                projectile.setSubmunitionGPSTarget(context.designatedTarget());
             }
         }
         Vec3 launchVehicleVelocity = context.inheritVehicleVelocity() && context.sourceVehicle() != null
@@ -367,7 +367,7 @@ public final class RVP_ProjectileSpawner {
         if (gps != null && gps.dimension().equals(level.dimension().location())) {
             if (shooter instanceof ServerPlayer player) {
                 // 调用本项目 GPS 同步包：旧载具入口消费目标后立即把剩余列表回传给该玩家。
-                RVP_Network.CHANNEL.sendTo(S2CGpsStateSync.of(GPSTargetManager.snapshot(player)),
+                RVP_Network.CHANNEL.sendTo(S2CGPSStateSync.of(GPSTargetManager.snapshot(player)),
                         player.connection.connection, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT);
             }
             return new LegacyDesignatedTarget(gps.pos(), false);

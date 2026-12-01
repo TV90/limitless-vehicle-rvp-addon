@@ -34,23 +34,23 @@ public class RVP_ProjectileData {
     @SerializedName("gravity_in_water")
     private float gravityInWater = 0f;
 
-    /** 空中线性阻力系数，默认 0；仅未启用火箭发动机动力学的实体弹道生效。 */
+    /** 无单位；空中线性阻力系数，默认 0；仅未启用火箭发动机动力学的实体弹道生效。 */
     @SerializedName("drag")
     private float drag = 0f;
 
-    /** 水中线性阻力系数，默认 0；仅水中实体弹道生效。 */
+    /** 无单位；水中线性阻力系数，默认 0；仅水中实体弹道生效。 */
     @SerializedName("drag_in_water")
     private float dragInWater = 0f;
 
-    /** 是否在发射初速中叠加载具速度，默认 false；仅弹体生成时生效。 */
+    /** 无单位；是否在发射初速中叠加载具速度，默认 false；仅弹体生成时生效。 */
     @SerializedName("inherit_vehicle_velocity")
     private boolean inheritVehicleVelocity = false;
 
-    /** 是否在运动更新后恢复配置速率，默认 false；实体弹道和相关预测均生效。 */
+    /** 无单位；是否在运动更新后恢复配置速率，默认 false；实体弹道和相关预测均生效。 */
     @SerializedName("constant_speed")
     private boolean constantSpeed = false;
 
-    /** 是否让弹体姿态跟随速度方向，默认 true；实体态及虚拟态恢复姿态时生效。 */
+    /** 无单位；是否让弹体姿态跟随速度方向，默认 true；实体态及虚拟态恢复姿态时生效。 */
     @SerializedName("rotate_to_motion")
     private boolean rotateToMotion = true;
 
@@ -77,6 +77,7 @@ public class RVP_ProjectileData {
     private Double rvpMaxG;
 
     /**
+     * 无单位。
      * 是否启用气动转向统一求解，默认 false；仅实体与虚拟制导转向生效。阶段 S2 保持
      * false 以保证旧武器配置静默兼容；显式启用后，转角按动压减载并结算诱导阻力。
      */
@@ -94,6 +95,7 @@ public class RVP_ProjectileData {
     private Double rvpAttackAngleLimitDeg;
 
     /**
+     * 无单位。
      * 诱导阻力系数，无量纲，默认 null；仅 {@code rvp_aero_steering=true} 时生效。
      * 未配置时复用有效 {@code drag_coefficient}，0 表示显式关闭诱导阻力。
      */
@@ -136,7 +138,7 @@ public class RVP_ProjectileData {
     @SerializedName("rvp_launch_turn_rate_limit")
     private Float rvpLaunchTurnRateLimit;
 
-    /** 是否启用火箭发动机动力学，默认 false；启用后质量、推力和燃烧时间参与运动计算。 */
+    /** 无单位；是否启用火箭发动机动力学，默认 false；启用后质量、推力和燃烧时间参与运动计算。 */
     @SerializedName("has_rocket_engine")
     private boolean hasRocketEngine = false;
 
@@ -149,7 +151,7 @@ public class RVP_ProjectileData {
     private float[] engineNozzleOffset;
 
     /**
-     * 尾焰渲染缩放，默认 {@code 0.3}（2026-09-15 由 0.2 上调）。语义同本体
+     * 尾焰渲染缩放，默认 {@code 0.3}。语义同本体
      * {@code caliber/1000}，即数值 ≈ 弹体直径（格）；尾焰模型自身直径约 3.09 格，
      * RVP 新程序喷焰长度为 {@code 10*flame_scale} 格，最大直径为 {@code 3*flame_scale} 格，
      * 不按速度或亮度额外缩放；颜色、亮度和光晕由代码控制。旧模型自身直径约 3.09 格的通道保留。
@@ -159,7 +161,7 @@ public class RVP_ProjectileData {
     @SerializedName("flame_scale")
     private Float flameScale;
 
-    /** 弹体质量，默认 0；推力计算沿用此数值，阻力仅在质量小于 1 时按吨换算为千克；仅火箭发动机启用时生效。 */
+    /** 弹体质量，单位沿用本体动力学质量数值，默认 0；推力计算沿用此数值，阻力仅在质量小于 1 时按吨换算为千克；仅火箭发动机启用时生效。 */
     @SerializedName("mass")
     private float mass = 0f;
 
@@ -189,7 +191,7 @@ public class RVP_ProjectileData {
     @SerializedName("thrust_curve")
     private Map<RVP_Range<Integer>, Float> thrustCurve;
 
-    /** 是否启用第二脉冲发动机，默认 false；仅火箭发动机启用时生效。 */
+    /** 无单位；是否启用第二脉冲发动机，默认 false；仅火箭发动机启用时生效。 */
     @SerializedName("second_pulse")
     private boolean secondPulse = false;
 
@@ -210,6 +212,7 @@ public class RVP_ProjectileData {
     private float secondPulseBurnTime = 0f;
 
     /**
+     * 无单位。
      * 第二脉冲速度倍率触发阈值，无量纲，默认 0（关闭）；当前速度 ≤ 本值 × 当前生效极速时点火。
      * <p>当前生效极速 = {@code max_speed × altitude_max_speed_factor(当前高度)}，与 {@code clampSpeed}
      * 同一口径，因此低空/高空都会按同一"离极速还差多少"的比例触发；{@code max_speed} 未配置（不限速）
@@ -242,11 +245,12 @@ public class RVP_ProjectileData {
     @SerializedName("drag_coefficient")
     private float dragCoefficient = 0f;
 
-    /** 按世界 Y 高度配置的阻力倍率，字段默认 null；未配置时使用默认大气密度表，显式空表、未命中或非法值按 1.0 处理。 */
+    /** 按世界 Y 高度配置的阻力倍率，高度单位格、倍率无单位，字段默认 null；未配置时使用默认大气密度表，显式空表、未命中或非法值按 1.0 处理。 */
     @SerializedName("altitude_drag_factor")
     private Map<RVP_Range<Float>, Float> altitudeDragFactor;
 
     /**
+     * 高度单位格、倍率无单位。
      * 按世界 Y 高度配置的极速倍率，字段默认 null；<b>不存在默认分层表</b>——未配置、显式空表、
      * 非法值（null/非有限/≤0）一律按 1.0 处理，即极速保持 {@code max_speed} 原值不随高度变化。
      * 实际极速 = {@code max_speed × 当前高度倍率}，仅作用于钳制上限，不影响 min_speed；
@@ -259,7 +263,7 @@ public class RVP_ProjectileData {
 
     /**
      * 弹体碰撞箱边长（宽=高，单位格），默认 null → {@link #COLLISION_BOX_SIZE_DEFAULT}（1/16 格，
-     * 与实体注册尺寸一致，历史行为）；有限值钳 {@code [0.0625, 16]}。调大后直击命中（弹幕拦弹）
+     * 与实体注册尺寸一致）；有限值钳 {@code [0.0625, 16]}。调大后直击命中（弹幕拦弹）
      * 的几何窗口随之放大——命中结算、方块碰撞与弹间碰撞均按新碰撞箱判定；渲染与近炸触发
      * 半径不受影响（近炸探测盒按发射方弹体自身膨胀）。
      */
@@ -274,7 +278,7 @@ public class RVP_ProjectileData {
     @SerializedName("block_collision_safe_tick")
     private int blockCollisionSafeTick = 0;
 
-    /** 服务器权威风漂配置，默认使用禁用配置；仅配置 {@code wind_data.enabled=true} 时生效。 */
+    /** 无单位；服务器权威风漂配置，默认使用禁用配置；仅配置 {@code wind_data.enabled=true} 时生效。 */
     @SerializedName("wind_data")
     private RVP_WindData windData = new RVP_WindData();
 
@@ -303,6 +307,7 @@ public class RVP_ProjectileData {
     private float selfDestructDistance = -1f;
 
     /**
+     * 无单位。
      * 自毁行为，默认 {@code false}=消失（弹体直接移除）；{@code true}=爆炸——按弹药自身
      * 引信语义引爆（{@code detonateFuseAt}，继承 ON_FUSE 子母弹等引信配置）；弹药无爆炸
      * 配置时爆炸退化为消失。仅 {@link #selfDestructDistance} 生效时本字段有意义。

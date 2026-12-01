@@ -3,19 +3,19 @@ package org.ywzj.rvp.weapon.data;
 import com.google.gson.annotations.SerializedName;
 
 /**
- * Projectile lifecycle VFX parameters.
+ * 弹体生命周期的粒子、尾迹、曳光与水中视觉参数。
  */
 public class RVP_EffectsData {
 
-    /** 飞行轨迹粒子短名或资源 ID，默认 {@code minecraft:cloud}；写 {@code none} 时关闭。 */
+    /** 无单位；飞行轨迹粒子短名或资源 ID，默认 {@code minecraft:cloud}；写 {@code none} 时关闭。 */
     @SerializedName("trajectory_particle")
     private String trajectoryParticle = "minecraft:cloud";
 
-    /** 是否启用导弹原生尾迹，默认 null（按 true 处理）；仅导弹客户端尾迹生效。 */
+    /** 无单位；是否启用导弹原生尾迹，默认 null（按 true 处理）；仅导弹客户端尾迹生效。 */
     @SerializedName("missile_native_trail_enabled")
     private Boolean missileNativeTrailEnabled;
 
-    /** 导弹原生尾迹粒子覆盖 ID，默认空；非空时替代默认营火烟。 */
+    /** 无单位；导弹原生尾迹粒子覆盖 ID，默认空；非空时替代默认营火烟。 */
     @SerializedName("missile_native_trail_particle")
     private String missileNativeTrailParticle = "";
 
@@ -31,6 +31,7 @@ public class RVP_EffectsData {
     private Integer missileNativeTrailSpawnIntervalTick;
 
     /**
+     * 无单位。
      * 导弹尾迹采样密度倍率，默认 1；启用原生尾迹时限制为非负有限值。
      * {@code rvp_rocket_flame} 体积烟用它控制空间烟密度（上限 16），零关闭新增烟段；其它风格仍控制粒子数量。
      */
@@ -42,6 +43,7 @@ public class RVP_EffectsData {
     private Float missileNativeTrailOffset;
 
     /**
+     * 无单位。
      * 导弹尾迹粒子渲染尺寸倍率，默认 {@code 1}（原尺寸）。
      *
      * <p>本项让尾迹变粗；{@code rvp_rocket_flame} 体积烟按它缩放世界半径（最大 64 倍），
@@ -52,6 +54,7 @@ public class RVP_EffectsData {
     private Float missileNativeTrailParticleScale;
 
     /**
+     * 无单位。
      * 尾迹粒子风格，默认空（按 {@code vanilla} 处理）。
      *
      * <ul>
@@ -72,7 +75,7 @@ public class RVP_EffectsData {
     private String missileNativeTrailParticleStyle = "";
 
     /**
-     * 发射段贴地烟浪开关，默认 null（按风格推导：{@code rvp_rocket_flame} 时开启、其余关闭）。
+     * 发射段贴地烟浪开关，默认 null（按风格推导：{@code rvp_rocket_flame} 或 {@code rvp_kerosene_black_smoke} 时开启、其余关闭）。
      *
      * <p>对齐 HBM 发射台 {@code launchSmoke}：导弹发动机燃烧且距地高度不足
      * {@code 20} 格时（也含冷发射弹射段），客户端在弹体地面投影点生成横向冲刷的灰烟。
@@ -83,6 +86,7 @@ public class RVP_EffectsData {
     private Boolean missileNativeTrailGroundWash;
 
     /**
+     * 无单位。
      * 发射段烟柱加粗倍率，默认 {@code 1.0}（关闭）。
      *
      * <p>只影响发射段：粒子尺寸倍率在<b>一级燃烧窗口内</b>（同步的 {@code motorBurnEndTick}，
@@ -93,11 +97,11 @@ public class RVP_EffectsData {
     @SerializedName("missile_native_trail_launch_boost")
     private Float missileNativeTrailLaunchBoost;
 
-    /** 是否在推进燃烧期追加火焰，默认 null（按 true 处理）；仅推进弹体客户端表现生效。 */
+    /** 无单位；是否在推进燃烧期追加火焰，默认 null（按 true 处理）；仅推进弹体客户端表现生效。 */
     @SerializedName("missile_native_trail_extra_flame")
     private Boolean missileNativeTrailExtraFlame;
 
-    /** 是否在推进燃烧期追加烟尘，默认 null（按 true 处理）；仅推进弹体客户端表现生效。 */
+    /** 无单位；是否在推进燃烧期追加烟尘，默认 null（按 true 处理）；仅推进弹体客户端表现生效。 */
     @SerializedName("missile_native_trail_extra_smoke")
     private Boolean missileNativeTrailExtraSmoke;
 
@@ -111,6 +115,7 @@ public class RVP_EffectsData {
     private Integer missileNativeTrailHoldMinTicks;
 
     /**
+     * 无单位。
      * 尾迹凝结云 **alpha 保持期占寿命的比例**，默认 {@code null}（沿用代码默认 1.0）。
      *
      * <p>仅 {@code rvp_rocket_flame} 风格生效。体积烟在保持期内维持配置密度，
@@ -143,7 +148,7 @@ public class RVP_EffectsData {
     @SerializedName("missile_native_trail_fade_random_ticks")
     private Integer missileNativeTrailFadeRandomTicks;
 
-    /** 命中粒子短名或资源 ID，默认空（使用方块命中默认表现）；写 {@code none} 时关闭。 */
+    /** 无单位；命中粒子短名或资源 ID，默认空（使用方块命中默认表现）；写 {@code none} 时关闭。 */
     @SerializedName("impact_particle")
     private String impactParticle = "";
 
@@ -161,18 +166,15 @@ public class RVP_EffectsData {
         return vehicleImpactSparks;
     }
 
-    /** 爆炸附加粒子短名或资源 ID，默认空（使用原版爆炸粒子）；写 {@code none} 时关闭。 */
+    /** 无单位；爆炸附加粒子短名或资源 ID，默认空（使用原版爆炸粒子）；写 {@code none} 时关闭。 */
     @SerializedName("explosion_particle")
     private String explosionParticle = "";
 
-    /** 弹体命中瞬间即死亡（飞行时间过短、从未广播过轨迹粒子）时，在命中点补渲轨迹粒子簇。 */
+    /** 瞬时命中轨迹补渲开关，无单位，默认 null（关闭）；弹体尚未广播轨迹粒子即命中死亡时，在命中点补渲轨迹粒子簇。 */
     @SerializedName("impact_trail_particles")
     private Boolean impactTrailParticles;
 
-    /**
-     * 穿透丢弃路径（on_penetrate parent_action，PELE 等）专用命中补渲开关；
-     * 与 impact_trail_particles 互不联动，缺省关——该路径轨迹簇观感欠佳，仅 PELE 类子弹药显式开启。
-     */
+    /** 穿透丢弃路径的命中轨迹补渲开关，无单位，默认 null（关闭）；仅 on_penetrate 且 parent_action 丢弃路径生效，与 impact_trail_particles 独立。 */
     @SerializedName("penetrate_impact_trail_particles")
     private Boolean penetrateImpactTrailParticles;
 
@@ -199,19 +201,20 @@ public class RVP_EffectsData {
     @SerializedName("tracer_caliber")
     private Float tracerCaliber;
 
-    /** 机枪曳光红色通道，范围通常 0～1，默认 null（按 1）；仅机枪 Renderer 生效。 */
+    /** 无单位；机枪曳光红色通道，范围通常 0～1，默认 null（按 1）；仅机枪 Renderer 生效。 */
     @SerializedName("tracer_r")
     private Float tracerR;
 
-    /** 机枪曳光绿色通道，范围通常 0～1，默认 null（按 0.85）；仅机枪 Renderer 生效。 */
+    /** 无单位；机枪曳光绿色通道，范围通常 0～1，默认 null（按 0.85）；仅机枪 Renderer 生效。 */
     @SerializedName("tracer_g")
     private Float tracerG;
 
-    /** 机枪曳光蓝色通道，范围通常 0～1，默认 null（按 0.2）；仅机枪 Renderer 生效。 */
+    /** 无单位；机枪曳光蓝色通道，范围通常 0～1，默认 null（按 0.2）；仅机枪 Renderer 生效。 */
     @SerializedName("tracer_b")
     private Float tracerB;
 
     /**
+     * 无单位。
      * 机枪曳光长度倍率，默认 1.0（= 现状）。
      * 生效公式：长度 = min(0.3 × 当前速度 × 本倍率, 已飞距离 × 0.8) 格。
      * 0 表示不显示曳光；非法值（NaN/无穷）按 1.0 处理；上限 8。
@@ -219,7 +222,7 @@ public class RVP_EffectsData {
     @SerializedName("tracer_length_scale")
     private Float tracerLengthScale;
 
-    /** 线导视觉线：导弹与发射枢轴间绘制原版钓鱼线风格线缆。 */
+    /** 弹体到发射枢轴的线导视觉线开关，无单位，默认 null（关闭）；启用后按线缆渲染路径绘制，不改变制导方式。 */
     @SerializedName("wire_link_enabled")
     private Boolean wireLinkEnabled;
 
@@ -227,11 +230,7 @@ public class RVP_EffectsData {
     @SerializedName("particle_projectile_data")
     private RVP_ParticleProjectileData particleProjectileData = new RVP_ParticleProjectileData();
 
-    /**
-     * [RVP] 水中尾迹粒子 id（2026-10-02，仅 {@code rvp:torpedo} 消费）：水中巡航段每 tick
-     * 沿弹后生成（原版粒子命名空间全名，如 {@code minecraft:bubble}），空气中不生成——
-     * 水中观感即"雷迹气泡带"。客户端本地判定入水状态生成，零网络包。空串 = 关闭。
-     */
+    /** 鱼雷水中尾迹粒子资源 ID，无单位，默认 minecraft:bubble；仅 rvp:torpedo 水中客户端尾迹生成生效，null 或空白关闭。 */
     @SerializedName("water_trail_particle")
     private String waterTrailParticle = "minecraft:bubble";
 
@@ -242,17 +241,14 @@ public class RVP_EffectsData {
     private int waterTrailCount = 2;
 
     /**
+     * 无单位。
      * [RVP] 入水水花粒子 id（仅 {@code rvp:torpedo} 消费）：入水瞬间在入水点生成一簇
      * （默认 {@code minecraft:splash}）。客户端本地生成。空串 = 关闭。
      */
     @SerializedName("water_entry_particle")
     private String waterEntryParticle = "minecraft:splash";
 
-    /**
-     * [RVP] 入水音效 SoundEvent id（仅 {@code rvp:torpedo} 消费，如
-     * {@code minecraft:entity.player.splash}）。客户端本地播放（按与爆点/声源距离衰减）。
-     * 空串 = 无声。
-     */
+    /** 鱼雷入水音效资源 ID，无单位，默认空串；仅 rvp:torpedo 入水时客户端播放，空白或 null 表示无声。 */
     @SerializedName("water_entry_sound")
     private String waterEntrySound = "";
 

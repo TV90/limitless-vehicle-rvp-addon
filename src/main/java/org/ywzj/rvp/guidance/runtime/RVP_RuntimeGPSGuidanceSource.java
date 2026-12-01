@@ -6,7 +6,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceIntent;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeContext;
 import org.ywzj.rvp.guidance.RVP_RuntimeGuidanceSource;
 
-public final class RVP_RuntimeGpsGuidanceSource implements RVP_RuntimeGuidanceSource {
+public final class RVP_RuntimeGPSGuidanceSource implements RVP_RuntimeGuidanceSource {
 
     @Override
     public RVP_EnumGuidanceType type() {

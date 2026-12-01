@@ -19,4 +19,4 @@
 ./gradlew projectileSimulation "-PprojectileScenario=src/test/resources/projectile-inertia-simulation" "-PprojectileOutput=build/projectile-inertia-simulation/after"
 ```
 
-`RVP_ProjectileInertiaSimulationTest` 在默认 `build` 中自动读取全部 8 个场景，逐刻检查机头动压转角上限与真实角速度推进，并独立计算首次相对运动段最近距离，要求 <2 格。回放导出器仍保留一格目标停止球；它不会执行引信或伤害。物理条件、PIP 精度预算和前后对比见 [本轮实现与验证记录](../../../../docs/plan/RVP双轴惯量恢复与低动压机头限幅_20261103.md)。
+`RVP_ProjectileInertiaSimulationTest` 在默认 `build` 中自动读取全部 8 个场景，逐刻检查机头动压转角上限与真实角速度推进，并独立计算首次相对运动段最近距离，要求 <2 格。回放导出器仍保留一格目标停止球；它不会执行引信或伤害。原物理条件、PIP 精度预算和前后对比见[历史验证记录](../../../../docs/归档/plan/RVP双轴惯量恢复与低动压机头限幅_20261103.md)。

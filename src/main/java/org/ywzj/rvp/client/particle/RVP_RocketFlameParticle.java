@@ -47,7 +47,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  * </ul>
  * 贴图复用已迁移的 HBM {@code textures/nuclear/particle_base.png}（软圆斑底样，16×16，
  * RGB tint 乘算出颜色），独立 RenderType + 全亮光照，不依赖粒子图集/SpriteSet。
- * 数值来源见 {@code docs/plan/RVP弹道导弹尾迹HBM风格移植方案_20260915.md} 参数对照表。
+ * 当前尺寸、寿命与相位参数以本类常量和配置读取为准。
  *
  * <p><b>来源与许可</b>：移植自 HBM's Nuclear Tech Mod: Rebirth（LGPL-3.0），
  * 版权归其原作者及贡献者所有；并入本项目后随项目以 GPL-3.0 再分发

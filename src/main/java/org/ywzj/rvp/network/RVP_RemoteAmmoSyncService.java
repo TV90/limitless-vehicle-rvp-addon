@@ -73,7 +73,7 @@ public final class RVP_RemoteAmmoSyncService {
                 resolveDisplayName(bullet),
                 bullet.getWeaponKind(),
                 classify(player, bullet),
-                isGpsAmmo(bullet),
+                isGPSAmmo(bullet),
                 bullet.getCurrentSpeed() * 72.0,
                 bullet.getX(),
                 bullet.getY(),
@@ -99,7 +99,7 @@ public final class RVP_RemoteAmmoSyncService {
         return player.getTeam() != null && team != null && team.isAlliedTo(player.getTeam());
     }
 
-    private static boolean isGpsAmmo(RVP_BaseBullet bullet) {
+    private static boolean isGPSAmmo(RVP_BaseBullet bullet) {
         if (bullet.getWeaponId() == null) {
             return false;
         }

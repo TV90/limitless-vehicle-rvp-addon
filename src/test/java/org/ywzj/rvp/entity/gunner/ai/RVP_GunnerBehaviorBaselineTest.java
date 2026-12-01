@@ -179,8 +179,8 @@ class RVP_GunnerBehaviorBaselineTest {
                 "private static final double AIR_SEARCH_MULTIPLIER = 6.0;",
                 "return base * AIR_SEARCH_MULTIPLIER;",
                 "return Math.max(base, radarRange);",
-                "profile.isGpsPreferFarthest()",
-                "GunnerWeaponSuitability.hasUsableGpsWeaponForTarget",
+                "profile.isGPSPreferFarthest()",
+                "GunnerWeaponSuitability.hasUsableGPSWeaponForTarget",
                 "score(vehicle, weaponUnit, entity, launcher)",
                 // 乘员随载具隐身（2026-09-16）：骑乘候选（如隐身战机驾驶员）按所乘载具吃
                 // 分角度 RCS 因子，防止"AI 感知到驾驶员"绕过载具隐身
@@ -243,7 +243,7 @@ class RVP_GunnerBehaviorBaselineTest {
                 "profile.getEngagementNetCooldownTick()");
 
         assertOrdered(selection,
-                "profile.isGpsPreferFarthest()",
+                "profile.isGPSPreferFarthest()",
                 "if (targetIsAmmo)",
                 "distance > 200.0",
                 "findGuidedWeaponIndex(weaponUnit, target)",
@@ -251,7 +251,7 @@ class RVP_GunnerBehaviorBaselineTest {
         assertContainsAll(weaponActions,
                 "private static final int DEFAULT_MISSILE_COOLDOWN_TICK = 100;");
         assertOrdered(priority,
-                "if (data.isGpsMissile())",
+                "if (data.isGPSMissile())",
                 "return 1;",
                 "if (data.isAntiRadiationMissile())",
                 "return 2;",
@@ -264,7 +264,7 @@ class RVP_GunnerBehaviorBaselineTest {
                 "RVP_EnumGuidanceType.HITL_TV",
                 "return 6;");
         assertContainsAll(priority,
-                "data.isGpsMissile()",
+                "data.isGPSMissile()",
                 "data.isAntiRadiationMissile()",
                 "RVP_EnumGuidanceType.IR",
                 "RVP_EnumGuidanceType.AIR",
@@ -398,7 +398,7 @@ class RVP_GunnerBehaviorBaselineTest {
 
         assertOrdered(guidance,
                 "updateDesignation(gunner, vehicle, weaponUnit, targetPoint, barrelPoint, observations);",
-                "updateGpsTarget(gunner, vehicle, weaponUnit, targetPoint);",
+                "updateGPSTarget(gunner, vehicle, weaponUnit, targetPoint);",
                 "updateInFlightHitl(gunner, target, targetPoint, observations);");
         assertContainsAll(guidance,
                 "GPSTargetManager.set",

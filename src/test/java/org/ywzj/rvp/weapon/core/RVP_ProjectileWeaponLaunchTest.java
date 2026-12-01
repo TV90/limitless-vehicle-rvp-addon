@@ -59,7 +59,7 @@ class RVP_ProjectileWeaponLaunchTest {
                         RVP_GuidanceDataGPS.class));
         set(RVP_WeaponData.class, gpsData, "fireData",
                 gson.fromJson("{\"require_lock\":true}", RVP_FireData.class));
-        assertTrue(gpsData.isGpsMissile());
+        assertTrue(gpsData.isGPSMissile());
         assertTrue(gpsData.isRadarHoming(), "末端 ARH 会让 GPS 弹也被判为雷达制导");
         assertFalse(gpsData.launchPhaseRequiresSeekerLock(), "只按发射段制导判定，末端 ARH 不改变发射门");
         assertFalse(RVP_ProjectileWeapon.requiresServerSeekerLock(gpsData, null,

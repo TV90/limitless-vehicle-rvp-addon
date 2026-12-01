@@ -11,35 +11,35 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class RVP_CountermeasureSmokeData {
 
-    /** 云团存活 tick（含弹道飞行段），到点消散。 */
+    /** 烟雾弹总寿命，单位 Tick，默认 100，读取时最小为 1；包含爆炸前弹道阶段，到期销毁烟幕。 */
     @SerializedName("lifetime_tick")
     private int lifetimeTick = 100;
 
-    /** 云团最终半径（格），AABB 从 0 随时间膨胀到该值；需显著大于导弹近炸半径。 */
+    /** 烟幕最终半径，单位格，默认 10；仅烟幕爆炸后随时间扩张的遮蔽 AABB 生效，读取时最小为 1，非有限值回退默认值。 */
     @SerializedName("radius")
     private float radius = 10.0F;
 
-    /** 出膛初速（格/tick，沿发射装置瞄准方向，叠加载具速度）。 */
+    /** 烟雾弹出膛速度，单位格/Tick，默认 1；沿烟幕发射方向发射时生效，负值按 0，非有限值回退默认值。 */
     @SerializedName("speed")
     private float speed = 1.0F;
 
-    /** 下落加速度（格/tick²），用于出膛弹道飞行段。 */
+    /** 烟雾弹飞行阶段的向下速度增量，单位格/Tick²，默认 0.05；爆炸前弹道生效，负值按 0，非有限值回退默认值。 */
     @SerializedName("gravity")
     private float gravity = 0.05F;
 
-    /** 出膛后延迟该 tick 爆炸生成烟雾云。 */
+    /** 出膛后生成烟幕的延迟，单位 Tick，默认 10，读取时最小为 0；达到延迟后结束弹道阶段并开始扩张。 */
     @SerializedName("explode_tick")
     private int explodeTick = 10;
 
-    /** 烟雾上升速度（格/tick，即负重力语义）。 */
+    /** 烟幕上升速度配置，单位格/Tick，默认 0.03，负值按 0，非有限值回退默认值；当前 getter 未见生产调用，生效范围待核对。 */
     @SerializedName("rise_speed")
     private float riseSpeed = 0.03F;
 
-    /** 遮蔽强度 0~1（预留：后续分级遮蔽 / 视线衰减，当前仅作数据保留）。 */
+    /** 遮蔽强度预留值，无单位，默认 1，读取时限制在 0～1；当前生产烟幕不读取本值，不改变遮蔽判定。 */
     @SerializedName("opacity")
     private float opacity = 1.0F;
 
-    /** 风/随机飘移幅度（格/tick，预留）。 */
+    /** 烟幕漂移预留值，单位格/Tick，默认 0，非有限值回退 0；当前生产烟幕不读取本值，不改变漂移。 */
     @SerializedName("drift")
     private float drift = 0.0F;
 

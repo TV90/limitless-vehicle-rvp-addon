@@ -7,6 +7,7 @@ import java.util.Map;
 
 public class RVP_TerminalGuidanceData {
 
+    /** 末段制导类型，无单位，默认 NONE，null 同样回退 NONE；只允许现行末段类型，AIR 在读取时统一执行 IR 红外末制导。 */
     @SerializedName("guidance_type")
     private RVP_EnumGuidanceType guidanceType = RVP_EnumGuidanceType.NONE;
 
@@ -34,30 +35,42 @@ public class RVP_TerminalGuidanceData {
         return seekerSearchDistanceRange;
     }
 
+    /** 末段主动导引头的开机距离，单位格，默认 256，负值按 0；相应主动开机与捕获路径读取，不能替代末段跟踪距离范围。 */
     @SerializedName("active_radar_activation_range")
     private int activeRadarActivationRange = 256;
 
+    /** 末段导引头搜索的完整视场角，单位度，默认 5，负值按 0；搜索锥角按本值的一半计算，仅末段搜索时生效。 */
     @SerializedName("max_lock_angle")
     private int maxLockAngle = 5;
 
+    /** 末段目标或记忆点的跟踪距离范围，单位格，默认 null（不增加距离门控）；未单独设置搜索距离时捕获范围也沿用本值。 */
     @SerializedName("guidance_target_distance_range")
     private RVP_Range<Float> guidanceTargetDistanceRange;
 
+    /** 允许切入末段的最早总飞行时间，单位 Tick，默认 null（不增加时间条件），显式负值按 0；须与其他非 null 启动条件同时满足。 */
     @SerializedName("guidance_start_tick")
     private Integer guidanceStartTick;
 
+    /** 允许切入末段的最大三维目标距离，单位格，默认 null（不增加距离条件），显式负值按 0；有值时须有有效目标距离并与其他条件同时满足。 */
     @SerializedName("guidance_start_dist")
     private Float guidanceStartDist;
 
+    /** 允许切入末段的最大水平目标距离，单位格，默认 null（不增加水平距离条件），显式负值按 0；与其他非 null 启动条件同时满足。 */
     @SerializedName("guidance_start_horizontal_dist")
     private Float guidanceStartHorizontalDist;
 
+    /** 末段目标或记忆点的离地高度范围，单位格，默认 null（不增加高度门控）；仅末段跟踪与对应目标包线判定使用。 */
     @SerializedName("guidance_altitude_range")
     private RVP_Range<Float> guidanceAltitudeRange;
 
+    /** 末段发射后跟踪的单侧角上限，单位度，默认 60，负值按 0；用于末段角度门控，不按完整视场除以二。 */
     @SerializedName("max_guidance_angle")
     private int maxGuidanceAngle = 60;
 
+    /**
+     * 末段导引头自主搜索间隔，单位 Tick，默认 null；约定 null 不主动扫描，显式值读取时至少为 1。
+     * 当前末段搜索调用方在 null 时回退 2 Tick 扫描，生效语义待核对，见 docs/README.md 的待核对实现偏差。
+     */
     @SerializedName("scan_interval_tick")
     private Integer scanIntervalTick;
 
@@ -69,15 +82,19 @@ public class RVP_TerminalGuidanceData {
     @SerializedName("predict_target_pos")
     private boolean predictTargetPos = false;
 
+    /** 末段辅助瞄准点的高度偏移上限，单位格，默认 null（不启用）；非零值在末段目标塑形时使用，允许负值，实际偏移绝对值不超过水平距离。 */
     @SerializedName("top_attack_height")
     private Float topAttackHeight;
 
+    /** 末段跟踪的运动方向角度门，无单位，默认 null（不增加门控）；键为距离区间（格），值为方向夹角区间（度），只在末段使用。 */
     @SerializedName("guidance_angle_gate")
     private Map<RVP_Range<Float>, RVP_Range<Float>> guidanceAngleGate;
 
+    /** 末段角度门连续不满足到脱锁所需时间，单位 Tick，默认 20，负值按 0；仅末段角度门启用时使用。 */
     @SerializedName("angle_gate_lock_out_tick")
     private int angleGateLockOutTick = 20;
 
+    /** 末段失锁后继续飞向记忆目标点的开关，无单位，默认 false；仅具备目标记忆的末段制导源使用，主段开关不会覆盖本值。 */
     @SerializedName("enable_inertial_guidance")
     private boolean enableInertialGuidance = false;
 

@@ -129,7 +129,7 @@ public class RVP_GPSOverlay {
             if (bullet.getOwner() != player) {
                 continue;
             }
-            if (!isGpsAmmo(bullet)) {
+            if (!isGPSAmmo(bullet)) {
                 continue;
             }
             Vec3 target = bullet.getTargetPos();
@@ -156,7 +156,7 @@ public class RVP_GPSOverlay {
         return false;
     }
 
-    private static boolean isGpsAmmo(RVP_BaseBullet bullet) {
+    private static boolean isGPSAmmo(RVP_BaseBullet bullet) {
         ResourceLocation weaponId = bullet.getWeaponId();
         if (weaponId == null) {
             return false;

@@ -64,7 +64,7 @@ public class RVP_GPSPanelScreen extends Screen {
         modeButton = addRenderableWidget(Button.builder(modeLabel(), b -> {
                     Minecraft mc = Minecraft.getInstance();
                     if (mc.player != null) {
-                        RVP_ClientGPSUtil.toggleGpsMode(mc.player);
+                        RVP_ClientGPSUtil.toggleGPSMode(mc.player);
                         b.setMessage(modeLabel());
                     }
                 })
@@ -89,7 +89,7 @@ public class RVP_GPSPanelScreen extends Screen {
         if (mc.player == null) {
             return;
         }
-        RVP_ClientGPSUtil.clearGpsTarget(mc.player);
+        RVP_ClientGPSUtil.clearGPSTarget(mc.player);
         if (modeButton != null) {
             modeButton.setMessage(modeLabel());
         }
@@ -113,7 +113,7 @@ public class RVP_GPSPanelScreen extends Screen {
             double z = Double.parseDouble(zBox.getValue().trim());
             ResourceLocation dim = mc.player.level().dimension().location();
             Vec3 pos = new Vec3(x, y, z);
-            RVP_ClientGPSUtil.setGpsTarget(mc.player, dim, pos);
+            RVP_ClientGPSUtil.setGPSTarget(mc.player, dim, pos);
             if (modeButton != null) {
                 modeButton.setMessage(modeLabel());
             }

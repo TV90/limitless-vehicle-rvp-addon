@@ -8,10 +8,7 @@ import com.google.gson.annotations.SerializedName;
  */
 public class RVP_SubmunitionSpreadData {
 
-    /**
-     * Simple axis velocity jitter (MCH {@code BombletDiff}). Used when {@link #canisterDiff} is 0
-     * and {@link #mode} is {@code box}.
-     */
+    /** 子体水平速度轴的随机扰动全宽（竖直轴全宽为其一半），单位格/Tick，默认 0，读取时最小为 0；仅未进入圆锥、云径向或 canister 速度模式时生效。 */
     @SerializedName("box_spread")
     private float boxSpread = 0f;
 
@@ -19,27 +16,23 @@ public class RVP_SubmunitionSpreadData {
         this.boxSpread = boxSpread;
     }
 
-    /**
-     * 散布模式，默认 {@code box}；接受 {@code box}/{@code canister}/{@code stratified_cone}/
-     * {@code cloud_radial_horizontal}。其中云径向模式仅改变速度，使用子体最终出生位置相对释放点的
-     * 水平投影作为外散方向。
-     */
+    /** 散布模式，无单位，默认 box；支持 box/canister/stratified_cone/cloud_radial_horizontal。专用圆锥或云径向模式优先，其他情况下 canister_diff 为正仍使用 canister。 */
     @SerializedName("mode")
     private String mode = "box";
 
-    /** canister 散布类型，默认 1；0 改位置，1/2 改速度方向，读取时限制为 0～2。 */
+    /** canister 散布作用方式，无单位，默认 1，读取时限制为 0～2；0 改出生位置，1/2 改速度方向，仅 canister 模式生效。 */
     @SerializedName("canister_type")
     private int canisterType = 1;
 
-    /** canister 位置或角度散布强度，默认 0.3；canister 模式下限制为非负。 */
+    /** canister 散布强度，默认 0.3，读取时最小为 0；type=0 时单位格，type=1/2 时单位度；非专用模式中正值也会启用 canister。 */
     @SerializedName("canister_diff")
     private float canisterDiff = 0.3f;
 
-    /** canister 采样分布，默认 {@code uniform}；仅 canister 模式生效。 */
+    /** canister 采样分布名，无单位，默认 uniform；仅 canister 模式生效，非法值回退 uniform。 */
     @SerializedName("canister_distribution")
     private String canisterDistribution = RVP_EnumSpreadDistribution.UNIFORM.getSerializedName();
 
-    /** canister 采样形状，默认 {@code circle}；仅 canister 模式生效。 */
+    /** canister 采样形状名，无单位，默认 circle；仅 canister 模式生效，按 RVP_EnumSpreadShape.forCanister 选择可用形状。 */
     @SerializedName("canister_shape")
     private String canisterShape = RVP_EnumSpreadShape.CIRCLE.getSerializedName();
 
@@ -54,15 +47,16 @@ public class RVP_SubmunitionSpreadData {
     @SerializedName("cone_radial_speed")
     private Float coneRadialSpeed;
 
-    /** 圆锥轴模式，默认 {@code world_down}；首版仅接受世界正下方向，未知值回退该值。 */
+    /** 分层圆锥轴标记，无单位，默认 world_down；当前圆锥模式固定沿世界正下方向，其他配置值同样按 world_down 读取。 */
     @SerializedName("cone_axis")
     private String coneAxis = "world_down";
 
-    /** 径向采样模式，默认 {@code uniform_area}；首版未知值回退均匀立体角采样。 */
+    /** 分层圆锥采样分布标记，无单位，默认 uniform_area；当前圆锥实现固定使用均匀立体角采样，配置此标记不切换算法。 */
     @SerializedName("radial_distribution")
     private String radialDistribution = "uniform_area";
 
     /**
+     * 无单位。
      * 分层圆锥水平方位来源，默认 {@code golden_angle}；仅 {@code mode=stratified_cone} 时生效。
      * {@code golden_angle} 按子体序号使用黄金角分层，{@code spawn_radial} 使用子体最终出生位置
      * 相对当波释放中心的 X/Z 外向方向。未知值或 null 回退 {@code golden_angle}。
@@ -70,11 +64,11 @@ public class RVP_SubmunitionSpreadData {
     @SerializedName("cone_azimuth_mode")
     private String coneAzimuthMode = "golden_angle";
 
-    /** 方位角分层内随机扰动比例，范围 0～1，默认 0；仅分层圆锥模式生效。 */
+    /** 无单位；方位角分层内随机扰动比例，范围 0～1，默认 0；仅分层圆锥模式生效。 */
     @SerializedName("azimuth_jitter")
     private float azimuthJitter = 0f;
 
-    /** 径向分层内随机扰动比例，范围 0～1，默认 0；仅分层圆锥模式生效。 */
+    /** 无单位；径向分层内随机扰动比例，范围 0～1，默认 0；仅分层圆锥模式生效。 */
     @SerializedName("radial_jitter")
     private float radialJitter = 0f;
 
@@ -87,6 +81,7 @@ public class RVP_SubmunitionSpreadData {
     private float cloudDirectionJitter = 0f;
 
     /**
+     * 无单位。
      * 权威云水平径向速度随机比例，默认 {@code 0}；仅
      * {@code mode=cloud_radial_horizontal} 时生效。每枚子体的 {@code launch_speed}
      * 独立乘以 {@code [1-value, 1+value]} 内的均匀随机倍率；有限值限制为

@@ -85,7 +85,7 @@ class RVP_FireSupportDeliveryTypesTest {
     }
 
     @Test
-    void capabilityValidationAcceptsGpsChainsAndRejectsAirToAir() {
+    void capabilityValidationAcceptsGPSChainsAndRejectsAirToAir() {
         ResourceLocation weaponId = new ResourceLocation("rvp", "test");
         RVP_FireSupportResolvedWeapon guidedRocket = new RVP_FireSupportResolvedWeapon(
                 RVP_EnumWeaponKind.ROCKET, RVP_EnumGuidanceType.GPS, false, false,
@@ -100,21 +100,21 @@ class RVP_FireSupportDeliveryTypesTest {
                 .validateWeapon(weaponId, guidedRocket, airProblems, "weapon");
         airProblems.throwIfAny();
 
-        RVP_FireSupportResolvedWeapon terminalGpsMissile = new RVP_FireSupportResolvedWeapon(
+        RVP_FireSupportResolvedWeapon terminalGPSMissile = new RVP_FireSupportResolvedWeapon(
                 RVP_EnumWeaponKind.MISSILE, RVP_EnumGuidanceType.NONE, true, false,
                 true, false, false, false, false, 1200, 0, false, 10.0F, 2.0F);
         RVP_FireSupportProblemCollector terminalGroundProblems = new RVP_FireSupportProblemCollector();
         RVP_FireSupportDeliveryTypes.get(RVP_FireSupportDeliveryTypes.GROUND_LAUNCHED_PROJECTILE)
-                .validateWeapon(weaponId, terminalGpsMissile, terminalGroundProblems, "weapon");
+                .validateWeapon(weaponId, terminalGPSMissile, terminalGroundProblems, "weapon");
         terminalGroundProblems.throwIfAny();
 
-        RVP_FireSupportResolvedWeapon nonGpsBomb = new RVP_FireSupportResolvedWeapon(
+        RVP_FireSupportResolvedWeapon nonGPSBomb = new RVP_FireSupportResolvedWeapon(
                 RVP_EnumWeaponKind.BOMB, RVP_EnumGuidanceType.NONE, false, false,
                 false, false, false, 1200, 0, false, 10.0F, 2.0F);
-        RVP_FireSupportProblemCollector nonGpsGroundProblems = new RVP_FireSupportProblemCollector();
+        RVP_FireSupportProblemCollector nonGPSGroundProblems = new RVP_FireSupportProblemCollector();
         RVP_FireSupportDeliveryTypes.get(RVP_FireSupportDeliveryTypes.GROUND_LAUNCHED_PROJECTILE)
-                .validateWeapon(weaponId, nonGpsBomb, nonGpsGroundProblems, "weapon");
-        assertThrows(IllegalArgumentException.class, nonGpsGroundProblems::throwIfAny);
+                .validateWeapon(weaponId, nonGPSBomb, nonGPSGroundProblems, "weapon");
+        assertThrows(IllegalArgumentException.class, nonGPSGroundProblems::throwIfAny);
 
         RVP_FireSupportResolvedWeapon airToAirMissile = new RVP_FireSupportResolvedWeapon(
                 RVP_EnumWeaponKind.MISSILE, RVP_EnumGuidanceType.AIR, true, true,

@@ -18,167 +18,129 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.List;
 
 /**
- * 七个公开 {@code rvp:*} 武器类型共用的数据模型（{@code data/rvp/weapons/<id>.json}）。
+ * 八个公开 {@code rvp:*} 武器类型共用的数据模型（{@code data/rvp/weapons/<id>.json}）。
  *
  * <p>配置应使用 {@code *_data} 分组字段；语义访问统一通过本类 getter。
  * 各分组字段的 JavaDoc 以对应 {@code RVP_*Data} 类为准（样板见 {@link RVP_FireData}）。</p>
  */
 public class RVP_WeaponData extends BaseVehicleWeaponData {
 
-    /** 是否在 HUD 中显示 MSL 导弹指示器（菱形框+距离）。 */
+    /** 本弹药 HUD 菱形与距离指示开关，无单位，默认 false；客户端跟踪本弹药时生效。 */
     @SerializedName("show_msl_indicator")
     private boolean showMslIndicator = false;
 
-    /**
-     * 中文名（可选，2026-09-28 数据文件双语名机制）：中文环境（zh_*）客户端 UI 显示本字段，
-     * 其它语言显示基类 {@code name}。经 S2C 资产全量同步客户端自动可得，零网络改动。
-     * 解析统一走 {@code RVP_LangHelper.resolveWeaponName}（服务端恒返回 name）。
-     */
+    /** 中文显示名，无单位，默认空串；仅中文语言环境优先使用，空值回退基类 name，其他语言继续使用 name。 */
     @SerializedName("name_CN")
     private String nameCn = "";
 
-    /**
-     * 工坊武器图标覆盖（可选）：相对 {@code apricityui:apricity/icons/workshop/} 的 PNG 路径，
-     * 例如 {@code "tank_ammo_pele_outline.png"}。同一张图可被多个武器复用，无需按武器 ID 复制；
-     * 留空时回退到按武器注册 ID 的 {@code <namespace>/<path>.png}。仅客户端工坊界面消费。
-     */
+    /** 工坊图标覆盖路径，无单位，默认空串；相对 apricityui:apricity/icons/workshop/ 的 PNG 路径，仅客户端工坊使用，空值回退按武器 ID 查找图标。 */
     @SerializedName("workshop_icon")
     private String workshopIcon = "";
 
+    /** 战术地图武器图标资源路径，无单位，默认空串；仅客户端地图使用，空值或无效图标回退自动选择的武器图标。 */
     @SerializedName("tactical_map_icon")
     private String tacticalMapIcon = "";
     /** 根级 {@code caliber} 是否在当前武器 JSON 中实际配置且不为 null；用于区分基类默认 5.8 mm。 */
     private transient boolean rootCaliberConfigured;
     private transient RVP_EnumWeaponKind weaponKind = RVP_EnumWeaponKind.ROCKET;
 
-    /** 子类型标签（如 incendiary），供逻辑分支或显示；非 MCH 迁移字段。 */
+    /** 弹药子类型标签，无单位，默认空串，null 按空串读取；当前生产未读取此标签，不作为弹种分支依据。 */
     @SerializedName("sub_type")
     private String subType = "";
 
-    /** 开火模式、散布、点射/蓄力等，见 {@link RVP_FireData}。 */
+    /** 开火配置对象，无单位，默认使用完整默认对象；武器发射时读取点射、蓄力、散布等参数，null 回退默认对象。 */
     @SerializedName("fire_data")
     private RVP_FireData fireData = new RVP_FireData();
 
-    /** 弹体初速、重力、阻力、火箭发动机等，见 {@link RVP_ProjectileData}。 */
+    /** 弹体运动配置对象，无单位，默认使用完整默认对象；RVP 弹体生成和运动时生效，null 回退默认对象，具体单位和默认值见 RVP_ProjectileData。 */
     @SerializedName("projectile_data")
     private RVP_ProjectileData projectileData = new RVP_ProjectileData();
 
-    /** 定时/近炸/空爆等引信，见 {@link RVP_FuseData}。 */
+    /** 引信配置对象，无单位，默认使用完整默认对象；弹体飞行和引爆判定生效，null 回退默认对象。 */
     @SerializedName("fuse_data")
     private RVP_FuseData fuseData = new RVP_FuseData();
 
-    /** 直击伤害、伤害衰减、穿透与跳弹，见 {@link RVP_CollisionData}。 */
+    /** 直击、衰减、穿透和跳弹配置对象，无单位，默认使用完整默认对象；弹体碰撞路径生效，null 回退默认对象。 */
     @SerializedName("collision_data")
     private RVP_CollisionData collisionData = new RVP_CollisionData();
 
-    /** 轨迹/命中/爆炸粒子与机枪曳光，见 {@link RVP_EffectsData}。 */
+    /** 弹体轨迹、命中、水中特效与曳光配置对象，无单位，默认使用完整默认对象；相应视觉或粒子路径生效，null 回退默认对象。 */
     @SerializedName("effects_data")
     private RVP_EffectsData effectsData = new RVP_EffectsData();
 
-    /** CCIP 地面落点标记外观（圆环/引线尺寸与颜色），见 {@link RVP_CcipMarkerData}。 */
+    /** CCIP 地面落点标记外观对象，无单位，默认使用完整默认对象；仅客户端 CCIP 标记绘制生效，null 回退 RVP_CcipMarkerData.DEFAULT。 */
     @SerializedName("ccip_marker_data")
     private RVP_CcipMarkerData ccipMarkerData = new RVP_CcipMarkerData();
 
-    /** 多挂点 CCIP：先把全部 cube 发射点平均成一个，再解算一次落点（默认 false = 逐发射点解算后平均落点）。
-     *  <p>适用于两侧火箭巢相隔较远的固定翼；默认 false 保持现有逐点口径不变。</p> */
+    /** 多发射点 CCIP 平均开关，无单位，默认 false；true 先平均所有 cube 发射点后只解算一次，false 分别解算后平均，仅客户端 CCIP 预瞄生效。 */
     @SerializedName("ccip_average_launch_points")
     private boolean ccipAverageLaunchPoints = false;
 
-    /** 落点爆炸与火焰/药水等自定义效果，见 {@link RVP_DetonateData}。 */
+    /** 落点爆炸与自定义效果对象，无单位，默认使用完整默认对象；对应碰撞或引信引爆路径生效，null 回退默认对象。 */
     @SerializedName("detonate_data")
     private RVP_DetonateData detonateData = new RVP_DetonateData();
 
-    /** 子母弹 / 空中布撒（触发器、载荷、散布），见 {@link RVP_SubmunitionData}。 */
+    /** 子弹药释放配置对象，无单位，默认使用空释放列表的默认对象；有有效释放方案时生效，null 回退默认对象。 */
     @SerializedName("submunition_data")
     private RVP_SubmunitionData submunitionData = new RVP_SubmunitionData();
 
-    /** 落点布撒物品与散布（任意武器类型可用），见 {@link RVP_DispenserPayloadData}。 */
+    /** 命中后布撒物品的配置对象，无单位，默认使用未指定 item 的默认对象；有效 item 且允许命中布撒时生效，null 回退默认对象。 */
     @SerializedName("dispenser_data")
     private RVP_DispenserPayloadData dispenserData = new RVP_DispenserPayloadData();
 
-    /** 主制导与可选末段参数（含 ARM/TV 专用配置），见 {@link RVP_GuidanceData}。 */
+    /** 主制导与可选末段制导对象，无单位，默认使用 NONE 主制导；由当前制导类型选择对应数据模型，null 回退默认对象，不接受旧分段包装。 */
     @SerializedName("guidance_data")
     @JsonAdapter(RVP_GuidanceDataAdapter.class)
     private RVP_GuidanceData guidanceData = new RVP_GuidanceData();
 
-    /** 服务器固定 GPS 目标虚拟中段参数，默认关闭，见 {@link RVP_VirtualMidcourseData}。 */
+    /** 虚拟中段配置对象，无单位，默认使用关闭的默认对象；仅服务器符合资格的 RVP 导弹显式启用后生效，null 回退默认对象。 */
     @SerializedName("virtual_midcourse_data")
     private RVP_VirtualMidcourseData virtualMidcourseData = new RVP_VirtualMidcourseData();
 
+    /** HUD/雷达名称、弹药 RCS 和炮兵地图配置对象，无单位，默认使用完整默认对象；按各读取方使用对应字段，null 回退默认对象。 */
     @SerializedName("misc_data")
     private RVP_MiscData miscData = new RVP_MiscData();
 
-    /** {@code rvp:laser} 射程与光束外观，见 {@link RVP_LaserData}。 */
+    /** 激光参数对象，无单位，默认使用完整默认对象；激光伤害和视觉读取，吊舱也可读取其 range 作为方块射线回退，null 回退默认对象。 */
     @SerializedName("laser_data")
     private RVP_LaserData laserData = new RVP_LaserData();
 
-    /** 目标指示吊舱参数，见 {@link RVP_TargetingPodData}。 */
+    /** 目标指示吊舱参数对象，无单位，默认使用完整默认对象；仅 rvp:targetingpod 的标记与内联火力支援生效，null 回退默认对象。 */
     @SerializedName("targeting_pod_data")
     private RVP_TargetingPodData targetingPodData = new RVP_TargetingPodData();
 
-    /**
-     * [RVP] 鱼雷水中动力学参数（2026-10-02），仅 {@code type: "rvp:torpedo"} 消费，
-     * 见 {@link RVP_TorpedoData}。null（未配置）= 鱼雷运行时回退全默认值；其他武器类型
-     * 写该键会被 Gson 解析但无任何消费点。
-     */
+    /** 鱼雷水中动力学对象，无单位，默认 null；仅 rvp:torpedo 消费，未配置或 null 时回退完整默认对象，其他武器不使用此对象。 */
     @SerializedName("torpedo_data")
     private RVP_TorpedoData torpedoData;
 
-    /**
-     * 发射前是否要求火控锁定目标（导弹等）；为 true 且无锁时客户端提示
-     * {@code ui.need_lock_entity}。
-     */
+    /** 动态传感器模式，无单位，默认空串；eo_ccip 在观瞄镜内使用 EO、镜外使用 CCIP，服务端按 CCIP 处理，其他值不切换并继续读取传感器覆盖或站级配置。 */
     @SerializedName("rvp_fire_control_sensor_mode")
     private String fireControlSensorMode = "";
 
-    /**
-     * Optional per-weapon override for the firing unit sensor type.
-     * Lets one shared weapon station behave as RF/EO/IR depending on the currently selected weapon.
-     */
+    /** 武器级火控传感器覆盖，无单位，默认 null；当前武器选中且未使用 eo_ccip 动态模式时生效，null 沿用武器站传感器。 */
     @SerializedName("fire_control_sensor_type_override")
     private WeaponUnitData.FireControlSensorType fireControlSensorTypeOverride;
 
-    /**
-     * [RVP] 可选的武器级准星样式覆盖：按当前选中武器覆盖所属武器站的准星样式
-     * （{@code crosshair_style}），适配"同一武器站内不同挂架武器需要不同准星"的场景。
-     * 枚举值与本体 {@code WeaponUnitData.CrosshairStyle} 一致：
-     * {@code none}（隐藏准星）/ {@code circle} / {@code square} / {@code cross} / {@code big_cross}。
-     * 未配置（null）= 沿用武器站 {@code crosshair_style}。仅客户端 HUD 消费
-     * （{@code VehicleAimAtOverlay} 准星样式读取点，经 MixinExtras 字段包装拦截）。
-     */
+    /** 武器级准星样式覆盖，无单位，默认 null；仅客户端选中武器 HUD 生效，null 沿用武器站样式，取值为本体 CrosshairStyle 的 none/circle/square/cross/big_cross。 */
     @SerializedName("crosshair_style_override")
     private WeaponUnitData.CrosshairStyle crosshairStyleOverride;
 
-    /**
-     * 导引头圈 HUD 颜色覆盖（RGB 十六进制字符串，如 {@code "0x30FF30"} / {@code "#FFAA00"}）。
-     * 配置后该武器处于选中状态时，{@code VehicleAimAtOverlay} 的导引头圈（含大圈）
-     * 用此颜色绘制——未锁定显示该颜色，锁定时统一红色指示；未配置走本体机型基色
-     * （直升机绿 / 固定翼白，绿色无红通道会导致锁定后变黑）。仅客户端渲染消费。
-     */
+    /** 导引头圈 RGB 十六进制颜色覆盖，无单位，默认 null；仅客户端选中武器的未锁定导引头圈生效，锁定仍使用锁定颜色。支持 0xRRGGBB、#RRGGBB 或 RRGGBB，空值或非法值按未配置处理。 */
     @SerializedName("seeker_color")
     private String seekerColor;
 
     /** {@link #seekerColor} 的解析缓存：null=未解析；负值=解析失败按未配置处理。 */
     private transient Integer seekerColorRgbCache;
 
-    /**
-     * 覆盖所属武器站的 {@code parent_weapon_unit_aim}：true=弹着点预测与准心锚定到母武器站，
-     * false=使用自身挂架位置；null（未配置）=继承站级静态配置。
-     * 消费点仅客户端（{@code WeaponUnit.currentWeaponHitPosition} 与 {@code VehicleAimAtOverlay}）。
-     */
+    /** 母武器站瞄准锚点覆盖，无单位，默认 null；仅客户端预瞄和准心使用，true 用母站、false 用自身挂架位置，null 继承站级配置。 */
     @SerializedName("parent_weapon_unit_aim_override")
     private Boolean parentWeaponUnitAimOverride;
 
-    /** LBR 的光束和 LH/SALH 的照射线从炮手观瞄镜发出。 */
+    /** 观瞄镜作为激光起点的开关，无单位，默认 false；LBR 光束及 LH/SALH 照射线使用该设置，true 从炮手观瞄镜而非默认发射锚点发出。 */
     @SerializedName("laser_from_optical_sight")
     private boolean laserFromOpticalSight;
 
-    /**
-     * 弹药侧冷发射豁免：true=即使所属武器站配置了 {@code cold_launch_time_tick/velocity}
-     * 也不进入冷发射阶段；false=强制沿用武器站配置。null（未配置）=按弹种默认：
-     * 火箭弹/炸弹豁免，其它弹种沿用武器站配置。
-     * 仅 RVP 弹体消费（{@code RVP_ProjectileSpawner} → {@code RVP_BaseBullet#initColdLaunch}）。
-     */
+    /** 弹药冷发射豁免开关，无单位，默认 null；仅 RVP 弹体生成时生效，true 跳过武器站冷发射，false 使用站级配置；null 时火箭弹、炸弹默认豁免，其他类型不豁免。 */
     @SerializedName("cold_launch_exempt")
     private Boolean coldLaunchExempt;
 
@@ -193,12 +155,7 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
     @SerializedName("launch_speed_range")
     private RVP_Range<Float> launchSpeedRange;
 
-    /**
-     * 可选：本武器锁定敌人时播放的导引头锁定音（{@code SoundEvent} 资源位置字符串，
-     * 如 {@code "ywzj_rvp:ir_track_alarm"} / {@code "ywzj_vehicle:missile_launch"}）。
-     * 不配置则消费方回退全局默认 {@code RVP_Sounds.IR_TRACK_ALARM}。
-     * 仅客户端消费（{@code RVP_ClientSeekerTone}）。
-     */
+    /** 导引头锁定音效资源 ID，无单位，默认 null；仅客户端锁定音播放生效，空白或非法 ID 回退全局默认 RVP_Sounds.IR_TRACK_ALARM。 */
     @SerializedName("lock_tone_sound")
     private String lockToneSound;
 
@@ -655,7 +612,7 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
         return 8192f;
     }
 
-    public boolean isGpsMissile() {
+    public boolean isGPSMissile() {
         return usesGuidanceType(RVP_EnumGuidanceType.GPS);
     }
 

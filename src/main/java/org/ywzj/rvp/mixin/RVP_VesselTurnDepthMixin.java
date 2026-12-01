@@ -9,8 +9,8 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.VesselVehicle;
 
 /**
- * [RVP] 船转向 depth 倍率因子（2026-10-01，方案与审计：
- * {@code docs/plan/RVP船转向depth倍率_方案与提示词_20261001.md}）：
+ * [RVP] 船转向 depth 倍率因子；配置见
+ * {@code docs/RVP武器数据模型/RVP包新增参数字段说明.md} 的 {@code physics_info.turn_depth_scale}。
  * 本体 {@code VesselVehicle.tickMove()} 用 {@code mainCubeOBB.depth}（结构主 cube 的 Z 尺寸，
  * {@code public double}）作转向角速度 atan2 分母——052D 等 depth 120+ 格的船满舵掉头 250 秒+
  * 不可用。但 mainCubeOBB 同时承担碰撞职责（PhysicsEngine.collectContacts 采样点 /

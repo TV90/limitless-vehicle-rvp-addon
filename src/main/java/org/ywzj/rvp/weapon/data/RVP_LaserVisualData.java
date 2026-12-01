@@ -6,36 +6,31 @@ import net.minecraft.util.Mth;
 import java.util.List;
 
 /**
- * MCH {@code BulletColor}/{@code Radius}/{@code TimeFuse}/{@code TurningFactor} parity for {@code rvp:laser}.
+ * {@code rvp:laser} 的客户端光束视觉参数；不决定射线伤害或致盲判定。
  */
 public class RVP_LaserVisualData {
 
-    /** RGBA 0–255，对应 MCH {@code BulletColor = r, g, b, a}。 */
+    /** 无单位；光束 RGBA 通道列表，每通道取值 0～255，默认 null；仅客户端激光绘制生效。少于三项时用不透明灰色 RGB(160,160,160)，省略 alpha 时用 255，通道值限制在 0～255。 */
     @SerializedName("color")
     private List<Integer> color;
 
-    /** 光束宽度（方块单位），对应 MCH {@code Radius}。 */
+    /** 光束宽度，单位格，默认 0.2；仅客户端激光绘制生效，非正值回退 0.2。 */
     @SerializedName("width")
     private float width = 0.2f;
 
-    /**
-     * 停火后光束仍显示的 tick 数（对应 MCH {@code TimeFuse}）。
-     * 连发时每次开火会刷新该计时；渲染每帧从当前炮口追踪到射线命中点。
-     */
+    /** 每次射击后光束的保留时间，单位 Tick，默认 20，读取时最小为 2；连续射击会刷新计时，客户端逐帧跟随当前炮口与命中点。 */
     @SerializedName("duration_tick")
     private int durationTick = 20;
 
-    /** 是否脉动宽度，MCH 激光默认为 true。 */
+    /** 光束宽度脉动开关，无单位，默认 true；仅客户端激光绘制生效。 */
     @SerializedName("pulsate")
     private boolean pulsate = true;
 
-    /**
-     * 从起点起跳过多少距离再绘制光束，对应 MCH {@code TurningFactor} / {@code LaserStartDistance}。
-     */
+    /** 从炮口起跳过的光束绘制距离，单位格，默认 0，读取时最小为 0；仅影响视觉，不缩短伤害射线。 */
     @SerializedName("render_start_distance")
     private double renderStartDistance = 0.0;
 
-    /** 分段渲染每段长度（格）；过长光束会合并段数至 {@link #getMaxSegments()}。 */
+    /** 光束单段长度，单位格，默认 0.4；仅客户端分段绘制生效，非正值回退 0.4，总段数最多 64。 */
     @SerializedName("segment_length")
     private float segmentLength = 0.4f;
 

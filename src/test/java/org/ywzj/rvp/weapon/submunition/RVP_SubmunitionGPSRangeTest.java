@@ -8,7 +8,7 @@ import org.ywzj.rvp.weapon.data.RVP_SubmunitionData;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class RVP_SubmunitionGpsRangeTest {
+class RVP_SubmunitionGPSRangeTest {
     private static final Gson GSON = new Gson();
     private static final Vec3 GPS_POINT = new Vec3(100, 64, -24);
 
@@ -23,7 +23,7 @@ class RVP_SubmunitionGpsRangeTest {
     }
 
     @Test
-    void configuredGateRequiresGpsButUngatedRoundsKeepExistingBehavior() {
+    void configuredGateRequiresGPSButUngatedRoundsKeepExistingBehavior() {
         assertFalse(runner("""
                 {"gps_release_max_distance":80,"releases":[{}]}
                 """).gpsRangeAllows(null, Vec3.ZERO));

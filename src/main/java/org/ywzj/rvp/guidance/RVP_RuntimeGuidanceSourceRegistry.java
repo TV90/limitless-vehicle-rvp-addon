@@ -1,7 +1,7 @@
 package org.ywzj.rvp.guidance;
 
 import org.jetbrains.annotations.Nullable;
-import org.ywzj.rvp.guidance.runtime.RVP_RuntimeGpsGuidanceSource;
+import org.ywzj.rvp.guidance.runtime.RVP_RuntimeGPSGuidanceSource;
 import org.ywzj.rvp.guidance.runtime.RVP_RuntimeNoneGuidanceSource;
 import org.ywzj.rvp.guidance.runtime.RVP_RuntimeSarhGuidanceSource;
 import org.ywzj.rvp.guidance.runtime.RVP_RuntimeArhGuidanceSource;
@@ -26,7 +26,7 @@ public final class RVP_RuntimeGuidanceSourceRegistry {
 
     static {
         register(new RVP_RuntimeNoneGuidanceSource());
-        register(new RVP_RuntimeGpsGuidanceSource());
+        register(new RVP_RuntimeGPSGuidanceSource());
         register(new RVP_RuntimeSarhGuidanceSource());
         register(new RVP_RuntimeArhGuidanceSource());
         register(new RVP_RuntimeArmGuidanceSource());

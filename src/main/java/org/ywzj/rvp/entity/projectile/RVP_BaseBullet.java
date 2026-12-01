@@ -304,7 +304,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
   @Nullable
     protected RVP_SubmunitionRunner submunitionRunner;
     /** 本发装订或雷达上行的 GPS 原始坐标，独立于散布后的制导瞄准点。 */
-    @Nullable private Vec3 submunitionGpsTarget;
+    @Nullable private Vec3 submunitionGPSTarget;
     /** Child projectiles increment depth; blocks chains beyond {@link org.ywzj.rvp.weapon.submunition.RVP_SubmunitionSpawner#MAX_DEPTH}. */
     protected int submunitionDepth;
     /** 弹体初始化或子体释放时固化的风向单位向量；来源由 wind_data.direction_mode 决定。 */
@@ -620,12 +620,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** 主动ECM对ARH的"禁止重新截获"标记（ARH 在中继期被干扰后即使导引头开机也不重扫）。 */
     public boolean ecmActiveNoReacquire;
     /** 主动ECM对GPS的落点偏移是否已施加（一次性，避免每 tick 累积抖动）。 */
-    public boolean ecmGpsOffsetApplied;
+    public boolean ecmGPSOffsetApplied;
 
     /**
      * [RVP] RADAR 模式上行改靶标记（2026-10-02，GPS 模式参数化）：发射瞬间射手处于 GPS
      * RADAR 模式且成功标记雷达锁目标（含 25m 离地门）时由 {@code RVP_ProjectileSpawner}
-     * 置位；{@code RVP_GpsRadarUplinkManager} 只对置位弹按武器配置周期在途改靶。
+     * 置位；{@code RVP_GPSRadarUplinkManager} 只对置位弹按武器配置周期在途改靶。
      * 运行时标记不入 NBT（存档恢复的旧弹不再参与改靶，保持发射时目标快照）。
      */
     public boolean radarUplinkTargeting;
@@ -1005,14 +1005,14 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
     }
 
-    public void setSubmunitionGpsTarget(@Nullable Vec3 target) {
-        if (rvpData != null && rvpData.getSubmunitionData().getGpsReleaseMaxDistance() > 0f) {
-            submunitionGpsTarget = target;
+    public void setSubmunitionGPSTarget(@Nullable Vec3 target) {
+        if (rvpData != null && rvpData.getSubmunitionData().getGPSReleaseMaxDistance() > 0f) {
+            submunitionGPSTarget = target;
         }
     }
 
-    private boolean submunitionGpsRangeAllows(Vec3 triggerPosition) {
-        return submunitionRunner == null || submunitionRunner.gpsRangeAllows(submunitionGpsTarget, triggerPosition);
+    private boolean submunitionGPSRangeAllows(Vec3 triggerPosition) {
+        return submunitionRunner == null || submunitionRunner.gpsRangeAllows(submunitionGPSTarget, triggerPosition);
     }
 
     protected boolean trySubmunitionTrigger(RVP_EnumSubmunitionTrigger trigger, Vec3 triggerPosition,
@@ -1022,7 +1022,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     + (submunitionRunner != null) + " trigger=" + trigger);
             return false;
         }
-        if (!submunitionGpsRangeAllows(triggerPosition)) {
+        if (!submunitionGPSRangeAllows(triggerPosition)) {
             return false;
         }
         boolean fired = submunitionRunner.fireTrigger(this, trigger, anchor);
@@ -1212,7 +1212,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return getDeltaMovement().length();
     }
 
-    private boolean usesGpsCruiseGuidance() {
+    private boolean usesGPSCruiseGuidance() {
         if (rvpData == null || !rvpData.usesGuidanceType(RVP_EnumGuidanceType.GPS)) {
             return false;
         }
@@ -1221,8 +1221,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && active.cruiseStartTick() != null;
     }
 
-    public boolean isGpsCruisePhaseActive() {
-        if (!usesGpsCruiseGuidance() || targetPos == null) {
+    public boolean isGPSCruisePhaseActive() {
+        if (!usesGPSCruiseGuidance() || targetPos == null) {
             return false;
         }
         RVP_GuidanceActiveConfig active = resolveActiveGuidanceConfig();
@@ -1230,8 +1230,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && horizontalDistanceTo(targetPos) > active.cruiseEndHorizontalDist();
     }
 
-    public boolean isGpsCruiseTerminalPhaseActive() {
-        if (!usesGpsCruiseGuidance() || targetPos == null) {
+    public boolean isGPSCruiseTerminalPhaseActive() {
+        if (!usesGPSCruiseGuidance() || targetPos == null) {
             return false;
         }
         RVP_GuidanceActiveConfig active = resolveActiveGuidanceConfig();
@@ -1239,7 +1239,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && horizontalDistanceTo(targetPos) <= active.cruiseEndHorizontalDist();
     }
 
-    private float resolveGpsCruiseGravityScale() {
+    private float resolveGPSCruiseGravityScale() {
         return rvpData == null ? 1f : resolveActiveGuidanceConfig().cruiseGravityScale();
     }
 
@@ -1467,7 +1467,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     public void setTargetPos(@Nullable Vec3 targetPos) {
-        Vec3 resolved = applyGpsTargetDispersion(targetPos);
+        Vec3 resolved = applyGPSTargetDispersion(targetPos);
         this.targetPos = resolved;
         this.gpsCruiseVerticalResetApplied = false;
         if (resolved != null) {
@@ -1727,7 +1727,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
     }
 
-    public boolean consumeGpsCruiseVerticalResetPending() {
+    public boolean consumeGPSCruiseVerticalResetPending() {
         if (gpsCruiseVerticalResetApplied) {
             return false;
         }
@@ -1811,47 +1811,47 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     @Nullable
-    private Vec3 applyGpsTargetDispersion(@Nullable Vec3 targetPos) {
-        if (targetPos == null || !usesGpsTargetSpread()) {
+    private Vec3 applyGPSTargetDispersion(@Nullable Vec3 targetPos) {
+        if (targetPos == null || !usesGPSTargetSpread()) {
             return targetPos;
         }
-        Vec3 offset = ensureGpsTargetOffset();
+        Vec3 offset = ensureGPSTargetOffset();
         return offset == null ? targetPos : targetPos.add(offset);
     }
 
-    private boolean usesGpsTargetSpread() {
+    private boolean usesGPSTargetSpread() {
         return weaponKind == RVP_EnumWeaponKind.BOMB
                 && rvpData != null
                 && rvpData.usesGuidanceType(RVP_EnumGuidanceType.GPS)
-                && resolveGpsTargetSpreadRadius() > 0f;
+                && resolveGPSTargetSpreadRadius() > 0f;
     }
 
     @Nullable
-    private Vec3 ensureGpsTargetOffset() {
-        if (!usesGpsTargetSpread()) {
+    private Vec3 ensureGPSTargetOffset() {
+        if (!usesGPSTargetSpread()) {
             return null;
         }
         if (gpsTargetOffsetResolved) {
             return gpsTargetOffset;
         }
         gpsTargetOffsetResolved = true;
-        float spreadRadius = resolveGpsTargetSpreadRadius();
+        float spreadRadius = resolveGPSTargetSpreadRadius();
         if (spreadRadius <= 0f) {
             gpsTargetOffset = null;
             return null;
         }
-        gpsTargetOffset = sampleGpsTargetOffset(level().random, spreadRadius);
+        gpsTargetOffset = sampleGPSTargetOffset(level().random, spreadRadius);
         return gpsTargetOffset;
     }
 
-    private float resolveGpsTargetSpreadRadius() {
+    private float resolveGPSTargetSpreadRadius() {
         if (rvpData == null) {
             return 0f;
         }
         return resolveActiveGuidanceConfig().gpsSpreadRadius();
     }
 
-    private static Vec3 sampleGpsTargetOffset(RandomSource random, float spreadRadius) {
+    private static Vec3 sampleGPSTargetOffset(RandomSource random, float spreadRadius) {
         // 2D isotropic Gaussian: radius enclosing 50% impacts equals sigma * sqrt(2 ln 2).
         double sigma = spreadRadius / Math.sqrt(2.0D * Math.log(2.0D));
         double dx = random.nextGaussian() * sigma;
@@ -2117,7 +2117,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tag.putDouble("rvpAttackYawRateDeg", attackYawRateDeg);
         // 调用本项目向量存档工具：保存冷发射期间仍需使用的发射瞬间载机速度快照。
         writeRemoteVec3(tag, "rvpLaunchVehicleVelocity", launchVehicleVelocity);
-        writeRemoteVec3(tag, "rvpSubmunitionGpsTarget", submunitionGpsTarget);
+        writeRemoteVec3(tag, "rvpSubmunitionGpsTarget", submunitionGPSTarget);
         if (overheadLoftStage != OverheadLoftStage.UNDECIDED) {
             tag.putString("rvpOverheadLoftStage", overheadLoftStage.name());
         }
@@ -2137,7 +2137,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         restoreAttackAngleRates(tag.getDouble("rvpAttackPitchRateDeg"), tag.getDouble("rvpAttackYawRateDeg"));
         // 调用本项目向量读取工具：兼容没有该运行态字段的旧存档，缺失时回退为零速度。
         captureLaunchVehicleVelocity(readRemoteVec3(tag, "rvpLaunchVehicleVelocity"));
-        submunitionGpsTarget = readRemoteVec3(tag, "rvpSubmunitionGpsTarget");
+        submunitionGPSTarget = readRemoteVec3(tag, "rvpSubmunitionGpsTarget");
         overheadLoftStage = switch (tag.getString("rvpOverheadLoftStage")) {
             case "DIRECT" -> OverheadLoftStage.DIRECT;
             case "APPROACH" -> OverheadLoftStage.APPROACH;
@@ -2711,7 +2711,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tag.putBoolean("dircmHitlTemporary", dircmHitlTemporary);
         tag.putBoolean("smokeBreakLock", smokeBreakLock);
         tag.putBoolean("ecmActiveNoReacquire", ecmActiveNoReacquire);
-        tag.putBoolean("ecmGpsOffsetApplied", ecmGpsOffsetApplied);
+        tag.putBoolean("ecmGpsOffsetApplied", ecmGPSOffsetApplied);
         tag.putBoolean("radarUplinkTargeting", radarUplinkTargeting);
         tag.putDouble("airburstTravelled", airburstTravelled);
         tag.putDouble("selfDestructTravelled", selfDestructTravelled);
@@ -2732,7 +2732,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         writeRemoteVec3(tag, "wirePivotLocalPrev", wirePivotLocalPrev);
         writeRemoteVec3(tag, "topAttackSpawnPosition", topAttackSpawnPosition);
         writeRemoteVec3(tag, "smartFuseTargetPos", smartFuseTargetPos);
-        writeRemoteVec3(tag, "submunitionGpsTarget", submunitionGpsTarget);
+        writeRemoteVec3(tag, "submunitionGpsTarget", submunitionGPSTarget);
         writeRemoteVec3(tag, "guidanceMotionPosition", guidanceMotionPosition);
         writeRemoteVec3(tag, "guidanceMotionVelocity", guidanceMotionVelocity);
         writeRemoteVec3(tag, "guidanceMotionAcceleration", guidanceMotionAcceleration);
@@ -2817,7 +2817,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         dircmHitlTemporary = tag.getBoolean("dircmHitlTemporary");
         smokeBreakLock = tag.getBoolean("smokeBreakLock");
         ecmActiveNoReacquire = tag.getBoolean("ecmActiveNoReacquire");
-        ecmGpsOffsetApplied = tag.getBoolean("ecmGpsOffsetApplied");
+        ecmGPSOffsetApplied = tag.getBoolean("ecmGpsOffsetApplied");
         radarUplinkTargeting = tag.getBoolean("radarUplinkTargeting");
         airburstTravelled = tag.getDouble("airburstTravelled");
         selfDestructTravelled = tag.getDouble("selfDestructTravelled");
@@ -2838,7 +2838,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         wirePivotLocalPrev = readRemoteVec3(tag, "wirePivotLocalPrev");
         topAttackSpawnPosition = readRemoteVec3(tag, "topAttackSpawnPosition");
         smartFuseTargetPos = readRemoteVec3(tag, "smartFuseTargetPos");
-        submunitionGpsTarget = readRemoteVec3(tag, "submunitionGpsTarget");
+        submunitionGPSTarget = readRemoteVec3(tag, "submunitionGpsTarget");
         guidanceMotionPosition = readRemoteVec3(tag, "guidanceMotionPosition");
         guidanceMotionVelocity = readRemoteVec3(tag, "guidanceMotionVelocity");
         guidanceMotionAcceleration = readRemoteVec3(tag, "guidanceMotionAcceleration");
@@ -3362,8 +3362,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 dragInAir *= RVP_ProjectileMotion.resolveMissileAltitudeDragFactor(this, rvpData);
             }
             float gravity = rvpData.getGravity();
-            if (isGpsCruisePhaseActive()) {
-                gravity *= resolveGpsCruiseGravityScale();
+            if (isGPSCruisePhaseActive()) {
+                gravity *= resolveGPSCruiseGravityScale();
             }
             baseVelocity = baseVelocity.add(0.0D, gravity, 0.0D);
             baseVelocity = applyMchHorizontalDrag(baseVelocity, dragInAir);
@@ -3428,7 +3428,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void tickBallisticMotion() {
         Vec3 velocity = getDeltaMovement();
         if (!isInWater()) {
-            if (!isMissile() && !isGpsCruisePhaseActive()
+            if (!isMissile() && !isGPSCruisePhaseActive()
                     && !rvpData.getProjectileData().isConstantSpeed()) {
                 // 调用本项目共享无制导弹道步进，使实体与炮火反解严格使用同一 Tick 顺序。
                 RVP_UnguidedBallisticMath.Step step = RVP_UnguidedBallisticMath.stepProjectile(
@@ -3443,7 +3443,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             float dragInAir = rvpData.getDragInAir();
             if (isMissile()) dragInAir *= RVP_ProjectileMotion.resolveMissileAltitudeDragFactor(this, rvpData);
             float gravity = rvpData.getGravity();
-            if (isGpsCruisePhaseActive()) gravity *= resolveGpsCruiseGravityScale();
+            if (isGPSCruisePhaseActive()) gravity *= resolveGPSCruiseGravityScale();
             velocity = velocity.add(0, gravity, 0);
             velocity = applyMchHorizontalDrag(velocity, dragInAir);
             if (!isMissile()) {
@@ -3529,7 +3529,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
         Vec3 segmentStart = collisionSegmentStart();
         Vec3 segmentEnd = collisionSegmentEnd();
-        if (submunitionGpsRangeAllows(segmentStart)) {
+        if (submunitionGPSRangeAllows(segmentStart)) {
             Vec3 downEnd = segmentStart.add(0.0D, -clearance, 0.0D);
             BlockHitResult currentGroundHit = level().clip(new ClipContext(
                     segmentStart, downEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
@@ -3554,7 +3554,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用本项目几何换算：将下移后的碰撞点恢复到弹体原运动段上的准确起爆位置。
         Vec3 detonationPosition = RVP_GroundProximityFuseMath.restoreDetonationPosition(
                 segmentStart, segmentEnd, sweptGroundHit.getLocation(), clearance);
-        if (!submunitionGpsRangeAllows(detonationPosition)
+        if (!submunitionGPSRangeAllows(detonationPosition)
                 || hasCollisionBeforeGroundFuse(segmentStart, segmentEnd, detonationPosition)) {
             return false;
         }
@@ -4053,7 +4053,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (submunitionRunner == null) {
             return;
         }
-        if (submunitionRunner.tickInFlight(this, submunitionGpsTarget)) {
+        if (submunitionRunner.tickInFlight(this, submunitionGPSTarget)) {
             RVP_ProjectileLifecycleDebug.noteEvent(this,
                     RVP_ProjectileLifecycleDebug.Event.SUBMUNITION_TRIGGER,
                     () -> "trigger=IN_FLIGHT action=parent_discard");

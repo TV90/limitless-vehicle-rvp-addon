@@ -176,7 +176,7 @@ class RVP_TerminalSeekerHandoffTest {
         assertSame(RVP_EnumGuidanceType.SACLOS, f.m.getActiveSourceType());
     }
 
-    @Test void failedTerminalSearchDoesNotApplyGpsDispersionAgainEveryTick() {
+    @Test void failedTerminalSearchDoesNotApplyGPSDispersionAgainEveryTick() {
         Fixture f = new Fixture("GPS", "IR", "");
         // 仅给环境中的主段配置正常GPS散布，生产入口生成且保存唯一一次偏移。
         RVP_ProjectileSimulationBootstrap.write(org.ywzj.rvp.weapon.data.RVP_GuidanceDataGPS.class,

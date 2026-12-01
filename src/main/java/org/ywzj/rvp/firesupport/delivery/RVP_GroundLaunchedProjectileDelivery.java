@@ -77,7 +77,7 @@ public final class RVP_GroundLaunchedProjectileDelivery implements RVP_FireSuppo
                     context.level(), search.candidate.launchXZ.x, search.candidate.launchXZ.z)) return combined;
             if (search.plan != null) return combined;
             if (search.exhausted) {
-                RVP_FireSupportDeliveryResult fallback = prepareGpsVerticalFallback(context, search);
+                RVP_FireSupportDeliveryResult fallback = prepareGPSVerticalFallback(context, search);
                 if (fallback != null) return fallback;
                 return unreachable(context, search);
             }
@@ -89,7 +89,7 @@ public final class RVP_GroundLaunchedProjectileDelivery implements RVP_FireSuppo
             }
             if (!advanceCandidate(context, direction, search)) {
                 // GPS 弹道全部不可解时回到最初炮位，改用竖直向上的初速度投送真实弹体。
-                RVP_FireSupportDeliveryResult fallback = prepareGpsVerticalFallback(context, search);
+                RVP_FireSupportDeliveryResult fallback = prepareGPSVerticalFallback(context, search);
                 if (fallback != null) return fallback;
                 return unreachable(context, search);
             }
@@ -128,7 +128,7 @@ public final class RVP_GroundLaunchedProjectileDelivery implements RVP_FireSuppo
      * GPS 地射的全部候选均无离散弹道时，在最初炮位竖直向上发射。
      * <p>生成点只取搜索开始时的最初炮位 X/Z，GPS 指定目标仍由上下文保留为原着弹点。</p>
      */
-    private RVP_FireSupportDeliveryResult prepareGpsVerticalFallback(
+    private RVP_FireSupportDeliveryResult prepareGPSVerticalFallback(
             RVP_FireSupportDeliveryContext context, RoundSearch search) {
         RVP_WeaponData weapon = context.weaponData();
         if (!weapon.usesGuidanceType(RVP_EnumGuidanceType.GPS)) return null;

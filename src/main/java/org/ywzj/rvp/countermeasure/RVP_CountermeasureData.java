@@ -8,21 +8,20 @@ import org.ywzj.vehicle.custom.serialize.GsonUtil;
 /**
  * 载具侧干扰物总配置（RVP_CountermeasureData），载具 JSON 顶层 {@code countermeasure} 块。
  *
- * <p>flare / chaff 各为一套独立子系统（互不共享弹药、各自独立状态机）。字段说明见
- * {@code docs/plan/RVP干扰物重构数据模型/RVP 干扰物重构数据模型文档.md} 的
- * RVP_CountermeasureData 总表。</p>
+ * <p>各子系统独立计弹并运行状态机，具体配置见 {@link RVP_CountermeasureSystemData}；
+ * 现行字段入口为 {@code docs/RVP武器数据模型/RVP包新增参数字段说明.md}。</p>
  */
 public final class RVP_CountermeasureData {
 
-    /** 热焰弹子系统配置；null 或 total=0 时禁用。 */
+    /** 热焰弹子系统对象，无单位，默认 null；需配置正 total 和有效 launcher_parts 才启用，与其他子系统独立计弹和冷却。 */
     @SerializedName("flare")
     private RVP_CountermeasureSystemData flare;
 
-    /** 箔条子系统配置；null 或 total=0 时禁用。 */
+    /** 箔条子系统对象，无单位，默认 null；需配置正 total 和有效 launcher_parts 才启用，与其他子系统独立计弹和冷却。 */
     @SerializedName("chaff")
     private RVP_CountermeasureSystemData chaff;
 
-    /** 烟雾弹子系统配置（地面载具）；null 或 total=0 时禁用。 */
+    /** 烟雾弹子系统对象，无单位，默认 null；需配置正 total 和有效 launcher_parts 才启用，使用独立烟幕实体配置。 */
     @SerializedName("smoke")
     private RVP_CountermeasureSystemData smoke;
 

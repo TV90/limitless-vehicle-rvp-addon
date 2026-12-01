@@ -393,20 +393,9 @@ fixedWind = normalize(sin(angle), 0, -cos(angle))
 
 #### `torpedo_data` 鱼雷（`rvp:torpedo`，2026-10-06）
 
-写在武器 JSON 顶层 `torpedo_data` 对象（仅 `rvp:torpedo` 消费；其它武器类型写了不报错但无消费点）。未配置 = 水下行为全默认：
+`torpedo_data` 写在武器 JSON 顶层，仅由 `rvp:torpedo` 消费。完整字段、单位、默认值和水中运动边界统一见[鱼雷专篇](<RVP 鱼雷武器数据模型文档.md#rvp_torpedodata>)。
 
-| 字段 | 说明 | 默认值 |
-| --- | --- | --- |
-| `water_speed` | 水中恒定航速（格/tick，即真实航速指标；默认 1.5 ≈ 30 米/秒）。水中速率只由此值绑定，不受空气段 `max_speed`/`constant_speed` 影响；≤0 防呆回默认。 | `1.5` |
-| `water_entry_lerp_tick` | 入水过渡时长（tick）：从入水瞬间实际速率线性过渡到 `water_speed`（模拟入水减速与螺旋桨起转），过渡期间方向不变；`0` 立即定速，负值按 0。 | `0` |
-| `depth_damping` | 俯仰自然摆平系数（被动深度保持）：`1.0` = 保持入水俯仰角（可配 `gravity_in_water` 模拟下沉/上浮弧线），有效域 [0,1]。 | `0`（立即压平） |
-| `water_entry_min_depth` | 有效入水深度（格）：实体中心上方该距离处仍为水方块才判"完全入水"，防贴水皮反复切换状态；负值回默认。 | `0.5` |
-| `require_aim_water` | 瞄水发射门：开启后瞄准线未命中流体方块则拒发不耗弹并提示"未瞄准水面"（飞机空投、甲板直射不受限）。 | `false` |
-| `require_aim_water_range` | 瞄水检测最大距离（格）；≤0 回默认。 | `150` |
-
-入水粒子/音效与水中尾迹写在 `effects_data`：`water_entry_particle`（入水水花粒子，默认 `minecraft:splash`，空串关闭）、`water_entry_sound`（入水音效 SoundEvent id，客户端本地按距离衰减，空串无声）、`water_trail_particle`/`water_trail_count`（水中尾迹，见 §1.8）。
-
-配套字段（写在别处）：水下爆炸伤害/半径见 `detonate_data.explosion_data` 的 `damage_in_water`/`radius_in_water`；水中尾迹粒子见 `effects_data` 的 `water_trail_particle`/`water_trail_count`。
+出管运动仍配置 `projectile_data`；水下爆炸参数见[爆炸字段](#detonate_dataexplosion_data)，入水与水中尾迹参数见[特效字段](#18-effects_data-特效)。
 
 ### 1.6 `fuse_data` 引信
 
@@ -750,8 +739,10 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
-| `water_trail_particle` | 水中尾迹粒子（原版粒子命名空间全名，如 `minecraft:bubble`），沿弹后生成、空气中不生成（水中观感即"雷迹气泡带"）。客户端本地判定入水状态生成，零网络包；空串 = 关闭。 | 空 |
+| `water_trail_particle` | 水中尾迹粒子 ID，沿弹后生成、空气中不生成。客户端本地判定入水状态，通过强制粒子通道生成；`null` 或空串关闭。粒子尺寸仍影响远距观感。 | `minecraft:bubble` |
 | `water_trail_count` | 水中尾迹每 tick 粒子数量；≤0 按默认处理。 | `2` |
+| `water_entry_particle` | 入水瞬间生成的水花粒子 ID；`null` 或空串关闭。 | `minecraft:splash` |
+| `water_entry_sound` | 入水音效 SoundEvent ID；`null` 或空串无声，客户端本地按距离衰减。 | 空串 |
 
 ### 1.9 `detonate_data` 落点效果与爆炸
 
@@ -1431,26 +1422,35 @@ velocity = worldDown × cos(theta) × launch_speed
 | 字段 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
 | `guidance_type` | 主制导类型。公开值见下方表格。 | `RVP_EnumGuidanceType` | `NONE` |
+| `allow_missile_view` | TV/ATV 是否允许操作手查看弹载画面；观察不授予手动操控权。 | `boolean` | `false` |
+| `missile_view_video_modes` | TV/ATV 弹头观察可选画面，首项为默认；支持 `COLOR`、`BW`、`THERMAL` 或具体热像类型。省略时沿用原画面配置。 | `List<String>` | `null`（读取为空列表） |
+| `missile_view_fixed_zoom` | 弹头观察固定倍率（倍）；`0`、负数或非有限值均使用自由缩放。 | `float` | `0` |
+| `recognition_lock_threshold` | TV/ATV 图像锁定最低置信度，无单位；读取钳制到 `[0.05,1]`，非有限值回退默认。 | `float` | `0.65` |
+| `recognition_hold_ticks` | TV/ATV 光学目标短时遮挡保留时间（Tick），负值按 `0`。 | `int` | `12` |
+| `recognition_hud_style` | TV/ATV 识别框样式：`NONE` 隐藏，`WHITE` 仅已锁定白框，`YOLO` 显示识别与锁定框；仅影响画面。 | 枚举 | `YOLO` |
 | `guidance_tick_range` | 制导时间范围；`null` 表示立即开始且永不结束。 | `RVP_Range<Integer>` | `null` |
 | `guidance_target_distance_range` | 弹药跟踪时，与制导目标点/记忆点的距离范围（格）。 | `RVP_Range<Float>` | `null` |
+| `seeker_search_distance_range` | 主 `AIR` 首次捕获、重捕获与候选扫描的距离区间（格）；`null` 时沿用 `guidance_target_distance_range`，不改变持续跟踪包线。 | `RVP_Range<Float>` | `null` |
 | `guidance_altitude_range` | 弹药跟踪时，与制导目标点/记忆点的离地高度范围（格）。支持并集区间。 | `RVP_Range<Float>` | `null` |
 | `lock_target_distance_range` | 载具火控锁定时，与制导目标点/记忆点的距离范围（格）。 | `RVP_Range<Float>` | `null` |
 | `lock_altitude_range` | 载具火控锁定时，与制导目标点/记忆点的离地高度范围（格）。支持并集区间。 | `RVP_Range<Float>` | `null` |
 | `enable_ir_hmd` | 是否启用红外弹头瞄。当前仅红外系弹药使用。 | `boolean` | `true` |
 | `max_guidance_angle` | 发射后导引头最大跟踪角（单侧角度，度）。**HITL 人手直控弹（2026-09-10 起）**：指令超出此锥角时不再整 tick 拒绝转向，而是把指令钳制到锥角边缘贴边尽量转（绕大圈回打不再被"掰走"）；自动制导弹保持原拒绝规则。 | `int` | `60` |
-| `scan_interval_tick` | 发射后导引头自主扫描间隔。主要用于 `ARH/AIR/ARM`。`null` 表示不主动扫描。 | `Integer` | `null` |
+| `scan_interval_tick` | 发射后导引头自主扫描间隔（Tick）。主要用于 `ARH/AIR/ARM`。既有约定为 `null` 不主动扫描，当前运行分支存在[待核对偏差](../README.md#待核对的实现偏差)。 | `Integer` | `null` |
 | `max_lock_angle` | 导引头搜索视场角（完整 FOV，度）。用于“开机但未锁定”的扫描阶段。 | `int` | `5` |
-| `max_off_axis_lock_angle` | 锁定后允许保持的最大离轴角（单侧角度，度）。 | `int` | `60` |
+| `max_off_axis_lock_angle` | 锁定后允许保持的最大离轴角（单侧角度，度）；未配置时发射包线回退为 `max_guidance_angle`。 | `Integer` | `null`（有效回退通常为 `60`） |
 | `off_axis_stacks_with_station_rotation` | 头瞄离轴角是否与**武器站旋转叠加**。`false`（默认）：离轴锥以武器站**中立安装轴** `worldVec(0,0)` 为基准，忽略武器站自身 `xRot/yRot` 伺服旋转，炮塔转动**不**扩大 IR 锁定覆盖。`true`：离轴锥以武器站**当前朝向** `worldVec()`（含 `xRot/yRot`）为基准，离轴范围与武器站已转过的角度**叠加**——炮塔转到哪，离轴锥中心跟到哪。用于地对空红外导弹。HUD 限位圈与锁定保持判定共用本基准（2026-09-15 修复：此前限位圈恒按 `true` 基准绘制、与 `false` 判定锥错位，导致大离轴"圈内却脱锁"、锁定音消失）。 | `boolean` | `false` |
 | `predict_target_pos` | 是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `predict_target_pos_gain` | 比例制导增益系数（收敛速度）。 | `float` | `3.0` |
 | `predict_target_pos_start_tick` | 预测制导生效的起始 tick（发射后多久才开始预测）。 | `int` | `10` |
 | `ppn_lead_feedforward_ticks` | 实体 PPN 前置前馈的退坡时间窗（Tick）。相遇解剩余时间大于本值时前馈保持全额，降到 1/3 时归零；`0` 关闭前馈、退回纯 PPN。仅 IR/AIR/ARH/SARH 的实体 PPN 分支生效，不提高 G/攻角/机头转速预算。 | `float` | `10` |
-| `max_lateral_accel` | 最大横向加速度限制（度/秒² 量级）；`0` 表示不限制。 | `float` | `0` |
+| `max_lateral_accel` | 最大横向加速度限制（度/秒² 量级）；`0` 表示不限制。生产消费点存在[待核对偏差](../README.md#待核对的实现偏差)，确认前不据此认定限幅已生效。 | `float` | `0` |
 | `top_attack_height` | 攻顶最大高度；`null` 为不启用，可填负数（如潜射武器）。 | `Float` | `null` |
 | `loft_height_above_target` | 空空高抛（loft）高度 = **目标高度 + 本值**（格）；`> 0` 启用，默认 `0` 禁用。瞄准点垂直塑形叠加在现有比例引导（预测拦截）之上：远距满偏置爬向目标上方并跟随目标升降（动对动），水平距离进入退坡区间后按 smoothstep 平滑归零、末端原生比例引导无缝接管。与 `top_attack_height` 互斥建议同时只配一个，同配时 loft 优先（恢复预测拦截可用性）。ARH/AIR 截获后（自主导引头接管）不施加。适用所有制导类型（SARH/ARH/AIR/GPS/IR），现役弹未配零变化。 | `float` | `0` |
 | `loft_end_distance` | loft 退坡完成水平距离（格）：弹与目标水平距离低于本值后偏置归零、纯原生比例引导，默认 `0`。 | `float` | `0` |
 | `loft_blend_distance` | loft 退坡区间长度（格）：水平距离在 `[loft_end_distance, +本值]` 区间内按 smoothstep 过渡，默认 `0`（出区间立即归零）。推荐与 end_distance 组合如 300/400。 | `float` | `0` |
+| `loft_overhead_min_launch_distance` | IR 高抛的最小发射水平距离（格），`>0` 且配置高抛高度时启用：达到距离门的发射先接近目标上方，再进入俯冲。负数或非有限值按 `0`。 | `float` | `0`（关闭该分支） |
+| `loft_dive_turning_factor` | 上述 IR 高抛俯冲段的转向插值强度，无单位，读取钳制 `[0,1]`；`0` 时沿用弹体原转向强度。 | `float` | `0` |
 | `anti_ship_seeker` | 反舰导引头（2026-10-05）：`true` 时该弹只能攻击 **RCS 综合值 ≥500**（`SCAN_SEA_RCS_THRESHOLD`，与 scan_sea 海面搜索同门限）的大型目标（舰船）。五重收口：①客户端发射终检拒射（锁定目标不足/无锁定，提示 `ui.rvp.target_rcs_below_sea_threshold`）；②服务端 dispatchShots 权威终检（防改包客户端，不耗弹）；③ARH/AIR 指定目标截获拒绝（雷达/RF 硬锁指定的不达标目标不会被导引头自动套上）；④主动段开机自由扫描只寻的达标载具；⑤SARH 照射目标不达标转惯性直飞。适用 ARH/AIR/SARH 等主段型（TERMINAL 段暂不消费）；非载具目标一律视为不满足。 | `boolean` | `false` |
 | `cruise_start_tick` | 多少 tick 后进入巡航段。激光架束、人在回路、指令线类通常不使用。 | `Integer` | `null` |
 | `cruise_end_horizontal_dist` | 距目标水平距离小于该值后退出巡航，进入末端。 | `float` | `10` |
@@ -1460,6 +1460,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `guidance_angle_gate` | 弹药跟踪角度门。key 为弹药距目标距离区间，value 为允许的目标运动方向夹角区间。 | `Map<RVP_Range<Float>, RVP_Range<Float>>` | `null` |
 | `angle_gate_lock_out_tick` | 超出角度门后，经过多少 tick 才真正脱锁。 | `int` | `20` |
 | `active_radar_activation_range` | 主动类导引头开机距离。适用于 `ARH/AIR/ARM`。 | `int` | `256` |
+| `relay_lost_self_destruct_ticks` | ARH/AIR 中继段连续失援时的滑行自毁上限（Tick）；`≤0` 关闭，缺省为 15 秒。 | `int` | `300` |
 | `enable_inertial_guidance` | 是否启用惯性制导。脱锁后仍朝最后记忆点前进。 | `boolean` | `false` |
 | `terminal_guidance` | 末端制导配置。`null` 表示不启用。 | `RVP_TerminalGuidanceData` | `null` |
 
@@ -1469,6 +1470,7 @@ velocity = worldDown × cos(theta) × launch_speed
 - `radiation_pulse_memory_tick` / `arm_memory_tick` / `arm_locked_emitter_bonus` 仅 `ARM` 可用。
 - `hitl_*` / `signal_source` 仅 `HITL_TV` / `HITL_CLOS_TV` 可用；`TV` 不能填写这些手控字段。
 - `semi_correction_*` 仅 `SACLOS` 可用。
+- `seeker_lock_dwell_tick` / `seeker_dwell_grace_tick` / `seeker_lock_hold_grace_tick` 仅 `IR` 可用。
 - 写了以上子类型字段但未写 `guidance_type`（或类型不匹配）会在加载时报错。
 
 #### 高度范围与头瞄 HUD 的约定
@@ -1479,7 +1481,6 @@ velocity = worldDown × cos(theta) × launch_speed
   - 类似 `[[30,inf]]` 的范围可视为空对空导引头逻辑。
   - 类似 `[[inf,10]]` 或低空区间可视为空对地/近地导引头逻辑。
 
-| `relay_lost_self_destruct_ticks` | 中继滑行自毁上限（tick，2026-10-06，ARH/AIR）：中继段连续失援（无任何雷达照射指定目标）达到该值后自爆，避免死点滑行的弹群过久滞留空域；≤0 关闭。 | `300`（15 秒） |
 
 #### `guidance_type` 公开值
 
@@ -1528,6 +1529,7 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 | `hitl_max_look_offset` | HITL 视角最大偏转角度。 | `int` | `30` |
 | `hitl_video_modes` | 可用画面模式（可写多个，玩家可循环切换）：`COLOR` / `MONO`（或 `BW`、`BLACK_WHITE`、`BLACKWHITE`、`MONOCHROME`）/ `THERMAL`（或 `IR`）。列表第一个有效模式为初始画面；无法识别的值被忽略，全部无效时回退为彩色画面。 | `List<String>` | `["MONO"]` |
 | `hitl_right_click_detonate` | 开启后人在回路视角下鼠标右键从“退出视角”变为“**提前引爆导弹**”。 | `boolean` | `false` |
+| `hitl_remote_view` | 显式开启的远程相机附加窗口；完整子字段见下一节，省略或禁用时不申请窗口。 | `RVP_HitlRemoteViewData` | `null` |
 
 #### `guidance_data.hitl_remote_view`（2026-11-02，显式开启的远程相机）
 
@@ -1568,6 +1570,18 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 | `arm_memory_tick` | 完全失去辐射源后，对最后有效辐射源的持续记忆时长。 | `int` | `60` |
 | `arm_locked_emitter_bonus` | 对已被火控锁定/预选辐射源的优先级加权。值越高，越不容易被视场内其他辐射源抢走目标。 | `float` | `1.0` |
 
+#### `RVP_GuidanceDataIR`（`IR`）
+
+IR 锁定需要同一目标连续处于包线内；追踪中的短时越界与已锁定后的越界分别使用下列宽限。玩家与 AI 炮手共用这些参数；非 IR 类型填写会在加载时报错。
+
+| 字段 | 说明 | 类型 | 默认值 |
+| --- | --- | --- | --- |
+| `seeker_lock_dwell_tick` | 连续跟踪达到多少 Tick 后落锁；`0` 表示捕获即锁，负值按 `0`。 | `Integer` | `null`（有效 `20`） |
+| `seeker_dwell_grace_tick` | 追踪期短暂掉出包线的宽限 Tick；期间驻留进度不涨不降，超过后清零，负值按 `0`。 | `Integer` | `null`（有效 `3`） |
+| `seeker_lock_hold_grace_tick` | 落锁后超出保持包线仍保活的 Tick；超时掉锁，负值按 `0`。 | `Integer` | `null`（有效 `6`） |
+
+无头瞄时，驻留包线按 `max_lock_angle / 2` 围绕武器站当前瞄准轴；有头瞄时，按 `max_off_axis_lock_angle` 围绕中立安装轴，可由 `off_axis_stacks_with_station_rotation` 叠加武器站旋转。两种都须满足锁定距离、离地高度与视线条件。
+
 #### `terminal_guidance`（`RVP_TerminalGuidanceData`）
 
 末端制导数据写在 `guidance_data.terminal_guidance` 中。
@@ -1575,6 +1589,8 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 | 字段 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
 | `guidance_type` | 末端制导类型。只允许 `NONE/ATV/AIR/ARH/ARM/IR`。 | `RVP_EnumGuidanceType` | `NONE` |
+| `retain_main_guidance_until_capture` | IR（含 AIR）、ARH、ARM 末段搜索时是否保留主制导完整参数和干扰规则；真实捕获后单向交接，脱锁不退回主段。`false` 为进入末段即接管。 | `boolean` | `true` |
+| `seeker_search_distance_range` | IR（含 AIR）、ARH、ARM 末段首次捕获、重捕获和候选扫描距离区间（格）；`null` 沿用末段 `guidance_target_distance_range`，不改变持续跟踪包线。 | `RVP_Range<Float>` | `null` |
 | `active_radar_activation_range` | 末端主动类导引头开机距离。 | `int` | `256` |
 | `max_lock_angle` | 末端导引头搜索视场角（完整 FOV）。 | `int` | `5` |
 | `guidance_target_distance_range` | 末端制导目标距离范围。 | `RVP_Range<Float>` | `null` |
@@ -1583,7 +1599,7 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 | `guidance_start_horizontal_dist` | 距目标水平距离多少格后切入末端制导。 | `Float` | `null` |
 | `guidance_altitude_range` | 末端制导目标离地高度范围。 | `RVP_Range<Float>` | `null` |
 | `max_guidance_angle` | 末端导引头最大跟踪角（单侧角度）。 | `int` | `60` |
-| `scan_interval_tick` | 末端导引头扫描间隔。 | `Integer` | `null` |
+| `scan_interval_tick` | 末端导引头扫描间隔（Tick）。`null` 不主动扫描的既有约定与运行分支存在[待核对偏差](../README.md#待核对的实现偏差)。 | `Integer` | `null` |
 | `predict_target_pos` | 末端是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `top_attack_height` | 末端攻顶高度。 | `Float` | `null` |
 | `guidance_angle_gate` | 末端跟踪角度门。 | `Map<RVP_Range<Float>, RVP_Range<Float>>` | `null` |
@@ -1708,58 +1724,19 @@ SACLOS 反坦克导弹（半自动修正）：
 
 ### 1.14 `laser_data`（`rvp:laser`）
 
-| 字段 | 说明 |
-| --- | --- |
-| `range` | 激光有效射程（格），默认 `512`；亦用作目标指示吊舱的方块标记射线长度。 |
-| `blind_hit_count` | 激光致盲触发所需命中次数，**默认 `0` = 关闭致盲**（仅显式配置 >0 的激光生效）。命中玩家/gunner/其骑乘载具时累计，窗口内攒满触发致盲，触发后计数清零重新累计。 |
-| `blind_hit_window_tick` | 致盲命中累计窗口（tick），超窗清零重计。默认 `100`。 |
-| `blind_duration_tick` | 致盲时长（tick）；`0` = 关闭。玩家=白色闪光滤镜（S2CLaserBlind），gunner=失去目标（期间仅雷达制导/雷达中段的 SARH/ARH/AIR 导弹可用且要求载具保有可用雷达）。默认 `200`。 |
-| `visual_data` | 客户端光束外观（见下表）。 |
+激光是瞬时射线武器，不生成弹体。`laser_data` 的射程、致盲参数、默认值与有效边界统一见[激光专篇](<RVP 激光武器数据模型文档.md#rvp_laserdata>)；通用字段在激光上的适用范围、伤害和射击门控也在该专篇维护。
 
 #### `laser_data.visual_data` 激光光束（客户端）
 
-| 字段 | 说明 |
-| --- | --- |
-| `color` | RGBA 0–255。 |
-| `width` | 光束宽度（格），默认 `0.2`。 |
-| `duration_tick` | 停火后残留 tick；连发时每次 pulse 刷新。默认 `20`。 |
-| `pulsate` | 是否脉动宽度。默认 `true`。 |
-| `render_start_distance` | 炮口沿瞄准方向外推最小距离（与几何裁剪配合，避免穿机体）。 |
-| `segment_length` | 分段渲染段长（格），最长合并为 64 段。默认 `0.4`。 |
-
-光束终点由射线检测决定，不穿墙；观察者视角通过深度测试遮挡。
+客户端光束完整字段表见[激光光束外观](<RVP 激光武器数据模型文档.md#rvp_laservisualdata字段laser_datavisual_data>)。光束终点由射线检测决定，不穿墙；观察者视角通过深度测试遮挡。
 
 ### 1.15 `targeting_pod_data`（`rvp:targetingpod`）
 
-目标指示吊舱：对实体/方块打标记，可写入 GPS 目标点供 GPS/SACLOS 类武器使用。
-
-| 字段 | 说明 | 默认值 |
-| --- | --- | --- |
-| `mode` | 标记模式：`entity`（仅实体）、`block`（仅方块）、`both`。 | `entity` |
-| `spot_range` | 实体标记扫描距离（格）。 | `200` |
-| `spot_angle` | 实体标记锥形半角（度）。 | `15` |
-| `mark_duration` | 标记持续时间（tick）。 | `600` |
-| `target_filter` | 实体标记的目标类型过滤，可含 `vehicle` / `player` / `living`。 | `["vehicle"]` |
-| `block_range` | 方块标记射线最大距离（格）；`null` 时使用 `laser_data.range`。 | `null` |
-| `write_gps_target` | 方块标记命中时是否同时写入 GPS 目标点（供 GPS/SACLOS 武器接引）。 | `true` |
-| `team_share` | 标记是否共享给同队玩家。 | `true` |
-
-实体标记沿瞄准方向扫描锥形区域（`spot_range` × `spot_angle` 半角）；方块标记走直线射线，命中后生成标记点并（可选）写入 GPS 目标。
+目标指示吊舱执行实体或方块标记，可将方块标记写入 GPS 目标点。`targeting_pod_data` 的完整字段、默认值、标记流程和联动边界统一见[吊舱专篇](<RVP 目标指示吊舱数据模型文档.md#rvp_targetingpoddata>)。
 
 #### `rvp_fire_support` 内联火力支援（2026-10-13 吊舱×火力支援整合）
 
-`targeting_pod_data.rvp_fire_support[]`：内联火力支援条目列表（空 = 该吊舱无打击能力）。方块标记即触发打击（冷却/距离/发数上限照常）；条目在加载期被转换为**运行时隐藏 profile**（`rvp:pod/<武器>/<条目>`），不进 datapack 快照，终端 UI 天然隔离。
-
-条目字段（`RVP_PodFireSupportEntryData`）：
-
-| 字段 | 说明 | 默认值 |
-| --- | --- | --- |
-| `weapon_id` | 投送武器资源 id（必填）。 | 空 |
-| `call_duration_ticks` | 呼叫引导时长（tick）：接受后进入 CALLING 阶段，期间可被玩家死亡/断线取消。 | — |
-| `rounds_per_call` | 单次呼叫投送的弹数。 | — |
-| `scatter_radius_m` | 命中点散布半径（米）；`point` 几何参数 `radius_m` 的默认值。 | — |
-| `inbound_heading_degrees` | 独立入场方向（度）：弹体从发射点飞向目标的航向；**空射投送建议配置**（默认 0 = 北）。 | `0` |
-| `delivery` | 投送方式数据（地射/空射内联条目，形态同 `air_launched_and_ground_launched_test.json` 的 delivery 蓝本）。 | — |
+内联条目写在 `targeting_pod_data.rvp_fire_support[]`，为空时不提供内联打击。条目字段及运行时隐藏 profile 的边界统一见[内联火力支援](<RVP 目标指示吊舱数据模型文档.md#内联火力支援rvp_fire_support>)；此处保留组合配置示例。
 
 #### `rvp:targetingpod` 示例
 

@@ -8,24 +8,25 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Map;
 
 /**
- * 分段/复合制导配置。JSON 键 {@code guidance_data}。
+ * 主制导与可选末段配置。JSON 键 {@code guidance_data}。
  *
  * <p>主制导参数直接写在本对象中，可选末段参数写在 {@code terminal_guidance}。</p>
  */
 public class RVP_GuidanceData {
 
+    /** 主制导类型，无单位，默认 NONE，null 同样回退 NONE；决定本对象的类型校验与运行制导分派，末段类型另由 terminal_guidance 配置。 */
     @SerializedName("guidance_type")
     private RVP_EnumGuidanceType guidanceType = RVP_EnumGuidanceType.NONE;
 
-    /** TV/ATV 允许操作手查看弹载画面；默认关闭，观察不授予操控权。 */
+    /** 允许操作手观察弹载画面，无单位，默认 false；仅 TV/ATV 光学导弹使用，观察不授予手动操控权。 */
     @SerializedName("allow_missile_view")
     private boolean allowMissileView;
 
-    /** 游戏内图像锁定最低置信度，0～1，默认 0.65。 */
+    /** TV/ATV 图像锁定的最低置信度，无单位，默认 0.65；读取限制为 0.05～1，非有限值回退 0.65，仅光学识别锁定生效。 */
     @SerializedName("recognition_lock_threshold")
     private float recognitionLockThreshold = 0.65f;
 
-    /** 光学目标短时遮挡保留时间，单位 tick，默认 12。 */
+    /** TV/ATV 光学目标短时遮挡保留时间，单位 Tick，默认 12，负值按 0；仅光学跟踪目标暂失时生效。 */
     @SerializedName("recognition_hold_ticks")
     private int recognitionHoldTicks = 12;
 
@@ -54,47 +55,55 @@ public class RVP_GuidanceData {
 
     public int getRecognitionHoldTicks() { return Math.max(0, recognitionHoldTicks); }
 
+    /** 主制导有效飞行时间范围，单位 Tick，默认 null（不增加时间限制）；有效区间以外不执行对应主段制导。 */
     @SerializedName("guidance_tick_range")
     private RVP_Range<Integer> guidanceTickRange;
 
+    /** 主制导目标或记忆点的距离范围，单位格，默认 null（不增加距离门控）；跟踪与未单独配置的搜索距离使用本范围。 */
     @SerializedName("guidance_target_distance_range")
     private RVP_Range<Float> guidanceTargetDistanceRange;
 
-    /**
-     * 主段 AIR 弹载红外首次捕获和重捕获的距离区间，单位格。默认沿用制导目标距离。
-     * 发射前锁定、中继、已捕获目标跟踪和失锁计时各自使用原有配置。
-     */
+    /** 主段 AIR 首次捕获与重捕获的搜索距离范围，单位格，默认 null，沿用 guidance_target_distance_range；不替换发射前锁定、中继或已捕获目标跟踪距离。 */
     @SerializedName("seeker_search_distance_range")
     private RVP_Range<Float> seekerSearchDistanceRange;
 
+    /** 主制导目标或记忆点的离地高度范围，单位格，默认 null（不增加高度门控）；仅制导跟踪与对应导引头目标包线判定使用。 */
     @SerializedName("guidance_altitude_range")
     private RVP_Range<Float> guidanceAltitudeRange;
 
+    /** 发射前火控锁定目标的距离范围，单位格，默认 null（不增加距离门控）；用于载具锁定包线，不替代发射后跟踪范围。 */
     @SerializedName("lock_target_distance_range")
     private RVP_Range<Float> lockTargetDistanceRange;
 
+    /** 发射前火控锁定目标的离地高度范围，单位格，默认 null（不增加高度门控）；用于载具锁定包线及相关头瞄显示。 */
     @SerializedName("lock_altitude_range")
     private RVP_Range<Float> lockAltitudeRange;
 
+    /** 红外弹头瞄开关，无单位，默认 true；仅使用红外头瞄的锁定与显示链生效，其他制导类型不因此获得头瞄能力。 */
     @SerializedName("enable_ir_hmd")
     private boolean enableIrHmd = true;
 
+    /** 发射后导引头跟踪的单侧角上限，单位度，默认 60，负值按 0；用于主段角度门控及相应手控指令钳制，不按完整视场除以二。 */
     @SerializedName("max_guidance_angle")
     private int maxGuidanceAngle = 60;
 
+    /**
+     * 导引头自主搜索间隔，单位 Tick，默认 null；约定 null 不主动扫描，显式值读取时至少为 1。
+     * 当前运行制导源在 null 时回退 2 Tick 扫描，与约定不符，生效范围待核对，见 docs/README.md 的待核对实现偏差。
+     */
     @SerializedName("scan_interval_tick")
     private Integer scanIntervalTick;
 
-    /** Full seeker FOV. Runtime cone checks must use half of this value. */
+    /** 导引头搜索的完整视场角，单位度，默认 5，负值按 0；开启搜索且未锁定时使用，运行锥角判定取本值的一半。 */
     @SerializedName("max_lock_angle")
     private int maxLockAngle = 5;
 
-    /** Single-sided off-axis hold angle. null = 未配置，gunner 门控兜底用 max_guidance_angle。 */
+    /** 发射前锁定保持的单侧离轴角，单位度，默认 null；缺省由发射配置解析器回退 max_guidance_angle，显式负值按 0。 */
     @SerializedName("max_off_axis_lock_angle")
     private Integer maxOffAxisLockAngle;
 
     /**
-     * 头瞄离轴角与武器站旋转叠加。
+     * 头瞄离轴角与武器站旋转叠加，无单位，默认 false；仅红外头瞄包线使用。
      *
      * <p>关闭（默认）：离轴锥以武器站<b>中立安装轴</b> {@code worldVec(0,0)} 为基准，
      * 忽略武器站自身 xRot/yRot 伺服旋转——炮塔转动不会扩大 IR 锁定覆盖。</p>
@@ -121,6 +130,10 @@ public class RVP_GuidanceData {
     @SerializedName("predict_target_pos_gain")
     private float predictTargetPosGain = 3.0f;
 
+    /**
+     * 横向修正限幅参数，默认 0，负值按 0；既有约定为 0 不限制。
+     * 当前仅校正并保存到活动制导配置，未见运动消费；实际单位与生效范围待核对，见 docs/README.md 的待核对实现偏差。
+     */
     @SerializedName("max_lateral_accel")
     private float maxLateralAccel = 0f;
 
@@ -132,27 +145,30 @@ public class RVP_GuidanceData {
     private int predictTargetPosStartTick = 10;
 
     /**
-     * 实体 PPN 前置前馈的退坡时间窗，单位 Tick，默认 10（约 0.5 秒）。
-     * 相遇解剩余时间大于本值时前馈保持全额，降到本值的 1/3 时归零；0 关闭前馈、退回纯 PPN。
-     * 只作用于实体 PPN 分支（IR/AIR/ARH/SARH），不提高 G/攻角/机头转速预算；末段沿用主段值。
-     * 默认取 10 而不是 45：HQ-10/HQ-9B 对照显示 45 Tick 会在末段过早交回 PPN，恒定横穿的脱靶反而变差；
-     * 10 Tick 保留远距前置、只用最后约 0.5 秒交给 PPN，既不丢前置，也不把 PPN 的末段误差带回来。
+     * 实体 PPN 前置前馈的退坡时间窗，单位 Tick，默认 10，非有限值或负值按 0。
+     * 仅有效实体观测下的 IR/AIR/ARH/SARH PPN 分支生效，末段继承主段；剩余相遇时间大于本值时全额前馈，降到本值的 1/3 时归零。
+     * 0 关闭前馈，不提高 G、攻角或机头转速预算。
      */
     @SerializedName("ppn_lead_feedforward_ticks")
     private float ppnLeadFeedforwardTicks = 10f;
 
+    /** 攻顶辅助瞄准点的高度偏移上限，单位格，默认 null（不启用）；非零值在主段目标塑形时使用，允许负值，实际偏移绝对值不超过水平距离。 */
     @SerializedName("top_attack_height")
     private Float topAttackHeight;
 
+    /** GPS 基础巡航的启动飞行时间，单位 Tick，默认 null（不启用该巡航），显式负值按 0；PRESET 弹道使用独立配置。 */
     @SerializedName("cruise_start_tick")
     private Integer cruiseStartTick;
 
+    /** GPS 基础巡航结束的目标水平距离，单位格，默认 10，负值按 0；启用 cruise_start_tick 后，距离不大于本值即退出巡航。 */
     @SerializedName("cruise_end_horizontal_dist")
     private float cruiseEndHorizontalDist = 10f;
 
+    /** GPS 基础巡航阶段的重力倍率，无单位，默认 1；仅该巡航有效时使用，原值直接读取，负值会反转对应重力分量。 */
     @SerializedName("cruise_gravity_scale")
     private float cruiseGravityScale = 1f;
 
+    /** GPS 基础巡航竖直速度改平强度，无单位，默认 0.15；读取时负值按 0，实际速度插值限制为 0～1，仅巡航改平时生效。 */
     @SerializedName("cruise_leveling_factor")
     private float cruiseLevelingFactor = 0.15f;
 
@@ -164,15 +180,15 @@ public class RVP_GuidanceData {
     @SerializedName("preset_max_ascent_lead")
     private float presetMaxAscentLead = 64f;
 
-    /** 上升段完成判定半径。 */
+    /** PRESET 上升段判定半径的保留字段，单位格，默认 24，负值按 0；当前仅写入运行剖面，共用抛物线运动计划不消费。 */
     @SerializedName("preset_ascent_radius")
     private float presetAscentRadius = 24f;
 
-    /** 俯冲段最小启动水平距离。 */
+    /** GPS PRESET 俯冲启动的最小水平距离，单位格，默认 24，负值按 0；仅 preset_cruise_altitude 为正时生效。 */
     @SerializedName("preset_dive_radius")
     private float presetDiveRadius = 24f;
 
-    /** 俯冲距离 = 高度差 × 因子。 */
+    /** GPS PRESET 按高度差计算俯冲提前距离的倍率，无单位，默认 0.75，负值按 0；仅 PRESET 启用时参与俯冲距离判定。 */
     @SerializedName("preset_dive_altitude_factor")
     private float presetDiveAltitudeFactor = 0.75f;
 
@@ -180,15 +196,15 @@ public class RVP_GuidanceData {
     @SerializedName("preset_dive_lead_factor")
     private float presetDiveLeadFactor = 1.5f;
 
-    /** 高度闭环 P 增益。 */
+    /** PRESET 高度闭环比例增益的保留字段，无单位，默认 0.002，负值按 0；当前仅写入运行剖面，共用抛物线运动计划不消费。 */
     @SerializedName("preset_cruise_altitude_gain")
     private float presetCruiseAltitudeGain = 0.002f;
 
-    /** 高度闭环 D 阻尼。 */
+    /** PRESET 高度闭环阻尼的保留字段，无单位，默认 0.05，负值按 0；当前仅写入运行剖面，共用抛物线运动计划不消费。 */
     @SerializedName("preset_cruise_vertical_damping")
     private float presetCruiseVerticalDamping = 0.05f;
 
-    /** 垂直分量占速率比例上限。 */
+    /** PRESET 竖直速度占总速率比例上限的保留字段，无单位，默认 0.5，负值按 0；当前仅写入运行剖面，共用抛物线运动计划不消费。 */
     @SerializedName("preset_cruise_max_vertical_component")
     private float presetCruiseMaxVerticalComponent = 0.5f;
 
@@ -204,62 +220,62 @@ public class RVP_GuidanceData {
     @SerializedName("loft_height_above_target")
     private float loftHeightAboveTarget = 0f;
 
-    /** loft 退坡完成水平距离（格）：弹与目标水平距离低于本值后偏置归零、纯原生比例引导，默认 0。 */
+    /** 高抛高度退坡完成的水平距离，单位格，默认 0，负值按 0；loft_height_above_target 为正时使用，距离低于本值后不再叠加高度偏移。 */
     @SerializedName("loft_end_distance")
     private float loftEndDistance = 0f;
 
-    /** loft 退坡区间长度（格）：水平距离在 {@code [loft_end_distance, +本值]} 区间内按平滑步进过渡，默认 0（立即退坡）。 */
+    /** 高抛高度退坡区间长度，单位格，默认 0，负值按 0；高抛启用时从 loft_end_distance 加本值处开始退坡，0 表示直接切换。 */
     @SerializedName("loft_blend_distance")
     private float loftBlendDistance = 0f;
 
-    /** 发射时达到此水平距离的 IR 导弹才飞到目标上方，再进入末段。正值启用此航迹。 */
+    /** IR 远距高抛所需的最小发射水平距离，单位格，默认 0，非有限值或负值按 0；与正 loft 高度共同启用越顶航迹，0 不启用该分支。 */
     @SerializedName("loft_overhead_min_launch_distance")
     private float loftOverheadMinLaunchDistance;
 
-    /** 远距高抛的俯冲段转向强度。缺省时由弹体原有 turning_factor 决定。 */
+    /** IR 远距高抛俯冲段的转向强度，无单位，默认 0，读取限制为 0～1，非有限值按 0；0 沿用弹体 turning_factor，仅越顶俯冲阶段生效。 */
     @SerializedName("loft_dive_turning_factor")
     private float loftDiveTurningFactor;
 
     /**
-     * 反舰导引头（2026-10-05 用户需求）：{@code true} 时该弹（ARH/AIR/SARH 等主段型）
-     * 只能攻击 RCS 综合值 ≥ {@code RVP_RadarScanHelper.SCAN_SEA_RCS_THRESHOLD}（500）的
-     * 大型目标（舰船）：①发射校验拒绝 RCS 不足/无实体锁定；②导引头开机不自动套取
-     * RCS 不足的硬锁/指定目标；③自由扫描只寻的达标目标；④SARH 照射目标不达标转惯性。
-     * 与 scan_sea 海面搜索同一判定体系（RVP_AspectRcs.combinedFactor）。
+     * 反舰导引头开关，无单位，默认 false；ARH/AIR/SARH 等主段型只允许 RCS 综合值至少 500 的大型载具目标。
+     * 开启时约束发射、指定目标截获、自由扫描与半主动照射；未达标目标不能因已有硬锁而绕过检查。
      */
     @SerializedName("anti_ship_seeker")
     private boolean antiShipSeeker = false;
 
+    /** 发射前锁定的运动方向角度门，无单位，默认 null（不增加门控）；键为距离区间（格），值为方向夹角区间（度），值为 null 的距离段放行。 */
     @SerializedName("lock_angle_gate")
     private Map<RVP_Range<Float>, RVP_Range<Float>> lockAngleGate;
 
+    /** 发射后跟踪的运动方向角度门，无单位，默认 null（不增加门控）；键为距离区间（格），值为方向夹角区间（度），与 angle_gate_lock_out_tick 共同控制脱锁。 */
     @SerializedName("guidance_angle_gate")
     private Map<RVP_Range<Float>, RVP_Range<Float>> guidanceAngleGate;
 
+    /** 主段角度门连续不满足到脱锁所需时间，单位 Tick，默认 20，负值按 0；仅配置 guidance_angle_gate 且判定失败时使用。 */
     @SerializedName("angle_gate_lock_out_tick")
     private int angleGateLockOutTick = 20;
 
+    /** 主动导引头开机距离，单位格，默认 256，负值按 0；ARH/AIR 的中继与自主接管判定读取，不替代跟踪距离范围。 */
     @SerializedName("active_radar_activation_range")
     private int activeRadarActivationRange = 256;
 
-    /**
-     * 中继滑行自毁上限（tick，2026-10-06）：ARH/AIR 中继段连续失援（无任何雷达照射指定目标）
-     * 达到该值后自爆，避免死点滑行的弹群过久滞留空域；≤0 关闭上限。默认 300（= 15 秒）。
-     */
+    /** ARH/AIR 中继段连续失去雷达支援后的自毁时间，单位 Tick，默认 300，负值按 0；0 关闭该上限，仅中继失援持续计时生效。 */
     @SerializedName("relay_lost_self_destruct_ticks")
     private int relayLostSelfDestructTick = 300;
 
+    /** 失锁后继续飞向记忆目标点的开关，无单位，默认 false；仅能够保存目标记忆的对应制导源使用，不额外产生搜索或转向目标。 */
     @SerializedName("enable_inertial_guidance")
     private boolean enableInertialGuidance = false;
 
+    /** 可选末段制导对象，无单位，默认 null（不启用末段）；配置后在所有非 null 启动条件同时满足时单向切换，无启动条件时可立即切段。 */
     @SerializedName("terminal_guidance")
     private RVP_TerminalGuidanceData terminalGuidance;
 
-    /** 干扰物干扰数据（仅对 IR/AIR/SARH/ARH 生效）；null 表示不启用（按默认简化语义）。 */
+    /** IR/AIR/SARH/ARH 的干扰物参数对象，无单位，默认 null；缺省时活动配置采用 8 个干扰物、视场倍率 1、关闭时长 null、箔条抗性 0.5 的默认组。 */
     @SerializedName("interference_data")
     private RVP_InterferenceData interferenceData;
 
-    /** 多阶段重叠且制导类型不兼容时的消解策略。 */
+    /** 当前主制导类型；null 回退 NONE。 */
     public RVP_EnumGuidanceType getGuidanceType() {
         return guidanceType == null ? RVP_EnumGuidanceType.NONE : guidanceType;
     }
@@ -360,7 +376,7 @@ public class RVP_GuidanceData {
         return Math.max(cruiseLevelingFactor, 0f);
     }
 
-    /** @return 弹道导弹巡航高度（相对发射点Y）；{@code > 0} 启用 PRESET 三段式弹道。 */
+    /** @return PRESET 中段相对起终点高度连线的抬升上限（格）；{@code > 0} 启用 PRESET 三段式弹道。 */
     public float getPresetCruiseAltitude() {
         return Math.max(presetCruiseAltitude, 0f);
     }

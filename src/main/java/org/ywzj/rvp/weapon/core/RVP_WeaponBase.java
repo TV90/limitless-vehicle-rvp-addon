@@ -139,7 +139,7 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
         // 且本武器就是其当前操作武器站的选中 GPS 武器时，开火 = 观瞄射线命中方块处写入
         // 装订点（fastSet，保持 FAST 模式）后按原流程发射；射线落空 → 拒止发射并提示。
         // 全部常规门控（冷却/弹药/弹舱/锁定）通过后才写点，避免写点后被门控拒发。
-        if (RVP_ClientGPSUtil.isFastActiveFor(this) && !RVP_ClientGPSUtil.tryFastGpsMark()) {
+        if (RVP_ClientGPSUtil.isFastActiveFor(this) && !RVP_ClientGPSUtil.tryFastGPSMark()) {
             return false;
         }
         // [RVP] 同一帧内"切武器 + 开火"时，tick 末尾的批量出弹队列同步尚未执行，
@@ -185,7 +185,7 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
             boolean isIrHmdManaged = data.getWeaponKind() == RVP_EnumWeaponKind.MISSILE
                     && !data.isRadarHoming()
                     && !data.isAntiRadiationMissile()
-                    && !data.isGpsMissile()
+                    && !data.isGPSMissile()
                     && data.isEnableIrHmd();
 
             // ===== IR 反泄漏收口（2026-10-21，方案 §6 L2）：IR 弹只认本通道 armed 状态 =====

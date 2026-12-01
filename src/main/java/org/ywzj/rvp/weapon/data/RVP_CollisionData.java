@@ -12,63 +12,63 @@ import java.util.List;
  */
 public class RVP_CollisionData {
 
-    /** 直接命中伤害；未写时使用武器顶层 {@code damage}。 */
+    /** 直击伤害覆盖值，单位伤害点，默认 null；未配置时回退武器顶层 damage，仅实体直接命中结算使用。 */
     @SerializedName("direct_damage")
     private Float directDamage;
 
-    /** 直击伤害的目标类别倍率（玩家 / 生物 / 载具类型）。 */
+    /** 直击伤害的目标类别倍率，无单位，默认 null；缺省采用 RVP_DamageFactor.DEFAULT，仅实体直击结算使用。 */
     @SerializedName("direct_damage_factor")
     private RVP_DamageFactor directDamageFactor;
 
-    /**
-     * 伤害衰减规则（MCH {@code BulletDecay} 扩展）。{@code domain} 默认 {@code distance}；
-     * {@code angle} 为入射角分段（度）。距离类相乘，入射角类互斥，再相乘。
-     */
+    /** 直击与碰撞爆炸使用的衰减规则列表，无单位，默认空列表，null 同样视为空；距离规则相乘，入射角规则分段互斥且只作用于直击。 */
     @SerializedName("damage_decay")
     private List<RVP_DamageDecayRuleData> damageDecay = new ArrayList<>();
 
-    /**
-     * 直击命中药水效果列表（2026-09-22 MCHeli {@code AddPotionEffect} 机制移植）。
-     * 直击命中载具 → 对全体乘员满时长施加；命中普通生物 → 对其本体满时长施加。
-     * 爆炸携带的药水另见 {@link RVP_Explosion} 的 {@code potion_effects}（按爆心距离衰减）。
-     */
+    /** 直击命中施加的药水条目，无单位，默认空列表，null 同样关闭；普通生物施加给本体，载具命中施加给乘员，条目各自配置时长与强度。 */
     @SerializedName("hit_potion_effects")
     private List<RVP_PotionEffectEntry> hitPotionEffects = new ArrayList<>();
 
+    /** 允许穿透的生物命中次数，无单位，默认 0，负值按 0；实体命中路径消耗预算，0 不允许继续穿透生物。 */
     @SerializedName("living_penetration")
     private int livingPenetration = 0;
 
+    /** 允许穿透的方块次数，无单位，默认 0，负值按 0；仅方块碰撞穿透路径消耗，0 不允许穿墙。 */
     @SerializedName("wall_penetration")
     private int wallPenetration = 0;
 
+    /** 每次已完成穿透对后续命中的伤害保留倍率，无单位，默认 1，读取限制为 0.01～1；首次命中不衰减，仅穿透后生效。 */
     @SerializedName("penetration_damage_multiplier")
     private float penetrationDamageMultiplier = 1f;
 
+    /** 每次穿透后的速度保留倍率，无单位，默认 1，读取限制为 0.01～1；成功穿透后缩放弹体速度，1 不减速。 */
     @SerializedName("penetration_speed_multiplier")
     private float penetrationSpeedMultiplier = 1f;
 
+    /** 可用跳弹次数，无单位，默认 0，负值按 0；正值开启跳弹预算，方块及载具还需满足各自的硬度、角度与目标门控。 */
     @SerializedName("bounce")
     private int bounce = 0;
 
-    /** 未写且 {@link #bounce} &gt; 0 时默认 0.6。 */
+    /** 跳弹后速度保留倍率，无单位，默认 null，实际回退 0.6；有值时限制为 0.05～1，仅跳弹成功时生效。 */
     @SerializedName("bounce_strength")
     private Float bounceStrength;
 
+    /** 首次跳弹后起爆倒计时，单位 Tick，默认 0，负值按 0；正值在跳弹后启动引信，0 不增加该定时引信。 */
     @SerializedName("bounce_fuse_tick")
     private int bounceFuseTick = 0;
 
+    /** 跳弹所需的最小入射角，单位度，默认 0，读取限制为 0～90；0 不设角门槛，实际比较角还受被命中载具的入射角上界限制。 */
     @SerializedName("bounce_incidence_angle")
     private float bounceIncidenceAngle = 0f;
 
+    /** 载具实体是否可触发跳弹，无单位，默认 false；开启后仍需有跳弹预算并通过角度判定，其他实体不因此启用跳弹。 */
     @SerializedName("bounce_on_vehicle")
     private boolean bounceOnVehicle = false;
 
-    /**
-     * 方块跳弹：仅当 {@link net.minecraft.world.level.block.state.BlockState#getDestroySpeed} &gt; 该值时允许跳弹（默认 {@value #DEFAULT_BOUNCE_MIN_BLOCK_HARDNESS}）。
-     */
+    /** 允许方块跳弹的硬度下限，单位为方块 destroySpeed 值，默认 2.1，负值按 0；仅严格大于本值的方块可触发跳弹。 */
     @SerializedName("bounce_min_block_hardness")
     private float bounceMinBlockHardness = DEFAULT_BOUNCE_MIN_BLOCK_HARDNESS;
 
+    /** 方块跳弹采用的默认硬度阈值。 */
     public static final float DEFAULT_BOUNCE_MIN_BLOCK_HARDNESS = 2.1f;
 
     public Float getDirectDamageOverride() {

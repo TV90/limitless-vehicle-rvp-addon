@@ -49,7 +49,7 @@ public final class GunnerGuidedWeaponController {
                 ? null
                 : GunnerTargeting.predictBarrelAimPoint(weaponUnit.worldPivotPosition(), target);
         updateDesignation(gunner, vehicle, weaponUnit, targetPoint, barrelPoint, observations);
-        updateGpsTarget(gunner, vehicle, weaponUnit, targetPoint);
+        updateGPSTarget(gunner, vehicle, weaponUnit, targetPoint);
         updateInFlightHitl(gunner, target, targetPoint, observations);
     }
 
@@ -145,7 +145,7 @@ public final class GunnerGuidedWeaponController {
                 gunner.getUUID(), true, designationPoint, currentStableSaclos || inFlightStableSaclos.active());
     }
 
-    private static void updateGpsTarget(GunnerEntity gunner,
+    private static void updateGPSTarget(GunnerEntity gunner,
                                         AbstractVehicle vehicle,
                                         @Nullable WeaponUnit weaponUnit,
                                         @Nullable Vec3 targetPoint) {

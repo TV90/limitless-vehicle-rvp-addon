@@ -259,15 +259,15 @@ public final class RVP_GuidanceRuntimeMath {
                 attackApplied = true;
                 branch += "_ATTACK_ANGLE";
             }
-        } else if (isGpsCruiseActive(context, steeringTarget)) {
+        } else if (isGPSCruiseActive(context, steeringTarget)) {
             branch = "GPS_CRUISE";
-            next = steerGpsCruise(
+            next = steerGPSCruise(
                     current,
                     steeringTarget.subtract(projectile.position()),
                     speed,
                     steeringFactor,
                     context.active().cruiseLevelingFactor(),
-                    projectile.consumeGpsCruiseVerticalResetPending()
+                    projectile.consumeGPSCruiseVerticalResetPending()
             );
         } else if (!isTopAttack && RVP_ProjectileMotion.usesAttackAngle(projectile)
                 && context.data().getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.GPS
@@ -729,7 +729,7 @@ public final class RVP_GuidanceRuntimeMath {
         );
     }
 
-    static Vec3 steerGpsCruise(
+    static Vec3 steerGPSCruise(
             Vec3 current,
             Vec3 toTarget,
             double speed,
@@ -759,7 +759,7 @@ public final class RVP_GuidanceRuntimeMath {
         );
     }
 
-    private static boolean isGpsCruiseActive(RVP_GuidanceRuntimeContext context, Vec3 target) {
+    private static boolean isGPSCruiseActive(RVP_GuidanceRuntimeContext context, Vec3 target) {
         Integer startTick = context.active().cruiseStartTick();
         return context.active().guidanceType() == RVP_EnumGuidanceType.GPS
                 && startTick != null

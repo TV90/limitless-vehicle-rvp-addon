@@ -28,7 +28,7 @@ class RVP_VisualArchitectureTest {
             "S2CApsFlameLink.java",
             "S2CApsHudSync.java",
             "S2CExternalRadarSnapshot.java",
-            "S2CGpsStateSync.java",
+            "S2CGPSStateSync.java",
             "S2CGunnerVehicleSync.java",
             "S2CHbmMissileSnapshot.java",
             "S2CLoiterStateSync.java",

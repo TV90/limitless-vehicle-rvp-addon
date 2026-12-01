@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * [RVP] 可变后掠翼参数（载具 JSON 顶层可选 {@code wing_sweep} 块）。
  *
- * <p>语义（详见 docs/plan/《研发调研_可变后掠翼手动切换与气动增强方案》审核版）：</p>
+ * <p>当前配置语义：</p>
  * <ul>
  *   <li>{@code lift_to_drag_k_factor}：后掠态 {@code liftToDragK} 乘子（默认 1.0 = 不干预）；</li>
  *   <li>{@code drag_k_factor}：后掠态 {@code airDragKMin/Max} 乘子（默认 1.0）；</li>
@@ -18,8 +18,7 @@ import org.jetbrains.annotations.Nullable;
  * </ul>
  *
  * <p>能力信号与参数解耦：载具只要存在 {@code wing_sweep_manual}/{@code wing_sweep_form}
- * 两个隐藏部件即被 RVP 驱动（阈值取默认），本配置块仅作调参——防止"配了部件漏配参数
- * 导致机翼卡死"（审核报告 P1）。</p>
+ * 两个隐藏部件即被 RVP 驱动（阈值取默认），本配置块仅作调参。</p>
  */
 public record RVP_WingSweepConfig(
         float liftToDragKFactor,

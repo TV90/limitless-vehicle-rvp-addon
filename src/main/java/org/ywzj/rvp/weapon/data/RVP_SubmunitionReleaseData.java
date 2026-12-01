@@ -14,6 +14,7 @@ import java.util.Set;
 public class RVP_SubmunitionReleaseData {
 
     /**
+     * 无单位。
      * 触发器名称列表，默认 {@code ["in_flight"]}；决定本释放方案在飞行、撞击或引信阶段何时执行，
      * 空列表同样回退到飞行中触发。
      */
@@ -34,6 +35,7 @@ public class RVP_SubmunitionReleaseData {
     private int intervalTick = 0;
 
     /**
+     * 单位次。
      * 完整释放事件数，默认 {@code 0}；每个事件为每条 payload 生成其 {@link RVP_SubmunitionPayloadData#getCount()} 数量。
      * 大于 0 时使用配置值，0 时回退为所有 payload 的 count 之和，负值按 0。
      */
@@ -47,12 +49,14 @@ public class RVP_SubmunitionReleaseData {
     private int perTick = 1;
 
     /**
+     * 无单位。
      * 本释放方案每个事件生成的载荷配置列表，默认空列表；为空时本方案不生成任何子体。
      */
     @SerializedName("payloads")
     private List<RVP_SubmunitionPayloadData> payloads = new ArrayList<>();
 
     /**
+     * 无单位。
      * 释放后的母弹动作，默认 {@code continue}；支持继续、全部释放后丢弃和首次成功生成后丢弃。
      */
     @SerializedName("parent_action")
@@ -65,6 +69,7 @@ public class RVP_SubmunitionReleaseData {
     private float spawnForwardOffset = 0f;
 
     /**
+     * 无单位。
      * 是否把本释放方案生成的全部子体初始位置散布为三维椭球状云团，默认 {@code false}；
      * 释放云自身仅影响服务端权威生成位置，不直接增加速度或毁伤。payload 使用
      * {@code spread.mode=cloud_radial_horizontal} 时，会读取最终出生位置来确定水平外散方向。

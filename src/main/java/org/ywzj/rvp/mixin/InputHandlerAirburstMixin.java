@@ -4,7 +4,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.ywzj.rvp.client.state.RVP_AirburstInput;
-import org.ywzj.rvp.client.state.RVP_GpsLockInput;
+import org.ywzj.rvp.client.state.RVP_GPSLockInput;
 import org.ywzj.rvp.client.state.RVP_SaclosLockInput;
 import org.ywzj.vehicle.vehicle.control.InputHandler;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -31,7 +31,7 @@ public class InputHandlerAirburstMixin {
         if (RVP_AirburstInput.tryMeasureOnLockKey(weaponUnit)) {
             return;
         }
-        if (RVP_GpsLockInput.trySetOnLockKey(weaponUnit)) {
+        if (RVP_GPSLockInput.trySetOnLockKey(weaponUnit)) {
             return;
         }
         weaponUnit.fireControlLock();

@@ -17,7 +17,7 @@ import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
-import org.ywzj.rvp.weapon.gps.RVP_GpsModeSupport;
+import org.ywzj.rvp.weapon.gps.RVP_GPSModeSupport;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -42,7 +42,7 @@ public class RVP_ClientGPSUtil {
 
     /** 当前选中武器的 RVP 数据；非 RVP/未选中返回 null（模式/上限走默认）。 */
     private static RVP_WeaponData currentRvpWeaponData() {
-        return RVP_GpsModeSupport.currentRvpWeaponData(currentWeaponUnit());
+        return RVP_GPSModeSupport.currentRvpWeaponData(currentWeaponUnit());
     }
 
     // [RVP] 原 ensureGPSBombSelected（提示"未在载具/请切换 GPS 炸弹"）已删除：
@@ -52,9 +52,9 @@ public class RVP_ClientGPSUtil {
         return weapon.getData().usesGuidanceType(RVP_EnumGuidanceType.GPS);
     }
 
-    public static void setGpsTarget(LocalPlayer player, ResourceLocation dimension, Vec3 pos) {
+    public static void setGPSTarget(LocalPlayer player, ResourceLocation dimension, Vec3 pos) {
         if (RVP_ClientGPSState.isMultiMode()) {
-            addGpsPoint(player, dimension, pos);
+            addGPSPoint(player, dimension, pos);
             return;
         }
         RVP_Network.CHANNEL.sendToServer(C2SSetGPSTarget.set(dimension, pos));
@@ -62,14 +62,14 @@ public class RVP_ClientGPSUtil {
         player.displayClientMessage(Component.translatable("message.ywzj_rvp.gps.set_target"), true);
     }
 
-    public static void addGpsPoint(LocalPlayer player, ResourceLocation dimension, Vec3 pos) {
-        int maxPoints = RVP_GpsModeSupport.multiMaxPoints(currentRvpWeaponData());
+    public static void addGPSPoint(LocalPlayer player, ResourceLocation dimension, Vec3 pos) {
+        int maxPoints = RVP_GPSModeSupport.multiMaxPoints(currentRvpWeaponData());
         RVP_Network.CHANNEL.sendToServer(C2SSetGPSTarget.add(dimension, pos));
         RVP_ClientGPSState.addPoint(dimension, pos, maxPoints);
         player.displayClientMessage(Component.translatable("message.ywzj_rvp.gps.add_point", RVP_ClientGPSState.getPointCount()), true);
     }
 
-    public static void clearGpsTarget(LocalPlayer player) {
+    public static void clearGPSTarget(LocalPlayer player) {
         RVP_Network.CHANNEL.sendToServer(C2SSetGPSTarget.clear());
         RVP_ClientGPSState.clear();
         player.displayClientMessage(Component.translatable("message.ywzj_rvp.gps.clear_all"), true);
@@ -80,13 +80,13 @@ public class RVP_ClientGPSUtil {
      * {@code gps_modes} 配置序列切到下一个<b>过传感器门禁</b>的模式——FAST 需要
      * {@code rvp_fire_control_sensor_mode: "eo_ccip"}、RADAR 需要 RF 传感器，不满足即跳过。
      */
-    public static void toggleGpsMode(LocalPlayer player) {
-        Mode next = RVP_GpsModeSupport.nextAvailable(currentWeaponUnit(), currentRvpWeaponData(),
+    public static void toggleGPSMode(LocalPlayer player) {
+        Mode next = RVP_GPSModeSupport.nextAvailable(currentWeaponUnit(), currentRvpWeaponData(),
                 RVP_ClientGPSState.getMode());
-        setGpsMode(player, next);
+        setGPSMode(player, next);
     }
 
-    public static void setGpsMode(LocalPlayer player, Mode mode) {
+    public static void setGPSMode(LocalPlayer player, Mode mode) {
         RVP_Network.CHANNEL.sendToServer(C2SSetGPSTarget.setMode(mode));
         RVP_ClientGPSState.setMode(mode);
         player.displayClientMessage(Component.translatable(modeMessageKey(mode)), true);
@@ -108,7 +108,7 @@ public class RVP_ClientGPSUtil {
         if (player == null || !isGPSBombSelected()) {
             return false;
         }
-        toggleGpsMode(player);
+        toggleGPSMode(player);
         return true;
     }
 
@@ -129,7 +129,7 @@ public class RVP_ClientGPSUtil {
      * [RVP] FAST 开火前写点：观瞄射线命中方块 → 写 FAST 装订点（保持 FAST 模式）并返回
      * true；落空 → 提示并返回 false（调用方拒止发射）。写点后由调用方继续原发射流程。
      */
-    public static boolean tryFastGpsMark() {
+    public static boolean tryFastGPSMark() {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) {
             return false;
