@@ -1,4 +1,4 @@
-注：表格中的字段名称为java类中使用的驼峰命名法，在json中需使用全小写+下划线连接的格式
+表格以 Java 字段名展示。填写 JSON 时以对应 `@SerializedName` 的原始键名为准，保留实际大小写；字段维护要求见[数据字段说明规范](../规范/数据字段说明规范.md)，专题入口见[开发总索引](../README.md)。
 注：`maxLockAngle` 是完整 FOV，需要运行时除以二；`maxGuidanceAngle` 和 `maxOffAxisLockAngle` 是相对轴线的单侧角度，不除以二
 
 # RVP_GuidanceData

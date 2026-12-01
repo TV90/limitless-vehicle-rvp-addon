@@ -1,12 +1,12 @@
 # RVP 包新增参数字段说明
 
-本文档面向扩展包开发者，说明 RVP 新武器系统的全部 JSON / toml 可配置项，并按模块组织：
+本手册面向扩展包开发者，提供已登记的 JSON / TOML 字段查询入口。配置变更按[数据字段说明规范](../规范/数据字段说明规范.md)核对实际声明与运行调用；专题状态及待核对项见[开发总索引](../README.md)。
 
 - **武器配置**：`data/rvp/weapons/<id>.json`
 - **武器显示配置**：`assets/rvp/display/weapon/<id>.json`（模型/贴图，格式沿用本体武器显示）
 - **载具显示配置**：`assets/<namespace>/display/vehicle/<id>.json`（RVP 独有扩展：LOD 模型、隐藏骨骼、透明模式等，见 §2.11）
 - **载具配置**：`data/<namespace>/vehicles/<id>.json`（顶层扩展 + `parts[]` 内部件扩展）
-- **Gunner 配置**：`data/<namespace>/gunner_profiles/<id>.json`
+- **Gunner 配置**：`data/<namespace>/gunner/<id>.json`
 - **UI 预设**：`data/<namespace>/ui_presets/<name>.json`
 - **Forge 配置**：`config/ywzj_rvp-server.toml` / `ywzj_rvp-common.toml` / `ywzj_rvp-client.toml`
 
@@ -14,7 +14,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 **2026-10-30 光源执行口径修订**：当前不提供武器光源 JSON 配置，炮口、爆炸和发动机的颜色、
 半径、强度与寿命统一由 `RVP_LightParameters.java` 控制；已撤回先前新增的三个光源对象读取入口。
-参数依据与验证步骤见 [RVP 动态光源使用与验证 §3](../../RVP动态光源使用与验证_20261030.md#3-光源参数统一由代码控制)。
+参数依据与验证步骤见 [RVP 动态光源使用与验证 §3](../归档/RVP动态光源使用与验证_20261030.md#3-光源参数统一由代码控制)。
 客户端全局画质设置仍位于 `config/ywzj_rvp-lighting-client.toml`；P5 真正方块光在代码层固定关闭，
 不再注册可开启它的服务端光源 TOML，已有旧配置也不能启用。无需改动载具包。
 
@@ -22,14 +22,14 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 | 文档 | 内容 |
 | --- | --- |
-| [README.md](./README.md) | 文档索引、路径约定、代码入口 |
-| [弹体运动学开发与测试.md](./弹体运动学开发与测试.md) | `projectile_data` 三条弹道分支、本体对照、调试 |
-| [RVP伤害倍率与爆炸.md](./RVP伤害倍率与爆炸.md) | `direct_damage_factor`、爆炸伤害 |
-| [子母弹系统与Mi28边界测试.md](./子母弹系统与Mi28边界测试.md) | `submunition_data` 链式战斗部 |
+| [README.md](../README.md) | 文档索引、路径约定、代码入口 |
+| [弹体运动学（历史）](../归档/弹体运动学开发与测试.md) | `projectile_data` 三条弹道分支、本体对照、调试 |
+| [伤害倍率与爆炸（历史）](../归档/RVP伤害倍率与爆炸.md) | `direct_damage_factor`、爆炸伤害 |
+| [子母弹与边界测试（历史）](../归档/子母弹系统与Mi28边界测试.md) | `submunition_data` 链式战斗部 |
 
 运行时路径约定：
 
-- 开发载具包：`limitless-vehicle-rvp-addon/run/client_1/limitless_vehicle/rvp/`
+- 开发与诊断的唯一权威载具包：项目根 `limitless_vehicle/rvp/`；`run/**` 只作冒烟沙盒。
 - 运行时载具包目录：`.minecraft/limitless_vehicle/rvp/`
 - 武器 JSON：`data/rvp/weapons/<id>.json`（资源 ID 为 `rvp:<id>`）
 - 显示配置：`assets/rvp/display/weapon/<id>.json`
@@ -39,7 +39,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 ## 0. 通用写法约定
 
 - **`*_data` 分组**：弹道、引信、制导、落点/爆炸等一律写在 `*_data` 分组字段内（`fire_data` / `projectile_data` / `fuse_data` / `collision_data` / `effects_data` / `detonate_data` / `submunition_data` / `dispenser_data` / `guidance_data` / `misc_data` / `laser_data` / `targeting_pod_data`）。
-- **顶层旧键尽量迁移**：`damage` 用 `collision_data.direct_damage` 取代；`velocity` 若写在顶层，加载期会自动补入 `projectile_data`。顶层 `inaccuracy` 仍被读取，作为 `fire_data.spread` 未设置时的回退散布（`fire_data.spread` 优先）。
+- **当前配置写法**：伤害写在 `collision_data.direct_damage`，初速写在 `projectile_data.velocity`，散布优先写在 `fire_data.spread`。加载器中残留的旧键转换按[实现偏差](../README.md#待核对的实现偏差)核验，不作为新配置写法；顶层 `inaccuracy` 在 `fire_data.spread` 未设置时提供散布回退。
 - **区间写法（`RVP_Range`）**：形如 `"[[0,500]]"` 或 `[[0,500]]`，可含并集（`"[[0,100],[200,300]]"`）；边界可为数字、`null`（开区间/正负无穷）、`inf`。用于 `turning_factor`、`altitude_drag_factor`、`missile_name_on_hud`、`lock_angle_gate`、`guidance_*_range` 等 Map 键。
 - **枚举大小写不敏感**：如 `fire_mode: "full_auto"`、`guidance_type: "arh"` 均可解析。
 
@@ -49,7 +49,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 ### 1.1 公开武器类型
 
-新内容应只使用以下 7 个公开类型：
+当前注册以下 8 个公开类型，新配置按表中类型填写：
 
 | 类型 | 用途 |
 | --- | --- |
@@ -57,11 +57,12 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `rvp:rocket` | 火箭弹类弹体。 |
 | `rvp:machinegun` | 机枪、机炮、霰弹、鸭弹等弹丸。 |
 | `rvp:bomb` | 重力炸弹、GPS 滑翔弹、集束弹。 |
+| `rvp:torpedo` | 鱼雷，出管弹道与入水后的水中运动分别配置；见[鱼雷字段说明](<RVP 鱼雷武器数据模型文档.md>)。 |
 | `rvp:laser` | 瞬时射线武器。 |
 | `rvp:dispenser` | 投放器/布撒器载荷（配置了 `dispenser_data.item` 时仅布撒、不走路径爆炸链）。 |
 | `rvp:targetingpod` | 目标指示吊舱，用于写入 GPS/SACLOS 目标点。 |
 
-旧公开类型 `ywzj_rvp:gps_bomb`、`ywzj_rvp:tv_missile`、`ywzj_rvp:anti_radiation_missile`、`ywzj_rvp:active_radar_missile`、`ywzj_rvp:semi_active_radar_missile`、`ywzj_rvp:manual_guidance_missile` 已不再作为配置入口，写法见「7. 旧写法迁移对照」。
+公开类型及其注册以 [RVP_WeaponTypes](../../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java)为准；制导方式通过相应数据字段配置，不按武器 ID 增加 Java 分支。
 
 ### 1.2 基本结构
 
@@ -161,7 +162,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 ### 1.5 `projectile_data` 弹体运动学
 
-运行时按武器 `type` 与 `has_rocket_engine` 进入**一条**弹道分支（详见 [弹体运动学开发与测试.md §2](./弹体运动学开发与测试.md#2-运行时走哪条弹道)）：
+运行时按武器 `type` 与 `has_rocket_engine` 进入**一条**弹道分支（详见 [弹体运动学开发与测试.md §2](../归档/弹体运动学开发与测试.md#2-运行时走哪条弹道)）：
 
 | 分支 | 条件 | 本体参考 |
 | --- | --- | --- |
@@ -186,7 +187,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `turning_factor` | 旧版 MCHR 风格方向插值参数表。类型为 `Map<RVP_Range<Integer>, Float>`，key 为飞行 Tick 区间，value 为 0～1 的转向因子；仅未配置 `rvp_maxg` 时约束实体与虚拟制导，区间未命中时使用 0.5。 |
 | `rvp_maxg` | 可选 RVP 最大法向过载，单位 G，默认不配置；优先于 `turning_factor`。气动转向启用时表示设计动压点过载上限；负数和非有限值按 0 G 安全处理，0 表示不允许转向。 |
 | `rvp_aero_steering` | 气动转向总开关，阶段 S2 默认 `false`。关闭时完整保留旧版 `turning_factor` / 常量 `rvp_maxg` 转向且不结算诱导阻力；显式 `true` 时实体与虚拟链共同启用动压减载。 |
-| `rvp_attack_angle_limit_deg` | 可选总攻角控制上限，单位度，默认 null（关闭）。仅 RVP 导弹、`rvp_aero_steering=true` 且值为有限 `(0,90)` 时生效；非法值关闭。启用后机头轴与速度轴独立，机头姿态优先于 `rotate_to_motion`，升力按 `sin(攻角)/sin(上限)` 缩放可用 G，诱导阻力按该载荷平方结算。当前机头执行器为无滚转、俯仰/偏航双轴模型，持续保存角度与角速度，利用既有质量、动压和转向参数计算有效惯量响应；有效惯量是无量纲经验系数，不新增 JSON 参数或开关。未配 `rvp_maxg` 且 `turning_factor>=1` 的瞬转弹豁免；显式 G 优先（含 0 G）。智能引信精确追点接管期间保持原行为。此上限限制制导阶段的机头偏角，不硬裁剪后续重力/外力产生的瞬时夹角。详见 [双轴有效惯量实现](../../RVP弹体-fish/RVP攻角双轴有效惯量降阶模型实现_20261021.md)。 |
+| `rvp_attack_angle_limit_deg` | 可选总攻角控制上限，单位度，默认 null（关闭）。仅 RVP 导弹、`rvp_aero_steering=true` 且值为有限 `(0,90)` 时生效；非法值关闭。启用后机头轴与速度轴独立，机头姿态优先于 `rotate_to_motion`，升力按 `sin(攻角)/sin(上限)` 缩放可用 G，诱导阻力按该载荷平方结算。当前机头执行器为无滚转、俯仰/偏航双轴模型，持续保存角度与角速度，利用既有质量、动压和转向参数计算有效惯量响应；有效惯量是无量纲经验系数，不新增 JSON 参数或开关。未配 `rvp_maxg` 且 `turning_factor>=1` 的瞬转弹豁免；显式 G 优先（含 0 G）。智能引信精确追点接管期间保持原行为。此上限限制制导阶段的机头偏角，不硬裁剪后续重力/外力产生的瞬时夹角。详见 [双轴有效惯量实现](../归档/RVP弹体-fish/RVP攻角双轴有效惯量降阶模型实现_20261021.md)。 |
 | `rvp_induced_drag` | 可选诱导阻力系数，无量纲，默认 null；仅 `rvp_aero_steering=true` 时生效。null 复用有效 `drag_coefficient`，0 显式关闭。 |
 | `rvp_ref_speed` | 可选动压参考速度，单位格/Tick，默认 null；依次回退 `max_speed`、武器初速、3.0。显式 0 关闭动压减载。 |
 | `rvp_turn_rate_limit` | 单 Tick 绝对转角上限，单位度/Tick，默认 0；仅 `rvp_aero_steering=true` 且为正值时生效，0 表示不限制。 |
@@ -448,7 +449,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | 字段 | 说明 |
 | --- | --- |
 | `direct_damage` | **直接命中伤害**；未写时使用武器顶层 `damage`。 |
-| `direct_damage_factor` | 按目标类别缩放直击、激光与近炸直伤；见 [RVP伤害倍率与爆炸.md](./RVP伤害倍率与爆炸.md)。 |
+| `direct_damage_factor` | 按目标类别缩放直击、激光与近炸直伤；见 [RVP伤害倍率与爆炸.md](../归档/RVP伤害倍率与爆炸.md)。 |
 | `damage_decay` | 伤害衰减规则数组（见下表）；`domain=distance` 相乘，`domain=angle` 分段互斥，再相乘。 |
 | `living_penetration` | 可穿透的 **生物**（`LivingEntity`）数量：每穿过一只仍造成一次伤害；`0` 表示命中生物后立即引信/消失。`N` 表示除首次命中外还可再穿透 `N` 只生物（共可伤害 `N+1` 只）。 |
 | `wall_penetration` | 飞行途中可 **摧毁并穿过** 的实心方块最大数量（参考本体航空炸弹逐格破块；装饰性方块如树叶/玻璃可穿过且不扣次数）；`0` 表示命中实心方块后立即结算。不可破坏方块（如基岩）会阻挡穿透。 |
@@ -822,7 +823,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 
 #### `detonate_data.visual_effect_data[]` 通用爆炸视觉
 
-2026-10-24 新增类型 `rvp:wilson_mach_shockwave`：复用下表通用字段，无新 JSON 键；至少广播 8192 格且云量不随距离减少，默认 220 tick、384 云团、同时最多四个。配置示例、尺寸上限与测试命令见 [威尔逊云与马赫杆实施记录](../../RVP视觉工厂架构/RVP威尔逊云和马赫杆实现计划_20261024.md#八2026-10-24-实施记录)。
+2026-10-24 新增类型 `rvp:wilson_mach_shockwave`：复用下表通用字段，无新 JSON 键；至少广播 8192 格且云量不随距离减少，默认 220 tick、384 云团、同时最多四个。配置示例、尺寸上限与测试命令见 [威尔逊云与马赫杆实施记录](../归档/RVP视觉工厂架构/RVP威尔逊云和马赫杆冲击波实现计划_20261024.md#八2026-10-24-实施记录)。
 
 该数组只选择视觉算法和表现参数，不改变 `explosion_data` 的伤害、最终半径或方块破坏。不得使用武器 ID 判断效果类型。单项 `preset_data` 规范化后的 UTF-8 载荷不得超过 8 KiB；非法或超限配置会放弃自定义视觉并保留本体普通爆炸视觉。
 
@@ -1081,7 +1082,7 @@ RVP 武器（机枪/火箭/导弹/炸弹）爆炸的**默认视觉**，不需要
 | `launch_angle_mode` | string | `relative` | 发射角度基准；仅精确值 `absolute`（忽略大小写）使用世界系绝对角度，其余值按 `relative`，即相对母弹参考姿态叠加。 |
 | `launch_speed` | float（格/tick） | `0` | 发射初速，读取时最小为 0。大于 0 时直接作为定向发射速率；为 0 时使用“母弹当前速率 × `velocity_scale`”。`cloud_radial_horizontal` 使用该基础速度的长度作为水平外散基速。 |
 | `power_scale` | float | `1` | 数据字段读取时最小为 `0.01`；当前 `RVP_SubmunitionSpawner` 生成链未消费该值，现阶段不改变子体伤害或初速。 |
-| `allow_submunition` | bool | `false` | 仅 RVP 弹体生效。为 `true` 时，子体可执行**其自身武器 JSON** 的 `submunition_data`；多级火箭/链式战斗部必须在父级载荷条目开启。默认关闭以阻止叶子弹继续开舱。详见 [子母弹系统与Mi28边界测试.md](../../子母弹系统与Mi28边界测试.md)。 |
+| `allow_submunition` | bool | `false` | 仅 RVP 弹体生效。为 `true` 时，子体可执行**其自身武器 JSON** 的 `submunition_data`；多级火箭/链式战斗部必须在父级载荷条目开启。默认关闭以阻止叶子弹继续开舱。详见 [子母弹系统与Mi28边界测试.md](../归档/子母弹系统与Mi28边界测试.md)。 |
 | `damage_multiplier` | float / null | `null` | 仅 RVP 弹体生效。非 `null` 时乘算子体初始化后的直击伤害，最终伤害最小为 `0.01`。 |
 | `suppress_explosion` | bool | `false` | 仅 RVP 弹体生效。为 `true` 且子体存在爆炸配置时，以禁用爆炸的配置替换它。 |
 
@@ -1317,7 +1318,7 @@ velocity = worldDown × cos(theta) × launch_speed
 
 ### 1.13 `guidance_data` 制导数据模型
 
-`guidance_data` 采用**直接对应数据模型**的写法，不再使用旧的 `stages[]`、`sources[]`、`seeker_data`、`steering_data`、`human_in_the_loop` 那一整套分段/复合 schema（旧写法仅在加载期被归一化接受，见「7. 旧写法迁移对照」）。
+`guidance_data` 按本节的数据模型字段配置。新配置只使用当前 schema；加载器中残留的旧键重排见[待核对的实现偏差](../README.md#待核对的实现偏差)。
 
 本文档以下表格中的字段名使用 **JSON 写法**（全小写 + 下划线）。Java 类中的对应模型分别为：
 
@@ -1457,7 +1458,7 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 
 全服预算在 `config/ywzj_rvp-hitl-remote.toml`：默认最多 4 会话，半径上限 8，距离上限 4096 格，每 tick 新票据中心 4、首发区块包 8、未就绪中心 64、每会话额外实体 256。中心票据带有 Minecraft 邻域依赖，不能把中心数当作实际生成区块数。退出、销毁、死亡、离车、跨维度、超距、断线都会撤销会话并释放票据。
 
-2048 格（128 区块）控制距离片段见 `docs/examples/hitl_remote_view/`。半径32的大窗口测试使用 `docs/examples/hitl_remote_view/radius32/ywzj_rvp-hitl-remote.toml`，七种已启用HITL根武器的窗口为32、加载24/发送32；需同步该测试TOML，已有全服默认8/4/8不会被升级自动改写。会话以原版视距通知允许客户端绘制远程地形，结束后恢复普通视距；身体区块订阅不扩大。测试版本0.1.0o、协议37，双端同版。
+2048 格（128 区块）控制距离片段见 [HITL 相机示例说明](../examples/hitl_remote_view/README.md)。半径 32 的大窗口参数见[测试配置与使用步骤](../examples/hitl_remote_view/radius32/README.md)；历史武器清单和协议号按原测试记录追溯，当前参数以根权威载具包为准，双端使用相同版本。会话结束后恢复普通视距，身体区块订阅不扩大。
 
 #### `RVP_GuidanceDataGPS`（`GPS`）
 
@@ -1724,7 +1725,7 @@ SACLOS 反坦克导弹（半自动修正）：
 - 冷发射/延迟点火未结束、水中、部署分量或实时干扰期间继续保留实体；普通 GPS 配置了目标离地高度门、近地引信或距离自毁时也不进入虚拟段。PRESET 自身不执行该高度门。
 - 不添加旧键别名、`legacy*` 或迁移逻辑；历史 JSON 由 `scripts/` 批量修改。
 
-`rvp_maxg`、`turning_factor` 与 `rvp_aero_steering` 等既有字段共同构成实体态、虚拟态共用的弹体机动契约，不读取本体 `max_g`。2026-11-03 虚拟中段改为直接调用实体运动链，生产实现为 **`rvp_entity / 1`**，单条快照格式 **1→2**，新增保存实际点火参考点、当前速率、上一刻竖直速度和风向等完整运动记忆；xRot/yRot 与 `pitchRateDeg/yawRateDeg` 仍原样交接。**格式 1 的旧在途记录直接拒绝读取，不自动迁移；格式 2 中实现标识或版本不匹配的记录以 `INCOMPATIBLE_INTEGRATOR` 终止。请在没有在途虚拟弹时升级。** 15 类用例逐刻对照完整生产实体 Tick，并覆盖存档重建、改靶和恢复后连续运动；自由飞行以相同外部输入和有效飞行刻为比较条件，虚拟段不模拟未加载地形、水中或沿途干扰。详见[虚拟中段现行实现与验证边界](../../RVP弹体-fish/RVP导弹虚拟中段弹道具体实施方案.md#0-当前状态契约更新2026-11-03)。
+`rvp_maxg`、`turning_factor` 与 `rvp_aero_steering` 等既有字段共同构成实体态、虚拟态共用的弹体机动契约，不读取本体 `max_g`。2026-11-03 虚拟中段改为直接调用实体运动链，生产实现为 **`rvp_entity / 1`**，单条快照格式 **1→2**，新增保存实际点火参考点、当前速率、上一刻竖直速度和风向等完整运动记忆；xRot/yRot 与 `pitchRateDeg/yawRateDeg` 仍原样交接。**格式 1 的旧在途记录直接拒绝读取，不自动迁移；格式 2 中实现标识或版本不匹配的记录以 `INCOMPATIBLE_INTEGRATOR` 终止。请在没有在途虚拟弹时升级。** 15 类用例逐刻对照完整生产实体 Tick，并覆盖存档重建、改靶和恢复后连续运动；自由飞行以相同外部输入和有效飞行刻为比较条件，虚拟段不模拟未加载地形、水中或沿途干扰。详见[虚拟中段现行实现与验证边界](../归档/RVP弹体-fish/RVP导弹虚拟中段弹道具体实施方案.md#0-当前状态契约更新2026-11-03)。
 
 机头转角新增预算：`maxTurn = 90° × baseResponse × 动压系数`，其中显式 G 时 `baseResponse=0.5`，否则使用当前 `turning_factor`。每轴比例响应先受此预算限制，再推进惯量；平滑后的角速度与三维总机头转角仍受此预算限制。它与 `rvp_turn_rate_limit` 的航迹转角限制不同，实体、PIP/固定点逆解和虚拟态使用同一公式；前视估计也计入新预算。攻角上限仍表示机头与速度轴之间的总偏角，不是每刻机头转角。
 
@@ -1868,7 +1869,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 }
 ```
 
-> 历史注记（2026-10-21 改版）：本节旧版写的"载具顶层 `rvp_aps` + `enabled`/`spawn_part_id`/`animation_part_ids`"为过期 schema，现行实现即上文的骨模块 `aps` 子对象。
+配置字段按所属行为写在 `behaviors[].config` 中；实际资源目录为 `data/<namespace>/gunner/`。字段与默认值须结合 [Profile 编译器](../../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)核对；详细背景见 [Gunner 配置指南（历史）](../归档/RVP_gunner/RVP_Gunner_JSON配置现状与详细指南_20260928.md)。
 
 ### 2.5 自动盘旋（`rvp_loiter_*`）
 
@@ -2176,7 +2177,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 **时序（2026-09-28 定版）**：按下 → 进入生效期（每 tick 回血 + 音效）→ 生效结束瞬间**才开始冷却计时**并**恢复骨骼模块**——按下维修的瞬间不恢复任何部件（防"边打边修"瞬时白嫖）。
 
-生效结束瞬间执行**骨骼模块渐进恢复**（方案详见 `docs/plan/快速维修移植方案_20260902.md`；2026-09-28 改配额制）：
+生效结束瞬间执行**骨骼模块渐进恢复**（方案详见 [快速维修方案（历史）](../归档/plan/快速维修移植方案_20260902.md)；2026-09-28 改配额制）：
 
 - **设备类**（RADAR/ENGINE/ENGINE_DAMAGED/BARREL/APS/JAMMER/DIRCM/COUNTERMEASURE/ECM_PASSIVE/ECM_ACTIVE）：**确定性配额制**——每次快修复原 `ceil(已毁设备骨数 × device_recover_chance)` 台（坏 1 台必修 1 台、坏 4 台修 1 台、坏 5 台修 2 台）；顺序 = 玩家"辅助设备维修顺序"队列头优先，队列外按骨名排序；命中配额的骨按捆绑语义整骨恢复（同骨全部失效可修模块一起修回）；
 - **ERA**：按数量比例恢复（对已毁数向上取整、至少 `era_recover_min` 块，队列头优先占配额、队列外洗牌补足），对齐 MCHR 消耗品手感；
@@ -2301,7 +2302,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 }
 ```
 
-> 干扰物系统完整数据模型见 `docs/plan/RVP干扰物重构数据模型/RVP 干扰物重构数据模型文档.md`。
+> 干扰物系统完整数据模型见 [干扰物数据模型（历史）](<../归档/plan/RVP干扰物重构数据模型/RVP 干扰物重构数据模型文档.md>)。
 
 ---
 
@@ -2368,7 +2369,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 - BURST/AHEAD 连发中段炮管被打坏即中断剩余弹；装填与切弹不拦（修好装填态保留立即可射）；
 - 拒绝射击时动作栏提示 `ui.rvp.barrel_destroyed`（"炮管损坏，请先维修"）；其它武器站不受影响。
 
-快修恢复（清炮管累计）。已配 15 台 19 骨（2026-09-28，清单见 `docs/plan/RVP雷达与引擎骨骼部件实施_20260926.md` §28.4）。
+快修恢复（清炮管累计）。已配 15 台 19 骨（2026-09-28，清单见 [雷达与引擎部件实施记录（历史）](../归档/plan/RVP雷达与引擎骨骼部件实施_20260926.md) §28.4）。
 
 | 字段（`barrel` 子对象） | 说明 | 默认值 |
 | --- | --- | --- |
@@ -2416,7 +2417,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 **已知边界**：①专用服务器下客户端进程不执行数据包 apply，本表为空 → 专用服客户端不生效（同挂架配置根因；单人/集成服正常）；②飞头部件需已配 `render_bone` + `max_health` + `defense_stats.damage_threshold: 0.1` 才有正常残骸（参照 vt4/t90m/ztz99b 的 `turret` 条目与 `muzzle_flash` 幽灵部件写法，现役 t84bm/ztz100 已同款补齐）。
 
-**现役配置**：vt4 / t90m / ztz99b / t84bm / ztz100（均为 `{"turret": ["turret_muzzle_flash"]}`）。实现与反汇编证据：`docs/plan/残件隐藏渲染骨_实现文档_20261007.md`。
+**现役配置**：vt4 / t90m / ztz99b / t84bm / ztz100（均为 `{"turret": ["turret_muzzle_flash"]}`）。实现与反汇编证据：[残件隐藏渲染骨实现记录（历史）](../归档/plan/残件隐藏渲染骨_实现文档_20261007.md)。
 
 ## 3 部件 JSON 扩展
 
@@ -2426,7 +2427,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 它继承本体武器站，沿用原有字段、稳定器、转速、机械范围、网络同步及 `crt_ui` 写法；
 鼠标输入按画面左右/上下换算到吊舱目标角，修正超过 90° 后的角度选择与相机连续旋转，
 实际机械仍遵守原转速和范围，不增加武器类型或转角权限。
-普通武器站继续使用原类型。详情见 [飞机吊舱竖直视角抖动修复](../RVP飞机吊舱竖直视角抖动修复_20261104.md)。
+普通武器站继续使用原类型。详情见 [飞机吊舱竖直视角抖动修复](../归档/plan/RVP飞机吊舱竖直视角抖动修复_20261104.md)。
 
 以下字段写在武器站**部件 JSON**内（`parts` 数组某部件的同级字段，由 `WeaponUnitPojoMixin` 注入）：
 
@@ -2574,7 +2575,7 @@ UI 预设决定载具 HUD 布局。加载来源（`UIPresetManager`）：
 
 ---
 
-## 5 Gunner 配置文件（`gunner_profiles`）
+## 5 Gunner 配置文件（`gunner`）
 
 Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `RVP_GunnerProfileCompiler` 为准）：
 
@@ -2619,225 +2620,17 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 
 ---
 
-## 6 炮火支援配置文件（`fire_support_profiles`，历史草案）
+## 6 炮火支援配置文件（`fire_support_profiles`）
 
-> 本节保留历史 schema v1 设计记录，不是当前运行时规范。当前实现只接受 schema v3；请以 `docs/RVP_item/RVP炮火支援终端/RVP炮火支援技术文档与调参指南_20260906.md` 和 `docs/schemas/fire_support/fire_support_profile.schema.json` 为准。当前 profile 使用 `item.translation_key` 生成终端 ItemStack 变体，不再使用 `holder_policy.required_item`。
+炮火支援只使用 `schema_version: 3`。当前字段、默认值、投送方式、运行边界和操作步骤统一维护在[炮火支援现行指南](../配置/炮火支援.md)，机器可读约束见 [JSON Schema](../schemas/fire_support/fire_support_profile.schema.json)。
 
-炮火支援 profile 位于载具包：
-
-```text
-data/<namespace>/fire_support_profiles/<path>.json
-```
-
-资源 ID 为 `<namespace>:<path>`。系统只接受 `schema_version: 1`，严格拒绝未知字段和旧键；同一轮任一 profile 非法会导致整批不发布并保留旧 revision。完整技术语义、调参建议和排障见 `docs/RVP_item/RVP炮火支援技术文档与调参指南_20260906.md`，机器可读约束见 `docs/schemas/fire_support/fire_support_profile.schema.json`。
-
-### 6.1 顶层结构
-
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `schema_version` | 是 | 当前只能为 `1`。 |
-| `display.translation_key` | 是 | profile 的 UI 本地化键，不参与权限或行为判断。 |
-| `holder_policy` | 是 | 新呼叫和停火时的物品/手校验。 |
-| `call_stage` | 否 | 呼叫阶段时长与取消条件。 |
-| `strike_stage` | 否 | 打击阶段停火延迟。 |
-| `limits` | 是 | 距离、任务、区块与动态参数预算。 |
-| `munitions` | 是 | 1～64 个弹种定义。 |
-| `fire_modes` | 是 | 1～32 个射击模式。 |
-| `patterns` | 是 | 1～32 个落区预设。 |
-
-`id` 和参数键只能使用小写简单标识；`weapon`、`required_item`、`type` 等资源 ID 必须写完整 `namespace:path`。
-
-### 6.2 `holder_policy`、`call_stage` 与 `strike_stage`
-
-| 字段 | 默认值 | 范围与生效条件 |
-| --- | --- | --- |
-| `holder_policy.required_item` | 无 | 必填。提交呼叫时请求手必须实际持有此物品；停火还要求是任务绑定的同一终端实例。 |
-| `holder_policy.allowed_hands` | `["main","off"]` | 至少一项，只允许 `main`、`off` 且不可重复。 |
-| `call_stage.base_duration_ticks` | `800` | 1～72000 Tick；实际呼叫时长为 `ceil(本值 × fire_mode.call_duration_multiplier)`。 |
-| `call_stage.cancel_on_player_death` | `true` | 当前 schema 必须为 `true`，只在 `CALLING` 生效。 |
-| `call_stage.cancel_on_terminal_lost` | `true` | 当前 schema 必须为 `true`；终端离开玩家物品栏或实例不再唯一时取消呼叫。 |
-| `call_stage.cancel_on_disconnect` | `true` | 只在 `CALLING` 生效；可设 `false`。 |
-| `strike_stage.cease_fire_delay_ticks` | `80` | 0～72000 Tick；停火接受后到截断未生成弹的延迟。已生成弹体不删除。 |
-
-### 6.3 `limits`
-
-| 字段 | 解析器默认值 | 约束 | 说明 |
-| --- | ---: | --- | --- |
-| `min_target_distance_m` | `0` | `>= 0` | 玩家到目标的最小 X/Z 水平距离。 |
-| `max_target_distance_m` | `2048` | `>= min` 且 `<= 16384` | 最大 X/Z 水平距离。 |
-| `max_rounds_per_mission` | `96` | 1～512 | 单任务计划顶层弹数上限。 |
-| `max_active_missions_per_player` | `1` | 正数且不大于全局值 | 单玩家活动任务上限。 |
-| `max_active_missions_global` | `16` | 1～64 | 全服活动任务上限。 |
-| `request_cooldown_ticks` | `100` | `>= 0` | 一次呼叫成功接受后到下次成功请求的冷却。 |
-| `max_mission_duration_ticks` | `2400` | `>= 1` | 从任务接受到计划末弹的最大 Tick 数，包含呼叫阶段。 |
-| `max_loaded_chunks_per_mission` | `8` | `>= 1` | 单任务累计登记的唯一落点 Chunk 上限。 |
-| `max_parameter_count` | `16` | 1～32 | 单个 pattern 可声明/请求的动态参数数。 |
-
-Schema 和正式示例要求 `limits` 全部字段显式填写，不建议依赖解析器默认值。
-
-### 6.4 `munitions[]` 及与 `weapons` 的联动
-
-| 字段 | 默认值/范围 | 说明 |
-| --- | --- | --- |
-| `id` | 必填、profile 内唯一 | UI 选择 ID，不是武器资源 ID。 |
-| `translation_key` | 必填 | 弹种显示键。 |
-| `weapon` | 必填 | 指向本体实际武器索引中的 `RVP_WeaponData`，即 `data/<namespace>/weapons/<path>.json` 对应的 `<namespace>:<path>`。 |
-| `rounds_per_unit` | 必填，1～512 | 一基数的顶层逻辑弹体数量。 |
-| `registration_phase_enabled` | `true` | 为 `false` 时跳过模式中所有 `registration_phase: true` 的阶段。 |
-| `delivery.type` | 必填 | 当前只注册 `rvp:vertical_projectile`。 |
-| `delivery.data` | 必填对象 | 该投送类型的参数。 |
-
-`weapon` 引用在 profile 发布时通过本体权威武器索引解析，禁止按路径名猜类型。`rvp:vertical_projectile` 不接受 `LASER`、`TARGETING_POD` 等非实体弹体类型，运行时还要求相应 weapon kind 有 RVP 类型化实体工厂。
-
-炮火 profile 与 `weapons` 的职责边界如下：
-
-| 行为 | 数据来源 |
-| --- | --- |
-| 任务弹数 | `rounds_per_unit` × `fire_modes[].phases[].rounds`；不读取武器弹仓。 |
-| 发射时序 | `call_stage`、`fire_modes[].phases[]`；不读取 `shoot_interval`、`fire_data.fire_mode`、`burst_count`。 |
-| 计划落点散布 | `patterns[]` 与 `fire_modes[].dispersion_multiplier`；不读取 `fire_data.spread`。 |
-| 生成高度和初始入场速度 | `delivery.data`；速度为 `0` 时才回退到武器解析初速。 |
-| 实体类型和生成后运动 | `weapons` 的类型、`projectile_data`、重力、阻力、发动机、最大速度等。 |
-| 碰撞、引信和毁伤 | `weapons` 的 `collision_data`、`fuse_data`、`detonate_data`。 |
-| 特效、雷达杂项 | `weapons` 的 `effects_data`、`misc_data`。 |
-| 制导 | 仍读取 `guidance_data`，但炮火上下文没有来源载具、武器站、锁定目标或持续客户端输入。 |
-| 子弹药 | 由 `weapons.submunition_data` 真实执行，并参与炮火武器预算审计。 |
-| 装填、弹药与后坐力 | 炮火直接生成弹体，不经过载具开火链，因此 `reload`、`max_capacity`、弹药物品、后坐力和热量不限制任务。 |
-
-HITL/操作手制导武器可通过静态 profile 校验，但不代表持续制导在无载具上下文可用；应先用 `/rvpdebug firesupportprobe <weapon> [target]` 实测。`fire_data.canister_count` 不改变任务顶层弹数，不得用它替代 `rounds_per_unit` 或子弹药配置。
-
-profile 发布还会从武器数据审计：生命期 1～72000 Tick、单枚直接子实体不超过 4096、主爆炸半径不超过 512 格、主爆炸伤害不超过 1,000,000,000，以及 `max_rounds_per_mission × (1 + 直接子实体数)` 不超过 `Integer.MAX_VALUE`。直接子实体数来自各 `submunition_data.releases[]` 的释放事件数与 `payloads[].count`，使用饱和运算；嵌套子弹药链仍需作者另行压测。
-
-### 6.5 `delivery.type: "rvp:vertical_projectile"`
-
-| `delivery.data` 字段 | 默认值 | 范围 | 说明 |
-| --- | ---: | --- | --- |
-| `spawn_height_above_impact_m` | `120` | `(0, 2048]` | 计划 X/Z 高度图地面上方的生成高度；高地空间不足时钳制到世界顶端内侧。 |
-| `entry_speed_m_per_tick` | `0` | `[0, 64]` | 正数直接作为初速度；`0` 使用武器按 kind 解析的初速。 |
-| `preload_ticks` | `10` | `[0, 1200]` | 传入 Chunk 租约接口的预加载窗口。当前任务循环到计划 Tick 才首次调用投送，调大此值不会使任务提前申请 Ticket。 |
-| `heading_jitter_deg` | `0` | `[0, 45]` | 相对竖直向下的最大随机倾角，不是任务落区方向角。 |
-
-投送按落点 Chunk 建立短租约，Chunk 达到 entity-ticking 后才读取高度图和生成弹体。系统硬预算为每 Tick 最多成功生成 8 枚顶层炮火弹、每 Tick 最多新增 24 个 Ticket、计划 Tick 后最多等待 Chunk 1200 Tick；同一普通生成失败连续 20 次则任务失败。
-
-### 6.6 `fire_modes[]` 与 `phases[]`
-
-| 模式字段 | 默认值/范围 | 说明 |
-| --- | --- | --- |
-| `id` | 必填且唯一 | 仅作为选择 ID；Java 不按 `rapid`、`effect` 等名称分支。 |
-| `translation_key` | 必填 | 模式显示键。 |
-| `call_duration_multiplier` | `1`，`(0,100]` | 呼叫基准时长倍率。 |
-| `dispersion_multiplier` | `1`，`(0,100]` | 对 pattern 的全部几何尺寸统一乘算。 |
-| `phases` | 1～16 项 | 按声明顺序解释。 |
-
-| 阶段字段 | 默认值/约束 | 说明 |
-| --- | --- | --- |
-| `id` | 必填、模式内唯一 | 阶段 ID。 |
-| `translation_key` | 必填 | 阶段显示键。 |
-| `registration_phase` | `false` | 标记为可被弹种关闭的试射阶段。 |
-| `start_delay_ticks` | `0`、不得为负 | 首个已包含阶段相对打击开始；后续阶段相对上一已包含阶段末弹。 |
-| `rounds.base_multiplier` + `rounding` | 三选一 | `ceil(rounds_per_unit × base_multiplier)`；`rounding` 只能为 `ceil`。 |
-| `rounds.random_min` + `random_max` | 三选一 | 服务端权威 seed 的正整数闭区间。 |
-| `rounds.fixed` | 三选一 | 固定正整数弹数。 |
-| `interval_ticks` | 与 duration 二选一，`> 0` | 固定相邻弹间隔。 |
-| `duration_ticks` | 与 interval 二选一，`>= 0` | 阶段首末弹跨度；中间弹按比例四舍五入到 Tick。 |
-
-完整计划满足：
-
-```text
-callTicks = ceil(base_duration_ticks × call_duration_multiplier)
-phaseStart(first) = start_delay_ticks
-phaseStart(later) = previousPhaseLastTick + start_delay_ticks
-missionLast = callTicks + finalPhaseLastTick
-```
-
-只有 1 发的阶段总在阶段起点执行，`duration_ticks` 不会额外延后。最坏计划弹数不得超过 `max_rounds_per_mission`，`missionLast` 不得超过 `max_mission_duration_ticks`。
-
-### 6.7 `patterns[]` 与 `data.parameters`
-
-| pattern type | 必须且只能包含的参数 | 几何语义 |
-| --- | --- | --- |
-| `rvp:point` | `radius_m` | 锚点圆内按面积均匀随机。 |
-| `rvp:line` | `length_m`、`width_m` | 以锚点为中心的有向矩形内均匀随机。 |
-| `rvp:creeping` | `length_m`、`width_m`、`step_m` | 从锚点沿正方向分步推进，横向在宽度内随机。 |
-
-每个参数规格字段：
-
-| 字段 | 约束 | 说明 |
-| --- | --- | --- |
-| `type` | 只能为 `double` | 当前唯一参数类型。 |
-| `default` | `min <= default <= max` | 客户端初始值。 |
-| `min` | `> 0` | 请求下界。 |
-| `max` | `>= min` | 请求上界。 |
-| `step` | `> 0` 且不大于范围宽度 | 请求值必须从 `min` 起按步长对齐。 |
-| `unit` | 非空 | 仅用于 UI；`m` 在当前实现按格使用。 |
-
-服务端要求请求参数键集合与预设完全相同，不会静默补键或夹取非法值。所有几何尺寸先乘所选模式的 `dispersion_multiplier`。方向角 `0°` 为 `+Z`、`90°` 为 `+X`；条状以锚点居中，徐进以锚点为起点向正方向推进。落点由服务端 seed 和全局弹序号确定，可复现但客户端预览不代表最终爆点：武器的入场倾角、运动学、制导、碰撞和引信仍可能使真实爆点偏离计划 X/Z。
-
-### 6.8 最小示例
-
-```json
-{
-  "schema_version": 1,
-  "display": { "translation_key": "fire_support_profile.example.default" },
-  "holder_policy": {
-    "required_item": "ywzj_rvp:fire_support_terminal",
-    "allowed_hands": ["main", "off"]
-  },
-  "limits": {
-    "min_target_distance_m": 0,
-    "max_target_distance_m": 2048,
-    "max_rounds_per_mission": 24,
-    "max_active_missions_per_player": 1,
-    "max_active_missions_global": 8,
-    "request_cooldown_ticks": 100,
-    "max_mission_duration_ticks": 2400,
-    "max_loaded_chunks_per_mission": 16,
-    "max_parameter_count": 8
-  },
-  "munitions": [{
-    "id": "he",
-    "translation_key": "fire_support.munition.example.he",
-    "weapon": "rvp:f14d_mk84",
-    "rounds_per_unit": 4,
-    "delivery": {
-      "type": "rvp:vertical_projectile",
-      "data": {
-        "spawn_height_above_impact_m": 120,
-        "entry_speed_m_per_tick": 4,
-        "preload_ticks": 20,
-        "heading_jitter_deg": 0
-      }
-    }
-  }],
-  "fire_modes": [{
-    "id": "single",
-    "translation_key": "fire_support.fire_mode.example.single",
-    "phases": [{
-      "id": "main",
-      "translation_key": "fire_support.phase.example.main",
-      "rounds": { "fixed": 4 },
-      "duration_ticks": 60
-    }]
-  }],
-  "patterns": [{
-    "id": "point",
-    "translation_key": "fire_support.pattern.example.point",
-    "type": "rvp:point",
-    "data": { "parameters": {
-      "radius_m": {
-        "type": "double", "default": 16, "min": 4,
-        "max": 32, "step": 1, "unit": "m"
-      }
-    }}
-  }]
-}
-```
+作者示例见 [default.json](../examples/fire_support_profiles/default.json)，当前发布配置以项目根 `limitless_vehicle/rvp/data/rvp/fire_support_profiles/` 为准；示例内容不能代替权威包配置清单。新增终端名称使用 `item.translation_key`。
 
 ---
 
 ## 7 Forge 配置（config 文件）
 
-RVP 的 Forge 配置分三个文件：`ywzj_rvp-server.toml`、`ywzj_rvp-common.toml`、`ywzj_rvp-client.toml`。
+本节列出已登记的 `ywzj_rvp-server.toml`、`ywzj_rvp-common.toml`、`ywzj_rvp-client.toml` 配置项；其他专题配置按对应指南查询。
 
 ### 7.1 `ywzj_rvp-server.toml`（服务端）
 
@@ -2861,46 +2654,7 @@ RVP 的 Forge 配置分三个文件：`ywzj_rvp-server.toml`、`ywzj_rvp-common.
 
 ---
 
-## 8 旧写法迁移对照
-
-> 此表帮助从旧版本 JSON 迁移到当前 schema。**当前版本不再解析旧键**（仅大小写与少量字段补全，不做全量键迁移），旧 JSON 需手工改写成新写法。
-
-### 8.1 武器类型迁移
-
-| 旧写法 | 新写法 |
-| --- | --- |
-| `type: "ywzj_rvp:gps_bomb"` | `type: "rvp:bomb"` + `guidance_data.guidance_type: "GPS"` |
-| `type: "ywzj_rvp:tv_missile"` | `type: "rvp:missile"` + `guidance_data.guidance_type: "HITL_TV"` 等 |
-| `type: "ywzj_rvp:anti_radiation_missile"` | `type: "rvp:missile"` + `guidance_data.guidance_type: "ARM"` |
-| `type: "ywzj_rvp:active_radar_missile"` | `type: "rvp:missile"` + `guidance_data.guidance_type: "ARH"` |
-| `type: "ywzj_rvp:semi_active_radar_missile"` | `type: "rvp:missile"` + `guidance_data.guidance_type: "SARH"` |
-| `type: "ywzj_rvp:manual_guidance_missile"` | `type: "rvp:missile"` + `guidance_data.guidance_type: "MCLOS"` |
-| 顶层 `velocity` | 移入 `projectile_data.velocity`（顶层写法仍被自动归一化补入） |
-| 无 `has_rocket_engine` 但有 `mass`/`thrust`/`motor_burn_time` | 归一化层自动补 `has_rocket_engine: true` |
-
-### 8.2 旧键 → 新键
-
-| 旧键 | 新键 |
-| --- | --- |
-| 顶层 `ahead_data{...}` | `fuse_data.ahead_enabled` / `ahead_burst_offset_meters` / `ahead_require_lock` / `ahead_min_ground_clearance` |
-| `guidance_data.phases[]` | `guidance_data.stages[]`（归一化层自动重命名） |
-| `guidance_data.stage_policy` | `guidance_data.phase_resolve_policy`（自动重命名） |
-| `seeker_data`（顶层或阶段内） | 阶段内 `seeker{}`（自动合并） |
-| 顶层 `steering_data` | 各阶段 `steering_data`（自动复制到缺省阶段） |
-| `charge_time`（旧蓄力字段） | 由 `fire_data.fire_mode: "CHARGE"` + `fire_data` 蓄力参数取代 |
-| `minigun_spin_decay_tick` | 由 `fire_data.fire_mode: "MINIGUN"` 相关参数取代 |
-| `dual_pulse` | `projectile_data.second_pulse` / `second_pulse_trigger_speed` / `second_pulse_trigger_distance` / `second_pulse_thrust` / `second_pulse_burn_time` |
-| `altitude_drag_*` | `projectile_data.altitude_drag_factor` |
-| `gps_cep` | `guidance_data.gps_spread_radius` |
-| `signature_size` | `misc_data.ammo_radar_rcs_factor` |
-| `guide_head_max_angle` | `guidance_data.max_off_axis_lock_angle` |
-| `seek.fov` | `guidance_data.max_lock_angle`（注意后者为完整 FOV，运行时减半） |
-| `terminal_ir_*` | 并入 `guidance_data.terminal_guidance`（仅 `NONE`/`ATV`/`AIR`/`ARH`/`ARM`/`IR`） |
-| 顶层 `spread` | 由 `submunition_data` / `dispenser_data` 控制；弹道散布回退顶层 `inaccuracy` |
-
----
-
-## 8.3 载具自爆与辅助载具候选（2026-11-02）
+## 8 载具自爆与辅助载具候选
 
 | 所在位置 | 字段 | 默认值 / 单位 | 语义 |
 | --- | --- | --- | --- |
@@ -2917,15 +2671,15 @@ RVP 的 Forge 配置分三个文件：`ywzj_rvp-server.toml`、`ywzj_rvp-common.
 
 选择只在没有部署实例、没有回传/终结事务且冷却结束时应用；冷却持久化，子机卸载不等于终结。已部署实例保存放飞时的有效配置，配置重载不改变其策略。
 
-通用 schema 首批片段与迁移记录见 [载具自爆与辅助载具自定义实施记录](../RVP载具自爆与辅助载具自定义_实施记录_20261102.md)。五台母车接入既有 RAWR/无人直升机及悬停行为见 [无人车与旋翼候选接入交接](../RVP会话交接_无人车与旋翼候选及悬停_20261102.md)。
+通用 schema 首批片段与迁移记录见 [载具自爆与辅助载具自定义实施记录](../归档/plan/RVP载具自爆与辅助载具自定义_实施记录_20261102.md)。五台母车接入既有 RAWR/无人直升机及悬停行为见 [无人车与旋翼候选接入交接](../归档/plan/RVP会话交接_无人车与旋翼候选及悬停_20261102.md)。
 
 ## 9 参考
 
-- 弹体运动学：`docs/plan/RVP武器数据模型/弹体运动学与爆炸伤害.md`
-- 伤害倍率与爆炸：`docs/plan/RVP武器数据模型/RVP伤害倍率与爆炸.md`
-- 子母弹系统：`docs/plan/RVP武器数据模型/子母弹系统.md`
-- 源码目录：`src/main/java/org/ywzj/rvp/`（数据模型在 `weapon/data/`，载具扩展在 `mixin/`，配置在 `config/`）
+- [弹体运动学（历史）](../归档/弹体运动学开发与测试.md)
+- [伤害倍率与爆炸（历史）](../归档/RVP伤害倍率与爆炸.md)
+- [子母弹与 Mi28 边界测试（历史）](../归档/子母弹系统与Mi28边界测试.md)
+- [RVP 源码目录](../../src/main/java/org/ywzj/rvp/)；数据模型在 `weapon/data/`，载具扩展需按实际读取方核对，Mixin 仅承担必要的薄转发
 
 ---
 
-> 本文档为 RVP 包新增参数字段的完整说明。若源码出现新的可配置项，请同步更新本文档。
+> 新增或修改配置字段时，同步维护对应说明；炮火支援字段统一在独立现行指南维护，其他已登记字段继续维护本手册相应章节。
