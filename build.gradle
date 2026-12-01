@@ -16,6 +16,14 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
+// L2 使用真实模组类路径；测试类和场景只加载到 GameTest 服务端。
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
 minecraft {
     mappings channel: mapping_channel, version: mapping_version
@@ -67,7 +75,13 @@ minecraft {
         }
 
         gameTestServer {
+            workingDirectory project.file('run/gametest')
             property 'forge.enabledGameTestNamespaces', mod_id
+            mods {
+                "${mod_id}" {
+                    source sourceSets.gameTest
+                }
+            }
         }
 
         data {
@@ -79,7 +93,12 @@ minecraft {
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
-// 载具包以仓库根 limitless_vehicle/ 为唯一依据，Git 跟踪范围按 agents.md 白名单；run/* 仅作冒烟沙盒。
+tasks.named('processGameTestResources', ProcessResources).configure {
+    // 真实服务端每次启动都会加载 Gunner 的必需配置，测试直接取根权威包中的同一份文件。
+    from('limitless_vehicle/rvp') { include 'data/rvp/gunner/default.json' }
+}
+
+// 载具包以仓库根 limitless_vehicle/ 为唯一依据，Git 跟踪范围按 agents.md 白名单。run/* 下的载具包副本仅作冒烟沙盒。
 
 tasks.named('compileJava').configure {
     // clean + FROM-CACHE can skip writing build/classes and breaks dev run (NoClassDefFoundError).
@@ -89,6 +108,18 @@ tasks.named('compileJava').configure {
 ['runClient', 'runClient2', 'runServer', 'runGameTestServer', 'runData'].each { taskName ->
     tasks.matching { it.name == taskName }.configureEach {
         dependsOn 'classes'
+    }
+}
+
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    // Forge 在启动阶段提前返回也可能给出退出码 0，因此只接受本次非空批次的通过记录。
+    doFirst { ext.gameTestStartedAt = System.currentTimeMillis() }
+    doLast {
+        def log = new File(workingDir, 'logs/latest.log')
+        if (!log.isFile() || log.lastModified() < gameTestStartedAt ||
+                !(log.getText('UTF-8') =~ /\bAll [1-9]\d* required tests passed\b/)) {
+            throw new GradleException("L2 未得到本次必测用例通过的记录，请检查 ${log}")
+        }
     }
 }
 
@@ -362,7 +393,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.named('test', Test).configure {
-    // 带窗口的长航程仿真只通过 manualTrajectoryTest 显式运行。
+    // L1 默认运行无窗口的 JUnit 回归；带窗口的长航程仿真由 manualTrajectoryTest 显式运行。
     useJUnitPlatform {
         excludeTags 'manual'
     }

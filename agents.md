@@ -10,6 +10,7 @@
 - 本项目为`ywzj_vehicle`的Submod`limitless-vehicle-rvp-addon`,均在Gradle,Minecraft 1.20.1-Forge下开发
 - 命名时武器名称要使用AntiRadiation、TVMissile这种正规写法，并且如GPS等缩写不要写成Gps
 - 代码中必须包含清晰的中文注释，每个使用的字段也必须注释，在方法中调用其他本项目(`limitless-vehicle-rvp-addon`)以及本体(`ywzj_vehicle`)的方法时必须注释调用目的
+- 自动测试必须按 [RVP 测试分层规范](docs/规范/测试分层.md)组织。JUnit 保留为 L1，依赖真实服务端世界的行为用 Forge GameTest 做 L2，按改动运行并分别记录结果。
 - 按需使用子agent。
 
 **每次仅作必要更改**
