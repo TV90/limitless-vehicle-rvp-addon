@@ -16,6 +16,8 @@ import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
 import org.ywzj.rvp.weapon.data.RVP_ParticleProjectileData;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteAmmoVisualRenderer;
+import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoVisualState;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 
 import java.util.ArrayList;
@@ -23,6 +25,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.Set;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,7 +40,8 @@ class RVP_ParticleProjectileEmitterTest {
 
     /** 清理真实生产缓存，测试之间不借用上一发弹体的路径。 */
     @AfterEach void clearSamples() {
-        RVP_ParticleProjectileEmitter.clear();
+        RVP_RemoteAmmoVisualRenderer.clear();
+        RVP_ClientRemoteAmmoVisualState.clear();
     }
 
     /** 多帧只取第一个冻结显示位置；克隆实体 tickCount 保持不变。 */
@@ -66,8 +72,8 @@ class RVP_ParticleProjectileEmitterTest {
         assertEquals(List.of(new Vec3(300, 5, 0)), output.trails.stream().map(Submitted::position).toList());
     }
 
-    /** 位置来自调用方冻结采样，观察者仍为玩家的三维位置，不能改成相机或水平测距。 */
-    @Test void frozenDisplayPositionAlsoControlsTheExistingDistanceBoundary() {
+    /** 直接使用冻结显示位置，跨越旧 512 格门时保持同一来源的连续历史。 */
+    @Test void frozenDisplayPositionKeepsTrailsAcrossTheFormerDistanceBoundary() {
         var shot = projectile("");
         shot.setPos(5000, 5000, 5000);
         var output = new CapturedOutput();
@@ -76,11 +82,12 @@ class RVP_ParticleProjectileEmitterTest {
         assertEquals(new Vec3(0, 511, 0), output.bodies.get(0).position());
         assertEquals(1, output.trails.size());
         sample(shot, new Vec3(0, 512.001, 0), 12, false, output);
-        assertEquals(1, output.trails.size());
-        sample(shot, new Vec3(0, 510, 0), 13, false, output);
-        assertEquals(1, output.trails.size());
-        sample(shot, new Vec3(0, 509, 0), 14, false, output);
         assertEquals(2, output.trails.size());
+        sample(shot, new Vec3(0, 510, 0), 13, false, output);
+        assertEquals(3, output.trails.size());
+        sample(shot, new Vec3(0, 509, 0), 14, false, output);
+        assertEquals(4, output.trails.size());
+        assertEquals(new Vec3(0, 512.001, 0), output.trails.get(2).position());
     }
 
     /** 同一飞行身份的重建对象不重复发射，也不能连接旧实例留下的尾迹。 */
@@ -117,13 +124,289 @@ class RVP_ParticleProjectileEmitterTest {
         assertTrue(output.trails.isEmpty());
     }
 
-    /** 主体远距至少隔一刻采样；尾迹不能因 4096 格授权范围被一起放宽。 */
-    @Test void distantBodiesKeepTheirSamplingRateAndNeverDepositTrails() {
+    /** 合法远距来源继续沉积尾迹，主体超过 512 格的降采样保持原样。 */
+    @Test void distantBodiesKeepTheirSamplingRateWhileTrailsContinue() {
         var shot = projectile("");
         var output = new CapturedOutput();
         for (long tick = 10; tick <= 14; tick++) sample(shot, new Vec3(600 + tick, 5, 0), tick, false, output);
         assertEquals(3, output.bodies.size());
+        assertEquals(4, output.trails.size());
+        assertEquals(new Vec3(610, 5, 0), output.trails.get(0).position());
+    }
+
+    /** 远距入口的正式授权门决定发射资格，退出及重入不能连接旧路径。 */
+    @Test void authorizedRemoteTrailUsesFrozenPositionsBeyond512AndStopsWhenPermissionEnds()
+            throws ReflectiveOperationException {
+        var clone = projectile("");
+        clone.readData(new CompoundTag());
+        clone.setPos(5000, 5000, 5000);
+        var output = new CapturedOutput();
+        var dimension = ResourceLocation.fromNamespaceAndPath("minecraft", "overworld");
+        RVP_ClientRemoteAmmoVisualState.replace(dimension, Set.of(clone.getId()), Map.of(), 100);
+        assertTrue(emitClone(clone, new Vec3(700, 5, 0), 10, null, true, true, output));
+        assertTrue(emitClone(clone, new Vec3(700.5, 5, 0), 10, null, true, true, output));
+        assertTrue(emitClone(clone, new Vec3(701, 5, 0), 11, null, true, true, output));
+        assertEquals(List.of(new Vec3(700, 5, 0)), output.trails.stream().map(Submitted::position).toList());
+        assertEquals(1, output.bodies.size());
+        RVP_ClientRemoteAmmoVisualState.replace(dimension, Set.of(), Map.of(), 101);
+        assertTrue(emitClone(clone, new Vec3(702, 5, 0), 12, null,
+                RVP_ClientRemoteAmmoVisualState.containsForTrail(dimension, clone.getId(), 110), true, output));
+        assertTrue(!emitClone(clone, new Vec3(703, 5, 0), 13, null,
+                RVP_ClientRemoteAmmoVisualState.containsForTrail(dimension, clone.getId(), 111), true, output));
+        assertTrue(!emitClone(clone, new Vec3(704, 5, 0), 13, null, true, false, output));
+        assertEquals(2, output.trails.size());
+        assertTrue(emitClone(clone, new Vec3(800, 5, 0), 14, null, true, true, output));
+        assertEquals(2, output.trails.size());
+        assertTrue(emitClone(clone, new Vec3(801, 5, 0), 15, null, true, true, output));
+        assertEquals(new Vec3(800, 5, 0), output.trails.get(2).position());
+    }
+
+    /** 水平近但高度大的真实来源也有尾迹；模型高空接管不能让克隆再发第二份。 */
+    @Test void loadedHighAltitudeSourceKeepsOneTrailSamplerAcrossCloneHandover()
+            throws ReflectiveOperationException {
+        var real = projectile("");
+        var clone = projectile("");
+        clone.setId(real.getId());
+        clone.setUUID(real.getUUID());
+        clone.readData(new CompoundTag());
+        var output = new CapturedOutput();
+        sample(real, new Vec3(100, 1000, 0), 10, false, output);
+        assertTrue(!emitClone(clone, new Vec3(100, 1000, 0), 10, real, true, true, output));
+        sample(real, new Vec3(101, 1000, 0), 11, false, output);
+        assertEquals(List.of(new Vec3(100, 1000, 0)), output.trails.stream().map(Submitted::position).toList());
+        assertTrue(emitClone(clone, new Vec3(102, 1000, 0), 12, null, true, true, output));
+        assertTrue(emitClone(clone, new Vec3(102.5, 1000, 0), 12, null, true, true, output));
+        assertEquals(1, output.trails.size());
+        assertTrue(emitClone(clone, new Vec3(103, 1000, 0), 13, null, true, true, output));
+        assertEquals(new Vec3(102, 1000, 0), output.trails.get(1).position());
+        assertTrue(!emitClone(clone, new Vec3(104, 1000, 0), 14, real, true, true, output));
+        sample(real, new Vec3(104, 1000, 0), 14, false, output);
+        assertEquals(2, output.trails.size());
+        sample(real, new Vec3(105, 1000, 0), 15, false, output);
+        assertEquals(new Vec3(104, 1000, 0), output.trails.get(2).position());
+    }
+
+    /** 远距仍只按移动沉积，保留初段数量上限和 trail_enabled 配置。 */
+    @Test void distantTrailsKeepMovementConfigurationAndInitialDensityLimits() {
+        var shot = projectile(",\"trail_initial_extra_count\":2,\"trail_initial_extra_ticks\":1,\"trail_initial_spread\":0.8");
+        var output = new CapturedOutput();
+        sample(shot, new Vec3(700, 5, 0), 10, false, output);
+        sample(shot, new Vec3(700, 5, 0), 11, false, output);
         assertTrue(output.trails.isEmpty());
+        sample(shot, new Vec3(701, 5, 0), 12, false, output);
+        assertEquals(3, output.trails.size());
+        sample(shot, new Vec3(702, 5, 0), 13, false, output);
+        assertEquals(4, output.trails.size());
+        var disabled = projectile(",\"trail_enabled\":false");
+        var disabledOutput = new CapturedOutput();
+        for (long tick = 10; tick <= 14; tick++) sample(disabled, new Vec3(700 + tick, 5, 0), tick, false, disabledOutput);
+        assertTrue(disabledOutput.trails.isEmpty());
+        assertEquals(3, disabledOutput.bodies.size());
+    }
+
+    /** 真实 Tick 的主体照常提交，尾迹必须等待本帧许可，重复渲染不能重复提交。 */
+    @Test void realTrailsWaitForCurrentFramePermissionAndSubmitOnce() {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile("");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        assertEquals(1, output.bodies.size());
+        assertTrue(output.trails.isEmpty());
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> source == real, false);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        assertEquals(2, output.bodies.size());
+        assertTrue(output.trails.isEmpty());
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> source == real, false);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> source == real, false);
+        assertEquals(List.of(new Vec3(700, 5, 0)), output.trails.stream().map(Submitted::position).toList());
+    }
+
+    /** 拒绝的真实来源不能借其它来源的远投影新增，也不消耗初段成功尾迹配额。 */
+    @Test void rejectedRealFrameBreaksHistoryWithoutConsumingInitialQuota() {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile(",\"trail_initial_extra_count\":2,\"trail_initial_extra_ticks\":1,\"trail_initial_spread\":0.8");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> false, false);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertTrue(output.trails.isEmpty());
+        sampleReal(world, real, new Vec3(800, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertTrue(output.trails.isEmpty());
+        sampleReal(world, real, new Vec3(801, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(3, output.trails.size());
+        assertEquals(new Vec3(800, 5, 0), output.trails.get(0).position());
+        sampleReal(world, real, new Vec3(802, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(4, output.trails.size());
+    }
+
+    /** 只拒绝尾迹时不能改变主体的远距降频与闪动样本，恢复许可也不补旧路径。 */
+    @Test void deniedRealTrailsPreserveBodySamplingAndFlicker() {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile(",\"body_flicker\":0.5,\"body_flicker_interval_ticks\":4");
+        var output = new CapturedOutput();
+        for (int tick = 1; tick <= 5; tick++) {
+            sampleReal(world, real, new Vec3(700 + tick, 5, 0), output);
+            RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> false, false);
+        }
+        assertEquals(3, output.bodies.size());
+        assertEquals(output.bodies.get(0).endScale(), output.bodies.get(1).endScale());
+        assertEquals(output.bodies.get(0).endScale(), output.bodies.get(2).endScale());
+        assertTrue(output.trails.isEmpty());
+        sampleReal(world, real, new Vec3(800, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertTrue(output.trails.isEmpty());
+        sampleReal(world, real, new Vec3(801, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(List.of(new Vec3(800, 5, 0)), output.trails.stream().map(Submitted::position).toList());
+    }
+
+    /** 跳过渲染的真实采样只保留最新一刻，暂停或恢复都不能补出积压长线。 */
+    @Test void skippedFramesAndPauseDiscardPendingRealHistory() {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile("");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        sampleReal(world, real, new Vec3(900, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(List.of(new Vec3(701, 5, 0)), output.trails.stream().map(Submitted::position).toList());
+        sampleReal(world, real, new Vec3(901, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, true);
+        RVP_ParticleProjectileEmitter.beginTick(world, true);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(1, output.trails.size());
+        sampleReal(world, real, new Vec3(1000, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(1001, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(List.of(new Vec3(701, 5, 0), new Vec3(1000, 5, 0)),
+                output.trails.stream().map(Submitted::position).toList());
+    }
+
+    /** 低帧率同帧推进多个 Tick 时仍提交最新历史点，既不永久断尾迹，也不补积压轮次。 */
+    @Test void multipleRealTicksPerFrameKeepTheLatestTrailSample() {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile("");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        sampleReal(world, real, new Vec3(702, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(703, 5, 0), output);
+        sampleReal(world, real, new Vec3(704, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertEquals(List.of(new Vec3(701, 5, 0), new Vec3(703, 5, 0)),
+                output.trails.stream().map(Submitted::position).toList());
+        assertEquals(3, output.bodies.size());
+    }
+
+    /** 帧确认前发生身份、配置或模式变化及世界清理时，待提交尾迹必须作废。 */
+    @Test void pendingRealTrailDoesNotSurviveIdentityChangesOrWorldClear() {
+        List<Consumer<RVP_BombEntity>> changes = List.of(
+                shot -> shot.setUUID(UUID.randomUUID()),
+                shot -> shot.setId(shot.getId() + 1),
+                shot -> shot.setWeaponId(ResourceLocation.fromNamespaceAndPath("ywzj_rvp", "changed_pending")),
+                shot -> RVP_ProjectileSimulationBootstrap.write(RVP_BaseBullet.class, shot, "rvpData", projectile("").getRvpData()),
+                shot -> shot.getEntityData().set(RVP_BaseBullet.DATA_PARTICLE_PROJECTILE, false),
+                Entity::discard);
+        for (var change : changes) {
+            RVP_ParticleProjectileEmitter.clear();
+            var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+            var real = projectile("");
+            var output = new CapturedOutput();
+            sampleReal(world, real, new Vec3(700, 5, 0), output);
+            RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+            sampleReal(world, real, new Vec3(701, 5, 0), output);
+            change.accept(real);
+            RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+            assertTrue(output.trails.isEmpty());
+        }
+        RVP_ParticleProjectileEmitter.clear();
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile("");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        RVP_ParticleProjectileEmitter.clear();
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        assertTrue(output.trails.isEmpty());
+    }
+
+    /** 复用真实 START 时钟与 Tick 采样入口，仅用捕获口代替最终粒子工厂。 */
+    private static void sampleReal(ClientLevel world, RVP_BaseBullet real, Vec3 position, CapturedOutput output) {
+        RVP_ParticleProjectileEmitter.beginTick(world, false);
+        RVP_ParticleProjectileEmitter.sample(real, position, RVP_ParticleProjectileEmitter.visualTick(),
+                Vec3.ZERO, false, RandomSource.create(721), output, true);
+    }
+
+    /** 等待落地的真实尾迹不能提前丢投影；旧门释放后，新门不能把旧远路径重新冻结。 */
+    @Test void projectionHoldFollowsTheActualLandingGateAcrossReentry() throws ReflectiveOperationException {
+        var world = RVP_ProjectileSimulationBootstrap.environment(ClientLevel.class);
+        var real = projectile(",\"trail_lifetime_start_on_landing\":true");
+        var output = new CapturedOutput();
+        sampleReal(world, real, new Vec3(700, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        retainProjection(real, new Vec3(700, 5, 0), 100);
+        sampleReal(world, real, new Vec3(701, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        retainProjection(real, new Vec3(701, 5, 0), 101);
+        var oldGate = output.trails.get(0).gate();
+        assertTrue(oldGate.shouldPauseLifetime());
+        assertEquals(new Vec3(701, 5, 0).length(), retainedDistance(200), .000001);
+        RVP_ParticleProjectileEmitter.stopSource(real);
+        assertTrue(!oldGate.shouldPauseLifetime());
+        assertEquals(new Vec3(701, 5, 0).length(), retainedDistance(200), .000001);
+        sampleReal(world, real, new Vec3(100, 5, 0), output);
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> true, false);
+        retainProjection(real, new Vec3(100, 5, 0), 201);
+        assertTrue(RVP_ParticleProjectileEmitter.trailLifetimeGate(real) != oldGate);
+        assertEquals(new Vec3(701, 5, 0).length(), retainedDistance(226), .000001);
+        assertEquals(new Vec3(100, 5, 0).length(), retainedDistance(227), .000001);
+        assertTrue(!oldGate.shouldPauseLifetime());
+        RVP_RemoteAmmoVisualRenderer.clear();
+        assertEquals(0, retainedDistance(227));
+    }
+
+    /** 跨包接入正式投影保持口，使用实际发射器寿命门，不模拟一套到期规则。 */
+    private static void retainProjection(RVP_BaseBullet source, Vec3 position, long gameTick)
+            throws ReflectiveOperationException {
+        Class<?> entryType = Class.forName(RVP_RemoteAmmoVisualRenderer.class.getName() + "$AmmoRenderEntry");
+        var constructor = entryType.getDeclaredConstructor(Entity.class, Vec3.class, boolean.class);
+        constructor.setAccessible(true);
+        var method = RVP_RemoteAmmoVisualRenderer.class.getDeclaredMethod("retainParticleProjection", entryType, long.class);
+        method.setAccessible(true);
+        method.invoke(null, constructor.newInstance(source, position, true), gameTick);
+    }
+
+    /** 从正式保持窗口读取实际结果，断言历史粒子保留与到期行为。 */
+    private static double retainedDistance(long gameTick) throws ReflectiveOperationException {
+        var method = RVP_RemoteAmmoVisualRenderer.class.getDeclaredMethod("retainedParticleProjectionDistance", long.class, Vec3.class);
+        method.setAccessible(true);
+        return (double) method.invoke(null, gameTick, Vec3.ZERO);
+    }
+
+    /** 跨包调用正式克隆来源门，再接同一个生产采样提交口；不复制来源选择或发射算法。 */
+    private static boolean emitClone(RVP_BaseBullet clone, Vec3 position, long tick, Entity loaded,
+                                     boolean authorized, boolean fresh, CapturedOutput output)
+            throws ReflectiveOperationException {
+        Class<?> entryType = Class.forName(RVP_RemoteAmmoVisualRenderer.class.getName() + "$AmmoRenderEntry");
+        var constructor = entryType.getDeclaredConstructor(Entity.class, Vec3.class, boolean.class);
+        constructor.setAccessible(true);
+        var entry = constructor.newInstance(clone, position, false);
+        var emit = RVP_RemoteAmmoVisualRenderer.class.getDeclaredMethod("emitParticleClone", entryType,
+                Entity.class, boolean.class, boolean.class, BiConsumer.class);
+        emit.setAccessible(true);
+        BiConsumer<RVP_BaseBullet, Vec3> submit = (shot, frozenPosition) -> sample(shot, frozenPosition, tick, false, output);
+        return (boolean) emit.invoke(null, entry, loaded, authorized, fresh, submit);
     }
 
     /** 首次及静止采样不补线；仅成功移动尾迹消耗初段附加点配额。 */

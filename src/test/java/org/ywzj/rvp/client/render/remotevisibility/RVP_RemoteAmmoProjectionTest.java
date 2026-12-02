@@ -37,6 +37,24 @@ class RVP_RemoteAmmoProjectionTest {
         RVP_RemoteAmmoVisualRenderer.clear();
     }
 
+    /** 真实尾迹与模型共用原生/loaded 来源，不能借别的弹体打开的 far 绕过本帧接管。 */
+    @Test void realTrailRequiresNativeProjectionOrTheSamePreparedLoadedEntity() {
+        var real = particle(true, false);
+        var another = particle(true, false);
+        another.setId(real.getId());
+        another.setUUID(real.getUUID());
+        // 实际视距变小但备用尚未就绪时，原生仍能画出的来源不能先被截尾。
+        assertTrue(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, real, false));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, real, true));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, another, false));
+        // 调用实际帧名单字段，验证已通过模型接管的同对象可以提交高空/远距尾迹。
+        RVP_ProjectileSimulationBootstrap.write(RVP_RemoteAmmoVisualRenderer.class, null,
+                "loadedHandoverEntities", Map.of(real.getId(), real));
+        assertTrue(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, real, true));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(another, another, true));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, null, true));
+    }
+
     /** 同一飞行加载往返：真实实体和 loaded 接管不进入克隆粒子提交口。 */
     @Test void onlyAnUnloadedAuthorizedCloneReachesTheParticleEmitter() {
         var clone = particle(true, true);
@@ -123,9 +141,9 @@ class RVP_RemoteAmmoProjectionTest {
         var loaded = particle(true, false);
         RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(loaded, new Vec3(0, 0, -600), true), 100);
         assertTrue(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(126));
-        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127));
         assertEquals(600, RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(0, 0, 600,
                 RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(126)));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127));
         assertEquals(0, RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(0, 0, 600,
                 RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127)));
         assertTrue(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(false, false, true));
@@ -133,6 +151,45 @@ class RVP_RemoteAmmoProjectionTest {
                 new Vec3(0, 0, -600), true), null, true, true, (shot, position) -> fail("真实来源不应补发")));
         RVP_RemoteAmmoVisualRenderer.clear();
         assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(100));
+    }
+
+    /** 原生高空尾迹在调小视距、等待远距快照时，仍保有消散所需的实际距离和投影。 */
+    @Test void nativeHighTrailRetainsItsActualProjectionDistanceWhenViewShrinks() {
+        var real = particle(true, false);
+        var displayed = new Vec3(100, 1000, 0);
+        // 调用原生/loaded/clone 共用的真实保持入口；本场景没有 prepared 普通来源。
+        RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(real, displayed, true), 100);
+        double retainedDistance = RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(100, Vec3.ZERO);
+        assertEquals(displayed.length(), retainedDistance, .000001);
+        assertTrue(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(126));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127));
+        double required = RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(0, 0, retainedDistance, true);
+        var plan = RVP_RemoteVehicleProjection.planDistantParticles(world(), List.of(
+                new RVP_RemoteVehicleProjection.FarPlaneDemand(required, 32))).orElseThrow();
+        assertTrue(plan.offscreenFarPlane() >= displayed.length() + 48);
+        assertTrue(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(false, false, true));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.canSubmitRealTrail(real, real, true));
+        RVP_RemoteAmmoVisualRenderer.clear();
+        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(100));
+    }
+
+    /** 近处合法来源不能把已消散远源的投影一直续期；距离与自己的到期窗口配对。 */
+    @Test void nearbyParticleSourceCannotRenewAnExpiredDistantProjection() {
+        var real = particle(true, false);
+        RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(real, new Vec3(0, 0, -8000), true), 100);
+        for (int tick = 101; tick <= 126; tick++) {
+            RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(real, new Vec3(0, 0, -100), true), tick);
+        }
+        assertEquals(8000, RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(126, Vec3.ZERO));
+        assertEquals(9000, RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(126, new Vec3(0, 0, 1000)));
+        RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(real, new Vec3(0, 0, -100), true), 127);
+        assertEquals(100, RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(127, Vec3.ZERO));
+        assertTrue(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127));
+        assertTrue(RVP_RemoteVehicleProjection.planDistantParticles(world(), List.of(
+                new RVP_RemoteVehicleProjection.FarPlaneDemand(
+                        RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(127, Vec3.ZERO), 32))).isEmpty());
+        RVP_RemoteAmmoVisualRenderer.clear();
+        assertEquals(0, RVP_RemoteAmmoVisualRenderer.retainedParticleProjectionDistance(127, Vec3.ZERO));
     }
 
     /** 使用真实构造器和现有配置读取；真实初始化/快照链另由 L2 覆盖。 */

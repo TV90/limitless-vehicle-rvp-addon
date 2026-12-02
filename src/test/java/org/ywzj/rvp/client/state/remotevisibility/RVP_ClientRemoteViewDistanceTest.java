@@ -10,6 +10,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_ClientRemoteViewDistanceTest {
+    /** 尾迹复用模型来源门，8/16/32 区块都按当前玩家水平边界交接，等号保留原生。 */
+    @Test
+    void trailHandoverReusesModelRangeAtEightSixteenAndThirtyTwoChunks() {
+        for (int chunks : new int[]{8, 16, 32}) {
+            double boundary = chunks * 16.0D;
+            // 调用模型正在使用的生产范围及来源门，尾迹不另建固定 512 格交接半径。
+            assertFalse(RVP_ClientRemoteViewDistance.isBeyondClientRange(boundary * boundary, chunks));
+            boolean beyond = RVP_ClientRemoteViewDistance.isBeyondClientRange((boundary + .01) * (boundary + .01), chunks);
+            assertTrue(beyond);
+            assertFalse(RVP_ClientRemoteViewDistance.keepsNativeSource(false, beyond, true, false));
+        }
+        for (int chunks : new int[]{32, 8, 16, 32}) {
+            boolean beyond = RVP_ClientRemoteViewDistance.isBeyondClientRange(200 * 200, chunks);
+            assertTrue(RVP_ClientRemoteViewDistance.keepsNativeSource(false, beyond, true, false) == (chunks != 8));
+        }
+    }
+
     /** 高空目标仍在水平视距内时，原生投影不足也必须选择远距来源。 */
     @Test
     void loadedHighAltitudeTargetUsesRemoteOnlyWhenNativeProjectionCannotDrawIt() {
