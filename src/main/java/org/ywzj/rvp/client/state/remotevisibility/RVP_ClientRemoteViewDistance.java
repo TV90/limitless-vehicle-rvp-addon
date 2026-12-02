@@ -76,6 +76,12 @@ public final class RVP_ClientRemoteViewDistance {
         return Double.isFinite(horizontalDistanceSquared) && horizontalDistanceSquared > range * range;
     }
 
+    /** 两类远距渲染器共用的来源选择；授权、资源与预算仍须在发布交接名单前分别确认。 */
+    public static boolean keepsNativeSource(boolean localVehicle, boolean beyondClientRange,
+                                            boolean nativeAllowed, boolean outsideNativeProjection) {
+        return localVehicle || !beyondClientRange && nativeAllowed && !outsideNativeProjection;
+    }
+
     /** 代理与 DH 绘制前统一检查范围，缩小视距无需等待服务端下一份快照。 */
     public static boolean allowsVehiclePosition(Vec3 targetPosition, DoubleSupplier heightAboveGround) {
         Minecraft minecraft = Minecraft.getInstance();

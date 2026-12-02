@@ -89,17 +89,12 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
 
         Map<Integer, Entity> candidates = new LinkedHashMap<>();
 
-        // 不再用大立方体查询；在已加载实体循环中保留 1024 格内无条件候选的既有语义。
-        net.minecraft.world.phys.AABB nearBox = player.getBoundingBox().inflate(UNCONDITIONAL_RANGE);
+        // 只遍历已加载的受支持弹药；水平距离、准备区及高度统一交给既有最终授权入口。
         for (Entity entity : level.getAllEntities()) {
             if (!isSupportedType(entity)) {
                 continue;
             }
-            if (radarDetectedIds.contains(entity.getId())
-                    || isOwnAmmo(player, entity)
-                    || entity.getBoundingBox().intersects(nearBox)) {
-                candidates.put(entity.getId(), entity);
-            }
+            candidates.put(entity.getId(), entity);
         }
         candidates.values().removeIf(entity -> !isEligible(player, level, entity, radarDetectedIds));
         return new ArrayList<>(candidates.values());

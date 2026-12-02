@@ -7,6 +7,9 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Camera;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PathPackResources;
@@ -68,7 +71,8 @@ public final class RemoteWorldDepthGpuRegression {
                     "in-front110", "two-layers", "color-only-flame", "color-only-particle",
                     "multiple-transparent-layers", "external-samplers", "cross-stage", "new-world-occluder",
                     "particle-batch-exception", "retained-far", "depth24-stencil", "viewport-offset",
-                    "particles-target-switch", "invalid-projection", "state-and-exception", "resize-and-release")) {
+                    "particles-target-switch", "invalid-projection", "state-and-exception", "resize-and-release",
+                    "high-ammo-model", "high-ammo-particles", "high-ammo-cross-stage")) {
                 try {
                     reset(16);
                     switch (name) {
@@ -161,6 +165,9 @@ public final class RemoteWorldDepthGpuRegression {
                             require(GL11.glIsTexture(worldColor) && GL11.glIsTexture(worldDepth), "released borrowed world textures");
                             reset(16); remote(REMOTE, () -> geometry(2048, 1, 0, 0, 1, true)); color(1, 0, 0);
                         }
+                        case "high-ammo-model" -> highAmmoModel();
+                        case "high-ammo-particles" -> highAmmoParticles();
+                        case "high-ammo-cross-stage" -> highAmmoCrossStage();
                     }
                     require(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL error");
                     System.out.println("PASS " + name);
@@ -182,6 +189,66 @@ public final class RemoteWorldDepthGpuRegression {
             GLFW.glfwDestroyWindow(window);
             GLFW.glfwTerminate();
         }
+    }
+
+    /** 使用普通弹体生产位置需求，不借用虚拟来源、同帧远载具或历史大 far。 */
+    private static List<FarPlaneDemand> highAmmoDemands() {
+        Vec3 displayed = new Vec3(4000, 1200, 0);
+        Matrix4f view = new Matrix4f().lookAt(0, 0, 0, 4000, 1200, 0, 0, 1, 0);
+        var entries = List.of(new RVP_RemoteAmmoVisualRenderer.AmmoRenderEntry(null, displayed, false));
+        // 调用真实需求生成入口，记录位置与渲染器随后消费的位置完全相同。
+        var demands = RVP_RemoteAmmoVisualRenderer.ordinaryProjectionDemands(Vec3.ZERO, view, entries);
+        double distance = RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(
+                RVP_RemoteAmmoVisualRenderer.ordinaryProjectionDistance(Vec3.ZERO, entries), 0, 0, false);
+        require(Math.abs(demands.get(0).cameraDistance() - distance) < .001, "ordinary sampled position diverged");
+        ProjectionPlan model = RVP_RemoteVehicleProjection.plan(WORLD, demands).orElseThrow();
+        require(model.offscreenFarPlane() >= distance + 32 + RVP_RemoteVehicleProjection.SAFETY_MARGIN,
+                "actual float projection does not cover high ammo bounds and margin");
+        Frustum finalFrustum = new Frustum(view, model.offscreenProjection());
+        finalFrustum.prepare(0, 0, 0);
+        require(finalFrustum.isVisible(AABB.ofSize(displayed, 4, 4, 4)), "high ammo culled by final model frustum");
+        return demands;
+    }
+
+    /** 空背景高空模型实际可见，原世界前景依旧能够遮挡。 */
+    private static void highAmmoModel() throws Exception {
+        List<FarPlaneDemand> demands = highAmmoDemands();
+        float distance = (float) demands.get(0).cameraDistance();
+        ProjectionPlan model = RVP_RemoteVehicleProjection.plan(WORLD, demands).orElseThrow();
+        RVP_RemoteWorldRenderPass.render(WORLD, model, new Camera(), () -> geometry(distance, 1, 0, 0, 1, true));
+        color(1, 0, 0);
+        reset(16); wall(120);
+        RVP_RemoteWorldRenderPass.render(WORLD, model, new Camera(), () -> geometry(distance, 1, 0, 0, 1, true));
+        color(.35F, .35F, .35F);
+    }
+
+    /** 模型和远粒子读取同一实际需求，远粒子也不能落回旧 4096 距离。 */
+    private static void highAmmoParticles() throws Exception {
+        List<FarPlaneDemand> demands = highAmmoDemands();
+        float distance = (float) demands.get(0).cameraDistance();
+        ProjectionPlan model = RVP_RemoteVehicleProjection.plan(WORLD, demands).orElseThrow();
+        ProjectionPlan particles = RVP_RemoteVehicleProjection.planDistantParticles(WORLD, demands).orElseThrow();
+        require(model.requiredFarPlane() == particles.requiredFarPlane(), "model/particle demand diverged");
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(distance, 0, 0, 1, .5F, false));
+        color(.025F, .05F, .6F);
+        reset(16); wall(120);
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(distance, 0, 0, 1, .5F, false));
+        color(.35F, .35F, .35F);
+    }
+
+    /** 新需求跨模型、短批次和粒子阶段后仍保留高空模型的远端深度。 */
+    private static void highAmmoCrossStage() throws Exception {
+        List<FarPlaneDemand> demands = highAmmoDemands();
+        float distance = (float) demands.get(0).cameraDistance();
+        ProjectionPlan model = RVP_RemoteVehicleProjection.plan(WORLD, demands).orElseThrow();
+        ProjectionPlan particles = RVP_RemoteVehicleProjection.planDistantParticles(WORLD, demands).orElseThrow();
+        RVP_RemoteWorldRenderPass.render(WORLD, model, new Camera(), () -> geometry(distance, 1, 0, 0, 1, true));
+        ProjectionPlan shortBatch = RVP_RemoteVehicleProjection.plan(WORLD, List.of(new FarPlaneDemand(800, 0, 800))).orElseThrow();
+        RVP_RemoteWorldRenderPass.render(WORLD, shortBatch, new Camera(), () -> { });
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(distance + 1, 0, 0, 1, .5F, false));
+        color(1, 0, 0);
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(distance - 1, 0, 0, 1, .5F, false));
+        color(.5F, 0, .5F);
     }
 
     /** 不同 near/far 的载具、弹体、粒子连续提交，必须保留原 far 外的真实遮挡次序。 */
