@@ -16,6 +16,7 @@ import org.ywzj.rvp.config.RVP_ClientConfig;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.vehicle.BaseDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
+import org.ywzj.vehicle.entity.misc.VehiclePart;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
@@ -52,7 +53,9 @@ public final class RVP_DhTrackedVehicleCollector {
         Vec3 cameraPosition = event.getCamera().getPosition();
         float partialTick = event.getPartialTick();
         for (Entity entity : level.entitiesForRendering()) {
+            // 脱落件沿用母车模型，只交给残件渲染器绘制，避免在残件位置重画整车。
             if (!(entity instanceof AbstractVehicle vehicle)
+                    || vehicle instanceof VehiclePart
                     || !vehicle.isAlive() || vehicle.isRemoved() || vehicle.centerOffset == null) {
                 continue;
             }
