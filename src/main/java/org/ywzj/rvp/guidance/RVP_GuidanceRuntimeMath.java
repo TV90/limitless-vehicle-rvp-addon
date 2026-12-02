@@ -34,25 +34,13 @@ public final class RVP_GuidanceRuntimeMath {
     ) {
         RVP_BaseBullet projectile = context.projectile();
         Entity entity = intent.aimEntity();
-        // [RVP] §46（2026-10-01 用户定版）：制导瞄准点 = 目标**最大体积 OBB** 的中心
-        // （非载具/广播克隆回退 AABB 中心），长/斜载具不再瞄悬空的 AABB 中心；
-        // 下方实体 PPN、保留的 PIP 与点制导消费同一真实 target。
-        // [RVP] §49（2026-11-01 用户定版）：红外族（IR/AIR）改锁点——舰船仍取最大 OBB 中心，
-        // 其余目标在本弹锁定种子下固定抽一块 OBB，弹着点在车体/炮塔等部位之间分散
-        Vec3 target = entity != null && entity.isAlive()
-                ? resolveAimPoint(projectile, entity, intent.sourceType())
-                : intent.aimPoint();
-        if (entity != null && entity.isAlive() && target != null) {
-            projectile.rememberGuidancePos(target);
-        }
+        // 调用目标读取入口；存活实体的记忆必须在包线检查之前更新。
+        Vec3 target = resolveAndRememberTarget(projectile, intent);
         if (target == null) {
             return false;
         }
-        // 调用本项目弹体的目标运动采样器；PPN/PIP/PRESET 共用同一份速度与短时加速度历史，
-        // 避免不同制导分支分别读取实体状态而产生一个 Tick 的预测相位差。
-        RVP_TargetMotionState targetMotion = entity != null && entity.isAlive()
-                ? projectile.updateGuidanceTargetMotion(entity, target)
-                : RVP_TargetMotionState.stationary(target);
+        // 调用共同采样入口，PPN/PIP/PRESET 消费同一刻的目标运动。
+        RVP_TargetMotionState targetMotion = sampleTargetMotion(projectile, entity, target);
         // 弹道导弹（PRESET 三段式）分支：GPS 制导 + preset_cruise_altitude > 0 时接管全程制导。
         // 与本体 PRESET 一致，不参与 track envelope / guidance angle 门限检查。
         // 冷发射交接（2026-10-05 定版，纯 fishking 20b76ac5+31c0c988 行为）：PRESET 从
@@ -80,8 +68,8 @@ public final class RVP_GuidanceRuntimeMath {
             return false;
         }
 
-        projectile.rememberGuidancePos(target);
-        projectile.setGuidanceTargetPos(target);
+        // 调用目标写入入口；普通路径只在通过包线后更新制导点。
+        rememberGuidanceTarget(projectile, target);
         float factor = resolveTurningFactor(context);
         float loftHeight = context.active().loftHeightAboveTarget();
         float overheadMinDistance = context.data().getGuidanceData().getLoftOverheadMinLaunchDistance();
@@ -326,14 +314,47 @@ public final class RVP_GuidanceRuntimeMath {
                         projectile, context.data(), current, next, factor, rvpMaxGs);
             }
         }
-        projectile.setDeltaMovement(next);
-        // 调用本项目姿态收口，开启攻角时保持独立机头、不覆盖刚提交的控制结果。
-        RVP_ProjectileMotion.applyGuidanceFacing(projectile, next);
+        // 调用共同运动写回；已提交的攻角结果不会被普通姿态收口覆盖。
+        applyGuidanceMotion(projectile, next);
         // 调用本项目惰性诊断，记录真实执行分支与 PIP 暂停原因。
         noteGuidanceDecision(context, branch, isTopAttack ? "TOP_ATTACK"
                         : entity == null ? "NO_ENTITY_TARGET" : predictiveInterceptBlockReason(context),
                 steeringTarget, intercept, pipControl, ppn, loftWeight, leadWeight);
         return true;
+    }
+
+    /** 读取实体瞄准点或意图坐标；只有存活实体在普通包线检查前写入记忆。 */
+    private static Vec3 resolveAndRememberTarget(RVP_BaseBullet projectile, RVP_GuidanceIntent intent) {
+        Entity entity = intent.aimEntity();
+        // 调用共同锁点规则：通常取最大 OBB 中心，IR/AIR 与 TV 保留各自既有锁点。
+        Vec3 target = entity != null && entity.isAlive()
+                ? resolveAimPoint(projectile, entity, intent.sourceType()) : intent.aimPoint();
+        if (entity != null && entity.isAlive() && target != null) {
+            // 调用弹体记忆入口，即使随后拒绝执行也保留本次存活实体的观测。
+            projectile.rememberGuidancePos(target);
+        }
+        return target;
+    }
+
+    /** 只采样存活实体；坐标和失效实体使用静止观测，不清除弹体已有的实体运动历史。 */
+    private static RVP_TargetMotionState sampleTargetMotion(RVP_BaseBullet projectile, Entity entity, Vec3 target) {
+        // 调用弹体采样器或静止快照工厂，保持实体存活判断与“有实体意图”的分派条件分开。
+        return entity != null && entity.isAlive()
+                ? projectile.updateGuidanceTargetMotion(entity, target) : RVP_TargetMotionState.stationary(target);
+    }
+
+    /** 普通包线通过后和 PRESET 独立路径共用成对写入，调用位置决定原有写入时点。 */
+    private static void rememberGuidanceTarget(RVP_BaseBullet projectile, Vec3 target) {
+        // 调用弹体记忆与制导点入口，保留原写入顺序及各入口的副作用。
+        projectile.rememberGuidancePos(target);
+        projectile.setGuidanceTargetPos(target);
+    }
+
+    /** 普通追踪与 overhead loft 共用相同的写回顺序；PRESET 的接管标志仍在其独立出口写入。 */
+    private static void applyGuidanceMotion(RVP_BaseBullet projectile, Vec3 velocity) {
+        projectile.setDeltaMovement(velocity);
+        // 调用既有姿态收口，保留攻角结果和冷发射锁定时的独立机头。
+        RVP_ProjectileMotion.applyGuidanceFacing(projectile, velocity);
     }
 
     /** 朝目标上空爬升，接近后用现有点制导控制器衔接俯冲。 */
@@ -381,8 +402,8 @@ public final class RVP_GuidanceRuntimeMath {
             next = applyResolvedAeroSteering(projectile, context.data(), current, desired, factor,
                     context.data().getProjectileData().getRvpMaxG());
         }
-        projectile.setDeltaMovement(next);
-        RVP_ProjectileMotion.applyGuidanceFacing(projectile, next);
+        // 调用共同运动写回，诊断仍在速度与姿态提交之后发送。
+        applyGuidanceMotion(projectile, next);
         noteGuidanceDecision(context, diving ? "OVERHEAD_DIVE" : "OVERHEAD_APPROACH", null, aim, null, null);
         return true;
     }
@@ -506,8 +527,8 @@ public final class RVP_GuidanceRuntimeMath {
         if (projectile == null || target == null) {
             return false;
         }
-        projectile.rememberGuidancePos(target);
-        projectile.setGuidanceTargetPos(target);
+        // 调用目标写入入口；PRESET 在点火前的提前成功也必须先保存目标。
+        rememberGuidanceTarget(projectile, target);
 
         Vec3 movingTarget = resolvePresetMovingTarget(
                 projectile.position(), target, targetMotion, projectile.getMotionSpeedReference());
