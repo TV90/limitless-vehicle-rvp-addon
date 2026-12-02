@@ -1,4 +1,4 @@
-// A 批独立 GPU 回归：沿用真实 Minecraft 类路径与 Windows LWJGL，不进入发布内容。
+// 普通远距 A/B 批独立 GPU 回归：沿用真实 Minecraft 类路径与 Windows LWJGL，不进入发布内容。
 allprojects { regressionProject ->
     afterEvaluate {
         if (regressionProject != regressionProject.rootProject) { return }

@@ -1,6 +1,9 @@
 package org.ywzj.rvp.client.render.remotevisibility;
 
 import org.joml.Matrix4f;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +33,33 @@ public final class RVP_RemoteVehicleProjection {
     private static final double EXTENSION_EPSILON = 0.5D;
 
     private RVP_RemoteVehicleProjection() {
+    }
+
+    /**
+     * 按当前相机、原生投影和完整候选包围盒判断原生视锥是否完全漏掉目标。
+     * 此结果只决定来源，远距计划仍须用最终提交投影裁掉侧面、背面及硬上限外目标。
+     */
+    public static boolean isOutsideNativeProjection(Matrix4f projection, Matrix4f view,
+                                                     Vec3 camera, AABB bounds) {
+        // 调用标准透视校验；未知投影或非法几何不能成为提前隐藏原生实体的理由。
+        if (readDepthRange(projection).isEmpty() || view == null || !view.isFinite()
+                || camera == null || bounds == null
+                || !Double.isFinite(camera.x) || !Double.isFinite(camera.y) || !Double.isFinite(camera.z)
+                || !Double.isFinite(bounds.minX) || !Double.isFinite(bounds.minY) || !Double.isFinite(bounds.minZ)
+                || !Double.isFinite(bounds.maxX) || !Double.isFinite(bounds.maxY) || !Double.isFinite(bounds.maxZ)) {
+            return false;
+        }
+        Frustum nativeFrustum = new Frustum(view, projection);
+        nativeFrustum.prepare(camera.x, camera.y, camera.z);
+        return !nativeFrustum.isVisible(bounds);
+    }
+
+    /** 直接用模型本帧的显示位置生成需求；正向视深度来自同一绘制视矩阵，不能以球面距离代替。 */
+    static FarPlaneDemand demandForPosition(Vec3 position, Vec3 camera, Matrix4f view, double radius) {
+        Vec3 relative = position.subtract(camera);
+        double centerViewDepth = -(view.m02() * relative.x + view.m12() * relative.y
+                + view.m22() * relative.z + view.m32());
+        return new FarPlaneDemand(relative.length(), radius, centerViewDepth - radius);
     }
 
     /** 只补绘原世界 far 以外的粒子，近处仍由原版绘制，避免 Fabulous 重绑目标和近景重复混合。 */

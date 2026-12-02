@@ -16,6 +16,55 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_RemoteVehicleProjectionTest {
+    /** 水平 100、高度差 1000 的目标在相机正前方，能否原生绘制由当前投影决定。 */
+    @Test
+    void nativeProjectionUsesCameraAndBoundsForHighAltitudeTargets() {
+        Vec3 target = new Vec3(100, 1000, 0);
+        Matrix4f view = new Matrix4f().lookAt(0, 0, 0, 100, 1000, 0, 0, 0, 1);
+        AABB bounds = AABB.ofSize(target, 8, 8, 8);
+        // 调用两类渲染器共用的原生范围入口，同一相机只改变原生 far。
+        assertTrue(RVP_RemoteVehicleProjection.isOutsideNativeProjection(perspective(.05F, 256), view, Vec3.ZERO, bounds));
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(perspective(.05F, 2048), view, Vec3.ZERO, bounds));
+    }
+
+    /** 球面距离超过 far 不代表正向视深度超过 far；相交包围盒仍保留原生来源。 */
+    @Test
+    void nativeFarBoundaryUsesFrustumInsteadOfSphericalDistance() {
+        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(90), 1, .05F, 512);
+        // 调用生产包围盒判断，覆盖 far 前、相交及 far 后。
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(projection, new Matrix4f(), Vec3.ZERO,
+                AABB.ofSize(new Vec3(400, 0, -450), 4, 4, 4)));
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(projection, new Matrix4f(), Vec3.ZERO,
+                AABB.ofSize(new Vec3(0, 0, -510), 20, 20, 20)));
+        assertTrue(RVP_RemoteVehicleProjection.isOutsideNativeProjection(projection, new Matrix4f(), Vec3.ZERO,
+                AABB.ofSize(new Vec3(0, 0, -530), 4, 4, 4)));
+    }
+
+    /** 来源候选即使在原生视锥外，也必须通过最终 float 离屏视锥的侧面和背面裁剪。 */
+    @Test
+    void extendedCandidateStillUsesFinalSubmissionFrustum() {
+        Matrix4f world = perspective(.05F, 256);
+        var plan = RVP_RemoteVehicleProjection.plan(world, List.of(new FarPlaneDemand(1000, 32))).orElseThrow();
+        Frustum actual = new Frustum(new Matrix4f(), plan.offscreenProjection());
+        actual.prepare(0, 0, 0);
+        // 调用真实 Minecraft 视锥与生产最终矩阵，不在测试中重写裁剪算法。
+        assertTrue(actual.isVisible(AABB.ofSize(new Vec3(0, 0, -1000), 4, 4, 4)));
+        assertFalse(actual.isVisible(AABB.ofSize(new Vec3(3000, 0, -1000), 4, 4, 4)));
+        assertFalse(actual.isVisible(AABB.ofSize(new Vec3(0, 0, 1000), 4, 4, 4)));
+    }
+
+    /** 非标准投影、非法相机和包围体不能触发额外接管。 */
+    @Test
+    void invalidNativeProjectionOrGeometryDoesNotRequestHandover() {
+        AABB target = AABB.ofSize(new Vec3(0, 0, -1000), 4, 4, 4);
+        // 调用生产安全门，让无效输入沿用原有来源。
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(new Matrix4f(), new Matrix4f(), Vec3.ZERO, target));
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(perspective(.05F, 256), new Matrix4f().m00(Float.NaN), Vec3.ZERO, target));
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(perspective(.05F, 256), new Matrix4f(), new Vec3(Double.NaN, 0, 0), target));
+        assertFalse(RVP_RemoteVehicleProjection.isOutsideNativeProjection(perspective(.05F, 256), new Matrix4f(), Vec3.ZERO,
+                new AABB(0, 0, -1000, Double.POSITIVE_INFINITY, 1, -999)));
+    }
+
     @Test
     void retainingNearDoesNotPreserveTheMeaningOfWorldDepth() {
         Matrix4f world = perspective(0.05F, 512);

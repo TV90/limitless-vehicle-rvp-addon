@@ -28,6 +28,7 @@ import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.InternalAssets;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
+import org.ywzj.vehicle.resource.BedrockModelLoader;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 
 import java.util.Map;
@@ -91,6 +92,15 @@ public class RVP_BedrockProjectileEntityRenderer<T extends AmmoEntity> extends E
         super(context);
         this.fallbackModel = fallbackModel;
         this.fallbackTexture = fallbackTexture;
+    }
+
+    /** 交接前确认实际绘制使用的 display 或类型 fallback 模型已经可取；不推进模型动画。 */
+    public boolean isReadyForRemote(AmmoEntity ammo) {
+        // 调用绘制逻辑同源的资源入口，缺 display 时仍允许使用注册时传入的类型 fallback。
+        var display = ammo.getWeaponId() == null ? null
+                : ClientAssetsManager.INSTANCE.getWeaponDisplay(ammo.getWeaponId()).orElse(null);
+        return display != null && display.getModel() != null
+                || BedrockModelLoader.getModel(fallbackModel) != null;
     }
 
     @Override

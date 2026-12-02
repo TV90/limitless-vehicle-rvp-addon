@@ -14,6 +14,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import org.joml.Matrix4f;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -25,6 +27,8 @@ import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientVirtualMissileVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
+import org.ywzj.rvp.client.render.RVP_BedrockProjectileEntityRenderer;
+import org.ywzj.rvp.client.render.RVP_BulletEntityRenderer;
 import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -34,7 +38,10 @@ import org.ywzj.rvp.weapon.data.RVP_EffectsData;
 import org.ywzj.rvp.weapon.visual.RVP_RocketFlameRuntimeTuning;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
+import org.ywzj.vehicle.client.resource.InternalAssets;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
+import org.ywzj.vehicle.entity.weapon.AmmoEntity;
+import org.ywzj.vehicle.resource.BedrockModelLoader;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.MissileEntity;
 import org.ywzj.vehicle.entity.weapon.RocketEntity;
@@ -45,6 +52,7 @@ import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleProjection.P
 
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -92,10 +100,14 @@ public final class RVP_RemoteAmmoVisualRenderer {
     private static long particleFarPlaneUntilTick = Long.MIN_VALUE;
     /** 虚拟显示最大视觉距离，真实远程分支的授权范围仍保持原值。 */
     private static final double VIRTUAL_VISUAL_RANGE = 8192;
-    /** 当前模型/历史尾烟需要的三维绘制距离；没有虚拟来源时恢复真实远程分支原边界。 */
-    private static double projectionDistance = EXTENDED_RANGE;
+    /** 本帧实际模型与仍在消散的历史尾迹需要的三维距离，单位格；不代表授权半径。 */
+    private static double projectionDistance;
     /** 本帧交给扩展远平面绘制的真实弹药；对象引用保证同编号的远程克隆不被误隐藏。 */
     private static Map<Integer, Entity> loadedHandoverEntities = Map.of();
+    /** 实体阶段前冻结的普通来源与显示位置；投影规划和实际模型提交共用这份采样。 */
+    private static List<AmmoRenderEntry> preparedAmmoEntries = List.of();
+    /** 模型阶段冻结的完整需求；远粒子阶段原样复用距离、半径与安全余量。 */
+    private static List<FarPlaneDemand> frameProjectionDemands = List.of();
 
     private RVP_RemoteAmmoVisualRenderer() {
     }
@@ -105,7 +117,7 @@ public final class RVP_RemoteAmmoVisualRenderer {
     public static void onRenderLevel(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             // 调用帧前交接准备，在正常实体绘制之前选择唯一显示来源。
-            prepareLoadedHandover();
+            prepareLoadedHandover(event);
             return;
         }
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
@@ -132,20 +144,28 @@ public final class RVP_RemoteAmmoVisualRenderer {
 
         // 调用统一姿态的实际三维距离，8192 只是水平授权边界，不能裁掉正上方的高空弹。
         double virtualDistance = RVP_ClientVirtualMissileVisualState.farPlaneDistance(cameraPos, event.getPartialTick());
-        if (virtualDistance > 0) projectionDistance = Math.max(projectionDistance,
-                Math.max(VIRTUAL_VISUAL_RANGE, virtualDistance));
-        else if (!org.ywzj.rvp.client.light.RVP_RocketTrailManager.INSTANCE.hasActive()
-                && minecraft.level.getGameTime() > particleFarPlaneUntilTick) projectionDistance = EXTENDED_RANGE;
+        // 调用相同需求保持入口，先保持既有虚拟来源与已排出尾迹的规则。
+        projectionDistance = resolveProjectionDistance(ordinaryProjectionDistance(cameraPos, preparedAmmoEntries),
+                virtualDistance, projectionDistance,
+                org.ywzj.rvp.client.light.RVP_RocketTrailManager.INSTANCE.hasActive()
+                        || minecraft.level.getGameTime() <= particleFarPlaneUntilTick);
 
-        // 调用现有远距投影规划器，把弹药 4096 格授权边界纳入世界远裁剪面，避免客户端视距约 2048 格时整批被 GPU 裁掉。
-        Optional<ProjectionPlan> projectionPlan = RVP_RemoteVehicleProjection.plan(
-                event.getProjectionMatrix(),
-                List.of(new FarPlaneDemand(projectionDistance, REMOTE_AMMO_CULL_RADIUS)));
         // 调用既有唯一来源选择一次，并让后续绘制复用结果；空批次无需执行全屏复制和合成。
         var virtualSources = RVP_ClientVirtualMissileVisualState.renderSources(event.getPartialTick());
-        boolean hasAmmoSources = !virtualSources.isEmpty() || LocalVehiclePlayer.instance.onVehicle()
-                && LocalVehiclePlayer.instance.serverEntities.values().stream()
-                .anyMatch(remote -> remote.entity != null && isSupported(remote.entity));
+        // 调用位置需求入口；每份需求直接来自随后提交的冻结位置，较近虚拟模型也不能被新 near 裁掉。
+        List<FarPlaneDemand> demands = new ArrayList<>(ordinaryProjectionDemands(cameraPos,
+                event.getPoseStack().last().pose(), preparedAmmoEntries));
+        for (var visual : virtualSources) {
+            demands.add(RVP_RemoteVehicleProjection.demandForPosition(visual.entity().position(),
+                    cameraPos, event.getPoseStack().last().pose(), REMOTE_AMMO_CULL_RADIUS));
+        }
+        // 历史尾迹与虚拟来源独立规则只抬高 far，不参与本批模型的最近前缘计算。
+        demands.add(new FarPlaneDemand(projectionDistance, REMOTE_AMMO_CULL_RADIUS));
+        frameProjectionDemands = List.copyOf(demands);
+        // 调用现有规划器，按实际位置计入三维距离、现有模型半径和安全余量。
+        Optional<ProjectionPlan> projectionPlan = RVP_RemoteVehicleProjection.plan(
+                event.getProjectionMatrix(), frameProjectionDemands);
+        boolean hasAmmoSources = !virtualSources.isEmpty() || !preparedAmmoEntries.isEmpty();
         remoteAmmoProjectionNeeded = false;
         Runnable draw = () -> {
             try {
@@ -194,8 +214,7 @@ public final class RVP_RemoteAmmoVisualRenderer {
         }
         // 调用区间投影规划器，以原世界 far 为 near；近景已经由原版提交，不能再次混合。
         Optional<ProjectionPlan> projectionPlan = RVP_RemoteVehicleProjection.planDistantParticles(
-                event.getProjectionMatrix(),
-                List.of(new FarPlaneDemand(projectionDistance, REMOTE_AMMO_CULL_RADIUS)));
+                event.getProjectionMatrix(), frameProjectionDemands);
         if (projectionPlan.isEmpty()) {
             return;
         }
@@ -237,6 +256,31 @@ public final class RVP_RemoteAmmoVisualRenderer {
         }
     }
 
+    /** 普通显示距离、虚拟来源和仍在消散的尾迹共同决定本帧投影需求，单位格。 */
+    static double resolveProjectionDistance(double ordinaryDistance, double virtualDistance,
+                                            double previousDistance, boolean retainTrailProjection) {
+        double required = Double.isFinite(ordinaryDistance) ? Math.max(0, ordinaryDistance) : 0;
+        if (Double.isFinite(virtualDistance) && virtualDistance > 0) {
+            required = Math.max(required, Math.max(VIRTUAL_VISUAL_RANGE, virtualDistance));
+            retainTrailProjection = true;
+        }
+        return retainTrailProjection && Double.isFinite(previousDistance)
+                ? Math.max(required, previousDistance) : required;
+    }
+
+    /** 从实际提交使用的冻结位置读取最远三维距离，不重新插值或外推一次。 */
+    static double ordinaryProjectionDistance(Vec3 camera, List<AmmoRenderEntry> entries) {
+        return entries.stream().mapToDouble(entry -> entry.position().distanceTo(camera))
+                .filter(Double::isFinite).max().orElse(0);
+    }
+
+    /** 读取同一冻结位置的三维距离和正向前缘，让远端模型保留可用的深度精度。 */
+    static List<FarPlaneDemand> ordinaryProjectionDemands(Vec3 camera, Matrix4f view,
+                                                        List<AmmoRenderEntry> entries) {
+        return entries.stream().map(entry -> RVP_RemoteVehicleProjection.demandForPosition(
+                entry.position(), camera, view, REMOTE_AMMO_CULL_RADIUS)).toList();
+    }
+
     /** 在当前远平面作用域中绘制远程弹药克隆，并返回是否有弹体写入实体缓冲。 */
     private static boolean renderRemoteAmmoEntities(Minecraft minecraft, Vec3 cameraPos, PoseStack poseStack,
                                                     MultiBufferSource.BufferSource buffers,
@@ -246,45 +290,19 @@ public final class RVP_RemoteAmmoVisualRenderer {
                                                     List<RVP_ClientVirtualMissileVisualState.Visual> virtualSources) {
         // 独立显示分支先选唯一来源，不受乘车或原生实体加载距离限制。
         boolean rendered = renderVirtualMissiles(minecraft, cameraPos, poseStack, buffers, dispatcher, event, virtualSources);
-        if (!LocalVehiclePlayer.instance.onVehicle()) return rendered;
-        for (LocalVehiclePlayer.ServerEntity remote : LocalVehiclePlayer.instance.serverEntities.values()) {
-            Entity entity = remote.entity;
-            if (entity == null || !isSupported(entity)) {
+        for (AmmoRenderEntry entry : preparedAmmoEntries) {
+            Entity entity = entry.entity();
+            Vec3 renderPos = entry.position();
+            if (entry.loaded()) {
+                // 调用同一光效与实体分派器，复用冻结位置、真实姿态和本地尾烟，不重复生成远程尾烟。
+                org.ywzj.rvp.client.light.RVP_RocketEngineLightQuery.update(entity, renderPos, event.getPartialTick());
+                dispatcher.render(entity, renderPos.x - cameraPos.x, renderPos.y - cameraPos.y,
+                        renderPos.z - cameraPos.z, entity.getYRot(), event.getPartialTick(),
+                        poseStack, buffers, LightTexture.FULL_BRIGHT);
+                rendered = true;
                 continue;
             }
-            // 雷达虚拟代理只有目标职责，不能借真实远程授权残留或视觉撤销继续绘制。
-            if (entity instanceof RVP_BaseBullet bullet && bullet.isVirtualMidcourseTarget()
-                    || RVP_ClientVirtualMissileVisualState.takesPrecedence(entity)) continue;
-            // 已加载且超过本玩家视距时，真实对象改走扩展远平面；其余真实实体继续走正常通道。
-            Entity local = minecraft.level.getEntity(entity.getId());
-            if (local != null) {
-                if (ownsLoadedEntity(local)) {
-                    Vec3 position = local.getPosition(event.getPartialTick());
-                    // 复用真实对象的姿态和本地尾烟，不改写位置、旧帧位置或重复生成远程尾烟。
-                    org.ywzj.rvp.client.light.RVP_RocketEngineLightQuery.update(
-                            local, position, event.getPartialTick());
-                    // 调用同一个类型化弹体渲染器；直接分派绘制不会再次执行原生 shouldRender 筛选。
-                    dispatcher.render(local, position.x - cameraPos.x, position.y - cameraPos.y,
-                            position.z - cameraPos.z, local.getYRot(), event.getPartialTick(),
-                            poseStack, buffers, LightTexture.FULL_BRIGHT);
-                    rendered = true;
-                }
-                continue;
-            }
-            long clientGameTime = minecraft.level.getGameTime();
-            if (!RVP_ClientRemoteAmmoVisualState.containsForTrail(
-                    currentDimension, entity.getId(), clientGameTime)) {
-                continue;
-            }
-            // 调用本项目统一弹体位置解析，使 3D 弹体与雷达/HUD 框共用同一外推轨迹。
-            Vec3 renderPos = RVP_ClientProjectileRenderInterpolator.resolveRenderOrigin(
-                    minecraft, remote, entity, event.getPartialTick());
-            if (!isVisibleAtRange(entity, renderPos, cameraPos)) {
-                // 当前克隆已离开远程渲染边界：清除路径状态，避免重新进入时连接到过期位置。
-                TRAIL_STATES.remove(entity.getId());
-                continue;
-            }
-
+            // 调用真实远程分支既有尾迹入口，模型、喷口和需求使用同一份位置。
             spawnRemoteTrail(minecraft, entity, renderPos, cameraPos, currentDimension);
 
             Vec3 oldPos = entity.position();
@@ -325,10 +343,15 @@ public final class RVP_RemoteAmmoVisualRenderer {
         return rendered;
     }
 
-    /** 从服务端授权和已有远程记录中选择超过本玩家视距的真实弹药，缺少备用授权时保留原生绘制。 */
-    private static void prepareLoadedHandover() {
+    /** 冻结普通弹体的唯一来源；原生投影外的已加载高空目标与水平视距外目标共用授权和资源门。 */
+    private static void prepareLoadedHandover(RenderLevelStageEvent event) {
+        // 调用帧清理，未通过本帧筛选的真实实体不能沿用旧隐藏名单。
+        clearHandover();
         Map<Integer, Entity> handover = new HashMap<>();
+        List<AmmoRenderEntry> entries = new ArrayList<>();
         Minecraft minecraft = Minecraft.getInstance();
+        Vec3 camera = event.getCamera().getPosition();
+        Matrix4f view = new Matrix4f(event.getPoseStack().last().pose());
         if (minecraft.level != null && minecraft.player != null && LocalVehiclePlayer.instance.onVehicle()) {
             ResourceLocation dimension = minecraft.level.dimension().location();
             for (LocalVehiclePlayer.ServerEntity remote : LocalVehiclePlayer.instance.serverEntities.values()) {
@@ -339,18 +362,67 @@ public final class RVP_RemoteAmmoVisualRenderer {
                     continue;
                 }
                 Entity local = minecraft.level.getEntity(clone.getId());
-                // 调用现有授权、视距和电视导弹隐藏规则，普通实体与虚拟显示来源不能重复接管。
-                if (local != null && local.isAlive() && isSupported(local)
-                        && RVP_ClientRemoteAmmoVisualState.containsForTrail(
-                                dimension, clone.getId(), minecraft.level.getGameTime())
-                        && RVP_ClientRemoteViewDistance.isBeyondClientRange(local.position())
-                        && !RVP_ClientHitlState.shouldHideActiveMissileVfx(local)
-                        && isVisibleAtRange(local, local.position(), minecraft.gameRenderer.getMainCamera().getPosition())) {
-                    handover.put(local.getId(), local);
+                // 调用现有真实远程授权；本批不改宽限、虚拟来源或乘载具要求。
+                if (!RVP_ClientRemoteAmmoVisualState.containsForTrail(
+                        dimension, clone.getId(), minecraft.level.getGameTime())) {
+                    continue;
                 }
+                Entity source = local == null ? clone : local;
+                // 调用同一位置解析：真实实体采样一次，克隆复用 HUD/雷达共用的受限外推。
+                Vec3 position = local == null
+                        ? RVP_ClientProjectileRenderInterpolator.resolveRenderOrigin(minecraft, remote, clone, event.getPartialTick())
+                        : local.getPosition(event.getPartialTick());
+                // 保留既有水平范围采样：真实实体检查当前位置，克隆检查原有外推位置。
+                if (!isVisibleAtRange(source, local == null ? position : local.position(), camera)) {
+                    TRAIL_STATES.remove(source.getId());
+                    continue;
+                }
+                if (local != null) {
+                    // 调用共享原生视锥与来源门，侧面/背面随后仍由最终离屏视锥裁剪。
+                    boolean outsideNative = RVP_RemoteVehicleProjection.isOutsideNativeProjection(
+                            event.getProjectionMatrix(), view, camera, ammoBounds(position));
+                    if (!local.isAlive() || !isSupported(local)
+                            || RVP_ClientRemoteViewDistance.keepsNativeSource(false,
+                                    RVP_ClientRemoteViewDistance.isBeyondClientRange(local.position()), true, outsideNative)
+                            || RVP_ClientHitlState.shouldHideActiveMissileVfx(local)
+                            || !isReadyForHandover(local, minecraft.getEntityRenderDispatcher())) {
+                        continue;
+                    }
+                }
+                entries.add(new AmmoRenderEntry(source, position, local != null));
             }
         }
+        // 调用生产规划器，在发布隐藏名单前确认本帧普通来源独立就能被实际提交投影覆盖。
+        var plan = RVP_RemoteVehicleProjection.plan(event.getProjectionMatrix(),
+                ordinaryProjectionDemands(camera, view, entries));
+        Frustum frustum = plan.map(value -> new Frustum(view, value.offscreenProjection())).orElse(null);
+        if (frustum != null) frustum.prepare(camera.x, camera.y, camera.z);
+        List<AmmoRenderEntry> selected = new ArrayList<>();
+        for (AmmoRenderEntry entry : entries) {
+            // 真实实体只在本帧能绘制时接管；克隆继续保留原有屏外尾迹发射，模型由 GPU 裁剪。
+            if (entry.loaded() && (frustum == null || !frustum.isVisible(ammoBounds(entry.position())))) continue;
+            selected.add(entry);
+            if (entry.loaded()) handover.put(entry.entity().getId(), entry.entity());
+        }
+        preparedAmmoEntries = List.copyOf(selected);
         loadedHandoverEntities = Map.copyOf(handover);
+    }
+
+    /** 采用既有模型/喷口包围半径，保守覆盖本帧实际显示位置。 */
+    private static AABB ammoBounds(Vec3 position) {
+        return AABB.ofSize(position, REMOTE_AMMO_CULL_RADIUS * 2,
+                REMOTE_AMMO_CULL_RADIUS * 2, REMOTE_AMMO_CULL_RADIUS * 2);
+    }
+
+    /** 只确认已注册渲染器实际会用的模型资源；资源缺失时保留真实实体原生来源。 */
+    private static boolean isReadyForHandover(Entity entity, EntityRenderDispatcher dispatcher) {
+        net.minecraft.client.renderer.entity.EntityRenderer<?> renderer = dispatcher.getRenderer(entity);
+        if (renderer instanceof RVP_BedrockProjectileEntityRenderer<?> bedrock && entity instanceof AmmoEntity ammo) {
+            // 调用类型化 renderer 的同款 display/fallback 资源查询，避免另维护武器或模型白名单。
+            return bedrock.isReadyForRemote(ammo);
+        }
+        return renderer instanceof RVP_BulletEntityRenderer
+                && BedrockModelLoader.getModel(InternalAssets.BASIC_BULLET_MODEL) != null;
     }
 
     /** 仅隐藏本帧已分配扩展远平面绘制的同一个真实弹药对象。 */
@@ -361,6 +433,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
     /** 清除本帧真实弹药引用，不影响仍需消散的尾烟。 */
     public static void clearHandover() {
         loadedHandoverEntities = Map.of();
+        preparedAmmoEntries = List.of();
+        frameProjectionDemands = List.of();
     }
 
     /** 使用专属实例和统一姿态绘制虚拟弹，不调用运动朝向修正或任何实体更新。 */
@@ -404,7 +478,7 @@ public final class RVP_RemoteAmmoVisualRenderer {
         TRAIL_STATES.clear();
         trailDimension = null;
         particleFarPlaneUntilTick = Long.MIN_VALUE;
-        projectionDistance = EXTENDED_RANGE;
+        projectionDistance = 0;
         remoteAmmoProjectionNeeded = false;
     }
 
@@ -443,11 +517,19 @@ public final class RVP_RemoteAmmoVisualRenderer {
         double dx = position.x - cameraPos.x;
         double dz = position.z - cameraPos.z;
         double distanceSq = dx * dx + dz * dz;
-        if (distanceSq > EXTENDED_RANGE_SQ) {
+        if (!Double.isFinite(distanceSq) || !Double.isFinite(position.y) || distanceSq > EXTENDED_RANGE_SQ) {
             return false;
         }
         return !(entity instanceof RVP_BulletEntity) || distanceSq <= UNCONDITIONAL_RANGE_SQ;
     }
+
+    /**
+     * 本帧普通弹体实际提交数据。
+     * @param entity 冻结后的真实实体或远程克隆对象
+     * @param position 与投影需求共用的显示位置，单位格
+     * @param loaded 是否为已由本帧计划接管的真实实体；该分支不重复生成克隆尾迹
+     */
+    record AmmoRenderEntry(Entity entity, Vec3 position, boolean loaded) { }
 
     /** 使用速度方向更新弹药克隆的俯仰和偏航。 */
     private static void applyMotionFacing(Entity entity) {
