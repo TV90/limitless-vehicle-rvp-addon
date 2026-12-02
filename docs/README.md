@@ -41,6 +41,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 主题 | 当前可确认范围与代码依据 | 现状说明与操作入口 |
 | --- | --- | --- |
 | 弹体、制导与虚实交接 | 当前虚拟轨迹执行入口为 [RVP_EntityTrajectoryIntegrator](../src/main/java/org/ywzj/rvp/virtualflight/server/RVP_EntityTrajectoryIntegrator.java)；逐刻对照入口见 [RVP_EntityFlightParityTest](../src/test/java/org/ywzj/rvp/entity/projectile/RVP_EntityFlightParityTest.java) | [弹体运动学](现状/弹体与制导/弹体运动学开发与测试.md)、[数据链](现状/弹体与制导/导弹数据链.md)、[虚拟中段](现状/弹体与制导/导弹虚拟中段弹道.md)、[PPN 与高抛](现状/弹体与制导/实体寻的PPN与高抛衔接.md) |
+| 导弹制导职责与验收 | 第 0～4 批实现及自动验收已完成，代码提交 `9d6f2099`；联机 HUD、玩家声画和启用 SBW 的验证仍待实测 | [制导运行时](现状/弹体与制导/导弹制导运行时.md)、[实机待验清单](plan/2026-12-02/导弹制导实机待验清单.md) |
 | Gunner 配置 | [加载器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/GunnerProfileManager.java)读取 `gunner/`；[编译器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)只接受 schema v2；根包当前 11 个 Profile、18 种注册行为 | [分类索引](现状/Gunner与无人载具/README.md)、[配置指南](现状/Gunner与无人载具/Gunner_JSON配置指南.md) |
 | 公共固定翼飞控 | 公共实现和接入存在；[Gunner 开关](../src/main/java/org/ywzj/rvp/entity/gunner/flight/RVP_GunnerFlightOptions.java)与 [UAV 开关](../src/main/java/org/ywzj/rvp/uav/RVP_UavFlightOptions.java)默认关闭新分支 | [公共飞控与执行器](现状/Gunner与无人载具/公共固定翼飞控与执行器.md) |
 | 损伤与骨骼模块 | 模块定义及运行态见 [BoneModuleType](../src/main/java/org/ywzj/rvp/vehicle/BoneModuleType.java)和 [RVP_BoneModuleStateTable](../src/main/java/org/ywzj/rvp/vehicle/RVP_BoneModuleStateTable.java)；累计、分档与维修分别处理 | [伤害倍率与爆炸](现状/弹体与制导/伤害倍率与爆炸.md)、[雷达引擎与模块](现状/载具与部件/雷达引擎与骨骼模块.md)、[快速维修](现状/载具与部件/快速维修.md) |
@@ -54,6 +55,8 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
+| SBW 红外告警周期 | 联动管理器的类说明和 `SCAN_INTERVAL` 约定每 4 刻扫描 | [SBW 联动入口](../src/main/java/org/ywzj/rvp/sbw/RVP_SbwThreatManager.java)在每个服务端 END 进入扫描，当前入口没有读取该间隔。待在启用 SBW 时记录同一目标的连续收包刻，再确认扫描周期 |
+| 步行玩家的激光提示 | [激光服务](../src/main/java/org/ywzj/rvp/server/warn/RVP_LaserWarnService.java)向被照射的步行玩家直接发包，注释约定本人可见 | [客户端接收门](../src/main/java/org/ywzj/rvp/client/state/RVP_ClientMissileTrackAlert.java)先要求本地载具存在，再判断目标是否为本人。待对照步行端收包和画面，确认显示范围 |
 | 顶层初速回退与加载期搬运 | 新配置的初速写在 `projectile_data.velocity`；禁止旧键别名与加载期迁移 | [RVP_WeaponTypes](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java)仍会将顶层 `velocity` 补入 `projectile_data`；[RVP_WeaponData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_WeaponData.java)的 `getProjectileVelocity`、`resolveMuzzleSpeed` 自身也支持顶层初速回退，[RVP_ProjectileData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_ProjectileData.java)字段注释记载了该回退。权威包的 `052d_yu7.json`、`ddg51_mk46.json` 使用顶层初速。待确认基础字段回退与禁止加载期迁移的边界；确认前保留当前实现与这两份配置 |
 | RCS 对 Gunner 索敌的作用范围 | [字段手册](RVP武器数据模型/RVP包新增参数字段说明.md)记载 `rvp_radar_rcs_factor` 不影响 Gunner AI | [GunnerTargeting](../src/main/java/org/ywzj/rvp/entity/gunner/ai/GunnerTargeting.java)的目标收集调用 `passesAspectPerception`，实际按 `RVP_AspectRcs.detectionFactor` 缩小索敌半径。待确认 Gunner 索敌是否应受隐身影响，再决定修正实现或规则；确认前保留既有规则与实现 |
 | 霰弹分批时序 | 字段手册将 `canister_burst_delay_time` 约定为分批抛撒延时，单位 Tick；`canister_burst_count` 表示批次数 | [RVP_ProjectileWeapon](../src/main/java/org/ywzj/rvp/weapon/core/RVP_ProjectileWeapon.java)的 `canisterAim` 将前者用于 `canister_type=2` 的出生点前移，发射路径将后者与弹丸数相乘后同次生成。待确认应实现分批时序还是修订字段语义；当前仅记录观察 |
@@ -79,5 +82,6 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 ## 归档入口
 
 - [归档目录](归档/)：保存未迁入现状的历史方案、计划与原始证据。日常配置和操作从现状页进入；历史材料按原条件追溯，原有未修复链接不能作为当前入口。
+- [导弹制导重构实施计划](归档/plan/2026-12-01/RVP导弹制导重构实施计划.md)：保留第 0～4 批逐项输入、实施与自动验收记录；[证据保存说明](归档/plan/2026-12-01/RVP导弹制导重构验收证据.md)列出长期副本、摘要及历史报告边界。剩余实机项目由上面的独立清单承接。
 
 历史计划是否已完成、历史指南是否仍然有效，均按生产调用、权威配置和相应验证证据判断。仍有待验范围的文件继续提供明确交接入口，归档位置本身不代表完成或失效。

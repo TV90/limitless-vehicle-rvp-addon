@@ -43,10 +43,8 @@ public final class RVP_GuidanceRuntimeMath {
         RVP_TargetMotionState targetMotion = sampleTargetMotion(projectile, entity, target);
         // 弹道导弹（PRESET 三段式）分支：GPS 制导 + preset_cruise_altitude > 0 时接管全程制导。
         // 与本体 PRESET 一致，不参与 track envelope / guidance angle 门限检查。
-        // 冷发射交接（2026-10-05 定版，纯 fishking 20b76ac5+31c0c988 行为）：PRESET 从
-        // flightTick 0 即接管，冷发射窗口内的速度覆盖由运动层接管机制处理
-        // （shouldPreserveGuidanceDuringColdLaunch + 粘性标记），窗口末段弹即开始转向；
-        // 本会话曾叠加的"点火门/程序转弯/45° 下限"经用户实测劣于纯 fishking 行为，已全部移除。
+        // PRESET 点火前先写目标与记忆；参考点未初始化时提前成功，等实际点火刻再冻结参考点。
+        // 冷发射姿态解锁、速度保留及接管标志仍由原运动层时序处理。
         RVP_PresetBallisticProfile preset = context.active().presetBallistic();
         if (preset != null && preset.active()
                 && context.active().guidanceType() == RVP_EnumGuidanceType.GPS) {
