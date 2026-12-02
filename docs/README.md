@@ -45,7 +45,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | Gunner 配置 | [加载器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/GunnerProfileManager.java)读取 `gunner/`；[编译器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)只接受 schema v2；根包当前 11 个 Profile、18 种注册行为 | [分类索引](现状/Gunner与无人载具/README.md)、[配置指南](现状/Gunner与无人载具/Gunner_JSON配置指南.md) |
 | 公共固定翼飞控 | 公共实现和接入存在；[Gunner 开关](../src/main/java/org/ywzj/rvp/entity/gunner/flight/RVP_GunnerFlightOptions.java)与 [UAV 开关](../src/main/java/org/ywzj/rvp/uav/RVP_UavFlightOptions.java)默认关闭新分支 | [公共飞控与执行器](现状/Gunner与无人载具/公共固定翼飞控与执行器.md) |
 | 损伤与骨骼模块 | 模块定义及运行态见 [BoneModuleType](../src/main/java/org/ywzj/rvp/vehicle/BoneModuleType.java)和 [RVP_BoneModuleStateTable](../src/main/java/org/ywzj/rvp/vehicle/RVP_BoneModuleStateTable.java)；累计、分档与维修分别处理 | [伤害倍率与爆炸](现状/弹体与制导/伤害倍率与爆炸.md)、[雷达引擎与模块](现状/载具与部件/雷达引擎与骨骼模块.md)、[快速维修](现状/载具与部件/快速维修.md) |
-| 远距载具渲染 | 当前可见性规则见 [RVP_RemoteVehicleVisibilityPolicy](../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)及[回归测试](../src/test/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicyTest.java)；协议 58，个人偏好与多人服低空许可分别处理 | [远距渲染与调参](现状/渲染与声音/载具超远距离渲染与调参.md) |
+| 远距载具渲染 | 当前可见性规则见 [RVP_RemoteVehicleVisibilityPolicy](../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)及[回归测试](../src/test/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicyTest.java)；协议 59，A～E 及尾迹后续全部验收于 2026-12-02 经用户确认通过 | [远距渲染与调参](现状/渲染与声音/载具超远距离渲染与调参.md)、[已验收计划归档](归档/plan/2026-12-02/超视距载具与普通弹体渲染最小修复计划.md) |
 | 特效调参 | F8、`/rvptune` 与调参页面有生产入口，见 [RVP_TuningClient](../src/main/java/org/ywzj/rvp/client/tuning/RVP_TuningClient.java)；程序大爆炸预览不能据此认定已接真实车辆爆炸 | [游戏内调参工具](现状/渲染与声音/游戏内调参工具.md) |
 | 武器发射声 | 当前 display 参数读取 `sounds.fire`、`sounds.fire_far` 和 `fire_sound`，见 [RVP_DisplayFireSound](../src/main/java/org/ywzj/rvp/config/RVP_DisplayFireSound.java)；[默认声策略](../src/main/java/org/ywzj/rvp/client/RVP_WeaponFireSoundPolicy.java)关闭按类型自动接管 | [声音距离与播放列表](现状/渲染与声音/声音距离与播放列表.md)、[HBM 资产清单](现状/渲染与声音/HBM资产来源与清单.md) |
 
@@ -81,7 +81,8 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 ## 归档入口
 
-- [归档目录](归档/)：保存未迁入现状的历史方案、计划与原始证据。日常配置和操作从现状页进入；历史材料按原条件追溯，原有未修复链接不能作为当前入口。
+- [超视距载具与普通弹体渲染修复验收归档](归档/plan/2026-12-02/超视距载具与普通弹体渲染最小修复计划.md)：A～E 及尾迹后续全部验收于 2026-12-02 经用户确认通过；六份实施记录及 ZIP／SHA-256 原件见 [run 本地归档索引](../run/archives/2026-12-02/remote-visibility/README.md)，仅本地保存，不纳入 Git 索引或提交。
+- [归档目录](归档)：保存未迁入现状的历史方案、计划与原始证据。日常配置和操作从现状页进入；历史材料按原条件追溯，原有未修复链接不能作为当前入口。
 - [导弹制导重构实施计划](归档/plan/2026-12-01/RVP导弹制导重构实施计划.md)：保留第 0～4 批逐项输入、实施与自动验收记录；[证据保存说明](归档/plan/2026-12-01/RVP导弹制导重构验收证据.md)列出长期副本、摘要及历史报告边界。剩余实机项目由上面的独立清单承接。
 
 历史计划是否已完成、历史指南是否仍然有效，均按生产调用、权威配置和相应验证证据判断。仍有待验范围的文件继续提供明确交接入口，归档位置本身不代表完成或失效。
