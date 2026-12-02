@@ -17,6 +17,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_RemoteVehicleRenderScopeTest {
     @Test
+    void ordinaryScopeUsesTheSameOffscreenProjectionAsItsDepthTarget() {
+        FakeRenderState state = new FakeRenderState();
+        Matrix4f world = new Matrix4f().perspective(
+                (float) Math.toRadians(70), 1, 0.05F, 512);
+        ProjectionPlan plan = RVP_RemoteVehicleProjection.plan(world,
+                List.of(new FarPlaneDemand(4_080, 0, 130))).orElseThrow();
+
+        try (RVP_RemoteVehicleRenderScope ignored =
+                     RVP_RemoteVehicleRenderScope.open(plan, false, state)) {
+            assertMatrixEquals(plan.offscreenProjection(), state.appliedProjection, 0);
+        }
+        assertEquals(1, state.projectionRestoreCount);
+    }
+
+    @Test
+    void partialProjectionApplyFailureAndRepeatedCloseRestoreOnlyOnce() {
+        FakeRenderState state = new FakeRenderState();
+        state.failFirstProjectionApply = true;
+        assertThrows(IllegalStateException.class,
+                () -> RVP_RemoteVehicleRenderScope.open(extendedPlan(), false, state));
+        assertFalse(state.remoteProjectionActive);
+        assertEquals(1, state.projectionRestoreCount);
+
+        RVP_RemoteVehicleRenderScope scope = RVP_RemoteVehicleRenderScope.open(extendedPlan(), false, state);
+        scope.close();
+        scope.close();
+        assertEquals(2, state.projectionRestoreCount);
+    }
+
+    @Test
     void normalCloseRestoresProjectionAndAllFogParameters() {
         FakeRenderState state = new FakeRenderState();
         ProjectionPlan plan = extendedPlan();
@@ -103,6 +133,8 @@ class RVP_RemoteVehicleRenderScopeTest {
         private Matrix4f appliedProjection;
         /** 是否让第一次雾应用在部分写入后抛出异常。 */
         private boolean failFirstFogApply;
+        /** 是否在投影已部分应用后模拟失败。 */
+        private boolean failFirstProjectionApply;
         /** 投影恢复调用次数。 */
         private int projectionRestoreCount;
 
@@ -122,6 +154,10 @@ class RVP_RemoteVehicleRenderScopeTest {
         public void applyProjection(Matrix4f projection) {
             remoteProjectionActive = true;
             appliedProjection = new Matrix4f(projection);
+            if (failFirstProjectionApply) {
+                failFirstProjectionApply = false;
+                throw new IllegalStateException("synthetic projection apply failure");
+            }
         }
 
         /** 应用模拟雾参数，并可注入一次部分写入异常。 */

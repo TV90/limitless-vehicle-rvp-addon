@@ -1,0 +1,10 @@
+{
+  "vertex": "ywzj_rvp:dh_depth_composite",
+  "fragment": "ywzj_rvp:remote_world_composite",
+  "attributes": ["Position"],
+  "samplers": [{"name": "PassColor"}, {"name": "PassDepth"}, {"name": "WorldDepthCopy"}],
+  "uniforms": [
+    {"name": "PassToWorld", "type": "float", "count": 2, "values": [1.0, 1.0]},
+    {"name": "WorldToPass", "type": "float", "count": 2, "values": [1.0, 1.0]}
+  ]
+}

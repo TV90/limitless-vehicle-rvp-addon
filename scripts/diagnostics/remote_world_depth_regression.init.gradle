@@ -1,0 +1,28 @@
+// A 批独立 GPU 回归：沿用真实 Minecraft 类路径与 Windows LWJGL，不进入发布内容。
+allprojects { regressionProject ->
+    afterEvaluate {
+        if (regressionProject != regressionProject.rootProject) { return }
+        def output = regressionProject.layout.buildDirectory.dir('remote-world-depth-gpu-regression/classes')
+        def compile = tasks.register('compileRemoteWorldDepthGpuRegression', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = regressionProject.files('scripts/diagnostics/RemoteWorldDepthGpuRegression.java')
+            classpath = sourceSets.test.runtimeClasspath
+            destinationDirectory.set(output)
+            options.encoding = 'UTF-8'
+            javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+        }
+        tasks.register('remoteWorldDepthGpuRegression', JavaExec) {
+            dependsOn compile
+            def nativeRoot = new File(gradle.gradleUserHomeDir, 'caches/forge_gradle/maven_downloader/org/lwjgl')
+            classpath = sourceSets.test.runtimeClasspath + regressionProject.files(output) + regressionProject.files(
+                    ['lwjgl', 'lwjgl-glfw', 'lwjgl-opengl'].collect { module ->
+                        new File(nativeRoot, "${module}/3.3.1/${module}-3.3.1-natives-windows.jar")
+                    })
+            mainClass.set('org.ywzj.rvp.client.render.remotevisibility.RemoteWorldDepthGpuRegression')
+            args regressionProject.projectDir.absolutePath
+            javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+            systemProperty 'org.lwjgl.system.SharedLibraryExtractPath',
+                    layout.buildDirectory.dir('remote-world-depth-gpu-regression/natives').get().asFile.absolutePath
+        }
+    }
+}

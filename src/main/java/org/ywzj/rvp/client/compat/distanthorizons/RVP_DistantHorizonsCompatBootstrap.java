@@ -161,10 +161,15 @@ public final class RVP_DistantHorizonsCompatBootstrap {
         // 调用真实载具保护模型缓存，释放旧世界或旧资源代际的姿态副本引用。
         RVP_DhTrackedVehicleModelCache.clear();
         if (RenderSystem.isOnRenderThread()) {
+            // 调用普通远距资源清理，复用既有重载/换世界/退出入口，且不要求安装 DH。
+            org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteWorldRenderPass.release();
             RVP_DhDepthCompositeRenderer.release();
         } else {
             // 调用 RenderSystem 渲染队列，确保 GL 对象只在渲染线程删除。
-            RenderSystem.recordRenderCall(RVP_DhDepthCompositeRenderer::release);
+            RenderSystem.recordRenderCall(() -> {
+                org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteWorldRenderPass.release();
+                RVP_DhDepthCompositeRenderer.release();
+            });
         }
     }
 }

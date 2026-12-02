@@ -2,6 +2,7 @@ package org.ywzj.rvp.client.render.remotevisibility;
 
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.BakedModelInstance;
 import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
@@ -78,6 +79,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
+            // 调用普通通道的新帧入口，禁止上一帧远距深度跨相机/世界帧复用。
+            RVP_RemoteWorldRenderPass.beginFrame();
             // 调用交接清理，下一帧重新按当前客户端视距、授权和预算选择真实实体的显示来源。
             clearHandover();
             boolean dhRoute = RVP_DistantHorizonsCompatBootstrap.shouldPrepareDhRoute();
@@ -120,7 +123,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
         RVP_RemoteVehicleFramePlan framePlan = preparedWorldFrame;
         preparedWorldFrame = null;
         if (framePlan != null) {
-            // 调用本项目目标无关绘制入口，保持未安装 DH 时原有 AFTER_ENTITIES 像素路径。
+            // 调用普通共用入口，在 AFTER_ENTITIES 用匹配投影的世界遮挡绘制。
             renderPrepared(framePlan, event.getCamera());
         }
     }
@@ -347,9 +350,22 @@ public final class RVP_RemoteVehicleVisualRenderer {
         loadedHandoverEntities = Map.of();
     }
 
-    /** 在当前已绑定目标缓冲中绘制给定帧计划，并完整恢复扩展投影与雾。 */
+    /** 普通世界及 CURRENT_PASS 回退共用入口，先换算世界深度，再绘制并合回当前世界目标。 */
     public static void renderPrepared(RVP_RemoteVehicleFramePlan framePlan, Camera camera) {
-        renderPrepared(framePlan, camera, false);
+        if (framePlan == null) {
+            return;
+        }
+        ProjectionPlan plan = framePlan.projectionPlan();
+        if (plan == null) {
+            // 非标准投影维持原世界绘制，不临时扩展投影。
+            renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
+                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack());
+            return;
+        }
+        // 调用共用世界通道，DH 是否存在不影响普通路径；内部回调只向已准备的离屏目标提交。
+        RVP_RemoteWorldRenderPass.render(new Matrix4f(RenderSystem.getProjectionMatrix()),
+                plan, camera, () -> renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
+                        framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack()));
     }
 
     /**
@@ -357,6 +373,11 @@ public final class RVP_RemoteVehicleVisualRenderer {
      */
     public static void renderPrepared(RVP_RemoteVehicleFramePlan framePlan, Camera camera,
                                       boolean forceProjection) {
+        if (!forceProjection) {
+            // 调用普通深度通道，只有 DH/显式晚期合成等已管理目标的调用方才能直接写当前附件。
+            renderPrepared(framePlan, camera);
+            return;
+        }
         if (framePlan == null) {
             return;
         }

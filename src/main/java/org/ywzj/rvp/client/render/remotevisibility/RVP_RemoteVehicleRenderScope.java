@@ -34,7 +34,7 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
     /** 保存状态，并应用计划中的扩展投影及环境允许的远距雾终点。 */
     static RVP_RemoteVehicleRenderScope open(ProjectionPlan plan, Camera camera) {
         RenderSystem.assertOnRenderThread();
-        return open(plan, hasRestrictedVisibility(camera), false, RENDER_SYSTEM_ACCESS);
+        return open(plan, hasRestrictedVisibility(camera), true, RENDER_SYSTEM_ACCESS);
     }
 
     /** 保存状态，并按调用方要求强制应用计划投影，供跨渲染阶段的离屏目标使用。 */
@@ -47,7 +47,7 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
     /** 使用指定状态后端建立作用域，供无 OpenGL 上下文的状态恢复测试复用。 */
     static RVP_RemoteVehicleRenderScope open(ProjectionPlan plan, boolean restrictedVisibility,
                                              RenderStateAccess stateAccess) {
-        return open(plan, restrictedVisibility, false, stateAccess);
+        return open(plan, restrictedVisibility, true, stateAccess);
     }
 
     /** 使用指定状态后端和强制投影选项建立作用域，供离屏路径及无 GL 测试复用。 */
@@ -61,7 +61,7 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
             if (plan.extended() || forceProjection) {
                 stateAccess.backupProjection();
                 scope.projectionBackedUp = true;
-                // 调用投影计划的离屏矩阵，使 DH/晚期回退使用抬高 near 后的远距深度精度；世界直绘仍保持原深度语义。
+                // 调用计划内与深度目标配套的离屏矩阵；普通路径同样必须先换算世界深度，不能直接切投影后直绘。
                 stateAccess.applyProjection(forceProjection
                         ? plan.offscreenProjection()
                         : plan.projection());

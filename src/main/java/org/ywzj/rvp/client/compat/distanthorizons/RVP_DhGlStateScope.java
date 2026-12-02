@@ -8,6 +8,8 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.BufferUtils;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.ywzj.rvp.client.render.RVP_GlStateSync;
@@ -17,8 +19,8 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
-/** 在 DH 回调内完整保存并恢复 RVP 会触碰的 OpenGL 状态。 */
-final class RVP_DhGlStateScope implements AutoCloseable {
+/** 普通远距与 DH 共用的状态作用域，完整保存并恢复 RVP 会触碰的 OpenGL 状态。 */
+public final class RVP_DhGlStateScope implements AutoCloseable {
     /** 本兼容 pass 最多使用的二维纹理单元数。 */
     private static final int TRACKED_TEXTURE_UNITS = 3;
     /** 原 Shader/Effect 混合历史，和 GL 混合开关独立保存，防止载具保护层影响后续过载滤镜。 */
@@ -45,6 +47,8 @@ final class RVP_DhGlStateScope implements AutoCloseable {
     private final int activeTexture;
     /** 从纹理单元零开始的二维纹理绑定。 */
     private final int[] texture2dBindings;
+    /** 独立采样器绑定；无 sampler-object 支持的上下文不读取或修改此状态。 */
+    private final int[] samplerBindings;
     /** 进入作用域前是否启用深度测试。 */
     private final boolean depthTestEnabled;
     /** 进入作用域前的深度比较函数。 */
@@ -89,9 +93,14 @@ final class RVP_DhGlStateScope implements AutoCloseable {
         arrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         texture2dBindings = new int[TRACKED_TEXTURE_UNITS];
+        samplerBindings = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects
+                ? new int[TRACKED_TEXTURE_UNITS] : null;
         for (int unit = 0; unit < TRACKED_TEXTURE_UNITS; unit++) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             texture2dBindings[unit] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            if (samplerBindings != null) {
+                samplerBindings[unit] = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, unit);
+            }
         }
         GL13.glActiveTexture(activeTexture);
         depthTestEnabled = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
@@ -111,8 +120,15 @@ final class RVP_DhGlStateScope implements AutoCloseable {
     }
 
     /** 捕获当前 GL 状态并打开异常安全作用域。 */
-    static RVP_DhGlStateScope capture() {
+    public static RVP_DhGlStateScope capture() {
         return new RVP_DhGlStateScope();
+    }
+
+    /** 临时采用自有纹理上的采样参数；关闭作用域时原样归还第三方独立采样器。 */
+    public void unbindSamplers() {
+        if (samplerBindings != null) {
+            for (int unit = 0; unit < TRACKED_TEXTURE_UNITS; unit++) GL33.glBindSampler(unit, 0);
+        }
     }
 
     /** 无论正常返回或异常均恢复进入回调前的完整状态。 */
@@ -138,6 +154,7 @@ final class RVP_DhGlStateScope implements AutoCloseable {
         for (int unit = 0; unit < TRACKED_TEXTURE_UNITS; unit++) {
             RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0 + unit);
             RVP_GlStateSync.bindTexture2D(texture2dBindings[unit]);
+            if (samplerBindings != null) GL33.glBindSampler(unit, samplerBindings[unit]);
         }
         RVP_GlStateSync.activeTexture(activeTexture);
         RVP_GlStateSync.depthTest(depthTestEnabled);
