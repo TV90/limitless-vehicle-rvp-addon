@@ -19,6 +19,8 @@ public final class RVP_ClientRemoteAmmoVisualState {
     private static Map<Integer, Long> lastSeenEntityGameTimeById = Map.of();
     /** 各实体最近一次出现在服务端燃烧映射中的客户端世界 Tick。 */
     private static Map<Integer, Long> lastSeenMotorBurnGameTimeById = Map.of();
+    /** 最近一次完整快照的本地世界 Tick；无有效世界时间或清理后为 Long.MIN_VALUE，用于识别收包时钟回退。 */
+    private static long lastSnapshotGameTime = Long.MIN_VALUE;
 
     private RVP_ClientRemoteAmmoVisualState() {
     }
@@ -27,26 +29,32 @@ public final class RVP_ClientRemoteAmmoVisualState {
     public static void replace(ResourceLocation newDimension, Set<Integer> newEntityIds,
                                Map<Integer, Integer> newMotorBurnRemainingTicksByEntityId,
                                long clientGameTime) {
-        boolean sameDimension = newDimension != null && newDimension.equals(dimension);
+        boolean keepHistory = newDimension != null && newDimension.equals(dimension)
+                && clientGameTime >= lastSnapshotGameTime;
         dimension = newDimension;
         entityIds = newEntityIds == null ? Set.of() : Set.copyOf(new HashSet<>(newEntityIds));
         motorBurnRemainingTicksByEntityId = newMotorBurnRemainingTicksByEntityId == null
                 ? Map.of()
                 : Map.copyOf(new HashMap<>(newMotorBurnRemainingTicksByEntityId));
 
-        Map<Integer, Long> entitySeen = sameDimension
-                ? new HashMap<>(lastSeenEntityGameTimeById) : new HashMap<>();
-        for (Integer entityId : entityIds) {
-            entitySeen.put(entityId, clientGameTime);
+        // 调用同一时间边界，只复制有效宽限历史；换维度、时钟回退或无世界时间均不继承旧时间线。
+        Map<Integer, Long> entitySeen = copyRecentHistory(lastSeenEntityGameTimeById, clientGameTime, keepHistory);
+        Map<Integer, Long> motorSeen = copyRecentHistory(lastSeenMotorBurnGameTimeById, clientGameTime, keepHistory);
+        if (clientGameTime != Long.MIN_VALUE) {
+            for (Integer entityId : entityIds) {
+                entitySeen.put(entityId, clientGameTime);
+                // 当前快照明确燃尽时撤销旧燃烧宽限，避免后续空快照再次点火。
+                if (!motorBurnRemainingTicksByEntityId.containsKey(entityId)) {
+                    motorSeen.remove(entityId);
+                }
+            }
+            for (Integer entityId : motorBurnRemainingTicksByEntityId.keySet()) {
+                motorSeen.put(entityId, clientGameTime);
+            }
         }
         lastSeenEntityGameTimeById = Map.copyOf(entitySeen);
-
-        Map<Integer, Long> motorSeen = sameDimension
-                ? new HashMap<>(lastSeenMotorBurnGameTimeById) : new HashMap<>();
-        for (Integer entityId : motorBurnRemainingTicksByEntityId.keySet()) {
-            motorSeen.put(entityId, clientGameTime);
-        }
         lastSeenMotorBurnGameTimeById = Map.copyOf(motorSeen);
+        lastSnapshotGameTime = clientGameTime;
     }
 
     /** 判断指定维度和实体 ID 是否在服务端授权集合内。 */
@@ -83,7 +91,8 @@ public final class RVP_ClientRemoteAmmoVisualState {
         // 调用原授权判断，当前快照明确熄火时不使用历史宽限。
         if (!isMotorBurning(currentDimension, entityId)) { return false; }
         Long received = lastSeenMotorBurnGameTimeById.get(entityId);
-        if (received == null || now < received || now - received > 10) { return false; }
+        // 调用共用时间边界，拒绝无世界时间、未来时间和减法溢出，不改变严格燃烧倒计时。
+        if (received == null || !isWithinGraceWindow(now, received)) { return false; }
         return now - received < motorBurnRemainingTicksByEntityId.getOrDefault(entityId, 0);
     }
 
@@ -132,20 +141,41 @@ public final class RVP_ClientRemoteAmmoVisualState {
         motorBurnRemainingTicksByEntityId = Map.of();
         lastSeenEntityGameTimeById = Map.of();
         lastSeenMotorBurnGameTimeById = Map.of();
+        lastSnapshotGameTime = Long.MIN_VALUE;
     }
 
     /** 判断指定实体的最近授权时间是否仍在尾迹宽限窗口内。 */
     private static boolean withinTrailGrace(ResourceLocation currentDimension, int entityId,
                                             long clientGameTime, Map<Integer, Long> lastSeenById) {
         if (currentDimension == null || !currentDimension.equals(dimension)
-                || clientGameTime == Long.MIN_VALUE) {
+                || clientGameTime < lastSnapshotGameTime) {
             return false;
         }
         Long lastSeenGameTime = lastSeenById.get(entityId);
-        if (lastSeenGameTime == null || clientGameTime < lastSeenGameTime) {
-            return false;
+        // 调用与收包回收一致的含等号窗口；查询只读，不延长或删除历史。
+        return lastSeenGameTime != null && isWithinGraceWindow(clientGameTime, lastSeenGameTime);
+    }
+
+    /** 仅把当前时间线中未过期的历史复制到新快照，避免复制量随整局 ID 总量增长。 */
+    private static Map<Integer, Long> copyRecentHistory(Map<Integer, Long> previous, long now,
+                                                       boolean keepHistory) {
+        Map<Integer, Long> recent = new HashMap<>();
+        if (keepHistory) {
+            previous.forEach((entityId, lastSeen) -> {
+                // 调用共用边界，在合并当前事实前排除过期、未来或无效记录。
+                if (isWithinGraceWindow(now, lastSeen)) {
+                    recent.put(entityId, lastSeen);
+                }
+            });
         }
-        return clientGameTime - lastSeenGameTime <= TRAIL_AUTHORIZATION_GRACE_TICKS;
+        return recent;
+    }
+
+    /** 年龄 0～10 Tick 均有效；先排除无效／未来时间，再拒绝大时间差溢出的负年龄。 */
+    private static boolean isWithinGraceWindow(long now, long received) {
+        long age = now - received;
+        return now != Long.MIN_VALUE && received != Long.MIN_VALUE && now >= received
+                && age >= 0 && age <= TRAIL_AUTHORIZATION_GRACE_TICKS;
     }
 
     /** 尾迹授权快照缺失后的视觉宽限时间，单位 Tick。 */
