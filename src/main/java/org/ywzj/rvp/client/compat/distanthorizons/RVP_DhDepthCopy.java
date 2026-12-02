@@ -6,9 +6,10 @@ import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.ywzj.rvp.client.render.RVP_GlStateSync;
 
-/** 把 DH 深度复制到 RVP 自有 DEPTH32F，消除采样/写回同纹理的未定义反馈环。 */
-final class RVP_DhDepthCopy {
+/** 普通远距与 DH 共用的 RVP 自有 DEPTH32F 副本，消除采样/写回同纹理的未定义反馈环。 */
+public final class RVP_DhDepthCopy {
     /** 深度副本纹理 ID。 */
     private int textureId;
     /** 持有深度副本附件的 RVP 自有 FBO。 */
@@ -19,7 +20,7 @@ final class RVP_DhDepthCopy {
     private int height;
 
     /** 确保深度副本与 DH 纹理同尺寸。 */
-    void ensureSize(int requestedWidth, int requestedHeight) {
+    public void ensureSize(int requestedWidth, int requestedHeight) {
         if (textureId != 0 && width == requestedWidth && height == requestedHeight) {
             return;
         }
@@ -60,13 +61,23 @@ final class RVP_DhDepthCopy {
         }
     }
 
+    /** 普通世界附件可能为 DEPTH24/带模板格式；用纹理复制做格式转换，避免异格式 depth blit 无效。 */
+    public void copyFrom(int sourceFramebuffer, int x, int y) {
+        // 调用双向绑定同步；否则 ShaderInstance 可能以为颜色纹理仍绑定着，实际却采到刚复制的深度。
+        RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFramebuffer);
+        RVP_GlStateSync.bindTexture2D(textureId);
+        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height);
+        // 调用现有复制统计，不引入 GPU 回读或等待。
+        RVP_RenderPerformance.copy(width, height, 4);
+    }
+
     /** 返回只属于 RVP 的可采样深度副本纹理。 */
-    int textureId() {
+    public int textureId() {
         return textureId;
     }
 
     /** 删除 RVP 自有深度副本资源。 */
-    void release() {
+    public void release() {
         if (framebufferId != 0) {
             GL30.glDeleteFramebuffers(framebufferId);
             framebufferId = 0;

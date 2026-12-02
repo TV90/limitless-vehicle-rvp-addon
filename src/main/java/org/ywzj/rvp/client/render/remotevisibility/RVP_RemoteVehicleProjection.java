@@ -32,6 +32,55 @@ public final class RVP_RemoteVehicleProjection {
     private RVP_RemoteVehicleProjection() {
     }
 
+    /** 只补绘原世界 far 以外的粒子，近处仍由原版绘制，避免 Fabulous 重绑目标和近景重复混合。 */
+    static Optional<ProjectionPlan> planDistantParticles(Matrix4f worldProjection,
+                                                        List<FarPlaneDemand> demands) {
+        // 调用同一需求规划，保留当前授权范围、半径、余量和远平面上限。
+        Optional<ProjectionPlan> planned = plan(worldProjection, demands);
+        if (planned.isEmpty() || !planned.get().extended()) {
+            return Optional.empty();
+        }
+        ProjectionPlan base = planned.get();
+        // 调用实际 float 裁剪面修正，让补绘 near 与原世界 far 在同一个视深度位置交接。
+        return buildCoveringProjection(worldProjection, base.worldFarPlane(), base.requiredFarPlane())
+                .map(particles -> new ProjectionPlan(base.projection(), base.nearPlane(),
+                        base.worldFarPlane(), base.requiredFarPlane(), true, particles.projection(),
+                        particles.nearPlane(), particles.farPlane()));
+    }
+
+    /** 本帧 far 只能扩大，防止后画的短距离批次丢掉历史远深度，随后远粒子又误穿过先画的弹体。 */
+    static ProjectionPlan retainFrameFarPlane(ProjectionPlan plan, Matrix4f previousProjection) {
+        // 调用同一实际裁剪面读取，历史投影仅来自本通道已完成的提交。
+        Optional<DepthRange> previous = readDepthRange(previousProjection,
+                MAX_FAR_PLANE + OFFSCREEN_FAR_HEADROOM * 2);
+        if (previous.isEmpty() || previous.get().farPlane() <= plan.offscreenFarPlane()) {
+            return plan;
+        }
+        // 只扩大离屏编码范围，不改变本批候选、授权、near 交接面或原投影需求。
+        DepthRangeProjection retained = buildCoveringProjection(plan.offscreenProjection(),
+                plan.offscreenNearPlane(), previous.get().farPlane()).orElseThrow();
+        return new ProjectionPlan(plan.projection(), plan.nearPlane(), plan.worldFarPlane(),
+                plan.requiredFarPlane(), plan.extended(), retained.projection(), retained.nearPlane(), retained.farPlane());
+    }
+
+    /**
+     * 为同相机的标准 Forward-Z 投影计算深度换算参数；使用最终 float 矩阵，不能假定 near 不变就无需换算。
+     * 以源空深度 1 为计算原点，避免抬高 near 时先放大接近 1 的数再相减造成精度损失。
+     */
+    public static Optional<DepthTransform> depthTransform(Matrix4f source, Matrix4f target) {
+        double maximumFar = MAX_FAR_PLANE + OFFSCREEN_FAR_HEADROOM * 2;
+        if (readDepthRange(source, maximumFar).isEmpty()
+                || readDepthRange(target, maximumFar).isEmpty()) {
+            return Optional.empty();
+        }
+        double scale = (double) target.m32() / source.m32();
+        double atSourceFar = (1.0D - target.m22() + scale * (source.m22() + 1.0D)) * 0.5D;
+        if (!Double.isFinite(scale) || !Double.isFinite(atSourceFar)) {
+            return Optional.empty();
+        }
+        return Optional.of(new DepthTransform((float) scale, (float) atSourceFar));
+    }
+
     /**
      * 从当前事件投影和本帧预候选建立远距绘制计划。
      * 非标准、非有限或无法恢复近远平面的投影会被安全拒绝。
@@ -168,8 +217,9 @@ public final class RVP_RemoteVehicleProjection {
     private static Optional<DepthRange> readDepthRange(Matrix4f projection,
                                                        double maximumFarPlane) {
         if (projection == null || !projection.isFinite()
-                || Math.abs(projection.m23() + 1.0F) > PERSPECTIVE_EPSILON
-                || Math.abs(projection.m33()) > PERSPECTIVE_EPSILON
+                || projection.m23() != -1.0F || projection.m33() != 0.0F
+                || projection.m02() != 0 || projection.m12() != 0
+                || projection.m03() != 0 || projection.m13() != 0
                 || Math.abs(projection.m00()) <= PERSPECTIVE_EPSILON
                 || Math.abs(projection.m11()) <= PERSPECTIVE_EPSILON) {
             return Optional.empty();
@@ -202,12 +252,12 @@ public final class RVP_RemoteVehicleProjection {
     /**
      * 本帧远距载具投影计划。
      *
-     * @param projection 实际绘制和专用 Frustum 共用的投影矩阵
+     * @param projection 保留世界 near 的扩展投影，用于普通候选的预筛选视锥
      * @param nearPlane 从原投影恢复的近裁剪面，单位格
      * @param worldFarPlane 原世界投影远平面，单位格
      * @param requiredFarPlane 本帧远距载具批次需要的远平面，单位格
      * @param extended 是否需要切换到扩展投影
-     * @param offscreenProjection DH/晚期回退离屏绘制使用的高精度远距投影
+     * @param offscreenProjection 普通远距、DH 和晚期回退实际提交使用的离屏投影
      * @param offscreenNearPlane 从最终 float 离屏矩阵恢复的实际近裁剪面，单位格
      * @param offscreenFarPlane 从最终 float 离屏矩阵恢复的实际远裁剪面，单位格
      */
@@ -221,7 +271,7 @@ public final class RVP_RemoteVehicleProjection {
             offscreenProjection = new Matrix4f(offscreenProjection);
         }
 
-        /** 返回世界直绘投影副本。 */
+        /** 返回保留世界 near 的候选视锥投影副本。 */
         @Override
         public Matrix4f projection() {
             return new Matrix4f(projection);
@@ -246,5 +296,20 @@ public final class RVP_RemoteVehicleProjection {
     /** 最终 float 矩阵及从该矩阵反解的实际裁剪面。 */
     private record DepthRangeProjection(Matrix4f projection, double nearPlane,
                                         double farPlane) {
+    }
+
+    /**
+     * 与生产 shader 使用同一对换算参数。
+     * @param scale 源深度相对空值 1 的缩放系数，无单位
+     * @param atSourceFar 源 far 在目标投影中的深度，可超出 0～1；空像素须另行保留为 1
+     */
+    public record DepthTransform(float scale, float atSourceFar) {
+        /** CPU 对照出口；空深度保留为空，超出目标 far 的几何深度截到 1，真实远距深度由离屏副本保留。 */
+        public float apply(float depth) {
+            if (!Float.isFinite(depth) || depth >= 1.0F) {
+                return 1.0F;
+            }
+            return Math.max(0, Math.min(1, atSourceFar + (depth - 1.0F) * scale));
+        }
     }
 }

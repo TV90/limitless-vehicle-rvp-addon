@@ -5,6 +5,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.client.compat.distanthorizons.RVP_DhProjectionMath;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleProjection.FarPlaneDemand;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleProjection.ProjectionPlan;
 
@@ -15,6 +16,106 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_RemoteVehicleProjectionTest {
+    @Test
+    void retainingNearDoesNotPreserveTheMeaningOfWorldDepth() {
+        Matrix4f world = perspective(0.05F, 512);
+        ProjectionPlan plan = RVP_RemoteVehicleProjection.plan(world,
+                List.of(new FarPlaneDemand(4_080, 0))).orElseThrow();
+        // 调用实际生产投影数学，固定输入仅用于证明旧路径的 LEQUAL 会放行墙后对象。
+        float wall = RVP_DhProjectionMath.projectViewZToDepth(world, -120);
+        float hidden = RVP_DhProjectionMath.projectViewZToDepth(plan.projection(), -130);
+        assertEquals(0.999681F, wall, 0.000001F);
+        assertEquals(0.999628F, hidden, 0.000001F);
+        assertTrue(hidden < wall, "未经换算的世界深度会错误接受墙后对象");
+    }
+
+    @Test
+    void productionDepthTransformRejectsWallBehindAndAcceptsObjectInFront() {
+        Matrix4f world = perspective(.05F, 512);
+        ProjectionPlan plan = RVP_RemoteVehicleProjection.plan(world,
+                List.of(new FarPlaneDemand(4080, 0, 130))).orElseThrow();
+        Matrix4f remote = plan.offscreenProjection();
+        var transform = RVP_RemoteVehicleProjection.depthTransform(world, remote).orElseThrow();
+        float wall = transform.apply(projectDepth(world, -120));
+        assertEquals(projectDepth(remote, -120), wall, .0002F);
+        assertTrue(projectDepth(remote, -130) > wall);
+        assertTrue(projectDepth(remote, -110) < wall);
+        var toWorld = RVP_RemoteVehicleProjection.depthTransform(remote, world).orElseThrow();
+        assertEquals(projectDepth(world, -130), toWorld.apply(projectDepth(remote, -130)), .000001F);
+    }
+
+    @Test
+    void emptyDepthStaysEmptyAndFarGeometryKeepsItsOffscreenDepth() {
+        Matrix4f world = perspective(.05F, 512);
+        Matrix4f remote = perspective(.05F, 4096);
+        var toRemote = RVP_RemoteVehicleProjection.depthTransform(world, remote).orElseThrow();
+        var toWorld = RVP_RemoteVehicleProjection.depthTransform(remote, world).orElseThrow();
+        assertEquals(1, toRemote.apply(1));
+        assertEquals(1, toRemote.apply(Float.NaN));
+        assertTrue(toRemote.apply(Math.nextDown(1.0F)) < 1, "不能用宽松 epsilon 把远端有效像素判空");
+        float farObject = projectDepth(remote, -2048);
+        assertTrue(farObject < 1);
+        assertEquals(1, toWorld.apply(farObject), "世界附件截到 far，离屏附件必须另保留原值");
+    }
+
+    @Test
+    void previousVehicleDepthCanBeComparedWithAmmoAndParticleProjections() {
+        Matrix4f world = perspective(.05F, 512);
+        Matrix4f vehicle = perspective(256, 4096);
+        Matrix4f ammo = perspective(.05F, 8192);
+        var vehicleToAmmo = RVP_RemoteVehicleProjection.depthTransform(vehicle, ammo).orElseThrow();
+        float vehicleDepth = vehicleToAmmo.apply(projectDepth(vehicle, -1200));
+        assertTrue(projectDepth(ammo, -1000) < vehicleDepth);
+        assertTrue(projectDepth(ammo, -1400) > vehicleDepth);
+        Matrix4f particles = RVP_RemoteVehicleProjection.planDistantParticles(world,
+                List.of(new FarPlaneDemand(4080, 0))).orElseThrow().offscreenProjection();
+        var toParticles = RVP_RemoteVehicleProjection.depthTransform(ammo, particles).orElseThrow();
+        float ammoDepth = toParticles.apply(projectDepth(ammo, -1000));
+        assertTrue(projectDepth(particles, -900) < ammoDepth);
+        assertTrue(projectDepth(particles, -1100) > ammoDepth);
+    }
+
+    @Test
+    void distantParticlesOnlyCoverTheIntervalBeyondWorldFar() {
+        Matrix4f world = perspective(.05F, 512).m20(.1F).m21(-.1F);
+        ProjectionPlan particles = RVP_RemoteVehicleProjection.planDistantParticles(world,
+                List.of(new FarPlaneDemand(4080, 0))).orElseThrow();
+        assertEquals(particles.worldFarPlane(), particles.offscreenNearPlane(), .001);
+        assertEquals(world.m20(), particles.offscreenProjection().m20());
+        assertEquals(world.m21(), particles.offscreenProjection().m21());
+        assertTrue(projectDepth(particles.offscreenProjection(), -130) < 0, "近景不得重复补绘");
+        assertTrue(projectDepth(particles.offscreenProjection(), -1300) > 0);
+        assertTrue(RVP_RemoteVehicleProjection.planDistantParticles(world,
+                List.of(new FarPlaneDemand(100, 0))).isEmpty());
+    }
+
+    @Test
+    void depthTransformRejectsInvalidAndObliqueProjection() {
+        Matrix4f world = perspective(.05F, 512);
+        for (Matrix4f invalid : List.of(new Matrix4f(), new Matrix4f(world).m22(-1),
+                new Matrix4f(world).m32(Float.NaN), new Matrix4f(world).m02(.01F),
+                new Matrix4f(world).m23(-.9999F), new Matrix4f(world).m33(.0001F))) {
+            assertTrue(RVP_RemoteVehicleProjection.depthTransform(invalid, world).isEmpty());
+            assertTrue(RVP_RemoteVehicleProjection.depthTransform(world, invalid).isEmpty());
+            assertTrue(RVP_RemoteVehicleProjection.planDistantParticles(invalid, List.of()).isEmpty());
+        }
+    }
+
+    @Test
+    void shorterBatchRetainsFrameFarWithoutMovingItsNearOrChangingItsDemand() {
+        Matrix4f world = perspective(.05F, 512);
+        ProjectionPlan longBatch = RVP_RemoteVehicleProjection.plan(world,
+                List.of(new FarPlaneDemand(8192, 0))).orElseThrow();
+        ProjectionPlan shortBatch = RVP_RemoteVehicleProjection.plan(world,
+                List.of(new FarPlaneDemand(800, 0, 800))).orElseThrow();
+        ProjectionPlan retained = RVP_RemoteVehicleProjection.retainFrameFarPlane(shortBatch,
+                longBatch.offscreenProjection());
+        assertTrue(retained.offscreenFarPlane() >= longBatch.offscreenFarPlane());
+        assertEquals(shortBatch.offscreenNearPlane(), retained.offscreenNearPlane(), .001);
+        assertEquals(shortBatch.requiredFarPlane(), retained.requiredFarPlane());
+        assertTrue(projectDepth(retained.offscreenProjection(), -6000) < 1);
+    }
+
     @Test
     void currentFarPlaneIsNeverShortened() {
         Matrix4f projection = perspective(0.05F, 2_048.0F);

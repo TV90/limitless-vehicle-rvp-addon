@@ -7,7 +7,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
 
 /** RVP 独占的 RGBA8 颜色、DEPTH32F 深度与 framebuffer。 */
-final class RVP_RemoteVehicleOffscreenTarget {
+public final class RVP_RemoteVehicleOffscreenTarget {
     /** RVP 自有 framebuffer ID。 */
     private int framebufferId;
     /** RVP 自有 RGBA8 颜色纹理 ID。 */
@@ -20,7 +20,7 @@ final class RVP_RemoteVehicleOffscreenTarget {
     private int height;
 
     /** 确保资源与目标 viewport 同尺寸；尺寸变化时只重建 RVP 自有对象。 */
-    void ensureSize(int requestedWidth, int requestedHeight) {
+    public void ensureSize(int requestedWidth, int requestedHeight) {
         RenderSystem.assertOnRenderThread();
         if (requestedWidth <= 0 || requestedHeight <= 0) {
             throw new IllegalArgumentException("invalid RVP offscreen size "
@@ -46,7 +46,7 @@ final class RVP_RemoteVehicleOffscreenTarget {
     }
 
     /** 绑定为绘制目标，并只清除 RVP 自有颜色与深度。 */
-    void bindAndClear() {
+    public void bindAndClear() {
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebufferId);
         GL11.glViewport(0, 0, width, height);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -60,17 +60,17 @@ final class RVP_RemoteVehicleOffscreenTarget {
     }
 
     /** 返回 RVP 自有 FBO，供诊断核对模型提交后的真实 draw 目标。 */
-    int framebufferId() {
+    public int framebufferId() {
         return framebufferId;
     }
 
     /** 返回 RVP 自有颜色纹理 ID。 */
-    int colorTextureId() {
+    public int colorTextureId() {
         return colorTextureId;
     }
 
     /** 返回 RVP 自有深度纹理 ID。 */
-    int depthTextureId() {
+    public int depthTextureId() {
         return depthTextureId;
     }
 
@@ -85,7 +85,7 @@ final class RVP_RemoteVehicleOffscreenTarget {
     }
 
     /** 删除且只删除 RVP 创建的 framebuffer 与纹理。 */
-    void release() {
+    public void release() {
         if (framebufferId != 0) {
             GL30.glDeleteFramebuffers(framebufferId);
             framebufferId = 0;
