@@ -28,8 +28,8 @@ public final class RVP_GuidanceRuntimeController {
     public static boolean tick(RVP_BaseBullet projectile,
             java.util.function.Function<RVP_GuidanceRuntimeContext, RVP_GuidanceIntent> observation) {
         // DIRCM 被干扰：丢制导（不执行任何制导源，等效 NONE 意图直飞）+ 每 tick 强制偏转。
-        // 普通 IR/ARH 弹为永久干扰；HITL 弹由 RVP_DircmRuntimeManager 递减 dircmJamRemainTick
-        // 归零后恢复制导。双端安全：无任何客户端类型引用。
+        // 干扰资格及永久/临时状态由 DIRCM 系统决定；临时计时归零后由管理器恢复。
+        // 本入口只消费已经写入的干扰状态，不扩展受干扰弹种。双端安全：无客户端类型引用。
         if (projectile.dircmJammed) {
             if (!projectile.level().isClientSide()) {
                 RVP_JamDeflectionHelper.applyDeflection(projectile);
