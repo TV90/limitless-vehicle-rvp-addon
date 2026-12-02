@@ -16,8 +16,8 @@ flowchart LR
 
 - 发射锁定门、散布和开火模式写在 `fire_data`；弹体速度、重力和转向能力写在 `projectile_data`。制导给出目标方向，实际转向仍受弹体能力限制。
 - `guidance_data` 是对象，主制导参数直接写在其中。旧 `stages`、`phases` 等包装不再转换，加载时会报错。
-- 可选末段参数写在 `guidance_data.terminal_guidance`。已填写的时间、三维距离和水平距离条件须同时满足，才进入末段；状态为单向交接。
-- IR（含 AIR）、ARH、ARM 末段可在搜索时保留主制导，真实捕获后交接。是否保留由 `retain_main_guidance_until_capture` 决定，详见末段字段表。
+- 可选末段参数写在 `guidance_data.terminal_guidance`。已填写的时间、三维距离和水平距离条件须同时满足，才进入末段；状态为单向交接。GPS PRESET 还要求冷发射及点火等待结束、弹道已初始化、弹体进入下降侧且末段能接管目标。
+- IR（含配置为 AIR 的红外末段）、ARH、ARM 末段可在搜索时保留主制导，真实捕获后交接。是否保留由 `retain_main_guidance_until_capture` 决定，详见末段字段表。
 - `max_lock_angle` 是完整视场角，运行时取一半；`max_guidance_angle` 和 `max_off_axis_lock_angle` 是单侧角度。字段适用阶段和回退关系见主手册。
 
 制导来源、包线和交接依据分别见 [RVP_RuntimeGuidanceSourceRegistry](../../src/main/java/org/ywzj/rvp/guidance/RVP_RuntimeGuidanceSourceRegistry.java)、[RVP_GuidanceModelResolver](../../src/main/java/org/ywzj/rvp/guidance/RVP_GuidanceModelResolver.java)和 [RVP_GuidancePhaseState](../../src/main/java/org/ywzj/rvp/guidance/RVP_GuidancePhaseState.java)。类或枚举存在不代表全部模式已完成实机验收，当前类型边界按字段手册查询。
@@ -76,5 +76,7 @@ HUD 名称、雷达信号和炮兵地图字段唯一说明见[`misc_data` 字段
 - `"[[inf,100],[200,500]]"` 表示负无穷到 100，与 200 到 500 的并集。
 - `"[[-10,600],[inf,500]]"` 的重叠区间会合并，结果为负无穷到 600。
 - `"[[10,-10]]"` 的下界大于上界，解析会报错；空区间列表和非法数字同样不接受。
+
+区间值也可以写成 JSON 数组，例如 `[[0,200]]`。边界写 `null` 或 `"inf"` 表示该侧无界，有限边界计入区间。
 
 实现见 [RVP_Range](../../src/main/java/org/ywzj/rvp/weapon/data/RVP_Range.java)，验证入口见 [RVP_RangeTest](../../src/test/java/org/ywzj/rvp/weapon/data/RVP_RangeTest.java)。
