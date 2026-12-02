@@ -25,6 +25,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.particle.RVP_ParticleProjectileEmitter;
+import org.ywzj.rvp.client.particle.RVP_TrailLifetimeGate;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientVirtualMissileVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
@@ -65,6 +66,7 @@ import java.util.Set;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 /** 负责远距弹药绘制、普通克隆纯粒子采样、运动朝向和发动机尾迹。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -106,6 +108,10 @@ public final class RVP_RemoteAmmoVisualRenderer {
     private static boolean remoteAmmoProjectionNeeded;
     /** 已排出的远距粒子可在模型撤销后继续消散，这段时间仍需粒子远平面。 */
     private static long particleFarPlaneUntilTick = Long.MIN_VALUE;
+    /** 纯粒子按消散到期刻合并真实采样位置；移动相机时重算距离，近来源不续期旧远范围。 */
+    private static final Map<Long, AABB> particleProjectionBounds = new HashMap<>();
+    /** 落地后计时的尾迹在实际寿命门打开前保持位置范围；门对象隔离旧来源，禁止重入重新冻结。 */
+    private static final Map<RVP_TrailLifetimeGate, ParticleProjectionHold> frozenParticleProjectionBounds = new HashMap<>();
     /** 虚拟显示最大视觉距离，真实远程分支的授权范围仍保持原值。 */
     private static final double VIRTUAL_VISUAL_RANGE = 8192;
     /** 本帧实际模型与仍在消散的历史尾迹需要的三维距离，单位格；不代表授权半径。 */
@@ -156,7 +162,7 @@ public final class RVP_RemoteAmmoVisualRenderer {
         projectionDistance = resolveProjectionDistance(ordinaryProjectionDistance(cameraPos, preparedAmmoEntries),
                 virtualDistance, projectionDistance,
                 org.ywzj.rvp.client.light.RVP_RocketTrailManager.INSTANCE.hasActive()
-                        || retainsParticleProjection(minecraft.level.getGameTime()));
+                        || minecraft.level.getGameTime() <= particleFarPlaneUntilTick);
 
         // 调用既有唯一来源选择一次，并让后续绘制复用结果；空批次无需执行全屏复制和合成。
         var virtualSources = RVP_ClientVirtualMissileVisualState.renderSources(event.getPartialTick());
@@ -169,6 +175,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
         }
         // 历史尾迹与虚拟来源独立规则只抬高 far，不参与本批模型的最近前缘计算。
         demands.add(new FarPlaneDemand(projectionDistance, REMOTE_AMMO_CULL_RADIUS));
+        // 纯粒子按各自的到期窗口保持实际距离，复用同一帧模型/远粒子需求，不延续过期大 far。
+        demands.add(new FarPlaneDemand(retainedParticleProjectionDistance(minecraft.level.getGameTime(), cameraPos), REMOTE_AMMO_CULL_RADIUS));
         frameProjectionDemands = List.copyOf(demands);
         // 调用现有规划器，按实际位置计入三维距离、现有模型半径和安全余量。
         Optional<ProjectionPlan> projectionPlan = RVP_RemoteVehicleProjection.plan(
@@ -391,13 +399,65 @@ public final class RVP_RemoteAmmoVisualRenderer {
         if (entry.entity() instanceof RVP_BaseBullet bullet && bullet.isParticleProjectileVisual()) {
             var data = bullet.getParticleProjectileData();
             int lifetime = Math.max(data.getBodyLifetimeTicks(), data.isTrailEnabled() ? data.getTrailLifetimeTicks() : 0);
-            // 加两刻覆盖渲染后入队及断流释放寿命门的时序。
-            particleFarPlaneUntilTick = Math.max(particleFarPlaneUntilTick, gameTick + lifetime + 2L);
+            Vec3 position = entry.position();
+            if (Double.isFinite(position.lengthSqr())) {
+                AABB bounds = new AABB(position, position);
+                // 调用发射器实际寿命门，不能按出生时长提前裁掉仍在等待落地的尾迹。
+                RVP_TrailLifetimeGate gate = RVP_ParticleProjectileEmitter.trailLifetimeGate(bullet);
+                if (gate != null && gate.shouldPauseLifetime()) {
+                    frozenParticleProjectionBounds.merge(gate, new ParticleProjectionHold(bounds, lifetime),
+                            (previous, current) -> new ParticleProjectionHold(previous.bounds().minmax(current.bounds()),
+                                    Math.max(previous.lifetimeTicks(), current.lifetimeTicks())));
+                    return;
+                }
+                // 原生来源也记录真实采样距离；加两刻覆盖入队和寿命门释放，但不续期别的远距离。
+                particleProjectionBounds.merge(gameTick + lifetime + 2L, bounds, AABB::minmax);
+            }
         }
     }
 
     /** @return 当前是否仍需绘制已排出的粒子，不用于授权或新发射。 */
-    static boolean retainsParticleProjection(long gameTick) { return gameTick <= particleFarPlaneUntilTick; }
+    static boolean retainsParticleProjection(long gameTick) {
+        // 调用寿命窗口推进，只保持已有粒子，不恢复任何发射来源。
+        expireParticleProjection(gameTick);
+        return gameTick <= particleFarPlaneUntilTick || !particleProjectionBounds.isEmpty()
+                || !frozenParticleProjectionBounds.isEmpty();
+    }
+
+    /** 仅回收本地纯粒子投影窗口，保留到期刻本身；不读写弹药授权历史表。 */
+    static double retainedParticleProjectionDistance(long gameTick, Vec3 camera) {
+        // 调用同一窗口推进，暂停寿命与普通到期范围在当前相机下共同覆盖历史粒子。
+        expireParticleProjection(gameTick);
+        // 包围所有已确认的历史采样点，只换算当前相机距离，不重新外推任何弹体。
+        double distanceSquared = Stream.concat(particleProjectionBounds.values().stream(),
+                frozenParticleProjectionBounds.values().stream().map(ParticleProjectionHold::bounds)).mapToDouble(bounds -> {
+            double x = Math.max(Math.abs(bounds.minX - camera.x), Math.abs(bounds.maxX - camera.x));
+            double y = Math.max(Math.abs(bounds.minY - camera.y), Math.abs(bounds.maxY - camera.y));
+            double z = Math.max(Math.abs(bounds.minZ - camera.z), Math.abs(bounds.maxZ - camera.z));
+            return x * x + y * y + z * z;
+        }).filter(Double::isFinite).max().orElse(0);
+        return Math.sqrt(distanceSquared);
+    }
+
+    /** 寿命门只释放一次：转入自身到期窗口后移除冻结记录，重入的新门不能续期旧路径。 */
+    private static void expireParticleProjection(long gameTick) {
+        var iterator = frozenParticleProjectionBounds.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            if (!entry.getKey().shouldPauseLifetime()) {
+                ParticleProjectionHold hold = entry.getValue();
+                particleProjectionBounds.merge(gameTick + hold.lifetimeTicks() + 2L, hold.bounds(), AABB::minmax);
+                iterator.remove();
+            }
+        }
+        particleProjectionBounds.keySet().removeIf(expiry -> expiry < gameTick);
+    }
+
+    /**
+     * @param bounds 已确认的历史采样范围，世界坐标格
+     * @param lifetimeTicks 门打开后的最长粒子寿命，Tick
+     */
+    private record ParticleProjectionHold(AABB bounds, int lifetimeTicks) { }
 
     /** 复用本体克隆清理边界，年龄等于 interval×5 仍有效；拒绝缺时间戳和时钟回退。 */
     static boolean isFreshParticleSample(int nowTick, @Nullable Integer receivedTick, int intervalTicks) {
@@ -494,6 +554,25 @@ public final class RVP_RemoteAmmoVisualRenderer {
         }
         // 调用克隆采样断链，授权/视距/身份中断即使发生在同一视觉刻内也不连接旧路。
         RVP_ParticleProjectileEmitter.retainRemoteSources(particleClones);
+        // 模型本帧来源确认后再提交真实尾迹，禁止未获接管的弹体借其它来源的远投影出烟。
+        RVP_ParticleProjectileEmitter.submitRealTrails((source, sampledPosition) -> {
+            if (minecraft.level == null || minecraft.player == null || source.level() != minecraft.level) return false;
+            boolean outsideNative = RVP_RemoteVehicleProjection.isOutsideNativeProjection(
+                    event.getProjectionMatrix(), view, camera, ammoBounds(source.getPosition(event.getPartialTick())));
+            // 模型已按实际视距发布 loaded 名单；备用未就绪时仍保留可绘的原生来源，不提前截尾。
+            boolean allowed = canSubmitRealTrail(source, minecraft.level.getEntity(source.getId()), outsideNative);
+            if (allowed) {
+                // 调用同一消散保持入口，记录 Tick 已冻结的位置，不重新外推真实主体或尾迹。
+                retainParticleProjection(new AmmoRenderEntry(source, sampledPosition, true), minecraft.level.getGameTime());
+            }
+            return allowed;
+        }, minecraft.isPaused());
+    }
+
+    /** 原生仍可绘时保留模型同款回退；超出原生投影时只接受已确认的同对象 loaded 接管。 */
+    static boolean canSubmitRealTrail(Entity source, @Nullable Entity currentEntity,
+                                      boolean outsideNativeProjection) {
+        return source == currentEntity && (ownsLoadedEntity(source) || !outsideNativeProjection);
     }
 
     /** 采用既有模型/喷口包围半径，保守覆盖本帧实际显示位置。 */
@@ -568,6 +647,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
         TRAIL_STATES.clear();
         trailDimension = null;
         particleFarPlaneUntilTick = Long.MIN_VALUE;
+        particleProjectionBounds.clear();
+        frozenParticleProjectionBounds.clear();
         projectionDistance = 0;
         remoteAmmoProjectionNeeded = false;
         // 调用共用粒子采样清理，换世界/退出后不复用旧来源和同刻声明；不删除已排出粒子。
