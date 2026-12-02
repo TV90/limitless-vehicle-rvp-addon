@@ -8,17 +8,17 @@
 
 | RVP_TargetingPodData字段 | 解释 | 类型 | 默认值 |
 | ------------------------ | ---- | ---- | ------ |
-| `mode` | 标记模式。`"entity"`=仅实体标记，`"block"`=仅方块标记，`"both"`=同时执行实体和方块标记 | String | "entity" |
+| `mode` | 标记模式。`"entity"`=仅实体标记，`"block"`=仅方块标记，`"both"`=同时执行实体和方块标记。大小写不敏感，`null` 按 `entity`，其他字符串跳过两种标记 | String | "entity" |
 | `spot_range` | 实体标记扫描距离（格），锥形扫描的最大作用距离，读取最小为 `1` | float | 200 |
-| `spot_angle` | 实体标记锥形半角（度）。瞄准方向为中心，水平角和垂直角均小于此值的实体才会被标记，读取最小为 `1` | float | 15 |
+| `spot_angle` | 实体标记锥形半角（度）。瞄准方向为中心，实体坐标相对瞄准轴的三维夹角不超过此值时通过角度门，读取最小为 `1` | float | 15 |
 | `mark_duration` | 标记持续时间（tick），被标记的实体/方块在此时间后自动从地图上消失。20tick=1秒，读取最小为 `1` | int | 600 |
 | `target_filter` | 实体标记的目标类型过滤，字符串列表。可选值：`"vehicle"`=载具（AbstractVehicle），`"player"`=玩家，`"living"`=生物（LivingEntity）。仅列表中指定类型的实体会被标记；`null` 回退默认，空列表不选实体 | List\<String\> | ["vehicle"] |
-| `block_range` | 方块标记射线最大距离（格），射线检测到此距离内的方块即为标记点。`null` 时回退 `laser_data.range`；其有效值不大于 `1` 时再回退 `8192` | Float | null |
-| `write_gps_target` | 方块标记是否同时写入 GPS 目标点，使 GPS 制导武器可瞄准该坐标。多次标记会覆盖上一个 GPS 目标点 | boolean | true |
-| `team_share` | 标记是否共享给同队玩家。true=同队玩家都能在地图上看到标记，false=仅标记者可见 | boolean | true |
+| `block_range` | 方块标记射线最大距离（格），显式值直接用作射线长度。`null` 时使用 `laser_data.range`（缺省为 512）；若激光射程读取值等于 1，则用 8192 | Float | null |
+| `write_gps_target` | 方块标记是否同时写入 GPS 目标点，使 GPS 制导武器可瞄准该坐标。MULTI 模式追加到航点列表（最多保留 8 个），其他模式写入单点 | boolean | true |
+| `team_share` | 已声明的标记共享开关。当前同步逻辑未读取，两个取值的同步行为相同 | boolean | true |
 | `rvp_fire_support` | 内联火力支援条目数组，见下节；空列表不提供打击能力。 | `List<RVP_PodFireSupportEntryData>` | `[]` |
 
-`team_share` 的上述共享规则与当前读取方存在[待核对偏差](../README.md#待核对的实现偏差)，确认前不据此认定共享限制已生效。
+标记由服务端玩家触发，使用本次发射的第一个瞄准上下文。字段声明目的和实现差异见[待核对的实现偏差](../README.md#待核对的实现偏差)。
 
 ## 内联火力支援（`rvp_fire_support`）
 
@@ -44,28 +44,19 @@
 
 ### 实体标记（mode含"entity"）
 
-按下发射键时，以武器站瞄准方向为中心轴，执行锥形扫描：
+发射通过冷却、装填和弹药门后，从炮口沿本次瞄准方向扫描：
 
-1. 获取瞄准方向向量
-2. 在 `spot_range` 范围内获取所有 `target_filter` 指定类型的实体
-3. 对每个实体执行 IFF 判断（友军跳过）
-4. 视线检查（ClipContext，方块遮挡则跳过）
-5. 锥形角度检查：实体相对瞄准方向的水平偏角和垂直偏角均需小于 `spot_angle`
-6. 通过检查的实体加入标记列表，持续 `mark_duration` tick
-7. 标记列表通过 `S2CTacticalRevealSnapshot.markedRevealIds` 同步到客户端
-8. 战术地图/炮兵地图自动点亮被标记的实体
+1. 在 `spot_range` 内筛选存活目标，跳过射手、本车和与射手队伍结盟的目标。`target_filter` 分别匹配载具、玩家和其余生物。
+2. 用瞄准轴和炮口到实体坐标的方向计算三维夹角，通过角度门后，再检查炮口到目标视线高度的方块遮挡。
+3. 记录通过筛选的实体与 `mark_duration` 到期时间。载具的地图敌我颜色另按驾驶员队伍分类。
+4. `S2CTacticalRevealSnapshot.markedEntries` 向正在乘坐载具的玩家同步实体标记，战术地图和炮兵地图读取该快照。
 
 ### 方块标记（mode含"block"）
 
-按下发射键时，沿瞄准方向执行射线检测：
-
-1. 从武器站位置沿瞄准方向发射射线，最大距离 `block_range`
-2. 按命中方块记录坐标的约定生成方块标记点；射线未命中时的实现行为见下方待核对说明
-3. 若 `write_gps_target=true`，同时通过 `GPSTargetManager` 写入 GPS 目标点
-4. 方块标记通过 `S2CMarkedBlockSync` 同步到客户端
-5. 战术地图/炮兵地图以菱形标记显示方块位置
-
-方块标记的命中约定与当前 `performBlockMark` 在未命中时仍使用射线终点的行为存在[待核对偏差](../README.md#待核对的实现偏差)，确认前不将未命中可标记写成新规则。
+1. 从炮口沿瞄准方向检测碰撞方块，忽略流体。命中时取实际命中点，落空时取射线终点。
+2. 按维度记录标记，并通过 `S2CMarkedBlockSync` 向所有客户端广播。地图显示当前维度的标记。
+3. 若 `write_gps_target: true`，通过 `GPSTargetManager.applyCurrentMode` 写入标记者的 GPS 目标。
+4. 若配置内联火力支援，当前实现也会使用这个坐标提交呼叫，随后由火力支援入口校验。
 
 ### 同时标记（mode="both"）
 
@@ -78,7 +69,7 @@
 | 战术地图 | 被标记的实体自动通过 `RVP_ClientTacticalRevealState.isVisible()` 在地图上点亮，无需修改地图代码 |
 | 炮兵地图 | 同战术地图，被标记实体点亮显示 |
 | GPS制导 | `write_gps_target=true` 时方块标记直接写入 `GPSTargetManager`，GPS 导弹/炸弹可瞄准该坐标 |
-| IFF系统 | 实体标记使用 RVP 现有的 IFF 6步优先级判断，友军不会被标记 |
+| IFF系统 | 筛选使用发射玩家队伍与目标实体队伍的结盟关系；载具地图颜色按驾驶员另行分类 |
 | 激光制导 | 方块标记写入的 GPS 目标点与 LH/SALH 激光照射点独立，不互通 |
 
 ## JSON配置示例
@@ -90,8 +81,9 @@
   "type": "rvp:targetingpod",
   "name": "Targeting Pod",
   "shoot_interval": 20,
-  "max_capacity": -1,
-  "reload": { "time": 0, "ammo": "ywzj_vehicle:ammo_creative" },
+  "max_capacity": 10,
+  "reload": { "time": 40, "ammo": "ywzj_vehicle:ammo_creative" },
+  "fire_data": { "fire_mode": "SEMI_AUTO" },
   "targeting_pod_data": {
     "mode": "entity",
     "spot_range": 250,
@@ -109,8 +101,9 @@
   "type": "rvp:targetingpod",
   "name": "Ground Target Pod",
   "shoot_interval": 20,
-  "max_capacity": -1,
-  "reload": { "time": 0, "ammo": "ywzj_vehicle:ammo_creative" },
+  "max_capacity": 10,
+  "reload": { "time": 40, "ammo": "ywzj_vehicle:ammo_creative" },
+  "fire_data": { "fire_mode": "SEMI_AUTO" },
   "targeting_pod_data": {
     "mode": "block",
     "block_range": 512,
@@ -127,8 +120,9 @@
   "type": "rvp:targetingpod",
   "name": "Multi-Mode Pod",
   "shoot_interval": 20,
-  "max_capacity": -1,
-  "reload": { "time": 0, "ammo": "ywzj_vehicle:ammo_creative" },
+  "max_capacity": 10,
+  "reload": { "time": 40, "ammo": "ywzj_vehicle:ammo_creative" },
+  "fire_data": { "fire_mode": "SEMI_AUTO" },
   "targeting_pod_data": {
     "mode": "both",
     "spot_range": 300,
@@ -136,8 +130,7 @@
     "block_range": 512,
     "mark_duration": 600,
     "target_filter": ["vehicle", "player", "living"],
-    "write_gps_target": true,
-    "team_share": true
+    "write_gps_target": true
   }
 }
 ```
