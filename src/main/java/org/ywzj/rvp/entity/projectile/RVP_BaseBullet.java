@@ -8,6 +8,7 @@ import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -411,6 +412,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      * 客户端视觉路径用 {@link #clientVisualFlightTickCount()} = 本值 + 本地 tickCount 重建真实飞行进度。
      */
     private int clientSpawnFlightTick;
+    /** 普通克隆最近收包的权威飞行进度；MAX_VALUE 表示样本无效，禁止重放发射段。 */
+    private int remoteVisualFlightTick = Integer.MAX_VALUE;
+    /** 普通克隆收包时的本地世界刻；只算显示经过时间，不与服务端世界时钟相减。 */
+    private long remoteVisualSampleGameTime = Long.MIN_VALUE;
+    /** 沿用普通弹体显示位置的最多五刻外推边界；不是授权窗口或存活 TTL。 */
+    private static final int REMOTE_VISUAL_EXTRAPOLATION_TICKS = 5;
     /**
      * 发动机点火起点（飞行 tick）：= max(ignition_delay_tick, 冷发射时长)，随生成数据包同步。
      * 客户端焰效/尾迹以此做下界——否则延迟点火的导弹出管即喷焰，与服务端运动学脱节
@@ -701,6 +708,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         data.putBoolean("terminalIrTargetAcquired", terminalIrTargetAcquired);
         data.putBoolean("terminalSeekerCaptured", terminalSeekerCaptured);
         data.putBoolean("remoteChunkPathEnabled", remoteChunkPathEnabled);
+        // 调用权威飞行时钟，发送已扣除区块等待的显示样本；一级窗口不混用最终燃尽保持期。
+        data.putInt("displayFlightTick", getFlightTickCount());
+        data.putInt("motorBurnEndTick", motorBurnEndTick);
     }
 
     @Override
@@ -710,6 +720,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用本体 RemoteTickEntity 的远程数据接收入口：标记当前对象为超视距客户端视觉克隆，
         // 供 RVP 类型化弹体渲染器改用服务端燃烧快照，避免读取未同步的本地发动机默认状态。
         remoteVisualClone = true;
+        // 只替换视觉采样基准，不把上次本地经过时间再加一次，也不写入实体 tickCount。
+        int sampledFlight = data.contains("displayFlightTick", Tag.TAG_INT) ? data.getInt("displayFlightTick") : -1;
+        remoteVisualFlightTick = sampledFlight >= 0 ? sampledFlight : Integer.MAX_VALUE;
+        int sampledEnd = data.contains("motorBurnEndTick", Tag.TAG_INT) ? data.getInt("motorBurnEndTick") : -1;
+        motorBurnEndTick = sampledEnd > 0 ? sampledEnd : Integer.MAX_VALUE;
+        remoteVisualSampleGameTime = level().getGameTime();
         if (data.contains("weaponId")) {
             ResourceLocation weaponId = ResourceLocation.tryParse(data.getString("weaponId"));
             if (weaponId != null) {
@@ -6407,11 +6423,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             // 调用本项目运行时调参入口：仅对火箭尾焰覆盖发射段加粗倍率。
             boost = RVP_RocketFlameRuntimeTuning.resolveLaunchBoost(boost);
         }
-        if (boost == 1.0f) {
+        if (boost == 1.0f || level().isClientSide() && motorBurnEndTick == Integer.MAX_VALUE) {
             return 1.0f;
         }
         float window = Math.max(this.motorBurnEndTick, 1);
-        float fade = Mth.clamp(1.0f - getFlightTickCount() / window, 0.0f, 1.0f);
+        // 调用既有显示时钟，真实客户端沿用生成包偏移，克隆按样本推进，服务端仍用权威飞行刻。
+        float fade = Mth.clamp(1.0f - getDisplayFlightTickCount() / window, 0.0f, 1.0f);
         return 1.0f + (boost - 1.0f) * fade;
     }
 
@@ -6426,20 +6443,26 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return config != null && config.usesPropulsion();
     }
 
-    /** 发动机当前是否在燃烧期内（对标本体 MissileEntity.tickParticle）。非推进弹体始终返回 true。 */
-    /**
-     * 客户端视觉路径的飞行 tick（2026-10-06 尾焰修复）：生成包同步的"发包时飞行 tick" +
-     * 客户端本地 tickCount（生成时从 0 起）。客户端实体专用的燃烧窗口/尾焰保持期判定一律
-     * 用本值——旧版直接用 {@code getFlightTickCount()}（= 本地 tickCount − 区块等待），
-     * 对飞行途中才进入追踪范围的导弹会把燃烧窗口从 0 重放，动力段结束仍喷焰。
-     */
-    /** HUD 飞行时钟：客户端沿用生成包飞行刻偏移，避免远端新追踪时从零计时。 */
+    /** HUD 和尾烟显示时钟：客户端使用生成包或克隆样本；服务端始终返回权威飞行刻。 */
     public final int getDisplayFlightTickCount() {
         return level().isClientSide() ? clientVisualFlightTickCount() : getFlightTickCount();
     }
 
+    /** 客户端视觉进度；克隆按收包后的本地世界时间有界推进，真实实体沿用生成包偏移。 */
     protected final int clientVisualFlightTickCount() {
-        return clientSpawnFlightTick + this.tickCount;
+        if (remoteVisualClone) {
+            long now = level().getGameTime();
+            long elapsed = now - remoteVisualSampleGameTime;
+            // 无效时间、回退和 long 减法溢出不提供初段进度；查询只读，下一份合法样本才能换基准。
+            if (now == Long.MIN_VALUE || remoteVisualSampleGameTime == Long.MIN_VALUE
+                    || now < remoteVisualSampleGameTime || elapsed < 0) {
+                return Integer.MAX_VALUE;
+            }
+            return (int) Math.min(Integer.MAX_VALUE,
+                    (long) remoteVisualFlightTick + Math.min(elapsed, REMOTE_VISUAL_EXTRAPOLATION_TICKS));
+        }
+        // 用 long 相加并饱和，避免极端年龄溢出回到发射初段；不改权威 Tick 的既有语义。
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, (long) clientSpawnFlightTick + this.tickCount));
     }
 
     protected boolean isMotorBurning() {
