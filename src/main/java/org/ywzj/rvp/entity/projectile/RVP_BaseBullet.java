@@ -758,6 +758,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 this.signatureSize = rcs[1];
             }
         }
+        // 调用同一类型化配置入口，双向恢复克隆的纯粒子模式；不运行生成包初始化或物理 Tick。
+        this.entityData.set(DATA_PARTICLE_PROJECTILE, getParticleProjectileData().isEnabled());
         resolveRemoteRefs();
     }
 
@@ -987,8 +989,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         submunitionDeploymentMotionActive = true;
     }
 
-    /** 客户端 Renderer 与粒子桥读取的同步纯粒子模式开关。 */
+    /** Renderer 与粒子桥读取模式；真实实体使用同步标记，远程克隆按当前武器配置恢复。 */
     public boolean isParticleProjectileVisual() {
+        if (remoteVisualClone) {
+            // 克隆没有生成包标记；配置暂缺或重载后按当前索引重读，避免遗留 true 或永久丢失粒子模式。
+            entityData.set(DATA_PARTICLE_PROJECTILE, getParticleProjectileData().isEnabled());
+        }
         return entityData.get(DATA_PARTICLE_PROJECTILE);
     }
 

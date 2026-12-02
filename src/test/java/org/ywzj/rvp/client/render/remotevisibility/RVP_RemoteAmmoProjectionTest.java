@@ -2,17 +2,152 @@ package org.ywzj.rvp.client.render.remotevisibility;
 
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.client.renderer.culling.Frustum;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteAmmoVisualRenderer.AmmoRenderEntry;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoVisualState;
+import org.ywzj.vehicle.custom.serialize.GsonUtil;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 普通弹体模型与远粒子共用需求的纯计算回归，不启动客户端。 */
 class RVP_RemoteAmmoProjectionTest {
+    /** 复用既有注册准备，不启动完整客户端或客户端测试框架。 */
+    @BeforeAll static void initialize() { RVP_ProjectileSimulationBootstrap.initialize(); }
+
+    /** 清理真实授权与渲染缓存，避免测试借用旧粒子投影。 */
+    @AfterEach void clear() {
+        RVP_ClientRemoteAmmoVisualState.clear();
+        RVP_RemoteAmmoVisualRenderer.clear();
+    }
+
+    /** 同一飞行加载往返：真实实体和 loaded 接管不进入克隆粒子提交口。 */
+    @Test void onlyAnUnloadedAuthorizedCloneReachesTheParticleEmitter() {
+        var clone = particle(true, true);
+        var loaded = particle(true, false);
+        loaded.setId(clone.getId());
+        loaded.setUUID(clone.getUUID());
+        var displayed = new Vec3(17, 75, 900);
+        var entry = new AmmoRenderEntry(clone, displayed, false);
+        var positions = new ArrayList<Vec3>();
+        java.util.function.BiConsumer<RVP_BaseBullet, Vec3> emit = (shot, position) -> positions.add(position);
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, loaded, true, true, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(new AmmoRenderEntry(loaded, displayed, true),
+                loaded, true, true, emit));
+        assertTrue(positions.isEmpty());
+        assertTrue(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null, true, true, emit));
+        assertSame(displayed, positions.get(0));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, loaded, true, true, emit));
+        assertTrue(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null, true, true, emit));
+        assertEquals(List.of(displayed, displayed), positions);
+        // 同 ID 的另一 UUID 也不能放行旧克隆，等待匹配的新快照。
+        loaded.setUUID(java.util.UUID.randomUUID());
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, loaded, true, true, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(new AmmoRenderEntry(loaded, displayed, false),
+                null, true, true, emit));
+    }
+
+    /** 无授权、已过窗口、普通模式和时钟回退都不会借新入口发射。 */
+    @Test void authorizationAndFreshnessWindowsStayIndependentOfCachedParticles() {
+        var clone = particle(true, true);
+        var entry = new AmmoRenderEntry(clone, new Vec3(0, 75, 600), false);
+        var positions = new ArrayList<Vec3>();
+        java.util.function.BiConsumer<RVP_BaseBullet, Vec3> emit = (shot, position) -> positions.add(position);
+        var dimension = ResourceLocation.fromNamespaceAndPath("minecraft", "overworld");
+        RVP_ClientRemoteAmmoVisualState.replace(dimension, Set.of(clone.getId()), Map.of(), 100);
+        RVP_ClientRemoteAmmoVisualState.replace(dimension, Set.of(), Map.of(), 101);
+        assertTrue(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null,
+                RVP_ClientRemoteAmmoVisualState.containsForTrail(dimension, clone.getId(), 110), true, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null,
+                RVP_ClientRemoteAmmoVisualState.containsForTrail(dimension, clone.getId(), 111), true, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null, true, false, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(entry, null, false, true, emit));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(new AmmoRenderEntry(particle(false, true),
+                entry.position(), false), null, true, true, emit));
+        assertEquals(1, positions.size());
+        assertTrue(RVP_RemoteAmmoVisualRenderer.isFreshParticleSample(125, 100, 5));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.isFreshParticleSample(126, 100, 5));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.isFreshParticleSample(99, 100, 5));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.isFreshParticleSample(100, null, 5));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.isFreshParticleSample(Integer.MAX_VALUE, Integer.MIN_VALUE, 72000));
+    }
+
+    /** 配置恢复和清理都走实际弹体数据读取；普通配置不会被误隐藏。 */
+    @Test void remoteReadsRestoreBothModesAndConfigurationChanges() {
+        var clone = particle(true, true);
+        assertTrue(clone.isParticleProjectileVisual());
+        var data = clone.getParticleProjectileData();
+        RVP_ProjectileSimulationBootstrap.write(data.getClass(), data, "enabled", false);
+        clone.readData(new CompoundTag());
+        assertFalse(clone.isParticleProjectileVisual());
+        assertFalse(clone.getEntityData().get(RVP_BaseBullet.DATA_PARTICLE_PROJECTILE));
+        RVP_ProjectileSimulationBootstrap.write(data.getClass(), data, "enabled", true);
+        assertTrue(clone.isParticleProjectileVisual());
+        assertTrue(clone.getEntityData().get(RVP_BaseBullet.DATA_PARTICLE_PROJECTILE));
+        assertFalse(particle(false, true).isParticleProjectileVisual());
+    }
+
+    /** 合法纯粒子来源不需要普通模型资源或模型顶点，仍沿冻结位置规划远粒子。 */
+    @Test void particleOnlySourceNeedsNeitherFallbackModelNorSubmittedGeometry() {
+        var clone = particle(true, true);
+        assertTrue(RVP_RemoteAmmoVisualRenderer.isReadyForHandover(clone, null));
+        assertTrue(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(true, false, false));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(false, false, false));
+        var position = new Vec3(0, 0, -600);
+        var entries = List.of(new AmmoRenderEntry(clone, position, false));
+        var demands = RVP_RemoteAmmoVisualRenderer.ordinaryProjectionDemands(Vec3.ZERO, new Matrix4f(), entries);
+        var model = RVP_RemoteVehicleProjection.plan(world(), demands).orElseThrow();
+        var particles = RVP_RemoteVehicleProjection.planDistantParticles(world(), demands).orElseThrow();
+        assertEquals(model.requiredFarPlane(), particles.requiredFarPlane());
+        assertTrue(particles.offscreenFarPlane() >= 648);
+    }
+
+    /** 高空真实来源退出后，旧主体/尾迹继续保有投影；缓存不授予新发射权限。 */
+    @Test void loadedParticleSourceRetainsProjectionUntilOldParticlesCanExpire() {
+        var loaded = particle(true, false);
+        RVP_RemoteAmmoVisualRenderer.retainParticleProjection(new AmmoRenderEntry(loaded, new Vec3(0, 0, -600), true), 100);
+        assertTrue(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(126));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127));
+        assertEquals(600, RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(0, 0, 600,
+                RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(126)));
+        assertEquals(0, RVP_RemoteAmmoVisualRenderer.resolveProjectionDistance(0, 0, 600,
+                RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(127)));
+        assertTrue(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(false, false, true));
+        assertFalse(RVP_RemoteAmmoVisualRenderer.emitParticleClone(new AmmoRenderEntry(loaded,
+                new Vec3(0, 0, -600), true), null, true, true, (shot, position) -> fail("真实来源不应补发")));
+        RVP_RemoteAmmoVisualRenderer.clear();
+        assertFalse(RVP_RemoteAmmoVisualRenderer.retainsParticleProjection(100));
+    }
+
+    /** 使用真实构造器和现有配置读取；真实初始化/快照链另由 L2 覆盖。 */
+    private static RVP_BombEntity particle(boolean enabled, boolean clone) {
+        var level = RVP_ProjectileSimulationLevel.create(-100, null);
+        var shot = new RVP_BombEntity(RVP_Entities.RVP_BOMB.get(), level,
+                ResourceLocation.fromNamespaceAndPath("ywzj_rvp", "particle_projection_test"));
+        var data = GsonUtil.GSON.fromJson("{\"effects_data\":{\"particle_projectile_data\":{\"enabled\":"
+                + enabled + ",\"particle_type\":\"rvp:white_phosphorus\"}}}", RVP_WeaponData.class);
+        RVP_ProjectileSimulationBootstrap.write(RVP_BaseBullet.class, shot, "rvpData", data);
+        shot.getEntityData().set(RVP_BaseBullet.DATA_PARTICLE_PROJECTILE, enabled);
+        if (clone) shot.readData(new CompoundTag());
+        return shot;
+    }
+
     /** 没有虚拟弹或额外大 far 时，普通弹的实际三维显示位置仍须被覆盖。 */
     @Test
     void ordinaryHighAltitudeAmmoUsesActualDisplayDistance() {

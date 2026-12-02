@@ -32,6 +32,12 @@ public final class RVP_ClientVisualEvents {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 调用纯粒子视觉时钟；先于真实实体 Tick 推进，克隆多帧绘制不能另开采样刻。
+            var minecraft = Minecraft.getInstance();
+            org.ywzj.rvp.client.particle.RVP_ParticleProjectileEmitter.beginTick(minecraft.level, minecraft.isPaused());
+            return;
+        }
         if (event.phase != TickEvent.Phase.END || Minecraft.getInstance().isPaused()) {
             return;
         }
