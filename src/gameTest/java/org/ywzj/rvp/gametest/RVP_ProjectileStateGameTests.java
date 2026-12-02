@@ -56,6 +56,80 @@ import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ProjectileStateGameTests {
+    /** E 批必须从真实弹体经正式 buildPacket 和 codec 导出扣除区块等待后的进度及一级窗口。 */
+    @GameTest(template = "empty", batch = "rvp_display_progress")
+    public static void displayFlightSnapshotPreservesPrimaryWindow(GameTestHelper helper) throws ReflectiveOperationException {
+        var data = GsonUtil.GSON.fromJson("""
+                {"life":1000,"projectile_data":{"has_rocket_engine":true,"mass":1,"thrust":1,"motor_burn_time":100},
+                 "guidance_data":{"guidance_type":"NONE"}}
+                """, RVP_WeaponData.class);
+        // 调用正常生成入口建立发动机窗口，发送侧不得用未经等待扣除的实体年龄。
+        var shot = spawn(helper, MISSILE, data, helper.absoluteVec(new Vec3(1, 8, 1)), null, null);
+        try {
+            shot.tickCount = 60;
+            // 调用既有运行态恢复入口准备已发生的区块等待，不扩大生产字段可见性。
+            var runtime = shot.saveVirtualRuntimeData();
+            runtime.putInt("chunkWaitTotal", 20);
+            shot.restoreVirtualRuntimeData(runtime);
+            var entry = particleSnapshot(helper, shot);
+            helper.assertTrue(entry.data().contains("displayFlightTick", 3)
+                    && entry.data().getInt("displayFlightTick") == 40
+                    && entry.data().contains("motorBurnEndTick", 3)
+                    && entry.data().getInt("motorBurnEndTick") == 100,
+                    "正式快照未保留飞行进度40或一级燃尽刻100");
+            var clone = Objects.requireNonNull((RVP_BaseBullet) shot.getType().create(helper.getLevel()));
+            // 调用生产 load→ID/位置/速度→readData 顺序，再观察现有受保护显示入口而不增加 getter。
+            readParticleSnapshot(clone, entry);
+            var display = RVP_BaseBullet.class.getDeclaredMethod("clientVisualFlightTickCount");
+            display.setAccessible(true);
+            var end = RVP_BaseBullet.class.getDeclaredField("motorBurnEndTick");
+            end.setAccessible(true);
+            helper.assertTrue((int) display.invoke(clone) == 40 && end.getInt(clone) == 100,
+                    "load 后 readData 未恢复视觉进度与一级窗口");
+            helper.assertTrue(clone.tickCount == 0 && clone.getFlightTickCount() == 0,
+                    "收包把视觉进度写进了权威飞行计数");
+        } finally { shot.discard(); }
+        helper.succeed();
+    }
+
+    /** E 批读取显示数据和 remoteTick 只能观察真实样本，不能启动克隆的物理或伤害。 */
+    @GameTest(template = "empty", batch = "rvp_display_progress")
+    public static void displayFlightReadsNeverSimulateClone(GameTestHelper helper) throws ReflectiveOperationException {
+        var shot = spawnParticleProjectile(helper, "display_no_simulation", true);
+        var victim = helper.spawn(EntityType.PIG, 1, 8, 1);
+        try (var weapons = new ParticleWeaponIndexes()) {
+            weapons.put(shot.getRvpData());
+            shot.tickCount = 80;
+            var entry = particleSnapshot(helper, shot);
+            var clone = Objects.requireNonNull((RVP_BaseBullet) shot.getType().create(helper.getLevel()));
+            readParticleSnapshot(clone, entry);
+            clone.tickCount = 37;
+            var physical = clone.saveWithoutId(new CompoundTag());
+            int flight = clone.getFlightTickCount();
+            int life = clone.life;
+            float damage = clone.damage;
+            float health = victim.getHealth();
+            var display = RVP_BaseBullet.class.getDeclaredMethod("clientVisualFlightTickCount");
+            display.setAccessible(true);
+            for (int frame = 0; frame < 3; frame++) {
+                // 直接调用生产显示入口，服务端公开出口仍必须返回权威飞行刻37。
+                helper.assertTrue((int) display.invoke(clone) == 80 && clone.getDisplayFlightTickCount() == 37,
+                        "视觉样本与服务端权威计数混淆");
+                clone.resolveLaunchBoostFactor(shot.getRvpData().getEffectsData());
+                clone.remoteTick();
+                helper.assertTrue(clone.isParticleProjectileVisual() && clone.tickCount == 37
+                        && clone.getFlightTickCount() == flight && clone.life == life && clone.damage == damage
+                        && clone.position().equals(entry.position()) && clone.getDeltaMovement().equals(entry.velocity())
+                        && clone.saveWithoutId(new CompoundTag()).equals(physical) && victim.getHealth() == health,
+                        "显示查询推进了克隆物理、寿命、运动或伤害");
+            }
+        } finally {
+            shot.discard();
+            victim.discard();
+        }
+        helper.succeed();
+    }
+
     /** 真实初始化与正式快照保留纯粒子模式所需身份；服务端不会加载客户端粒子类。 */
     @GameTest(template = "empty", batch = "rvp_particle_clone")
     public static void particleInitializationAndSnapshotIdentity(GameTestHelper helper) throws ReflectiveOperationException {
