@@ -11,6 +11,7 @@ import org.ywzj.rvp.client.firesupport.RVP_FireSupportMapTool;
 import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.rvp.client.state.RVP_ClientFocusLock;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
+import org.ywzj.rvp.client.state.RVP_ClientScopeTransition;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -81,19 +82,27 @@ public final class RVP_ClientActions implements RVP_IClientActions {
 
     @Override
     public void onFocusLockChanged(org.ywzj.vehicle.vehicle.part.WeaponUnit station) {
+        // 调用普通观瞄输入清理，切换焦点后不能继承尚未接管的鼠标位移。
+        RVP_ClientScopeTransition.clearMouse();
         // 调用焦点服务，在本体 R 键分流完成后重查带命中语义的视线。
         RVP_ClientFocusLock.onFocusLockChanged(station);
     }
 
     @Override
     public void beforeVehicleViewChange(boolean toScope, boolean toOperator) {
+        // 调用普通观瞄交接，在切换前使用上一帧可见的第三人称准星更新目标。
+        RVP_ClientScopeTransition.beforeViewChange(toScope);
         // 调用飞机观瞄退出复位，恢复当前座位默认前方，而不是继续沿旧吊舱瞄准点。
         org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.beforeViewChange(toScope, toOperator);
     }
 
-    /** 保留已有电视导弹输入语义，再把普通焦点拖动交给独立客户端状态。 */
+    /** 按优先级转交弹上、焦点、新版吊舱和普通观瞄输入。 */
     @Override
     public boolean handleVehiclePlayerTurn(double yawInput, double pitchInput) {
+        // 调用普通观瞄转发标记，累计位移直接由本体处理一次。
+        if (RVP_ClientScopeTransition.isForwardingMouse()) {
+            return false;
+        }
         // 调用默认关闭的只读诊断入口，记录本体收到的鼠标输入；不消费或修改输入。
         long diagnosticInput = org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.beforeInput(yawInput, pitchInput);
         // 调用 HITL 会话判断，电视导弹操控优先于母车观瞄焦点。
@@ -106,10 +115,17 @@ public final class RVP_ClientActions implements RVP_IClientActions {
                 handled = true;
                 route = "optical_view_handled";
             }
+            // 调用普通观瞄的接管累计，已接管后的输入仍直接交还本体。
+            if (!handled && RVP_ClientScopeTransition.tryHandleTurn(yawInput, pitchInput)) {
+                handled = true;
+                route = "scope_takeover_handled";
+            }
             // 调用诊断分流记录；未处理时标为等待本体，实际结果由后续相机帧/逻辑刻留证。
             org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.afterInput(diagnosticInput, route);
             return handled;
         }
+        // 调用普通观瞄输入清理，弹上会话不保留母车未接管的鼠标位移。
+        RVP_ClientScopeTransition.clearMouse();
         // 调用焦点会话清理，避免离开电视导弹时复用母车旧渲染原点。
         RVP_ClientFocusLock.clear();
         if (RVP_ClientHitlState.isMouseSteering()) {
