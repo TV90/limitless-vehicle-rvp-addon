@@ -24,6 +24,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
+import org.ywzj.rvp.client.particle.RVP_ParticleProjectileEmitter;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientVirtualMissileVisualState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
@@ -38,6 +39,7 @@ import org.ywzj.rvp.weapon.data.RVP_EffectsData;
 import org.ywzj.rvp.weapon.visual.RVP_RocketFlameRuntimeTuning;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
+import org.ywzj.vehicle.all.AllConfigs;
 import org.ywzj.vehicle.client.resource.InternalAssets;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
@@ -59,8 +61,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Set;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.function.BiConsumer;
 
-/** 只负责远程弹药克隆的超视距绘制、运动朝向和发动机尾迹。 */
+/** 负责远距弹药绘制、普通克隆纯粒子采样、运动朝向和发动机尾迹。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_RemoteAmmoVisualRenderer {
     /** 无条件弹药可视边界，单位格。 */
@@ -87,6 +93,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
     private static final double MIN_TRAIL_SPACING = 0.25D;
     /** 远程授权快照缺失后的尾迹宽限时间，单位 Tick。 */
     private static final long TRAIL_AUTHORIZATION_GRACE_TICKS = 10L;
+    /** 与本体 serverEntities 清理同源的收包保留倍数，不采用更短的雷达接管窗口。 */
+    private static final int REMOTE_SAMPLE_RETENTION_MULTIPLIER = 5;
     /** 按弹药实体 ID 保存的尾迹采样状态。 */
     private static final Map<Integer, TrailState> TRAIL_STATES = new HashMap<>();
     /** 当前尾迹状态所属维度。 */
@@ -148,7 +156,7 @@ public final class RVP_RemoteAmmoVisualRenderer {
         projectionDistance = resolveProjectionDistance(ordinaryProjectionDistance(cameraPos, preparedAmmoEntries),
                 virtualDistance, projectionDistance,
                 org.ywzj.rvp.client.light.RVP_RocketTrailManager.INSTANCE.hasActive()
-                        || minecraft.level.getGameTime() <= particleFarPlaneUntilTick);
+                        || retainsParticleProjection(minecraft.level.getGameTime()));
 
         // 调用既有唯一来源选择一次，并让后续绘制复用结果；空批次无需执行全屏复制和合成。
         var virtualSources = RVP_ClientVirtualMissileVisualState.renderSources(event.getPartialTick());
@@ -165,6 +173,15 @@ public final class RVP_RemoteAmmoVisualRenderer {
         // 调用现有规划器，按实际位置计入三维距离、现有模型半径和安全余量。
         Optional<ProjectionPlan> projectionPlan = RVP_RemoteVehicleProjection.plan(
                 event.getProjectionMatrix(), frameProjectionDemands);
+        for (AmmoRenderEntry entry : preparedAmmoEntries) {
+            if (entry.loaded()) {
+                // 真实高空纯粒子只登记消散投影；本帧没有模型顶点也不重复发射。
+                retainParticleProjection(entry, minecraft.level.getGameTime());
+            } else {
+                // 采样不依赖普通模型提交或离屏绘制是否成功；真实实体的粒子继续只由实体 Tick 生成。
+                emitAuthorizedParticleClone(minecraft, entry, currentDimension);
+            }
+        }
         boolean hasAmmoSources = !virtualSources.isEmpty() || !preparedAmmoEntries.isEmpty();
         remoteAmmoProjectionNeeded = false;
         Runnable draw = () -> {
@@ -184,9 +201,9 @@ public final class RVP_RemoteAmmoVisualRenderer {
             draw.run();
         }
         // 虚拟弹步行也绘制；已经排出的体积烟/粒子不能随模型退出而被远平面裁掉。
-        remoteAmmoProjectionNeeded = remoteAmmoProjectionNeeded || !TRAIL_STATES.isEmpty()
+        remoteAmmoProjectionNeeded = needsParticleProjection(hasAmmoSources, remoteAmmoProjectionNeeded, !TRAIL_STATES.isEmpty()
                 || org.ywzj.rvp.client.light.RVP_RocketTrailManager.INSTANCE.hasActive()
-                || minecraft.level.getGameTime() <= particleFarPlaneUntilTick;
+                || retainsParticleProjection(minecraft.level.getGameTime()));
         Iterator<Integer> trailIterator = TRAIL_STATES.keySet().iterator();
         while (trailIterator.hasNext()) {
             int id = trailIterator.next();
@@ -281,7 +298,12 @@ public final class RVP_RemoteAmmoVisualRenderer {
                 entry.position(), camera, view, REMOTE_AMMO_CULL_RADIUS)).toList();
     }
 
-    /** 在当前远平面作用域中绘制远程弹药克隆，并返回是否有弹体写入实体缓冲。 */
+    /** 纯粒子没有模型顶点也需要远区间补绘；旧粒子只延续投影，不恢复来源授权。 */
+    static boolean needsParticleProjection(boolean hasSources, boolean submittedGeometry, boolean lingeringParticles) {
+        return hasSources || submittedGeometry || lingeringParticles;
+    }
+
+    /** 在当前远平面作用域消费弹体绘制来源；纯粒子来源可能没有模型顶点。 */
     private static boolean renderRemoteAmmoEntities(Minecraft minecraft, Vec3 cameraPos, PoseStack poseStack,
                                                     MultiBufferSource.BufferSource buffers,
                                                     EntityRenderDispatcher dispatcher,
@@ -343,6 +365,64 @@ public final class RVP_RemoteAmmoVisualRenderer {
         return rendered;
     }
 
+    /** 重新核对冻结条目的授权、对象和收包窗口，再把同一显示位置交给原发射器。 */
+    private static void emitAuthorizedParticleClone(Minecraft minecraft, AmmoRenderEntry entry, ResourceLocation dimension) {
+        Entity entity = entry.entity();
+        if (!(entity instanceof RVP_BaseBullet)) return;
+        var remote = LocalVehiclePlayer.instance.serverEntities.get(entity.getId());
+        boolean fresh = remote != null && remote.entity == entity && entity.level() == minecraft.level
+                && isFreshParticleSample(minecraft.player.tickCount, remote.updateTick,
+                        AllConfigs.server.serverBroadcastEntitiesInterval.get());
+        // 调用现有完整集合/10 Tick 宽限；这里不增加授权，不修改历史表。
+        boolean authorized = LocalVehiclePlayer.instance.onVehicle()
+                && RVP_ClientRemoteAmmoVisualState.containsForTrail(dimension, entity.getId(), minecraft.level.getGameTime())
+                && !RVP_ClientVirtualMissileVisualState.takesPrecedence(entity);
+        // 调用生产来源门，提交口可捕获实际位置；不另写一套外推或粒子算法。
+        if (emitParticleClone(entry, minecraft.level.getEntity(entity.getId()), authorized, fresh,
+                (bullet, position) -> RVP_ParticleProjectileEmitter.tick(
+                        bullet, position, RVP_ParticleProjectileEmitter.visualTick()))) {
+            // 调用与真实高空纯粒子相同的投影保持，不依赖普通模型是否提交顶点。
+            retainParticleProjection(entry, minecraft.level.getGameTime());
+        }
+    }
+
+    /** 两种普通来源共用旧粒子消散窗口；只登记投影需求，不代表有权继续发射。 */
+    static void retainParticleProjection(AmmoRenderEntry entry, long gameTick) {
+        if (entry.entity() instanceof RVP_BaseBullet bullet && bullet.isParticleProjectileVisual()) {
+            var data = bullet.getParticleProjectileData();
+            int lifetime = Math.max(data.getBodyLifetimeTicks(), data.isTrailEnabled() ? data.getTrailLifetimeTicks() : 0);
+            // 加两刻覆盖渲染后入队及断流释放寿命门的时序。
+            particleFarPlaneUntilTick = Math.max(particleFarPlaneUntilTick, gameTick + lifetime + 2L);
+        }
+    }
+
+    /** @return 当前是否仍需绘制已排出的粒子，不用于授权或新发射。 */
+    static boolean retainsParticleProjection(long gameTick) { return gameTick <= particleFarPlaneUntilTick; }
+
+    /** 复用本体克隆清理边界，年龄等于 interval×5 仍有效；拒绝缺时间戳和时钟回退。 */
+    static boolean isFreshParticleSample(int nowTick, @Nullable Integer receivedTick, int intervalTicks) {
+        if (receivedTick == null) return false;
+        long age = (long) nowTick - receivedTick;
+        return age >= 0 && age <= (long) Math.max(1, intervalTicks) * REMOTE_SAMPLE_RETENTION_MULTIPLIER;
+    }
+
+    /** 只有已卸载且仍获授权的新鲜普通克隆能够补发；虚拟来源在调用方保留独立优先级。 */
+    static boolean emitParticleClone(AmmoRenderEntry entry, @Nullable Entity loaded,
+                                     boolean authorized, boolean fresh,
+                                     BiConsumer<RVP_BaseBullet, Vec3> emit) {
+        if (entry.loaded() || loaded != null || !authorized || !fresh
+                || !(entry.entity() instanceof RVP_BaseBullet bullet) || !bullet.isRemoteVisualClone()
+                || !bullet.isAlive() || bullet.isVirtualMidcourseTarget() || !bullet.isParticleProjectileVisual()) {
+            if (entry.entity() instanceof RVP_BaseBullet clone && clone.isRemoteVisualClone()) {
+                // 调用拒绝来源的断链入口；同一刻授权或配置恢复也不能连接失效前的历史。
+                RVP_ParticleProjectileEmitter.stopSource(clone);
+            }
+            return false;
+        }
+        emit.accept(bullet, entry.position());
+        return true;
+    }
+
     /** 冻结普通弹体的唯一来源；原生投影外的已加载高空目标与水平视距外目标共用授权和资源门。 */
     private static void prepareLoadedHandover(RenderLevelStageEvent event) {
         // 调用帧清理，未通过本帧筛选的真实实体不能沿用旧隐藏名单。
@@ -362,6 +442,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
                     continue;
                 }
                 Entity local = minecraft.level.getEntity(clone.getId());
+                // 同整数 ID 的新飞行不能借用旧克隆的授权或采样，等对应身份的新快照再交接。
+                if (local != null && !local.getUUID().equals(clone.getUUID())) continue;
                 // 调用现有真实远程授权；本批不改宽限、虚拟来源或乘载具要求。
                 if (!RVP_ClientRemoteAmmoVisualState.containsForTrail(
                         dimension, clone.getId(), minecraft.level.getGameTime())) {
@@ -406,6 +488,12 @@ public final class RVP_RemoteAmmoVisualRenderer {
         }
         preparedAmmoEntries = List.copyOf(selected);
         loadedHandoverEntities = Map.copyOf(handover);
+        Set<RVP_BaseBullet> particleClones = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (AmmoRenderEntry entry : selected) {
+            if (!entry.loaded() && entry.entity() instanceof RVP_BaseBullet bullet) particleClones.add(bullet);
+        }
+        // 调用克隆采样断链，授权/视距/身份中断即使发生在同一视觉刻内也不连接旧路。
+        RVP_ParticleProjectileEmitter.retainRemoteSources(particleClones);
     }
 
     /** 采用既有模型/喷口包围半径，保守覆盖本帧实际显示位置。 */
@@ -414,8 +502,10 @@ public final class RVP_RemoteAmmoVisualRenderer {
                 REMOTE_AMMO_CULL_RADIUS * 2, REMOTE_AMMO_CULL_RADIUS * 2);
     }
 
-    /** 只确认已注册渲染器实际会用的模型资源；资源缺失时保留真实实体原生来源。 */
-    private static boolean isReadyForHandover(Entity entity, EntityRenderDispatcher dispatcher) {
+    /** 纯粒子确认模式，其余确认已注册渲染器实际模型资源；缺模型时保留真实实体原生来源。 */
+    static boolean isReadyForHandover(Entity entity, EntityRenderDispatcher dispatcher) {
+        // 类型化 renderer 已按模式隐藏模型；纯粒子来源不需要 display 或 fallback 模型资源。
+        if (entity instanceof RVP_BaseBullet bullet && bullet.isParticleProjectileVisual()) return true;
         net.minecraft.client.renderer.entity.EntityRenderer<?> renderer = dispatcher.getRenderer(entity);
         if (renderer instanceof RVP_BedrockProjectileEntityRenderer<?> bedrock && entity instanceof AmmoEntity ammo) {
             // 调用类型化 renderer 的同款 display/fallback 资源查询，避免另维护武器或模型白名单。
@@ -480,6 +570,8 @@ public final class RVP_RemoteAmmoVisualRenderer {
         particleFarPlaneUntilTick = Long.MIN_VALUE;
         projectionDistance = 0;
         remoteAmmoProjectionNeeded = false;
+        // 调用共用粒子采样清理，换世界/退出后不复用旧来源和同刻声明；不删除已排出粒子。
+        RVP_ParticleProjectileEmitter.clear();
     }
 
     /** 断流、撤销、暂停和身份变化共用断链入口；旧烟保留，粒子补点队列立即丢弃。 */

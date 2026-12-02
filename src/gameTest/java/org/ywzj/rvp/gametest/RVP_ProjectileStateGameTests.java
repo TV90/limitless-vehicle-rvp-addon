@@ -1,7 +1,10 @@
 package org.ywzj.rvp.gametest;
 
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -9,6 +12,7 @@ import java.util.UUID;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +32,8 @@ import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.dircm.RVP_DircmRuntimeManager;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
+import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoVisualBroadcastService;
+import org.ywzj.rvp.network.remotevisibility.S2CRemoteAmmoEntitySnapshot;
 import org.ywzj.rvp.virtualflight.common.RVP_VirtualFlightPhase;
 import org.ywzj.rvp.virtualflight.server.RVP_EntityTrajectoryIntegrator;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileSavedData;
@@ -40,6 +46,8 @@ import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.gps.RVP_GPSRadarUplinkManager;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.custom.weapon.VehicleWeaponIndex;
+import org.ywzj.vehicle.api.custom.IVehicleWeaponManager;
 
 import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.BOMB;
 import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
@@ -48,6 +56,205 @@ import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ProjectileStateGameTests {
+    /** 真实初始化与正式快照保留纯粒子模式所需身份；服务端不会加载客户端粒子类。 */
+    @GameTest(template = "empty", batch = "rvp_particle_clone")
+    public static void particleInitializationAndSnapshotIdentity(GameTestHelper helper) throws ReflectiveOperationException {
+        for (boolean enabled : List.of(true, false)) {
+            // 调用统一生成器，分别以当前类型化配置初始化真实注册炸弹。
+            var shot = spawnParticleProjectile(helper, "particle_init_" + enabled, enabled);
+            try {
+                helper.assertTrue(shot.isParticleProjectileVisual() == enabled, "真实弹体初始化模式错误：" + enabled);
+                // 调用正式服务端快照及编解码入口，核对 NBT 保存与 writeData 的组合结果。
+                var entry = particleSnapshot(helper, shot);
+                helper.assertTrue(entry.entityId() == shot.getId()
+                        && entry.entityType().equals(EntityType.getKey(shot.getType()))
+                        && entry.data().hasUUID("UUID") && entry.data().getUUID("UUID").equals(shot.getUUID())
+                        && entry.data().getString("weaponId").equals(shot.getWeaponId().toString())
+                        && entry.position().equals(shot.position()) && entry.velocity().equals(shot.getDeltaMovement()),
+                        "正式快照丢失实体身份、武器身份或运动样本");
+            } finally {
+                shot.discard();
+            }
+        }
+        helper.succeed();
+    }
+
+    /** 克隆按实际读取顺序恢复视觉；重复读取不推进物理、飞行计数、碰撞或伤害。 */
+    @GameTest(template = "empty", batch = "rvp_particle_clone")
+    public static void particleCloneRestoresModeWithoutSimulation(GameTestHelper helper) throws ReflectiveOperationException {
+        var shot = spawnParticleProjectile(helper, "particle_clone", true);
+        var victim = helper.spawn(EntityType.PIG, 1, 8, 1);
+        try (var weapons = new ParticleWeaponIndexes()) {
+            // 注入本次场景的内存索引；远程克隆没有 initFromWeapon 持有的配置。
+            weapons.put(shot.getRvpData());
+            var entry = particleSnapshot(helper, shot);
+            var clone = Objects.requireNonNull((RVP_BaseBullet) shot.getType().create(helper.getLevel()));
+            // 调用与客户端相同的 load、位置/速度写入、readData 顺序，不入世、不调用物理 Tick。
+            readParticleSnapshot(clone, entry);
+            helper.assertTrue(clone.isParticleProjectileVisual() && clone.getRvpData() == null
+                    && clone.getUUID().equals(shot.getUUID()) && clone.getWeaponId().equals(shot.getWeaponId()),
+                    "新建克隆未按武器身份恢复纯粒子模式");
+            clone.tickCount = 37;
+            int flightTick = clone.getFlightTickCount();
+            int life = clone.life;
+            float damage = clone.damage;
+            float health = victim.getHealth();
+            CompoundTag physicalState = clone.saveWithoutId(new CompoundTag());
+            for (int read = 0; read < 3; read++) {
+                // 调用实际数据读取与轻量 remoteTick，二者只恢复远程状态，不执行权威仿真。
+                clone.readData(entry.data());
+                clone.remoteTick();
+                helper.assertTrue(clone.isParticleProjectileVisual() && clone.tickCount == 37
+                        && clone.getFlightTickCount() == flightTick && clone.life == life && clone.damage == damage
+                        && clone.position().equals(entry.position()) && clone.getDeltaMovement().equals(entry.velocity())
+                        && clone.saveWithoutId(new CompoundTag()).equals(physicalState)
+                        && clone.isAlive() && victim.getHealth() == health,
+                        "视觉重复读取推进了物理、寿命、弹道、碰撞或伤害");
+            }
+        } finally {
+            victim.discard();
+            shot.discard();
+        }
+        helper.succeed();
+    }
+
+    /** 普通模型配置必须主动清理旧 true；不能只给启用配置置位。 */
+    @GameTest(template = "empty", batch = "rvp_particle_clone")
+    public static void ordinaryCloneClearsParticleMode(GameTestHelper helper) throws ReflectiveOperationException {
+        var shot = spawnParticleProjectile(helper, "particle_ordinary", false);
+        try (var weapons = new ParticleWeaponIndexes()) {
+            // 用普通模型的真实配置供克隆读取，人工置位只模拟上一份视觉状态。
+            weapons.put(shot.getRvpData());
+            var clone = Objects.requireNonNull((RVP_BaseBullet) shot.getType().create(helper.getLevel()));
+            clone.getEntityData().set(RVP_BaseBullet.DATA_PARTICLE_PROJECTILE, true);
+            // 调用正式快照与实际克隆读取顺序，确认普通模型不会被残留标记隐藏。
+            readParticleSnapshot(clone, particleSnapshot(helper, shot));
+            helper.assertTrue(!clone.isParticleProjectileVisual() && !clone.getParticleProjectileData().isEnabled(),
+                    "普通模型克隆遗留纯粒子标记");
+        } finally {
+            shot.discard();
+        }
+        helper.succeed();
+    }
+
+    /** 武器和配置可重复变化；暂缺配置后再次读取必须能恢复，不能保留错误模式。 */
+    @GameTest(template = "empty", batch = "rvp_particle_clone")
+    public static void particleCloneRefreshesIdentityAndConfiguration(GameTestHelper helper) throws ReflectiveOperationException {
+        var shot = spawnParticleProjectile(helper, "particle_reload", true);
+        try (var weapons = new ParticleWeaponIndexes()) {
+            var enabled = shot.getRvpData();
+            var id = enabled.getWeaponId();
+            weapons.put(enabled);
+            var entry = particleSnapshot(helper, shot);
+            var clone = Objects.requireNonNull((RVP_BaseBullet) shot.getType().create(helper.getLevel()));
+            // 调用实际克隆读取，先建立 true 模式；随后保持同一 UUID 反复更新身份与配置。
+            readParticleSnapshot(clone, entry);
+            helper.assertTrue(clone.isParticleProjectileVisual(), "初次读取未恢复纯粒子模式");
+            var ordinary = particleConfig("particle_other", false);
+            weapons.put(ordinary);
+            var changed = entry.data().copy();
+            changed.putString("weaponId", ordinary.getWeaponId().toString());
+            clone.readData(changed);
+            helper.assertTrue(clone.getWeaponId().equals(ordinary.getWeaponId()) && !clone.isParticleProjectileVisual(),
+                    "武器身份变化未清理旧模式");
+            // 同一武器索引由 false 重新变为 true，沿用真实配置解析入口。
+            weapons.put(particleConfig("particle_other", true));
+            clone.readData(changed);
+            helper.assertTrue(clone.isParticleProjectileVisual(), "配置重新启用后未恢复纯粒子模式");
+            weapons.remove(ordinary.getWeaponId());
+            clone.readData(changed);
+            helper.assertTrue(!clone.isParticleProjectileVisual(), "配置暂缺时仍遗留旧模式");
+            weapons.put(enabled);
+            clone.readData(entry.data());
+            clone.readData(entry.data());
+            helper.assertTrue(clone.getWeaponId().equals(id) && clone.isParticleProjectileVisual()
+                    && clone.getUUID().equals(shot.getUUID()), "配置恢复或重复读取导致身份/模式错误");
+        } finally {
+            shot.discard();
+        }
+        helper.succeed();
+    }
+
+    /** 本场景只准备内存配置，不读取或改写根权威载具包。 */
+    private static RVP_WeaponData particleConfig(String name, boolean enabled) {
+        var data = GsonUtil.GSON.fromJson("""
+                {"life":100,"fire_data":{"require_lock":false},"guidance_data":{"guidance_type":"NONE"},
+                 "effects_data":{"particle_projectile_data":{"enabled":%s,"particle_type":"rvp:white_phosphorus"}}}
+                """.formatted(enabled), RVP_WeaponData.class);
+        data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_" + name));
+        data.setWeaponKind(BOMB);
+        return data;
+    }
+
+    /** 复用本类正常生成入口后赋予场景独立身份，避免覆盖其它测试的索引。 */
+    private static RVP_BaseBullet spawnParticleProjectile(GameTestHelper helper, String name, boolean enabled) {
+        var data = particleConfig(name, enabled);
+        var id = data.getWeaponId();
+        var shot = spawn(helper, BOMB, data, helper.absoluteVec(new Vec3(1, 8, 1)), null, null);
+        data.setWeaponId(id);
+        shot.setWeaponId(id);
+        return shot;
+    }
+
+    /** 直接调用正式快照生产器及编解码，不在测试里重新拼装一份正确数据。 */
+    private static S2CRemoteAmmoEntitySnapshot.Entry particleSnapshot(GameTestHelper helper, RVP_BaseBullet shot)
+            throws ReflectiveOperationException {
+        var method = RVP_RemoteAmmoVisualBroadcastService.class.getDeclaredMethod("buildPacket", ServerLevel.class, List.class);
+        method.setAccessible(true);
+        var packet = (S2CRemoteAmmoEntitySnapshot) method.invoke(null, helper.getLevel(), List.of(shot));
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            S2CRemoteAmmoEntitySnapshot.encode(packet, buffer);
+            return S2CRemoteAmmoEntitySnapshot.decode(buffer).entries().get(0);
+        } finally {
+            buffer.release();
+        }
+    }
+
+    /** 顺序与客户端 updateEntity 一致；在真实 ServerLevel 验证公共数据入口的双端安全。 */
+    private static void readParticleSnapshot(RVP_BaseBullet clone, S2CRemoteAmmoEntitySnapshot.Entry entry) {
+        clone.load(entry.data());
+        clone.setId(entry.entityId());
+        clone.xo = entry.position().x;
+        clone.yo = entry.position().y;
+        clone.zo = entry.position().z;
+        clone.setPos(entry.position());
+        clone.setDeltaMovement(entry.velocity());
+        clone.readData(entry.data());
+    }
+
+    /** 场景内临时提供真实武器索引，结束时原样归还本体管理器。 */
+    private static final class ParticleWeaponIndexes implements AutoCloseable {
+        /** 本体公开配置查询入口，与远程弹体解析配置时相同。 */
+        private final IVehicleWeaponManager manager = CommonAssetsManager.vehicleWeaponManager();
+        /** 本体当前索引字段，只在测试期间替换，不修改加载器。 */
+        private final Field field;
+        /** 原索引对象，关闭场景时恢复其引用。 */
+        private final Map<ResourceLocation, VehicleWeaponIndex<?, ?>> original = manager.getIndexes();
+        /** 包含原条目及本场景条目的临时索引。 */
+        private final Map<ResourceLocation, VehicleWeaponIndex<?, ?>> indexes = new HashMap<>(original);
+
+        private ParticleWeaponIndexes() throws ReflectiveOperationException {
+            field = manager.getClass().getDeclaredField("indexes");
+            field.setAccessible(true);
+            field.set(manager, indexes);
+        }
+
+        /** 按当前 schema 的数据对象替换本场景配置，所有生产读取仍走本体索引。 */
+        private void put(RVP_WeaponData data) {
+            indexes.put(data.getWeaponId(), new VehicleWeaponIndex<>(data.getWeaponId(), null, data));
+        }
+
+        /** 模拟资源暂缺，保留实体和武器身份供后续恢复。 */
+        private void remove(ResourceLocation id) {
+            indexes.remove(id);
+        }
+
+        @Override public void close() throws IllegalAccessException {
+            field.set(manager, original);
+        }
+    }
+
     @GameTest(template = "empty")
     public static void launchTargetState(GameTestHelper helper) {
         var target = RVP_MissileAlertGameTests.spawnTargetVehicle(helper.getLevel(), helper.absoluteVec(new Vec3(1, 8, 10)));

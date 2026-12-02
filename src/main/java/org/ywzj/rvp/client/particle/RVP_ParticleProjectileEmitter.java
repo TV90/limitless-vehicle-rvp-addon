@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -13,43 +14,160 @@ import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.weapon.data.RVP_ParticleProjectileData;
 
 import java.util.Map;
-import java.util.WeakHashMap;
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.DoubleSupplier;
 
-/** 客户端按实体 Tick 生成纯粒子弹体主体和实际历史路径尾迹。 */
+/** 真实实体和获授权克隆共用客户端视觉刻，生成纯粒子主体和实际历史路径尾迹。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ParticleProjectileEmitter {
 
     /** 判定主体是否确实移动的最小距离平方，避免静止位置反复堆积尾迹。 */
     private static final double MIN_MOVEMENT_SQR = 1.0E-12D;
-    /** 每个客户端实体的上一视觉采样状态；弱引用保证实体移除后自动清理。 */
-    private static final Map<RVP_BaseBullet, TrailState> TRAIL_STATES = new WeakHashMap<>();
+    /** 同一飞行 UUID 共用采样声明；实体只保留弱引用，不让克隆重建或整数 ID 复用串接路径。 */
+    private static final Map<UUID, SourceState> TRAIL_STATES = new HashMap<>();
+    /** 当前视觉刻所属客户端世界；卸载和换世界时清空。 */
+    private static ClientLevel sampleLevel;
+    /** 在客户端 START 推进的采样刻，与飞行年龄和发动机时间线无关。 */
+    private static long visualTick;
 
     private RVP_ParticleProjectileEmitter() {}
 
     public static void tick(RVP_BaseBullet projectile) {
+        if (projectile == null) return;
+        // 调用共用采样入口，真实实体仍只由原有实体 Tick 发射。
+        tick(projectile, projectile.position(), visualTick);
+    }
+
+    /** 克隆直接消费本帧冻结显示位置和独立视觉刻，不重算外推，不推进实体 Tick。 */
+    public static void tick(RVP_BaseBullet projectile, Vec3 displayPosition, long sampleTick) {
         if (projectile == null || !projectile.level().isClientSide()
                 || !projectile.isAlive() || !projectile.isParticleProjectileVisual()) {
+            // 模式关闭也必须断链，不能在同一刻恢复配置后连接到关闭前的路径。
+            if (projectile != null) stopSource(projectile);
             return;
         }
+        if (!(projectile.level() instanceof ClientLevel level)) return;
+        Player player = Minecraft.getInstance().player;
+        // 调用同一采样入口；提交边界可捕获参数，测试不需要启动完整客户端或替换发射算法。
+        sample(projectile, displayPosition, sampleTick,
+                player == null ? null : player.position(), Minecraft.getInstance().isPaused(), level.random, new ParticleOutput() {
+                    @Override public void body(Vec3 position, float startScale, float targetScale,
+                                               RVP_ParticleProjectileData data) {
+                        // 调用既有主体工厂，保留尺寸、颜色、生长、寿命和 HITL 提交门。
+                        add(RVP_WhitePhosphorusParticle.createBody(level, position, startScale, targetScale,
+                                data.getBodyColorRgb(), data.getBodyEndColorRgb(),
+                                data.getBodyLifetimeTicks(), data.isFullBright()), position);
+                    }
+
+                    @Override public void trail(Vec3 position, float startScale, RVP_ParticleProjectileData data,
+                                                RVP_TrailLifetimeGate lifetimeGate) {
+                        // 调用既有尾迹工厂，原始点和初段附加点共用全部外观与寿命参数。
+                        spawnTrail(level, position, startScale, data, lifetimeGate);
+                    }
+                });
+    }
+
+    /** 客户端 START 先推进一次，使随后真实实体 Tick 与多帧绘制共用同一个刻；暂停只断链。 */
+    public static void beginTick(ClientLevel level, boolean paused) {
+        if (sampleLevel != level) {
+            // 调用世界清理，不能把同 UUID 或同整数 ID 的旧连接采样带入新世界。
+            clear();
+            sampleLevel = level;
+        }
+        if (level == null) return;
+        if (paused) {
+            TRAIL_STATES.values().forEach(state -> state.interrupted = true);
+            return;
+        }
+        visualTick++;
+        // 弱引用的来源释放后回收本地采样；这里不读取或修改授权历史表。
+        TRAIL_STATES.entrySet().removeIf(entry -> {
+            SourceState state = entry.getValue();
+            RVP_BaseBullet source = state.source.get();
+            boolean removed = source == null || !source.isAlive() || !entry.getKey().equals(source.getUUID());
+            // 断流只释放旧粒子的追踪寿命门，不补点、不清粒子，也不能由缓存恢复授权。
+            if (removed || state.trail.tick() < visualTick - 1) state.releaseTrail();
+            return removed;
+        });
+    }
+
+    /** @return 当前客户端视觉采样刻，不是飞行年龄或发动机进度。 */
+    public static long visualTick() { return visualTick; }
+
+    /** 清除本地来源和时钟；已提交粒子仍交给粒子引擎按原寿命正常消散。 */
+    public static void clear() {
+        TRAIL_STATES.values().forEach(SourceState::releaseTrail);
+        TRAIL_STATES.clear();
+        sampleLevel = null;
+        visualTick = 0;
+    }
+
+    /** 帧前选定来源后断开退出名单的普通克隆；真实实体和虚拟显示不受这个名单支配。 */
+    public static void retainRemoteSources(Set<RVP_BaseBullet> sources) {
+        for (SourceState state : TRAIL_STATES.values()) {
+            RVP_BaseBullet source = state.source.get();
+            if (source != null && source.isRemoteVisualClone() && !sources.contains(source)) {
+                // 调用不撤销同刻声明的断链入口，重入只能从当前位置开始。
+                stopSource(source);
+            }
+        }
+    }
+
+    /** 来源失效只断历史并释放追踪寿命门；保留本刻声明，防止恢复后重复发射。 */
+    public static void stopSource(RVP_BaseBullet projectile) {
+        SourceState state = TRAIL_STATES.get(projectile.getUUID());
+        if (state != null && state.source.get() == projectile) {
+            state.interrupted = true;
+            state.releaseTrail();
+        }
+    }
+
+    /** 生产采样与粒子提交之间的窄边界；只替换最终提交，不在测试中重写采样规则。 */
+    interface ParticleOutput {
+        /** 提交主体；位置单位格，尺寸为倍率，其余参数读取同一份类型化配置。 */
+        void body(Vec3 position, float startScale, float targetScale, RVP_ParticleProjectileData data);
+        /** 提交历史尾迹；寿命门为 null 时从出生开始计时。 */
+        void trail(Vec3 position, float startScale, RVP_ParticleProjectileData data, RVP_TrailLifetimeGate lifetimeGate);
+    }
+
+    /** 统一执行主体、闪动和尾迹采样，提交口只负责创建真实粒子。 */
+    static void sample(RVP_BaseBullet projectile, Vec3 displayPosition, long visualTick,
+                       Vec3 observerPosition, boolean paused, RandomSource random, ParticleOutput output) {
         // 调用本项目弹体配置读取接口：取得当前武器的纯粒子主体与尾迹参数。
         RVP_ParticleProjectileData data = projectile.getParticleProjectileData();
         ResourceLocation particleType = ResourceLocation.tryParse(data.getParticleType());
-        if (!data.isEnabled() || !RVP_ParticleIds.WHITE_PHOSPHORUS.equals(particleType)
-                || !(projectile.level() instanceof ClientLevel level)) {
+        SourceState state = TRAIL_STATES.get(projectile.getUUID());
+        if (paused || !projectile.isAlive() || !projectile.isParticleProjectileVisual()
+                || !data.isEnabled() || !RVP_ParticleIds.WHITE_PHOSPHORUS.equals(particleType)
+                || displayPosition == null || !Double.isFinite(displayPosition.lengthSqr())) {
+            if (state != null) state.interrupted = true;
             return;
         }
-        Vec3 projectilePosition = projectile.position();
-        Player player = Minecraft.getInstance().player;
-        double distance = player == null ? 0.0D : player.distanceTo(projectile);
-        TrailState previous = TRAIL_STATES.get(projectile);
-        boolean previousContinuous = previous != null && previous.tick() == projectile.tickCount - 1;
+        boolean sameSource = state != null && state.matches(projectile, data);
+        if (state != null && state.trail.tick() == visualTick) {
+            // 同 UUID 即使重建对象也只能认领一次；来源变过就不再连接这一刻之前的路径。
+            if (!sameSource) state.interrupted = true;
+            return;
+        }
+        TrailState previous = sameSource ? state.trail : null;
+        boolean previousContinuous = previous != null && !state.interrupted && previous.tick() == visualTick - 1;
+        if (!sameSource) {
+            if (state != null) state.releaseTrail();
+            state = new SourceState(projectile, data);
+        }
+        Vec3 projectilePosition = displayPosition;
+        double distance = observerPosition == null ? 0.0D : observerPosition.distanceTo(projectilePosition);
         RVP_TrailLifetimeGate trailLifetimeGate = previous != null
+                && (previous.trailLifetimeGate() == null || previous.trailLifetimeGate().shouldPauseLifetime())
                 ? previous.trailLifetimeGate()
                 : createTrailLifetimeGate(projectile, data);
         int flickerInterval = data.getBodyFlickerIntervalTicks();
         boolean keepPreviousSample = previousContinuous
-                && projectile.tickCount - previous.sample().sampleTick() < flickerInterval;
+                && visualTick - previous.sample().sampleTick() < flickerInterval;
         FlickerSample sample;
         if (keepPreviousSample) {
             sample = previous.sample();
@@ -60,10 +178,10 @@ public final class RVP_ParticleProjectileEmitter {
             double startOffsetZ = previousContinuous
                     ? previous.bodyPosition().z - previous.projectilePosition().z
                     : 0.0D;
-            sample = createFlickerSample(level, data, projectile.tickCount,
+            sample = createFlickerSample(random, data, visualTick,
                     startOffsetX, startOffsetZ);
         }
-        int transitionElapsedTicks = projectile.tickCount - sample.sampleTick() + 1;
+        int transitionElapsedTicks = (int) (visualTick - sample.sampleTick() + 1);
         double offsetX = interpolateHorizontalOffset(sample.startOffsetX(), sample.targetOffsetX(),
                 transitionElapsedTicks, flickerInterval);
         double offsetZ = interpolateHorizontalOffset(sample.startOffsetZ(), sample.targetOffsetZ(),
@@ -74,60 +192,57 @@ public final class RVP_ParticleProjectileEmitter {
                 ? Math.max(bodySampleInterval, 2)
                 : bodySampleInterval;
         boolean bodySpawned = !previousContinuous
-                || projectile.tickCount % effectiveBodySampleInterval == 0;
+                || visualTick % effectiveBodySampleInterval == 0;
 
         if (bodySpawned) {
-            // 调用本项目白磷粒子工厂：在权威同步位置附近创建沿 X/Z 平滑闪动的本 Tick 主体火点。
+            // 调用主体提交口：在实际显示位置附近创建沿 X/Z 平滑闪动的本刻火点。
             int bodyLifetimeTicks = data.getBodyLifetimeTicks();
             float bodyStartScale = resolveBodyStartScale(
                     data.getBodyStartScale(), sample.bodyScale(), bodyLifetimeTicks);
-            add(RVP_WhitePhosphorusParticle.createBody(level, bodyPosition,
-                    bodyStartScale, sample.bodyScale(),
-                    data.getBodyColorRgb(), data.getBodyEndColorRgb(),
-                    bodyLifetimeTicks, data.isFullBright()), bodyPosition);
+            output.body(bodyPosition, bodyStartScale, sample.bodyScale(), data);
         }
 
         boolean trailEligible = distance <= 512.0D;
         int successfulTrailTicks = previous == null ? 0 : previous.successfulTrailTicks();
-        TRAIL_STATES.put(projectile, new TrailState(projectilePosition, bodyPosition,
-                projectile.tickCount, sample.bodyScale(), trailEligible, sample,
-                trailLifetimeGate, successfulTrailTicks));
-        if (!data.isTrailEnabled() || distance > 512.0D || previous == null
-                || previous.tick() != projectile.tickCount - 1 || !previous.trailEligible()) {
+        state.trail = new TrailState(projectilePosition, bodyPosition,
+                visualTick, sample.bodyScale(), trailEligible, sample,
+                trailLifetimeGate, successfulTrailTicks);
+        state.interrupted = false;
+        TRAIL_STATES.put(projectile.getUUID(), state);
+        if (!data.isTrailEnabled() || distance > 512.0D || !previousContinuous || !previous.trailEligible()) {
             return;
         }
         if (projectilePosition.distanceToSqr(previous.projectilePosition()) <= MIN_MOVEMENT_SQR) {
             return;
         }
-        // 调用本项目白磷粒子工厂：把上一 Tick 的实际平滑主体位置沉积为原始历史尾迹点。
-        spawnTrail(level, previous.bodyPosition(), previous.bodyScale(), data, trailLifetimeGate);
+        // 调用尾迹提交口：把上一视觉刻的实际平滑主体位置沉积为原始历史点。
+        output.trail(previous.bodyPosition(), previous.bodyScale(), data, trailLifetimeGate);
         float initialSpread = data.getTrailInitialSpread();
         int initialExtraCount = resolveInitialExtraCount(data.getTrailInitialExtraCount(),
                 data.getTrailInitialExtraTicks(), initialSpread, successfulTrailTicks);
         for (int index = 0; index < initialExtraCount; index++) {
-            Vec3 offset = sampleUniformSphereOffset(initialSpread, level.random::nextDouble);
+            Vec3 offset = sampleUniformSphereOffset(initialSpread, random::nextDouble);
             // 调用本项目白磷粒子工厂：附加点完整复用原尾迹的外观、寿命、全亮与落地寿命门。
-            spawnTrail(level, previous.bodyPosition().add(offset), previous.bodyScale(),
-                    data, trailLifetimeGate);
+            output.trail(previous.bodyPosition().add(offset), previous.bodyScale(), data, trailLifetimeGate);
         }
-        TRAIL_STATES.put(projectile, new TrailState(projectilePosition, bodyPosition,
-                projectile.tickCount, sample.bodyScale(), trailEligible, sample,
-                trailLifetimeGate, nextSuccessfulTrailTicks(successfulTrailTicks, true)));
+        state.trail = new TrailState(projectilePosition, bodyPosition,
+                visualTick, sample.bodyScale(), trailEligible, sample,
+                trailLifetimeGate, nextSuccessfulTrailTicks(successfulTrailTicks, true));
     }
 
     /** 按当前配置生成一组可跨 Tick 保持的主体尺寸与水平目标点随机样本。 */
-    private static FlickerSample createFlickerSample(ClientLevel level,
+    private static FlickerSample createFlickerSample(RandomSource random,
                                                       RVP_ParticleProjectileData data,
-                                                      int sampleTick,
+                                                      long sampleTick,
                                                       double startOffsetX,
                                                       double startOffsetZ) {
         // 调用本项目纯粒子配置读取接口：按当前幅度生成可由闪动间隔复用的尺寸和目标位置样本。
         float flicker = data.getBodyFlicker();
         float bodyScale = Math.max(data.getBodyScale()
-                * (1.0f + (level.random.nextFloat() * 2.0f - 1.0f) * flicker), 0.0f);
+                * (1.0f + (random.nextFloat() * 2.0f - 1.0f) * flicker), 0.0f);
         float horizontalFlicker = data.getBodyHorizontalFlicker();
-        double targetOffsetX = horizontalFlicker > 0.0f ? randomSigned(level, horizontalFlicker) : 0.0D;
-        double targetOffsetZ = horizontalFlicker > 0.0f ? randomSigned(level, horizontalFlicker) : 0.0D;
+        double targetOffsetX = horizontalFlicker > 0.0f ? randomSigned(random, horizontalFlicker) : 0.0D;
+        double targetOffsetZ = horizontalFlicker > 0.0f ? randomSigned(random, horizontalFlicker) : 0.0D;
         return new FlickerSample(bodyScale, startOffsetX, startOffsetZ,
                 targetOffsetX, targetOffsetZ, sampleTick);
     }
@@ -240,8 +355,8 @@ public final class RVP_ParticleProjectileEmitter {
     }
 
     /** 在指定幅度内生成单轴均匀随机偏移，供主体 X/Z 闪动共用。 */
-    private static double randomSigned(ClientLevel level, float amplitude) {
-        return (level.random.nextDouble() * 2.0D - 1.0D) * amplitude;
+    private static double randomSigned(RandomSource random, float amplitude) {
+        return (random.nextDouble() * 2.0D - 1.0D) * amplitude;
     }
 
     private static void add(Particle particle, Vec3 position) {
@@ -262,9 +377,9 @@ public final class RVP_ParticleProjectileEmitter {
     /**
      * 上一客户端 Tick 的主体与尾迹采样状态。
      *
-     * @param projectilePosition 权威同步弹体位置，仅用于判断实体是否真实移动
+     * @param projectilePosition 调用方实际显示位置，仅用于判断主体是否真实移动
      * @param bodyPosition 已叠加水平闪动的主体位置，供下一 Tick 沉积尾迹
-     * @param tick 实体采样 Tick，用于拒绝追踪中断后的跨 Tick 连接
+     * @param tick 独立视觉采样刻，用于拒绝追踪中断后的跨 Tick 连接
      * @param bodyScale 主体本次随机目标尺寸，供对应尾迹继承
      * @param trailEligible 本 Tick 是否处于允许尾迹采样的距离内，避免跨越 512 格边界连接
      * @param sample 当前保持中的尺寸与水平目标点随机样本
@@ -272,7 +387,7 @@ public final class RVP_ParticleProjectileEmitter {
      * @param successfulTrailTicks 已成功沉积原始尾迹的 Tick 数，只由真实移动的连续近距尾迹推进
      */
     private record TrailState(Vec3 projectilePosition, Vec3 bodyPosition,
-                              int tick, float bodyScale, boolean trailEligible,
+                              long tick, float bodyScale, boolean trailEligible,
                               FlickerSample sample, RVP_TrailLifetimeGate trailLifetimeGate,
                               int successfulTrailTicks) {}
 
@@ -280,14 +395,48 @@ public final class RVP_ParticleProjectileEmitter {
      * 主体尺寸与水平闪动目标点随机样本。
      *
      * @param bodyScale 主体本次随机目标尺寸
-     * @param startOffsetX 本轮开始时相对权威位置的 X 实际偏移，单位格
-     * @param startOffsetZ 本轮开始时相对权威位置的 Z 实际偏移，单位格
-     * @param targetOffsetX 本轮随机目标点相对权威位置的 X 偏移，单位格
-     * @param targetOffsetZ 本轮随机目标点相对权威位置的 Z 偏移，单位格
-     * @param sampleTick 本组随机值开始生效的实体 Tick
+     * @param startOffsetX 本轮开始时相对实际显示位置的 X 偏移，单位格
+     * @param startOffsetZ 本轮开始时相对实际显示位置的 Z 偏移，单位格
+     * @param targetOffsetX 本轮随机目标点相对实际显示位置的 X 偏移，单位格
+     * @param targetOffsetZ 本轮随机目标点相对实际显示位置的 Z 偏移，单位格
+     * @param sampleTick 本组随机值开始生效的视觉刻
      */
     private record FlickerSample(float bodyScale,
                                  double startOffsetX, double startOffsetZ,
                                  double targetOffsetX, double targetOffsetZ,
-                                 int sampleTick) {}
+                                 long sampleTick) {}
+
+    /** 同一飞行当前认领的对象和配置；来源切换只断历史，不绕过同刻去重。 */
+    private static final class SourceState {
+        /** 来源实体弱引用，避免本地粒子采样延长实体的生命周期。 */
+        private final WeakReference<RVP_BaseBullet> source;
+        /** 采样时的整数 ID，防止同对象重新绑定编号后复用旧路径。 */
+        private final int entityId;
+        /** 采样时的武器身份，身份变化后不连接旧配置的路径。 */
+        private final ResourceLocation weaponId;
+        /** 本轮类型化配置对象，配置重载后重新播种闪动与寿命门。 */
+        private final RVP_ParticleProjectileData data;
+        /** 上一轮实际主体及尾迹采样。 */
+        private TrailState trail;
+        /** 暂停、无效输入或同刻来源切换后必须重新播种。 */
+        private boolean interrupted;
+
+        private SourceState(RVP_BaseBullet projectile, RVP_ParticleProjectileData data) {
+            source = new WeakReference<>(projectile);
+            entityId = projectile.getId();
+            weaponId = projectile.getWeaponId();
+            this.data = data;
+        }
+
+        /** 核对实际对象、编号和武器配置，不把相同 ID 当作连续飞行。 */
+        private boolean matches(RVP_BaseBullet projectile, RVP_ParticleProjectileData config) {
+            return source.get() == projectile && entityId == projectile.getId()
+                    && Objects.equals(weaponId, projectile.getWeaponId()) && data == config;
+        }
+
+        /** 释放已排出尾迹的寿命门，粒子仍由原引擎继续 Tick 和消散。 */
+        private void releaseTrail() {
+            if (trail != null && trail.trailLifetimeGate() != null) trail.trailLifetimeGate().release();
+        }
+    }
 }

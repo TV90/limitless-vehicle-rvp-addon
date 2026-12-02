@@ -72,7 +72,7 @@ public final class RemoteWorldDepthGpuRegression {
                     "multiple-transparent-layers", "external-samplers", "cross-stage", "new-world-occluder",
                     "particle-batch-exception", "retained-far", "depth24-stencil", "viewport-offset",
                     "particles-target-switch", "invalid-projection", "state-and-exception", "resize-and-release",
-                    "high-ammo-model", "high-ammo-particles", "high-ammo-cross-stage")) {
+                    "high-ammo-model", "high-ammo-particles", "high-ammo-cross-stage", "particle-only-source")) {
                 try {
                     reset(16);
                     switch (name) {
@@ -168,6 +168,7 @@ public final class RemoteWorldDepthGpuRegression {
                         case "high-ammo-model" -> highAmmoModel();
                         case "high-ammo-particles" -> highAmmoParticles();
                         case "high-ammo-cross-stage" -> highAmmoCrossStage();
+                        case "particle-only-source" -> particleOnlySource();
                     }
                     require(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL error");
                     System.out.println("PASS " + name);
@@ -233,6 +234,23 @@ public final class RemoteWorldDepthGpuRegression {
         color(.025F, .05F, .6F);
         reset(16); wall(120);
         RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(distance, 0, 0, 1, .5F, false));
+        color(.35F, .35F, .35F);
+    }
+
+    /** 不提交任何普通模型，只经生产来源标记和冻结位置需求进入既有远粒子通道。 */
+    private static void particleOnlySource() throws Exception {
+        Vec3 displayed = new Vec3(0, 0, -700);
+        var entries = List.of(new RVP_RemoteAmmoVisualRenderer.AmmoRenderEntry(null, displayed, false));
+        require(RVP_RemoteAmmoVisualRenderer.needsParticleProjection(!entries.isEmpty(), false, false),
+                "particle source lost because it submitted no model geometry");
+        var demands = RVP_RemoteAmmoVisualRenderer.ordinaryProjectionDemands(Vec3.ZERO, new Matrix4f(), entries);
+        ProjectionPlan particles = RVP_RemoteVehicleProjection.planDistantParticles(WORLD, demands).orElseThrow();
+        require(particles.offscreenFarPlane() >= 748, "particle-only frozen position not covered");
+        // 诊断片元只提供输入，投影、前景遮挡、混合和合回仍走正式通道及 shader。
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(700, 0, 0, 1, .5F, false));
+        color(.025F, .05F, .6F);
+        reset(16); wall(120);
+        RVP_RemoteWorldRenderPass.render(WORLD, particles, new Camera(), () -> geometry(700, 0, 0, 1, .5F, false));
         color(.35F, .35F, .35F);
     }
 
