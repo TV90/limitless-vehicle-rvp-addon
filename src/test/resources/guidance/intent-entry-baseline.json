@@ -1,0 +1,2658 @@
+{
+  "entity": {
+    "input": {
+      "type": "rvp:missile",
+      "life": 1000,
+      "projectile_data": {
+        "velocity": 5,
+        "gravity": -0.04,
+        "drag": 0.01,
+        "has_rocket_engine": true,
+        "mass": 100,
+        "fuel_mass": 10,
+        "thrust": 5,
+        "motor_burn_time": 8,
+        "ignition_delay_tick": 2,
+        "inherit_vehicle_velocity": true,
+        "turning_factor": {
+          "[[0,inf]]": 0.3
+        }
+      },
+      "guidance_data": {
+        "guidance_type": "IR",
+        "max_guidance_angle": 180,
+        "predict_target_pos": true,
+        "predict_target_pos_start_tick": 0,
+        "ppn_lead_feedforward_ticks": 0
+      },
+      "fuse_data": {
+        "delay_tick": 12
+      }
+    },
+    "workshop": {
+      "points": [
+        {
+          "distance": 0.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 6.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 12.050132229954027,
+          "speed": 6.050132229954026,
+          "pulse": 1
+        },
+        {
+          "distance": 18.151291952346565,
+          "speed": 6.10115972239254,
+          "pulse": 1
+        },
+        {
+          "distance": 24.30438743379996,
+          "speed": 6.153095481453394,
+          "pulse": 1
+        },
+        {
+          "distance": 30.510340532907907,
+          "speed": 6.205953099107949,
+          "pulse": 1
+        },
+        {
+          "distance": 36.77008732322424,
+          "speed": 6.259746790316334,
+          "pulse": 1
+        },
+        {
+          "distance": 43.08457878598066,
+          "speed": 6.31449146275642,
+          "pulse": 1
+        },
+        {
+          "distance": 49.45478147656767,
+          "speed": 6.370202690587006,
+          "pulse": 1
+        },
+        {
+          "distance": 55.881678299008485,
+          "speed": 6.426896822440819,
+          "pulse": 1
+        },
+        {
+          "distance": 62.36626925881755,
+          "speed": 6.484590959809069,
+          "pulse": 1
+        },
+        {
+          "distance": 68.85323538040723,
+          "speed": 6.486966121589675,
+          "pulse": 0
+        }
+      ],
+      "marks": [
+        {
+          "sample": 2,
+          "key": "ignition"
+        },
+        {
+          "sample": 11,
+          "key": "burnout"
+        },
+        {
+          "sample": 11,
+          "key": "end"
+        }
+      ],
+      "peak": 6.486966121589675
+    },
+    "simulation": [
+      {
+        "tick": 0,
+        "position": [
+          0.0,
+          100.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": 0.0,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": null,
+        "direct": false,
+        "guidanceApplied": false
+      },
+      {
+        "tick": 1,
+        "position": [
+          0.0,
+          100.0,
+          6.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": -0.0,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 2,
+        "position": [
+          0.0,
+          99.96000000089407,
+          12.05
+        ],
+        "velocity": [
+          0.0,
+          -0.03999999910593033,
+          6.05
+        ],
+        "xRot": 0.37880954146385193,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.25,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 3,
+        "position": [
+          0.0,
+          99.87981687894715,
+          18.15063280529978
+        ],
+        "velocity": [
+          0.0,
+          -0.08018312194692223,
+          6.10063280529978
+        ],
+        "xRot": 0.7530186176300049,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.5,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 4,
+        "position": [
+          0.0,
+          99.7592640475689,
+          24.302547224302117
+        ],
+        "velocity": [
+          0.0,
+          -0.12055283137824716,
+          6.151914419002337
+        ],
+        "xRot": 1.1226236820220947,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.75,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 5,
+        "position": [
+          0.0,
+          99.59815632039198,
+          30.506408777284374
+        ],
+        "velocity": [
+          0.0,
+          -0.16110772717692534,
+          6.203861552982258
+        ],
+        "xRot": 1.4875764846801758,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 6,
+        "position": [
+          0.0,
+          99.39630996372472,
+          36.76290044012352
+        ],
+        "velocity": [
+          0.0,
+          -0.20184635666726297,
+          6.25649166283915
+        ],
+        "xRot": 1.8478302955627441,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 7,
+        "position": [
+          0.0,
+          99.15353763893215,
+          43.07272326105428
+        ],
+        "velocity": [
+          0.0,
+          -0.24277232479256886,
+          6.309822820930753
+        ],
+        "xRot": 2.203385353088379,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 8,
+        "position": [
+          0.0,
+          98.86965862918291,
+          49.436597476262
+        ],
+        "velocity": [
+          0.0,
+          -0.28387900974923963,
+          6.363874215207724
+        ],
+        "xRot": 2.5541505813598633,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 9,
+        "position": [
+          0.0,
+          98.54448858231001,
+          55.855263007890564
+        ],
+        "velocity": [
+          0.0,
+          -0.32517004687289847,
+          6.4186655316285615
+        ],
+        "xRot": 2.9001288414001465,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 10,
+        "position": [
+          0.0,
+          98.1778500108918,
+          62.329480804195065
+        ],
+        "velocity": [
+          0.0,
+          -0.36663857141820866,
+          6.474217796304502
+        ],
+        "xRot": 3.241230010986328,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 11,
+        "position": [
+          0.0,
+          97.77273067004717,
+          68.80378445650592
+        ],
+        "velocity": [
+          0.0,
+          -0.4051193408446358,
+          6.474303652310865
+        ],
+        "xRot": 3.5805249214172363,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      }
+    ]
+  },
+  "point": {
+    "input": {
+      "type": "rvp:missile",
+      "life": 1000,
+      "projectile_data": {
+        "velocity": 5,
+        "gravity": -0.04,
+        "drag": 0.01,
+        "has_rocket_engine": true,
+        "mass": 100,
+        "fuel_mass": 10,
+        "thrust": 5,
+        "motor_burn_time": 8,
+        "ignition_delay_tick": 2,
+        "inherit_vehicle_velocity": true,
+        "turning_factor": {
+          "[[0,inf]]": 0.3
+        }
+      },
+      "guidance_data": {
+        "guidance_type": "GPS",
+        "max_guidance_angle": 180,
+        "predict_target_pos": true,
+        "predict_target_pos_start_tick": 0,
+        "ppn_lead_feedforward_ticks": 0
+      },
+      "fuse_data": {
+        "delay_tick": 12
+      }
+    },
+    "workshop": {
+      "points": [
+        {
+          "distance": 0.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 6.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 12.050132229954027,
+          "speed": 6.050132229954026,
+          "pulse": 1
+        },
+        {
+          "distance": 18.15121328638788,
+          "speed": 6.101081056433853,
+          "pulse": 1
+        },
+        {
+          "distance": 24.304018447583978,
+          "speed": 6.152805161196099,
+          "pulse": 1
+        },
+        {
+          "distance": 30.509299426643015,
+          "speed": 6.205280979059034,
+          "pulse": 1
+        },
+        {
+          "distance": 36.76779703340449,
+          "speed": 6.258497606761473,
+          "pulse": 1
+        },
+        {
+          "distance": 43.08025033222453,
+          "speed": 6.312453298820039,
+          "pulse": 1
+        },
+        {
+          "distance": 49.447403306106445,
+          "speed": 6.367152973881919,
+          "pulse": 1
+        },
+        {
+          "distance": 55.870009830258645,
+          "speed": 6.422606524152199,
+          "pulse": 1
+        },
+        {
+          "distance": 62.34883741700605,
+          "speed": 6.4788275867474034,
+          "pulse": 1
+        },
+        {
+          "distance": 68.82833319162089,
+          "speed": 6.4794957746148345,
+          "pulse": 0
+        }
+      ],
+      "marks": [
+        {
+          "sample": 2,
+          "key": "ignition"
+        },
+        {
+          "sample": 11,
+          "key": "burnout"
+        },
+        {
+          "sample": 11,
+          "key": "end"
+        }
+      ],
+      "peak": 6.4794957746148345
+    },
+    "simulation": [
+      {
+        "tick": 0,
+        "position": [
+          0.0,
+          100.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": 0.0,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": null,
+        "direct": false,
+        "guidanceApplied": false
+      },
+      {
+        "tick": 1,
+        "position": [
+          0.0,
+          100.0,
+          6.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": -0.0,
+        "yRot": -0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 2,
+        "position": [
+          0.0,
+          99.96000000089407,
+          12.05
+        ],
+        "velocity": [
+          0.0,
+          -0.03999999910593033,
+          6.05
+        ],
+        "xRot": 0.37880954146385193,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 3,
+        "position": [
+          0.0,
+          99.89181565766613,
+          18.15070003790668
+        ],
+        "velocity": [
+          0.0,
+          -0.06818434322794589,
+          6.100700037906682
+        ],
+        "xRot": 0.6403383612632751,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 4,
+        "position": [
+          0.0,
+          99.80382137093012,
+          24.302875942181785
+        ],
+        "velocity": [
+          0.0,
+          -0.0879942867359988,
+          6.1521759042751025
+        ],
+        "xRot": 0.8194429874420166,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 5,
+        "position": [
+          0.0,
+          99.70195145643058,
+          30.50732068362253
+        ],
+        "velocity": [
+          0.0,
+          -0.10186991449954208,
+          6.204444741440744
+        ],
+        "xRot": 0.9406468868255615,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 6,
+        "position": [
+          0.0,
+          99.59041757547192,
+          36.76482437816698
+        ],
+        "velocity": [
+          0.0,
+          -0.1115338809586584,
+          6.257503694544446
+        ],
+        "xRot": 1.0211330652236938,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 7,
+        "position": [
+          0.0,
+          99.47220715327038,
+          43.076170743711096
+        ],
+        "velocity": [
+          0.0,
+          -0.11821042220153706,
+          6.311346365544116
+        ],
+        "xRot": 1.073014497756958,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 8,
+        "position": [
+          0.0,
+          99.34944315450271,
+          49.442140111640846
+        ],
+        "velocity": [
+          0.0,
+          -0.12276399876766604,
+          6.365969367929752
+        ],
+        "xRot": 1.1047786474227905,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 9,
+        "position": [
+          0.0,
+          99.22363136091327,
+          55.86351426026949
+        ],
+        "velocity": [
+          0.0,
+          -0.1258117935894411,
+          6.421374148628641
+        ],
+        "xRot": 1.122433066368103,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 10,
+        "position": [
+          0.0,
+          99.0958442559293,
+          62.34108150072319
+        ],
+        "velocity": [
+          0.0,
+          -0.12778710498398616,
+          6.477567240453703
+        ],
+        "xRot": 1.1301637887954712,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 11,
+        "position": [
+          0.0,
+          98.9676118233031,
+          68.81930825937206
+        ],
+        "velocity": [
+          0.0,
+          -0.12823243262619055,
+          6.478226758648872
+        ],
+        "xRot": 1.1339858770370483,
+        "yRot": 0.0,
+        "hasTargetEntity": false,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "GPS",
+        "direct": false,
+        "guidanceApplied": true
+      }
+    ]
+  },
+  "direct": {
+    "input": {
+      "type": "rvp:missile",
+      "life": 1000,
+      "projectile_data": {
+        "velocity": 5,
+        "gravity": -0.04,
+        "drag": 0.01,
+        "has_rocket_engine": true,
+        "mass": 100,
+        "fuel_mass": 10,
+        "thrust": 5,
+        "motor_burn_time": 8,
+        "ignition_delay_tick": 2,
+        "inherit_vehicle_velocity": true,
+        "turning_factor": {
+          "[[0,inf]]": 0.3
+        }
+      },
+      "guidance_data": {
+        "guidance_type": "LBR",
+        "max_guidance_angle": 180,
+        "predict_target_pos": true,
+        "predict_target_pos_start_tick": 0,
+        "ppn_lead_feedforward_ticks": 0
+      },
+      "fuse_data": {
+        "delay_tick": 12
+      }
+    },
+    "workshop": {
+      "points": [
+        {
+          "distance": 0.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 6.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 12.050132229954027,
+          "speed": 6.050132229954026,
+          "pulse": 1
+        },
+        {
+          "distance": 18.151212193328014,
+          "speed": 6.101079963373986,
+          "pulse": 1
+        },
+        {
+          "distance": 24.304014732824868,
+          "speed": 6.152802539496854,
+          "pulse": 1
+        },
+        {
+          "distance": 30.509289244722414,
+          "speed": 6.205274511897544,
+          "pulse": 1
+        },
+        {
+          "distance": 36.7677752335683,
+          "speed": 6.25848598884589,
+          "pulse": 1
+        },
+        {
+          "distance": 43.080212463707404,
+          "speed": 6.3124372301391025,
+          "pulse": 1
+        },
+        {
+          "distance": 49.447342677056824,
+          "speed": 6.367130213349417,
+          "pulse": 1
+        },
+        {
+          "distance": 55.86992160603798,
+          "speed": 6.422578928981152,
+          "pulse": 1
+        },
+        {
+          "distance": 62.34871672712736,
+          "speed": 6.4787951210893775,
+          "pulse": 1
+        },
+        {
+          "distance": 68.82817592082249,
+          "speed": 6.479459193695127,
+          "pulse": 0
+        }
+      ],
+      "marks": [
+        {
+          "sample": 2,
+          "key": "ignition"
+        },
+        {
+          "sample": 11,
+          "key": "burnout"
+        },
+        {
+          "sample": 11,
+          "key": "end"
+        }
+      ],
+      "peak": 6.479459193695127
+    },
+    "simulation": [
+      {
+        "tick": 0,
+        "position": [
+          0.0,
+          100.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": 0.0,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": null,
+        "direct": false,
+        "guidanceApplied": false
+      },
+      {
+        "tick": 1,
+        "position": [
+          0.0,
+          100.0,
+          6.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": -0.0,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 2,
+        "position": [
+          0.0,
+          99.96000000089407,
+          12.05
+        ],
+        "velocity": [
+          0.0,
+          -0.03999999910593033,
+          6.05
+        ],
+        "xRot": -0.0,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 3,
+        "position": [
+          0.0,
+          99.89192473275155,
+          18.15070016287892
+        ],
+        "velocity": [
+          0.0,
+          -0.0680752681425263,
+          6.100700162878917
+        ],
+        "xRot": 0.2647048234939575,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 4,
+        "position": [
+          0.0,
+          99.8041473387546,
+          24.30287654357072
+        ],
+        "velocity": [
+          0.0,
+          -0.08777739399694287,
+          6.152176380691799
+        ],
+        "xRot": 0.44626739621162415,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 5,
+        "position": [
+          0.0,
+          99.70287641278122,
+          30.5073246227763
+        ],
+        "velocity": [
+          0.0,
+          -0.10127092597337672,
+          6.204448079205579
+        ],
+        "xRot": 0.5699175000190735,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 6,
+        "position": [
+          0.0,
+          99.59208156020144,
+          36.76482982638757
+        ],
+        "velocity": [
+          0.0,
+          -0.11079485257978035,
+          6.257505203611272
+        ],
+        "xRot": 0.6511096358299255,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 7,
+        "position": [
+          0.0,
+          99.47462582535728,
+          43.07617421049453
+        ],
+        "velocity": [
+          0.0,
+          -0.11745573484415067,
+          6.311344384106959
+        ],
+        "xRot": 0.705270528793335,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 8,
+        "position": [
+          0.0,
+          99.35283720273596,
+          49.44213954853612
+        ],
+        "velocity": [
+          0.0,
+          -0.12178862262132126,
+          6.365965338041591
+        ],
+        "xRot": 0.7401233315467834,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 9,
+        "position": [
+          0.0,
+          99.22787386351615,
+          55.86350266417159
+        ],
+        "velocity": [
+          0.0,
+          -0.12496333921979903,
+          6.421363115635474
+        ],
+        "xRot": 0.7595400214195251,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 10,
+        "position": [
+          0.0,
+          99.10092480379285,
+          62.341053911154276
+        ],
+        "velocity": [
+          0.0,
+          -0.12694905972329973,
+          6.4775512469826815
+        ],
+        "xRot": 0.7712233662605286,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 11,
+        "position": [
+          0.0,
+          98.97334578634539,
+          68.81925698276815
+        ],
+        "velocity": [
+          0.0,
+          -0.1275790174474556,
+          6.478203071613875
+        ],
+        "xRot": 0.7751869559288025,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "LBR",
+        "direct": true,
+        "guidanceApplied": true
+      }
+    ]
+  },
+  "bomb": {
+    "input": {
+      "type": "rvp:bomb",
+      "life": 1000,
+      "projectile_data": {
+        "velocity": 5,
+        "gravity": -0.04,
+        "drag": 0.01,
+        "has_rocket_engine": true,
+        "mass": 100,
+        "fuel_mass": 10,
+        "thrust": 5,
+        "motor_burn_time": 8,
+        "ignition_delay_tick": 2,
+        "inherit_vehicle_velocity": true,
+        "turning_factor": {
+          "[[0,inf]]": 0.3
+        }
+      },
+      "guidance_data": {
+        "guidance_type": "IR",
+        "max_guidance_angle": 180,
+        "predict_target_pos": true,
+        "predict_target_pos_start_tick": 0,
+        "ppn_lead_feedforward_ticks": 0
+      },
+      "fuse_data": {
+        "delay_tick": 12
+      }
+    },
+    "workshop": {
+      "points": [
+        {
+          "distance": 0.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 6.0,
+          "speed": 6.0,
+          "pulse": 0
+        },
+        {
+          "distance": 12.050132229954027,
+          "speed": 6.050132229954026,
+          "pulse": 1
+        },
+        {
+          "distance": 18.15121328638788,
+          "speed": 6.101081056433853,
+          "pulse": 1
+        },
+        {
+          "distance": 24.304018447583978,
+          "speed": 6.152805161196099,
+          "pulse": 1
+        },
+        {
+          "distance": 30.509299426643015,
+          "speed": 6.205280979059034,
+          "pulse": 1
+        },
+        {
+          "distance": 36.76779703340449,
+          "speed": 6.258497606761473,
+          "pulse": 1
+        },
+        {
+          "distance": 43.08025033222453,
+          "speed": 6.312453298820039,
+          "pulse": 1
+        },
+        {
+          "distance": 49.447403306106445,
+          "speed": 6.367152973881919,
+          "pulse": 1
+        },
+        {
+          "distance": 55.870009830258645,
+          "speed": 6.422606524152199,
+          "pulse": 1
+        },
+        {
+          "distance": 62.34883741700605,
+          "speed": 6.4788275867474034,
+          "pulse": 1
+        },
+        {
+          "distance": 68.82833319162089,
+          "speed": 6.4794957746148345,
+          "pulse": 0
+        }
+      ],
+      "marks": [
+        {
+          "sample": 2,
+          "key": "ignition"
+        },
+        {
+          "sample": 11,
+          "key": "burnout"
+        },
+        {
+          "sample": 11,
+          "key": "end"
+        }
+      ],
+      "peak": 6.4794957746148345
+    },
+    "simulation": [
+      {
+        "tick": 0,
+        "position": [
+          0.0,
+          100.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": 0.0,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": null,
+        "direct": false,
+        "guidanceApplied": false
+      },
+      {
+        "tick": 1,
+        "position": [
+          0.0,
+          100.0,
+          6.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "xRot": -0.0,
+        "yRot": -0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 2,
+        "position": [
+          0.0,
+          99.96000000089407,
+          12.05
+        ],
+        "velocity": [
+          0.0,
+          -0.03999999910593033,
+          6.05
+        ],
+        "xRot": 0.37880954146385193,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.25,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 3,
+        "position": [
+          0.0,
+          99.89181565766613,
+          18.15070003790668
+        ],
+        "velocity": [
+          0.0,
+          -0.06818434322794589,
+          6.100700037906682
+        ],
+        "xRot": 0.6403383612632751,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.5,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 4,
+        "position": [
+          0.0,
+          99.80382137093012,
+          24.302875942181785
+        ],
+        "velocity": [
+          0.0,
+          -0.0879942867359988,
+          6.1521759042751025
+        ],
+        "xRot": 0.8194429874420166,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 0.75,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 5,
+        "position": [
+          0.0,
+          99.70195145643058,
+          30.50732068362253
+        ],
+        "velocity": [
+          0.0,
+          -0.10186991449954208,
+          6.204444741440744
+        ],
+        "xRot": 0.9406468868255615,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 6,
+        "position": [
+          0.0,
+          99.59041757547192,
+          36.76482437816698
+        ],
+        "velocity": [
+          0.0,
+          -0.1115338809586584,
+          6.257503694544446
+        ],
+        "xRot": 1.0211330652236938,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 7,
+        "position": [
+          0.0,
+          99.47220715327038,
+          43.076170743711096
+        ],
+        "velocity": [
+          0.0,
+          -0.11821042220153705,
+          6.311346365544116
+        ],
+        "xRot": 1.073014497756958,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 8,
+        "position": [
+          0.0,
+          99.34944315450271,
+          49.442140111640846
+        ],
+        "velocity": [
+          0.0,
+          -0.12276399876766601,
+          6.365969367929752
+        ],
+        "xRot": 1.1047786474227905,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 9,
+        "position": [
+          0.0,
+          99.22363136091327,
+          55.86351426026949
+        ],
+        "velocity": [
+          0.0,
+          -0.12581179358944108,
+          6.421374148628641
+        ],
+        "xRot": 1.122433066368103,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 10,
+        "position": [
+          0.0,
+          99.0958442559293,
+          62.34108150072319
+        ],
+        "velocity": [
+          0.0,
+          -0.12778710498398616,
+          6.477567240453703
+        ],
+        "xRot": 1.1301637887954712,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      },
+      {
+        "tick": 11,
+        "position": [
+          0.0,
+          98.9676118233031,
+          68.81930825937206
+        ],
+        "velocity": [
+          0.0,
+          -0.12823243262619055,
+          6.478226758648872
+        ],
+        "xRot": 1.1339858770370483,
+        "yRot": 0.0,
+        "hasTargetEntity": true,
+        "targetPos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "lastGuidancePos": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionPosition": [
+          0.0,
+          100.0,
+          1500.0
+        ],
+        "motionVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionAcceleration": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "motionConfidence": 1.0,
+        "phase": "MAIN",
+        "source": "IR",
+        "direct": false,
+        "guidanceApplied": true
+      }
+    ]
+  }
+}
