@@ -36,6 +36,28 @@ class RVP_RemoteEngineLightStateTest {
         assertFalse(RVP_ClientRemoteAmmoVisualState.isMotorBurningFresh(DIMENSION, 7, 102));
     }
 
+    /** 明确燃尽必须在后续空快照中继续生效；真正的新燃烧事实仍可重新点火。 */
+    @Test
+    void explicitBurnoutThenEmptySnapshotsCannotReviveSmokeAndNewBurnCanRecover() {
+        // 调用实际收包及尾烟、灯光出口，验证完整燃尽序列。
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(7), Map.of(7, 100), 100);
+        assertTrue(RVP_ClientRemoteAmmoVisualState.isMotorBurningForTrail(DIMENSION, 7, 100));
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(7), Map.of(), 101);
+        assertFalse(RVP_ClientRemoteAmmoVisualState.isMotorBurningForTrail(DIMENSION, 7, 101));
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(), Map.of(), 102);
+        assertFalse(RVP_ClientRemoteAmmoVisualState.isMotorBurningForTrail(DIMENSION, 7, 102));
+        assertFalse(RVP_ClientRemoteAmmoVisualState.isMotorBurningFresh(DIMENSION, 7, 102));
+        assertTrue(RVP_ClientRemoteAmmoVisualState.containsForTrail(DIMENSION, 7, 102));
+        // 仅重新授权实体不会点火，新的燃烧映射到达才恢复。
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(7), Map.of(), 103);
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(), Map.of(), 104);
+        assertFalse(RVP_ClientRemoteAmmoVisualState.isMotorBurningForTrail(DIMENSION, 7, 104));
+        RVP_ClientRemoteAmmoVisualState.replace(DIMENSION, Set.of(7), Map.of(7, 6), 105);
+        assertTrue(RVP_ClientRemoteAmmoVisualState.isMotorBurningForTrail(DIMENSION, 7, 105));
+        assertTrue(RVP_ClientRemoteAmmoVisualState.isMotorBurningFresh(DIMENSION, 7, 105));
+        assertEquals(5, RVP_ClientRemoteAmmoVisualState.getMotorBurnRemainingTicks(DIMENSION, 7, 106));
+    }
+
     /** 渲染倒计时必须在两份快照之间递减；重复查询不耗时，不改变尾烟使用的原始值。 */
     @Test
     void plumeCountdownAdvancesBetweenSnapshotsAndRejectsExpiredFacts() {
