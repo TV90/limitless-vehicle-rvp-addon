@@ -50,8 +50,7 @@ float celestialGlare(vec2 heatUV) {
     return SkyLight.w * neutral * strength * fade * (0.70 * center + 0.31 * skirt);
 }
 
-// 参照夜视光源提取：只增强局部的高亮核心或高饱和自发光。较宽的邻域压制晴天背景
-// 和受光的亮表面；天空另用天体方向与深度，只让太阳、月亮附近的实际亮像素进入光晕。
+// 天空按深度和天体方向提取光晕，地表仅保留高饱和的局部光源。
 float lightSignal(vec3 color, float lightness, vec2 heatUV, bool sky) {
     float brightest = peak(color);
     float celestial = celestialGlare(heatUV);
@@ -72,15 +71,12 @@ float lightSignal(vec3 color, float lightness, vec2 heatUV, bool sky) {
     vec3 west = texture(DiffuseSampler, texCoord - vec2(radius.x, 0)).rgb;
     vec3 north = texture(DiffuseSampler, texCoord + vec2(0, radius.y)).rgb;
     vec3 south = texture(DiffuseSampler, texCoord - vec2(0, radius.y)).rgb;
-    float surroundingLuma = max(max(luma(east), luma(west)), max(luma(north), luma(south)));
-    float contrast = smoothstep(0.05, 0.27, lightness - surroundingLuma);
-    float whiteSource = smoothstep(0.52, 0.94, lightness) * contrast;
-    // 彩色发光比较同色通道的局部富余。浅色墙面或蓝色天空再亮，也不会抵消红色玻片的峰值。
+    // 沙面等浅色地形的明暗对比只参与冷背景。彩色光源按通道差和邻域识别。
     vec3 neighborColor = max(max(colorExcess(east), colorExcess(west)),
                              max(colorExcess(north), colorExcess(south)));
-    float colorSource = smoothstep(0.105, 0.30, peak(colorExcess(color) - neighborColor))
+    float colorSource = smoothstep(0.15, 0.30, peak(colorExcess(color) - neighborColor))
                       * smoothstep(0.32, 0.68, brightest);
-    return max(celestial, pow(max(whiteSource, colorSource), 0.78));
+    return max(celestial, pow(colorSource, 0.78));
 }
 
 // 热亮度沿用本体白热曲线。把原始场景亮度和局部眩光单独写入同一中间纹理，
@@ -95,8 +91,8 @@ vec4 composeThermal(vec2 heatUV, vec2 p) {
     float vignette = pow(vignetteUV.x * vignetteUV.y * 15.0, 0.25);
     float gray = (0.10 + scene * 0.20 + (noise - 0.5) * 0.06) * vignette;
     float warmth = sceneColor.r - max(sceneColor.g, sceneColor.b);
-    float environment = max(smoothstep(0.92, 1.0, scene),
-                            smoothstep(0.50, 0.90, scene) * smoothstep(0.05, 0.40, warmth));
+    // 暖色火光仍按颜色和亮度显形，浅色地面只保留灰阶细节。
+    float environment = smoothstep(0.50, 0.90, scene) * smoothstep(0.15, 0.40, warmth);
     if (environment > 0.01) {
         gray = mix(gray, 0.50 + environment * 0.50, min(1.0, environment + 0.40));
     }
