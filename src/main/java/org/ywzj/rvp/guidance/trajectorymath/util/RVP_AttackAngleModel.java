@@ -49,7 +49,8 @@ public final class RVP_AttackAngleModel {
         Vec3 body = state.direction();
         if (current.length() <= EPSILON || limits == null || !limits.attackAngleEnabled()) {
             return new RVP_AttackAngleSolution(current, body, 0.0, 0.0, 0.0,
-                    new RVP_AttackAngleState(state.pitchDeg(), state.yawDeg(), 0, 0));
+                    new RVP_AttackAngleState(state.pitchDeg(), state.yawDeg(), 0, 0),
+                    current, Double.POSITIVE_INFINITY, Math.PI);
         }
         Vec3 axis = current.normalize();
         Vec3 desired = valid(desiredDirection) && desiredDirection.lengthSqr() > EPSILON * EPSILON
@@ -89,18 +90,29 @@ public final class RVP_AttackAngleModel {
         }
         double load = Math.sin(angle) / Math.sin(cap);
         // 调用本项目动压过载模型，再按攻角使用率缩放；显式 0 G 不产生法向转向。
-        double normalG = RVP_AeroSteeringModel.availableGs(current.length(), limits) * load;
-        double turn = 2.0 * Math.asin(Mth.clamp(
-                normalG * PhysicsEngine.G / (2.0 * current.length()), 0.0, 1.0));
+        double speed = current.length();
+        double availableG = RVP_AeroSteeringModel.availableGs(speed, limits);
+        double maxLateralStep = availableG * PhysicsEngine.G;
+        double turn = turnForLateralStep(availableG * load * PhysicsEngine.G, speed);
+        // 调用同一弦长换算，将完整转向预算随气动结果交给推进，避免推力再次获得独立预算。
+        double maxTurn = turnForLateralStep(maxLateralStep, speed);
         if (Double.isFinite(limits.turnRateLimitDegPerTick()) && limits.turnRateLimitDegPerTick() > 0) {
-            turn = Math.min(turn, Math.toRadians(limits.turnRateLimitDegPerTick()));
+            double absoluteLimit = Math.toRadians(limits.turnRateLimitDegPerTick());
+            turn = Math.min(turn, absoluteLimit);
+            maxTurn = Math.min(maxTurn, absoluteLimit);
         }
         turn = Double.isFinite(turn) ? Math.min(turn, angle) : 0.0;
         // 调用本项目球面插值积分法向速度，保持速率；推力与诱导阻力由运动阶段各结算一次。
         Vec3 next = angle > EPSILON && turn > 0.0
-                ? RVP_BallisticTrajectoryMath.slerpDirection(axis, body, turn / angle).scale(current.length())
+                ? RVP_BallisticTrajectoryMath.slerpDirection(axis, body, turn / angle).scale(speed)
                 : current;
-        return new RVP_AttackAngleSolution(next, body, angle, Mth.clamp(load, 0.0, 1.0), turn, state);
+        return new RVP_AttackAngleSolution(next, body, angle, Mth.clamp(load, 0.0, 1.0), turn, state,
+                current, maxLateralStep, maxTurn);
+    }
+
+    /** 以制导前速率和速度弦长计算转角，部分气动力和合计预算使用相同刻度。 */
+    private static double turnForLateralStep(double step, double speed) {
+        return 2.0 * Math.asin(Mth.clamp(step / (2.0 * speed), 0.0, 1.0));
     }
 
     /** 返回既有机头响应比例；显式 G 优先，不改变普通制导的响应语义。 */

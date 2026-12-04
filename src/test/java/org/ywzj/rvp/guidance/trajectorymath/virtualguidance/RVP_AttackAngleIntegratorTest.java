@@ -54,9 +54,9 @@ class RVP_AttackAngleIntegratorTest {
         assertEquals(110, result.state().flightDistance(), EPSILON);
     }
 
-    /** 推力沿机头；即使气动为 0 G，侧向推力仍应改变速度分量。 */
+    /** 显式 0 G 禁止侧向推力改变航迹，纵向投影与零重力仍按原规则。 */
     @Test
-    void thrustFollowsBodyAndZeroGravityRemainsZero() {
+    void zeroGKeepsForwardThrustAndZeroGravity() {
         var target = new RVP_VirtualGuidanceInput(new Vec3(1000, 100, 0));
         // 调用本项目虚拟积分器，隔离推力增量与气动转向。
         var coasting = integrator.step(state(), target, parameters(20, 0, false, true, 0, 0.0)).state();
@@ -64,9 +64,10 @@ class RVP_AttackAngleIntegratorTest {
         assertEquals(0.0, coasting.velocity().x, EPSILON);
         assertEquals(0.0, burning.velocity().y, EPSILON);
         Vec3 acceleration = burning.velocity().subtract(coasting.velocity());
-        assertEquals(1.0, acceleration.length(), EPSILON);
-        assertTrue(acceleration.x > 0.0);
-        assertTrue(acceleration.normalize().distanceTo(Vec3.directionFromRotation(burning.xRot(), burning.yRot())) < 0.001);
+        Vec3 body = Vec3.directionFromRotation(burning.xRot(), burning.yRot());
+        assertTrue(body.x > 0.0);
+        assertEquals(0.0, acceleration.x, EPSILON);
+        assertEquals(body.z, acceleration.z, EPSILON);
     }
 
     /** 载荷诱导阻力只扣一次；恒速明确豁免并维持峰值基准。 */

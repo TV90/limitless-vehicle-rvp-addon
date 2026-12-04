@@ -167,8 +167,8 @@ public final class RVP_PIPAttackAngleController {
         }
         // 调用实际姿态误差判据标记不可达请求，不能把理想反解当作已实现的转弯。
         boolean limited = RVP_BallisticTrajectoryMath.angleBetween(steering.bodyDirection(), desiredBody) > 1.0E-4;
-        // 调用本项目推力工具预估运动阶段额外转向；返回值只用于诊断，不提前施加推力。
-        Vec3 predicted = RVP_PropulsionMath.applyThrust(steering.velocity(), steering.bodyDirection(), motor, 1.0);
+        // 调用本项目共用推进工具，预测限幅后的实际速度，不提前向实体施加推力。
+        Vec3 predicted = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
         return new Result(steering, command, requestedVelocity, predicted, requestedTurn, limited);
     }
 
@@ -178,8 +178,8 @@ public final class RVP_PIPAttackAngleController {
         // 调用本项目攻角模型；起始和目标机头相同，单独隔离升力响应供攻角反解。
         var steering = RVP_AttackAngleModel.evaluateBody(velocity,
                 RVP_AttackAngleState.fromDirection(body, 0), limits);
-        // 调用本项目推进公式，计入推力法向分量，避免动力段重复给足气动修正。
-        return RVP_PropulsionMath.applyThrust(steering.velocity(), steering.bodyDirection(), motor, 1.0);
+        // 调用本项目共用推进工具，反解使用与实际运动相同的合计上限。
+        return RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
     }
 
     /** 构造单位轴向与单位切向平面中的方向，支持有界外推而非只做内插。 */

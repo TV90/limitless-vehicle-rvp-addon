@@ -25,7 +25,7 @@ public final class RVP_GuidanceRuntimeGeometry {
             return false;
         }
         return withinAngle(
-                resolveTrackAxis(projectile),
+                resolveTrackAxis(projectile, config),
                 target.subtract(projectile.position()),
                 config.maxGuidanceAngle());
     }
@@ -69,7 +69,7 @@ public final class RVP_GuidanceRuntimeGeometry {
         if (!passesTrackEnvelope(projectile, target, config)) return false;
         // 调用同一瞄准点与角度规则，目标为虚拟记录时只替换地面高度来源。
         Vec3 center = org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(target);
-        return withinAngle(resolveTrackAxis(projectile), center.subtract(projectile.position()), config.maxGuidanceAngle());
+        return withinAngle(resolveTrackAxis(projectile, config), center.subtract(projectile.position()), config.maxGuidanceAngle());
     }
 
     public static boolean passesTrackEnvelope(
@@ -178,9 +178,16 @@ public final class RVP_GuidanceRuntimeGeometry {
         return axisNorm.scale(Math.cos(limitRad)).add(perp.scale(Math.sin(limitRad)));
     }
 
-    private static Vec3 resolveTrackAxis(RVP_BaseBullet projectile) {
+    /** 寻的导引头围绕弹轴跟踪；坐标及人工操控仍围绕速度轴判断指令角。 */
+    static Vec3 resolveTrackAxis(RVP_BaseBullet projectile, RVP_GuidanceActiveConfig config) {
         if (projectile == null) {
             return Vec3.ZERO;
+        }
+        if (config != null && switch (config.guidanceType()) {
+            case IR, AIR, ARH, SARH -> true;
+            default -> false;
+        }) {
+            return projectile.getLookAngle();
         }
         Vec3 motion = projectile.getDeltaMovement();
         if (motion != null && motion.lengthSqr() > 1.0E-8) {

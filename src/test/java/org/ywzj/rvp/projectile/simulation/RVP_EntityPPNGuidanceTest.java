@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileEntitySimulation;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AttackAngleState;
 import org.ywzj.rvp.guidance.*;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PredictiveInterceptMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_ProportionalNavigationMath;
@@ -36,6 +37,8 @@ class RVP_EntityPPNGuidanceTest {
     @EnumSource(value = RVP_EnumGuidanceType.class, names = {"IR", "AIR", "ARH", "SARH"})
     void onlyAuthorizedEntitySeekersExecuteTheAnalyticPPNCommand(RVP_EnumGuidanceType type) {
         var sample = sample("rvp:missile", type, PROJECTILE, "", RVP_GuidancePhase.MAIN);
+        // 调用正式捕获入口，ARH/AIR 的中继实体意图不能冒充弹上寻的。
+        sample.flight.entity().markAutonomousSeekerCatch();
         // 调用正式意图执行器；该几何 PPN 转角为 0.03 弧度，PIP 的提前角约为 0.20 弧度。
         assertTrue(apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, type)));
         assertVector(new Vec3(5 * Math.sin(0.03), 0, 5 * Math.cos(0.03)), sample.flight.entity().getDeltaMovement());
@@ -89,7 +92,7 @@ class RVP_EntityPPNGuidanceTest {
     }
 
     @Test
-    void decoyHoldSecondPulseWaitAndTopAttackKeepTheirOriginalGuidance() {
+    void decoyHoldAndTopAttackKeepTheirOriginalGuidanceWhileSecondPulseWaitAllowsPPN() {
         var jammed = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE, "", RVP_GuidancePhase.MAIN);
         // 调用正式反制保持入口，不能仅在测试里伪造 PPN 资格布尔值。
         jammed.flight.entity().markJamGracePeriod();
@@ -102,7 +105,8 @@ class RVP_EntityPPNGuidanceTest {
         waiting.flight.entity().tickCount = 20;
         assertTrue(waiting.context.data().getProjectileData().usesSecondPulse());
         apply(waiting, RVP_GuidanceIntent.entity(waiting.target, false, 1, RVP_EnumGuidanceType.IR));
-        assertEquals(0, waiting.flight.entity().getDeltaMovement().x, EPSILON);
+        assertVector(new Vec3(5 * Math.sin(0.03), 0, 5 * Math.cos(0.03)),
+                waiting.flight.entity().getDeltaMovement());
         assertEquals(-1, waiting.flight.entity().getSecondPulseStartTick(), "制导只读取等待状态，不能提前点火");
         var topAttack = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE,
                 "\"top_attack_height\":30", RVP_GuidancePhase.MAIN);
@@ -163,7 +167,7 @@ class RVP_EntityPPNGuidanceTest {
         return sample(kind, type, physical, extra, phase, false);
     }
 
-    /** 带前置前馈开关的构造入口；默认关闭时保持既有纯 PPN 断言。 */
+    /** 可保留默认接管窗口的构造入口；显式零窗口用于解析纯 PPN 断言。 */
     private static Sample sample(String kind, RVP_EnumGuidanceType type, String physical, String extra,
                                  RVP_GuidancePhase phase, boolean feedForward) {
         var json = JsonParser.parseString("{\"type\":\"" + kind + "\",\"projectile_data\":{" + physical
@@ -195,31 +199,89 @@ class RVP_EntityPPNGuidanceTest {
         sample.target.setDeltaMovement(velocity);
     }
 
-    /** 远距横穿时前馈请求应等于旧 PIP 的 lead 方向；窗口设为 0 时必须退回纯 PPN。 */
-    @Test
-    void longRangeCrossingUsesThePipLeadRequestUntilTheTerminalHandover() {
+    /** 远距目标也必须在捕获后的固定窗口结束时持续使用 PPN，覆盖默认窗口和显式立即接管。 */
+    @ParameterizedTest
+    @EnumSource(value = RVP_EnumGuidanceType.class, names = {"IR", "AIR", "ARH", "SARH"})
+    void capturedSeekerFinishesHandoverEvenWhenInterceptIsStillFarAway(RVP_EnumGuidanceType type) {
         Vec3 targetPosition = new Vec3(0, 164, 600);
         Vec3 targetVelocity = new Vec3(3.25, 0, 0);
-        Sample enabled = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE, "",
+        Sample enabled = sample("rvp:missile", type, PROJECTILE, "",
                 RVP_GuidancePhase.MAIN, true);
         moveTarget(enabled, targetPosition, targetVelocity);
-        assertTrue(apply(enabled, RVP_GuidanceIntent.entity(enabled.target, false, 1, RVP_EnumGuidanceType.IR)));
-        Vec3 current = enabled.flight.entity().getDeltaMovement();
+        // 调用捕获入口并固定每刻几何，只让接管时钟变化，避免航迹变化掩盖算法选择。
+        enabled.flight.entity().markAutonomousSeekerCatch();
         var intercept = RVP_PredictiveInterceptMath.solve(enabled.flight.entity().position(),
                 new Vec3(0, 0, 5), targetPosition, targetVelocity);
         assertTrue(intercept.usable());
-        // 测试弹 turning_factor=1，方向插值为全量；w=1 时请求应直接指向相遇点。
         Vec3 expectedLead = intercept.point().subtract(enabled.flight.entity().position())
                 .normalize().scale(5);
-        assertVector(expectedLead, current);
-        // 同一几何关闭前馈，必须回到解析 PPN 请求。
-        Sample disabled = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE, "",
+        var ppn = RVP_ProportionalNavigationMath.solve(enabled.flight.entity().position(),
+                new Vec3(0, 0, 5), targetPosition, targetVelocity, 3);
+        for (int tick : new int[]{0, 5, 10, 30}) {
+            enabled.flight.entity().tickCount = tick;
+            enabled.flight.entity().setDeltaMovement(0, 0, 5);
+            assertTrue(apply(enabled, RVP_GuidanceIntent.entity(enabled.target, false, 1, type)));
+            double weight = tick == 0 ? 1.0 : tick == 5 ? 0.5 : 0.0;
+            // 调用球面混合核对中点和两端，PIP 相遇时间始终远大于默认 10 Tick。
+            assertVector(RVP_ProportionalNavigationMath.blendDirectionRequest(new Vec3(0, 0, 5),
+                    ppn.requestedVelocity(), expectedLead, weight), enabled.flight.entity().getDeltaMovement());
+        }
+        Sample disabled = sample("rvp:missile", type, PROJECTILE, "",
                 RVP_GuidancePhase.MAIN, false);
         moveTarget(disabled, targetPosition, targetVelocity);
-        assertTrue(apply(disabled, RVP_GuidanceIntent.entity(disabled.target, false, 1, RVP_EnumGuidanceType.IR)));
-        var ppn = RVP_ProportionalNavigationMath.solve(disabled.flight.entity().position(),
-                new Vec3(0, 0, 5), targetPosition, targetVelocity, 3);
+        disabled.flight.entity().markAutonomousSeekerCatch();
+        assertTrue(apply(disabled, RVP_GuidanceIntent.entity(disabled.target, false, 1, type)));
         assertVector(ppn.requestedVelocity(), disabled.flight.entity().getDeltaMovement());
+    }
+
+    /** 关闭混合也不能让中继目标提前成为弹上寻的，实际捕获后才使用 PPN。 */
+    @ParameterizedTest
+    @EnumSource(value = RVP_EnumGuidanceType.class, names = {"AIR", "ARH"})
+    void relayKeepsPIPUntilTheSeekerActuallyCatches(RVP_EnumGuidanceType type) {
+        var sample = sample("rvp:missile", type, PROJECTILE, "", RVP_GuidancePhase.MAIN);
+        assertTrue(apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, type)));
+        assertEquals(1, sample.flight.entity().getDeltaMovement().x, EPSILON);
+        sample.flight.entity().markAutonomousSeekerCatch();
+        sample.flight.entity().setDeltaMovement(0, 0, 5);
+        assertTrue(apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, type)));
+        assertEquals(5 * Math.sin(0.03), sample.flight.entity().getDeltaMovement().x, EPSILON);
+    }
+
+    /** 机头与速度分离时，同时验证实体/坐标包线入口和正式意图执行，覆盖误拒绝与误放行。 */
+    @ParameterizedTest
+    @EnumSource(value = RVP_EnumGuidanceType.class, names = {"IR", "AIR", "ARH", "SARH"})
+    void seekerTrackAngleUsesBodyInsteadOfVelocity(RVP_EnumGuidanceType type) {
+        var sample = sample("rvp:missile", type, PROJECTILE, "\"max_guidance_angle\":60", RVP_GuidancePhase.MAIN);
+        var missile = sample.flight.entity();
+        missile.markAutonomousSeekerCatch();
+        missile.setAttackAngleState(new RVP_AttackAngleState(0, -30, 0, 0));
+        Vec3 target = missile.position().add(100 * Math.sin(Math.toRadians(70)), 0,
+                100 * Math.cos(Math.toRadians(70)));
+        moveTarget(sample, target, Vec3.ZERO);
+        assertTrue(RVP_GuidanceRuntimeGeometry.passesTrackLimits(missile, sample.target, sample.context.active()));
+        assertTrue(RVP_GuidanceRuntimeGeometry.passesTrackLimits(missile, target, sample.context.active()));
+        assertTrue(apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, type)));
+        missile.setDeltaMovement(0, 0, 5);
+        missile.setAttackAngleState(new RVP_AttackAngleState(0, -70, 0, 0));
+        moveTarget(sample, missile.position().add(0, 0, 100), Vec3.ZERO);
+        assertFalse(RVP_GuidanceRuntimeGeometry.passesTrackLimits(missile, sample.target, sample.context.active()));
+        assertFalse(apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, type)));
+    }
+
+    /** 接管时间保存到正式运行态，重建后不重启；失锁清目标后再开始一次新的接管。 */
+    @Test
+    void handoverClockSurvivesRuntimeRestoreAndRestartsOnTargetLoss() {
+        var sample = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE, "", RVP_GuidancePhase.MAIN, true);
+        sample.flight.entity().tickCount = 20;
+        apply(sample, RVP_GuidanceIntent.entity(sample.target, false, 1, RVP_EnumGuidanceType.IR));
+        sample.flight.entity().tickCount = 25;
+        var saved = sample.flight.entity().saveVirtualRuntimeData();
+        var restored = sample("rvp:missile", RVP_EnumGuidanceType.IR, PROJECTILE, "", RVP_GuidancePhase.MAIN, true);
+        restored.flight.entity().restoreVirtualRuntimeData(saved);
+        assertEquals(5, restored.flight.entity().updatePPNHandoverTicks());
+        assertEquals(5, restored.flight.entity().updatePPNHandoverTicks(), "同刻查询不得增加接管时间");
+        restored.flight.entity().clearTarget();
+        assertEquals(0, restored.flight.entity().updatePPNHandoverTicks());
     }
 
     /** 逐分量比较实体已提交速度，不能只检查理想数学结果。 */

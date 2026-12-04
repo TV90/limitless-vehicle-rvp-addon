@@ -152,7 +152,7 @@ public final class RVP_GuidanceRuntimeMath {
         }
         if (!withinGuidanceAngle && !irGrace && !intent.directMotion()) {
             // 电视弹（HITL_TV/DESIGNATE 追踪路径）与自动制导：超角维持原拒绝规则（行为不变）
-            // 调用本项目诊断记录速度轴超角，避免将停导误判为控制器弱响应。
+            // 调用本项目诊断记录跟踪角超限，避免将停导误判为控制器弱响应。
             noteGuidanceDecision(context, "REJECTED", "GUIDANCE_ANGLE", steeringTarget, null, null);
             return false;
         }
@@ -188,20 +188,22 @@ public final class RVP_GuidanceRuntimeMath {
                     targetMotion.position(), targetMotion.velocity(), context.active().predictTargetPosGain());
             next = ppn.requestedVelocity();
             boolean attackAngle = RVP_ProjectileMotion.usesAttackAngle(projectile);
-            RVP_AeroSteeringLimits limits = context.data().getProjectileData().resolveAeroSteeringLimits(
-                    context.data().getProjectileVelocity(), projectile.getY(), factor, projectile.getFlightTickCount());
+            // 调用本项目实体气动预算，使 PPN 请求及其攻角反解共用离架限角。
+            RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                    projectile, context.data(), factor);
             if (!limits.enabled() && rvpMaxGs == null) {
                 // 旧式执行器的 factor 只作用于 PPN 请求一次；PIP 路线已自行应用，不能混合后再乘一次。
                 next = blendDirection(current, next, current.length(), factor);
             }
             branch = "PPN";
-            // 前置前馈：求旧 PIP 分支对同一 steeringTarget 生成的单 Tick 请求，再按剩余相遇时间退坡到纯 PPN。
+            // 调用接管时钟：有效寻的开始后按固定窗口退坡到持续 PPN，不再由剩余相遇时间反复切换。
+            int handoverTicks = projectile.updatePPNHandoverTicks();
             // 目标取 steeringTarget（高抛时为辅助点），与旧 PIP/高抛路线同源，避免边界跳变。
             RVP_TargetMotionState leadMotion = targetMotion.withPosition(steeringTarget);
             intercept = RVP_PredictiveInterceptMath.solve(projectile.position(), current,
                     leadMotion.position(), leadMotion.velocity(), leadMotion.effectiveAcceleration());
             leadWeight = intercept.usable() && ppn.status() == RVP_ProportionalNavigationMath.Status.ACTIVE
-                    ? resolveLeadWeight(intercept.timeTicks(),
+                    ? resolveLeadWeight(handoverTicks,
                         context.data().getGuidanceData().getPpnLeadFeedforwardTicks())
                     : 0.0;
             Vec3 pipRequest = null;
@@ -260,8 +262,9 @@ public final class RVP_GuidanceRuntimeMath {
                 && targetMotion.velocity().lengthSqr() <= 1.0E-8
                 && targetMotion.effectiveAcceleration().lengthSqr() <= 1.0E-8) {
             // 调用固定点控制器；静止实体与相同坐标共享收敛规则，不再取决于是否存在 Entity。
-            RVP_AeroSteeringLimits limits = context.data().getProjectileData().resolveAeroSteeringLimits(
-                    context.data().getProjectileVelocity(), projectile.getY(), factor, projectile.getFlightTickCount());
+            // 调用本项目实体气动预算，使固定点试算和推进使用同一离架限制。
+            RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                    projectile, context.data(), factor);
             var solution = RVP_PointGuidanceController.solve(projectile.position(), current, steeringTarget,
                     projectile.getAttackAngleState(), limits, RVP_ProjectileMotion.resolvePIPMotorState(projectile),
                     RVP_ProjectileMotion.resolveAttackAngleMass(projectile));
@@ -284,8 +287,8 @@ public final class RVP_GuidanceRuntimeMath {
                         current, steeringTarget.subtract(projectile.position()), speed, steeringFactor);
             } else if (RVP_ProjectileMotion.usesAttackAngle(projectile)) {
                 // 调用本项目配置与动力快照，冻结试算预算；不提前点火或写运动速度。
-                RVP_AeroSteeringLimits limits = context.data().getProjectileData().resolveAeroSteeringLimits(
-                        context.data().getProjectileVelocity(), projectile.getY(), factor, projectile.getFlightTickCount());
+                RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                        projectile, context.data(), factor);
                 // 调用原 PIP 单步反解，其他制导路径保持原响应补偿和参数语义。
                 var pip = solvePIPControl(context, current, next, pipMotion, intercept, limits);
                 intercept = pip.intercept();
@@ -387,8 +390,8 @@ public final class RVP_GuidanceRuntimeMath {
             aim = new Vec3(aim.x, overhead.y + loftHeight, aim.z);
         }
 
-        var limits = context.data().getProjectileData().resolveAeroSteeringLimits(
-                context.data().getProjectileVelocity(), projectile.getY(), factor, projectile.getFlightTickCount());
+        // 调用本项目实体气动预算，为高抛点制导保留与推进同一份生效上限。
+        var limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
         Vec3 next;
         if (RVP_ProjectileMotion.usesAttackAngle(projectile)) {
             var solution = RVP_PointGuidanceController.solve(position, current, aim, projectile.getAttackAngleState(),
@@ -412,29 +415,30 @@ public final class RVP_GuidanceRuntimeMath {
                 || type == RVP_EnumGuidanceType.ARH || type == RVP_EnumGuidanceType.SARH;
     }
 
-    /** 复用原预测开关、总飞行时间、诱饵和二脉冲等待门控，不新增配置或武器 ID 特判。 */
+    /** 复用预测开关、总飞行时间和诱饵门控；主动寻的实际捕获前保留中段 PIP。 */
     private static boolean usesEntityPPN(RVP_GuidanceRuntimeContext context, RVP_GuidanceIntent intent) {
         // 调用原资格判定，只改变被授权分支内部的制导律，不改变捕获与反制时序。
         return context.projectile().isMissile() && intent.aimEntity() != null && intent.aimEntity().isAlive()
                 && !intent.directMotion() && isEntityPPNSource(context.active().guidanceType())
-                && intent.sourceType() == context.active().guidanceType() && canUsePredictiveIntercept(context);
+                && intent.sourceType() == context.active().guidanceType() && canUsePredictiveIntercept(context)
+                && (context.active().guidanceType() != RVP_EnumGuidanceType.ARH
+                    && context.active().guidanceType() != RVP_EnumGuidanceType.AIR
+                    || context.projectile().hasAutonomousSeekerCatch());
     }
 
     /**
-     * 前置前馈的退坡权重：剩余相遇时间大于 fullTicks 时保持 1，降到 fullTicks/3 时归零。
+     * 捕获后的短时接管权重：从 PIP 的 1 平滑退到 PPN 的 0，窗口结束后不再混回 PIP。
      *
-     * @param timeTicks 相遇解剩余时间，单位 Tick
-     * @param fullTicks 前馈保持全额的剩余时间，单位 Tick；0 表示关闭
+     * @param elapsedTicks 当前寻的已执行时间，单位飞行 Tick
+     * @param fullTicks 接管混合持续时间，单位 Tick；0 表示立即使用 PPN
      * @return 0～1 的 smoothstep 权重
      */
-    private static double resolveLeadWeight(double timeTicks, float fullTicks) {
-        if (!Double.isFinite(timeTicks) || !Float.isFinite(fullTicks) || fullTicks <= 0f) {
+    private static double resolveLeadWeight(int elapsedTicks, float fullTicks) {
+        if (!Float.isFinite(fullTicks) || fullTicks <= 0f) {
             return 0.0;
         }
-        double full = fullTicks;
-        double near = full / 3.0;
-        double normalized = Mth.clamp((timeTicks - near) / (full - near), 0.0, 1.0);
-        return normalized * normalized * (3.0 - 2.0 * normalized);
+        double progress = Mth.clamp(elapsedTicks / (double) fullTicks, 0.0, 1.0);
+        return 1.0 - progress * progress * (3.0 - 2.0 * progress);
     }
 
     /**
@@ -564,10 +568,9 @@ public final class RVP_GuidanceRuntimeMath {
         Double rvpMaxGs = context.data().getProjectileData().getRvpMaxG();
         // 调用本项目攻角门控，PRESET 同样避免预插值后再二次限转。
         float steeringFactor = rvpMaxGs != null || RVP_ProjectileMotion.usesAttackAngle(projectile) ? 1.0F : factor;
-        // 调用本项目弹体数据解析器，使实体 PRESET 俯冲判据使用与最终转向相同的气动预算。
-        RVP_AeroSteeringLimits presetLimits = context.data().getProjectileData()
-                .resolveAeroSteeringLimits(
-                        context.data().getProjectileVelocity(), projectile.getY(), factor, projectile.getFlightTickCount());
+        // 调用本项目实体气动预算，使 PRESET 俯冲判据和最终转向使用同一生效上限。
+        RVP_AeroSteeringLimits presetLimits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                projectile, context.data(), factor);
         boolean diving = shouldBeginPresetDive(
                 projectile.position(), movingTarget, launchPos, current, preset, presetLimits);
         Vec3 next;
@@ -737,10 +740,8 @@ public final class RVP_GuidanceRuntimeMath {
         if (projectile == null || steeringTarget == null || config == null) {
             return false;
         }
-        Vec3 axis = projectile.getDeltaMovement();
-        if (axis == null || axis.lengthSqr() <= 1.0E-8D) {
-            axis = projectile.getLookAngle();
-        }
+        // 调用共用跟踪轴，寻的视场以弹头为准，手控和坐标路径保留速度轴。
+        Vec3 axis = RVP_GuidanceRuntimeGeometry.resolveTrackAxis(projectile, config);
         return RVP_GuidanceRuntimeGeometry.withinAngle(
                 axis,
                 steeringTarget.subtract(projectile.position()),
@@ -841,9 +842,9 @@ public final class RVP_GuidanceRuntimeMath {
             float turningFactor,
             Double rvpMaxGs
     ) {
-        // 调用本项目弹体数据解析器，冻结参考速度、密度、诱导阻力和转角上限。
-        RVP_AeroSteeringLimits limits = data.getProjectileData().resolveAeroSteeringLimits(
-                data.getProjectileVelocity(), projectile.getY(), turningFactor, projectile.getFlightTickCount());
+        // 调用本项目实体气动预算，冻结参考速度、密度、诱导阻力和当前离架转角上限。
+        RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                projectile, data, turningFactor);
         if (projectile.isMissile() && limits.attackAngleEnabled()) {
             // 调用本项目实体攻角适配器，写回弹轴与载荷而不再强制弹轴贴合速度。
             return RVP_ProjectileMotion.applyAttackAngleSteering(projectile, current, desired, limits);
@@ -867,7 +868,7 @@ public final class RVP_GuidanceRuntimeMath {
      * 判断当前阶段是否允许自动实体拦截；实体寻的用 PPN，保留路径继续使用 PIP。
      *
      * <p>公开此门控供SACLOS STABLE辅助在生成实体意图前复核，确保尚未到启用Tick、
-     * 诱饵干扰期或二脉冲等待期仍走原SACLOS视线制导，而不是退化成实体纯追踪。</p>
+     * 诱饵干扰期仍走原 SACLOS 视线制导；等待二脉冲只影响推进，不改变制导律。</p>
      */
     public static boolean canUsePredictiveIntercept(RVP_GuidanceRuntimeContext context) {
         // 调用统一原因解析，使 SACLOS STABLE 门控与实体诊断不会出现相反结论。
@@ -882,9 +883,7 @@ public final class RVP_GuidanceRuntimeMath {
         if (projectile == null || projectile.getFlightTickCount() < context.active().predictTargetPosStartTick()) {
             return "START_TICK";
         }
-        if (projectile.isJammedByDecoy()) return "DECOY";
-        // 调用既有二脉冲等待判据，只报告原因，不触发点火。
-        return isWaitingForSecondPulse(projectile) ? "SECOND_PULSE_WAIT" : "NONE";
+        return projectile.isJammedByDecoy() ? "DECOY" : "NONE";
     }
 
     /** 复用生命周期日志记录真实分支，关闭诊断时不格式化向量或执行额外试算。 */
@@ -930,19 +929,4 @@ public final class RVP_GuidanceRuntimeMath {
                             + " aeroLoadFactor=" + control.steering().loadFactor()));
     }
 
-    private static boolean isWaitingForSecondPulse(RVP_BaseBullet projectile) {
-        if (projectile == null || !projectile.isMissile()) {
-            return false;
-        }
-        RVP_WeaponData data = projectile.getRvpData();
-        if (data == null || !data.getProjectileData().usesSecondPulse()) {
-            return false;
-        }
-        int ignition = data.getResolvedIgnitionDelayTick();
-        int motorTick = projectile.getFlightTickCount() - ignition;
-        if (motorTick <= data.getResolvedMotorBurnTime()) {
-            return false;
-        }
-        return projectile.getSecondPulseStartTick() < 0;
-    }
 }

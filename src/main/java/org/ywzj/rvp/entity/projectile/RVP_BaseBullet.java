@@ -110,6 +110,7 @@ import org.ywzj.rvp.util.RVP_RadarContactHelper;
 import org.ywzj.rvp.util.RVP_ChunkPathLoader;
 import org.ywzj.rvp.util.RVP_ChunkPathLoadManager;
 import org.ywzj.rvp.guidance.trajectorymath.virtualguidance.RVP_VirtualTrajectoryState;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AttackAngleSolution;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AttackAngleState;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileSnapshot;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileKinematics;
@@ -380,6 +381,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     private double guidanceMotionConfidence;
     /** 目标运动快照上一采样对应的飞行 Tick，用于计算速度差时间间隔。 */
     private int guidanceMotionSampleTick = Integer.MIN_VALUE;
+    /** 本次目标寻的首次执行 PPN 的飞行刻；-1 表示尚未接管，供短时 PIP 混合退坡。 */
+    private int ppnHandoverStartTick = -1;
     /** True when launch captured an entity lock snapshot; prevents accidental post-launch retargeting. */
     protected boolean launchTargetSnapshot;
     /** IR seeker temporary retain window for brief off-axis loss. */
@@ -648,8 +651,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected String activeStageName;
     /** Set when MCLOS {@code take_over_motion} applied wire-direct steering this tick. */
     private boolean guidanceWireDirectApplied;
-    /** 本 Tick 是否已积分攻角；仅服务端临时门控，姿态本身由 xRot/yRot 同步和快照。 */
-    private boolean attackAngleApplied;
+    /** 本 Tick 已提交的气动速度和预算，供推进使用；制导前复位，不持久化或同步。 */
+    @Nullable
+    private transient RVP_AttackAngleSolution attackAngleSolution;
     /** 跨 Tick 俯仰角速度，度/Tick；仅权威模拟使用，虚拟化时一并交接。 */
     private double attackPitchRateDeg;
     /** 跨 Tick 偏航角速度，度/Tick；无滚转轴，不向客户端增加同步字段。 */
@@ -1656,6 +1660,15 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         guidanceMotionAcceleration = Vec3.ZERO;
         guidanceMotionConfidence = 0.0D;
         guidanceMotionSampleTick = Integer.MIN_VALUE;
+        ppnHandoverStartTick = -1;
+    }
+
+    /** 首次有效寻的开始计时；同刻重复计算不推进，虚实交接继续使用原飞行时钟。 */
+    public int updatePPNHandoverTicks() {
+        // 调用本项目飞行时钟，区块等待和实体年龄不计入接管时间。
+        int tick = getFlightTickCount();
+        if (ppnHandoverStartTick < 0) ppnHandoverStartTick = tick;
+        return Math.max(0, tick - ppnHandoverStartTick);
     }
 
     /** 目标运动采样的有限向量判据，避免把实体同步异常传入制导求解器。 */
@@ -2034,6 +2047,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     public void markAutonomousSeekerCatch() {
+        // 首次自主捕获重新开始接管；重复确认同一次捕获不能延长混合窗口。
+        if (!hasAutonomousSeekerCatch()) ppnHandoverStartTick = -1;
         this.activeRadarCatch = true;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, true);
         this.activeRadarLostTargetTick = 0;
@@ -2043,6 +2058,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     public void clearAutonomousSeekerCatch() {
         this.activeRadarCatch = false;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, false);
+        ppnHandoverStartTick = -1;
     }
 
     /** AIR 失去本次捕获，保留指定身份、记忆点及已经完成的末段接管。 */
@@ -2161,14 +2177,20 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return aeroLoadFactor;
     }
 
-    /** 标记本 Tick 攻角已求解，避免丢锁兜底重复施加升力。 */
-    public void markAttackAngleApplied() {
-        attackAngleApplied = true;
+    /** 保留本 Tick 已提交的攻角结果，供推进读取并避免重复施加升力。 */
+    public void recordAttackAngleSolution(RVP_AttackAngleSolution solution) {
+        attackAngleSolution = solution;
+    }
+
+    /** @return 本 Tick 提交的攻角结果，未求解时为 null。 */
+    @Nullable
+    RVP_AttackAngleSolution getAttackAngleSolution() {
+        return attackAngleSolution;
     }
 
     /** @return 本 Tick 是否已经由制导路径求解了攻角。 */
     public boolean hasAttackAngleApplied() {
-        return attackAngleApplied;
+        return attackAngleSolution != null;
     }
 
     /** 读取现有姿态与双轴角速度，供纯数学执行器或无副作用预测使用。 */
@@ -2472,7 +2494,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         guidanceWireDirectApplied = false;
         presetGuidanceMotionAppliedThisTick = false;
         aeroLoadFactor = 0.0;
-        attackAngleApplied = false;
+        attackAngleSolution = null;
         // 调用实体攻角门控；智能引信或瞬转区间接管时清掉上一阶段的角速度。
         if (!RVP_ProjectileMotion.usesAttackAngle(this)) resetAttackAngleRates();
     }
@@ -2785,6 +2807,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tag.putInt("jamGracePeriodUntilTick", jamGracePeriodUntilTick);
         tag.putInt("ecmActiveJamRemainTick", ecmActiveJamRemainTick);
         tag.putInt("guidanceMotionSampleTick", guidanceMotionSampleTick);
+        tag.putInt("ppnHandoverStartTick", ppnHandoverStartTick);
         tag.putInt("virtualReentryFlightTick", virtualReentryFlightTick);
         tag.putBoolean("airburstTriggered", airburstTriggered);
         tag.putBoolean("selfDestructTriggered", selfDestructTriggered);
@@ -2891,6 +2914,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         jamGracePeriodUntilTick = tag.getInt("jamGracePeriodUntilTick");
         ecmActiveJamRemainTick = tag.getInt("ecmActiveJamRemainTick");
         guidanceMotionSampleTick = tag.getInt("guidanceMotionSampleTick");
+        ppnHandoverStartTick = tag.contains("ppnHandoverStartTick", Tag.TAG_INT)
+                ? tag.getInt("ppnHandoverStartTick") : -1;
         virtualReentryFlightTick = tag.getInt("virtualReentryFlightTick");
         airburstTriggered = tag.getBoolean("airburstTriggered");
         selfDestructTriggered = tag.getBoolean("selfDestructTriggered");

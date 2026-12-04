@@ -50,6 +50,8 @@ class RVP_GuidanceIntentExecutionTest {
     private RVP_ProjectileLifecycleDebug.OutputLanguage debugLanguage;
 
     @BeforeEach void enableDiagnostics() {
+        // 调用现有仿真初始化，专项单跑时也须先准备 Forge 路径再加载诊断器。
+        RVP_ProjectileSimulationBootstrap.initialize();
         debugEnabled = RVP_ProjectileLifecycleDebug.isEnabled();
         debugLanguage = RVP_ProjectileLifecycleDebug.getOutputLanguage();
         // 调用现有诊断出口，直接观察生产分支及其发送时点。

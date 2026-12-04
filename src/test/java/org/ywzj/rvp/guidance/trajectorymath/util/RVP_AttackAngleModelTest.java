@@ -87,6 +87,57 @@ class RVP_AttackAngleModelTest {
         assertEquals(Math.toRadians(0.1), result.turnAngleRadians(), EPSILON);
     }
 
+    /** 无论侧推是否触及合计 G 上限，都按限幅后的新增量折减。 */
+    @Test
+    void poweredTurnScalesEffectiveLateralThrustAndKeepsForwardThrust() {
+        var body = new RVP_AttackAngleState(0, -30, 0, 0);
+        var motor = new RVP_PropulsionMath.MotorState(true, 1.5, 1.0);
+        // 调用本项目攻角和推进公式，对照原始推力是否确实会令气动预算超限。
+        var steering = RVP_AttackAngleModel.evaluateBody(FORWARD, body, limits(4.0, 0.5f, 60.0));
+        Vec3 uncapped = RVP_PropulsionMath.applyThrust(steering.velocity(), steering.bodyDirection(), motor, 1.0);
+        Vec3 actual = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
+        double lateralLimit = 4.0 * PhysicsEngine.G;
+        double aeroLateral = steering.velocity().x;
+        assertTrue(uncapped.x > lateralLimit);
+        assertEquals(0.6 * (lateralLimit - aeroLateral), actual.x - aeroLateral, EPSILON);
+        assertEquals(uncapped.z, actual.z, EPSILON);
+        // 调用同一推进入口，确认侧推未触及上限时也按实际新增量折减。
+        var weakMotor = new RVP_PropulsionMath.MotorState(true, 0.01, 1.0);
+        Vec3 weakPowered = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, weakMotor);
+        double weakLateral = weakMotor.thrust() * steering.bodyDirection().x;
+        assertTrue(aeroLateral + weakLateral < lateralLimit);
+        assertEquals(0.6 * weakLateral, weakPowered.x - aeroLateral, EPSILON);
+        // 调用同一推进入口，验证外力分量和无推力输入不会被限幅步骤覆盖。
+        Vec3 wind = new Vec3(0.0, 0.15, 0.0);
+        Vec3 drifted = steering.velocity().add(wind);
+        assertEquals(actual.add(wind), RVP_PropulsionMath.applyAttackAngleThrust(drifted, steering, motor));
+        assertSame(drifted, RVP_PropulsionMath.applyAttackAngleThrust(drifted, steering,
+                new RVP_PropulsionMath.MotorState(false, 0, 1.0)));
+        // 调用同一攻角和推进路径，验证显式 0 G 仍有纵向加速。
+        var zeroG = RVP_AttackAngleModel.evaluateBody(FORWARD, body, limits(0.0, 0.5f, 60.0));
+        Vec3 zeroGPowered = RVP_PropulsionMath.applyAttackAngleThrust(zeroG.velocity(), zeroG, motor);
+        assertEquals(0.0, zeroGPowered.x, EPSILON);
+        assertTrue(zeroGPowered.z > FORWARD.z);
+    }
+
+    /** 低速时 G 折算可能允许大转角，额外角度上限须对气动与推力合计生效。 */
+    @Test
+    void poweredTurnHonorsAbsoluteCapAtLowSpeed() {
+        var limits = new RVP_AeroSteeringLimits(120.0, 0.5f, 0, 1, 0, 1.5, true, 60);
+        var motor = new RVP_PropulsionMath.MotorState(true, 0.5, 1);
+        var body = new RVP_AttackAngleState(0, -30, 0, 0);
+        Vec3 incoming = new Vec3(0, 0, 0.05);
+        // 调用本项目求解与合计推进，覆盖低速转角先饱和、G 仍有余额的场景。
+        var steering = RVP_AttackAngleModel.evaluateBody(incoming, body, limits);
+        Vec3 actual = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
+        double maxTurn = Math.toRadians(1.5);
+        double cappedLateral = actual.z * Math.tan(maxTurn);
+        double aeroLateral = steering.velocity().x;
+        assertTrue(cappedLateral < steering.maxLateralStep());
+        assertEquals(0.6 * (cappedLateral - aeroLateral), actual.x - aeroLateral, EPSILON);
+        assertTrue(Math.atan2(actual.x, actual.z) < maxTurn);
+    }
+
     /** 显式 G 优先，不能因 turning_factor 为 1 而绕过；0 G 不产生气动转向。 */
     @Test
     void explicitGOverridesFactorIncludingZeroG() {

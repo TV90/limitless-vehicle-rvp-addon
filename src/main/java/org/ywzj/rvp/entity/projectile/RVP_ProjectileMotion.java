@@ -30,6 +30,11 @@ public final class RVP_ProjectileMotion {
 
     private static final double MISSILE_COAST_LERP = 0.2D;
 
+    /** 新攻角导弹解除发射姿态锁定后的限角时长，单位 Tick。 */
+    private static final int LAUNCH_TURN_LIMIT_TICKS = 16;
+    /** 离架初期的航迹转角上限，单位度/Tick。 */
+    private static final double LAUNCH_TURN_LIMIT_DEG = 1.5;
+
     /**
      * 临时开关（2026-11-12）：关闭空中载具"叠加式冷发射"修复，回到冷发射窗口内每 Tick
      * 整段替换速度、机头锁定弹射轴的基线行为，供冷发射实机对比测试。恢复修复时改回 {@code true}。
@@ -52,6 +57,33 @@ public final class RVP_ProjectileMotion {
         return data.resolveAeroSteeringLimits(config.getProjectileVelocity(),
                 projectile.getY(), factor == null ? 0.5F : factor,
                 projectile.getFlightTickCount()).attackAngleEnabled();
+    }
+
+    /** 解析实体本刻气动预算，离架初期对使用独立攻角的推进导弹额外限制航迹转角。 */
+    public static RVP_AeroSteeringLimits resolveAeroSteeringLimits(RVP_BaseBullet projectile,
+            RVP_WeaponData weapon, float turningFactor) {
+        // 调用本项目飞行时钟和数据解析器，保留阶段生效的 G、密度和已有转角配置。
+        int tick = projectile.getFlightTickCount();
+        RVP_ProjectileData data = weapon.getProjectileData();
+        RVP_AeroSteeringLimits limits = data.resolveAeroSteeringLimits(
+                weapon.getProjectileVelocity(), projectile.getY(), turningFactor, tick);
+        if (!projectile.isMissile() || projectile.smartFuseActive || !limits.attackAngleEnabled()
+                || !data.usesPropulsion()) {
+            return limits;
+        }
+        // 调用本项目实际点火与冷发射解锁边界，锁定刻不消耗限角窗口，一级燃尽即结束。
+        int ignitionTick = resolveMotorIgnitionTick(projectile, weapon);
+        int startTick = projectile.getColdLaunchTimeTick() > 0
+                ? resolveColdLaunchSteeringStartTick(ignitionTick, data.getColdLaunchSteeringLeadTick()) : 1;
+        if (tick < startTick || tick - startTick >= LAUNCH_TURN_LIMIT_TICKS
+                || tick - ignitionTick > data.getResolvedMotorBurnTime()) {
+            return limits;
+        }
+        double configured = limits.turnRateLimitDegPerTick();
+        if (configured > 0.0 && configured <= LAUNCH_TURN_LIMIT_DEG) return limits;
+        return new RVP_AeroSteeringLimits(limits.rvpMaxGs(), limits.turningFactor(), limits.referenceSpeed(),
+                limits.densityFactor(), limits.inducedDrag(), LAUNCH_TURN_LIMIT_DEG,
+                limits.enabled(), limits.attackAngleLimitDeg());
     }
 
     /** 写回独立姿态和载荷；返回速度供原制导链在碰撞检测前使用。 */
@@ -78,9 +110,9 @@ public final class RVP_ProjectileMotion {
         }
         // 调用统一双轴状态写回，保留极点偏航及角速度，姿态仍走现有同步通道。
         projectile.setAttackAngleState(solution.state());
-        // 调用本项目载荷与单步标记入口，避免本 Tick 无目标兜底重复积分。
+        // 调用本项目单刻结果入口，让推进读取同一预算，无目标兜底也不会重复积分。
         projectile.recordAeroLoadFactor(solution.loadFactor());
-        projectile.markAttackAngleApplied();
+        projectile.recordAttackAngleSolution(solution);
         return solution.velocity();
     }
 
@@ -104,7 +136,7 @@ public final class RVP_ProjectileMotion {
         return RVP_PropulsionMath.resolveAttitudeMass(data, projectile.getFlightTickCount() - ignition);
     }
 
-    /** 可独立回归的动力快照解析；等待二脉冲期间 PIP 原门控关闭，不预判未来点火。 */
+    /** 可独立回归的动力快照解析；等待二脉冲期间制导继续，但不预判未来点火。 */
     static RVP_PropulsionMath.MotorState resolvePIPMotorState(RVP_ProjectileData data, int flightTick,
             int coldLaunchTick, int secondPulseStartTick, boolean dualPulseSupported) {
         // 调用本项目推进资格与点火配置，不给无发动机或点火前的弹体虚构推力。
@@ -137,9 +169,9 @@ public final class RVP_ProjectileMotion {
         if (projectile.hasAttackAngleApplied()) return;
         var data = projectile.rvpData.getProjectileData();
         Float factor = data.resolveTurningFactor(projectile.getFlightTickCount());
-        RVP_AeroSteeringLimits limits = data.resolveAeroSteeringLimits(
-                projectile.rvpData.getProjectileVelocity(), projectile.getY(),
-                factor == null ? 0.5F : factor, projectile.getFlightTickCount());
+        // 调用本项目实体气动预算，丢锁或制导尚未开始时的残余攻角也遵守离架限角。
+        RVP_AeroSteeringLimits limits = resolveAeroSteeringLimits(
+                projectile, projectile.rvpData, factor == null ? 0.5F : factor);
         Vec3 velocity = projectile.getDeltaMovement();
         // 调用本项目实体适配器，保留独立姿态并按残余攻角转向。
         projectile.setDeltaMovement(applyAttackAngleSteering(projectile, velocity, velocity, limits));
@@ -228,8 +260,11 @@ public final class RVP_ProjectileMotion {
             RVP_PropulsionMath.MotorState motorState = RVP_PropulsionMath.resolveMotorState(
                     data.getProjectileData(), motorTick, burning2);
             if (motorState.burning()) {
-                // 调用本项目推进工具：沿弹体朝向积分当前发动机阶段的推力增量。
-                velocity = RVP_PropulsionMath.applyThrust(velocity, lookDir, motorState, 1.0D);
+                // 调用本项目单刻结果及推进入口，让独立弹轴的侧推与已经施加的气动力共用预算。
+                RVP_AttackAngleSolution steering = projectile.getAttackAngleSolution();
+                velocity = steering == null
+                        ? RVP_PropulsionMath.applyThrust(velocity, lookDir, motorState, 1.0D)
+                        : RVP_PropulsionMath.applyAttackAngleThrust(velocity, steering, motorState);
             }
             // 调用本项目统一空气阻力工具：按当前质量、速度平方及弹体高度倍率扣速。
             velocity = RVP_QuadraticAirDrag.apply(velocity, data.getResolvedDragCoefficient(), motorState.mass(),
