@@ -1467,7 +1467,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `lock_target_distance_range` | 载具火控锁定时，与制导目标点/记忆点的距离范围（格）。 | `RVP_Range<Float>` | `null` |
 | `lock_altitude_range` | 载具火控锁定时，与制导目标点/记忆点的离地高度范围（格）。支持并集区间。 | `RVP_Range<Float>` | `null` |
 | `enable_ir_hmd` | 是否启用红外弹头瞄。当前仅红外系弹药使用。 | `boolean` | `true` |
-| `max_guidance_angle` | 发射后导引头最大跟踪角（单侧角度，度）。**HITL 人手直控弹（2026-09-10 起）**：指令超出此锥角时不再整 tick 拒绝转向，而是把指令钳制到锥角边缘贴边尽量转（绕大圈回打不再被"掰走"）；自动制导弹保持原拒绝规则。 | `int` | `60` |
+| `max_guidance_angle` | 发射后最大跟踪角（单侧角度，度）。IR/AIR/ARH/SARH 的持续跟踪和执行前检查以弹头方向为轴；GPS、电视、SACLOS、驾束及人工操控沿用速度轴。HITL 人手直控指令超角时钳制到锥边，自动制导超角仍拒绝。此角不提高气动 G 或攻角上限。 | `int` | `60` |
 | `scan_interval_tick` | 消费该字段的主段导引头使用的扫描间隔（Tick）。显式值最小为 1，缺省的有效值为 2；各导引头的开机及捕获条件分别判断。 | `Integer` | `null` |
 | `max_lock_angle` | 导引头搜索视场角（完整 FOV，度）。用于“开机但未锁定”的扫描阶段。 | `int` | `5` |
 | `max_off_axis_lock_angle` | 锁定后允许保持的最大离轴角（单侧角度，度）；未配置时发射包线回退为 `max_guidance_angle`。 | `Integer` | `null`（有效回退通常为 `60`） |
@@ -1475,7 +1475,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `predict_target_pos` | 是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `predict_target_pos_gain` | 比例制导增益系数（收敛速度）。 | `float` | `3.0` |
 | `predict_target_pos_start_tick` | 预测制导生效的起始 tick（发射后多久才开始预测）。 | `int` | `10` |
-| `ppn_lead_feedforward_ticks` | 实体 PPN 前置前馈的退坡时间窗（Tick）。相遇解剩余时间大于本值时前馈保持全额，降到 1/3 时归零；`0` 关闭前馈、退回纯 PPN。仅 IR/AIR/ARH/SARH 的实体 PPN 分支生效，不提高 G/攻角/机头转速预算。 | `float` | `10` |
+| `ppn_lead_feedforward_ticks` | 有效实体寻的由 PIP 接管至 PPN 的持续时间（飞行 Tick）。IR/SARH 从首次有效寻的计时，ARH/AIR 从实际自主捕获后的首次有效寻的计时；PIP 权重从 1 平滑降至 0，结束后持续 PPN，不再按剩余相遇时间切换。`0` 立即接管，不提高 G/攻角/机头转速预算。 | `float` | `10` |
 | `max_lateral_accel` | 最大横向加速度的配置占位，默认 `0`。当前仅进入活动制导配置，运动链未读取该值。 | `float` | `0` |
 | `top_attack_height` | 攻顶最大高度；`null` 为不启用，可填负数（如潜射武器）。 | `Float` | `null` |
 | `loft_height_above_target` | 空空高抛（loft）高度 = **目标高度 + 本值**（格）；`> 0` 启用，默认 `0` 禁用。瞄准点垂直塑形叠加在现有比例引导（预测拦截）之上：远距满偏置爬向目标上方并跟随目标升降（动对动），水平距离进入退坡区间后按 smoothstep 平滑归零、末端原生比例引导无缝接管。与 `top_attack_height` 互斥建议同时只配一个，同配时 loft 优先（恢复预测拦截可用性）。ARH/AIR 截获后（自主导引头接管）不施加。适用所有制导类型（SARH/ARH/AIR/GPS/IR），现役弹未配零变化。 | `float` | `0` |

@@ -65,6 +65,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 吊舱方块标记命中条件 | 吊舱现行说明约定命中方块后记录标记 | [RVP_TargetingPodWeapon](../src/main/java/org/ywzj/rvp/weapon/core/RVP_TargetingPodWeapon.java)的 `performBlockMark` 在射线 MISS 时取射线终点，随后仍调用 `markBlock`。待确认是否允许未命中时标记终点；当前保留命中约定，不据此放宽规则 |
 | 空中投送阶段约定 | 历史技术指南约定 `air_strike` 主阶段 `base_multiplier: 1.0` | 当前解析、请求校验与通用调度未见对单阶段和倍率 `1.0` 的专用强制校验。需确认历史约定是否继续作为强制规则，再决定修正实现或说明；配置作者的现行说明见[炮火支援指南](配置/炮火支援.md) |
 | GPS 雷达上行首次调度 | 已启用且归属匹配的 GPS 上行应按间隔更新实体和虚拟目标 | [上行管理器](../src/main/java/org/ywzj/rvp/weapon/gps/RVP_GPSRadarUplinkManager.java)两条路径对未记录时间取 `Long.MIN_VALUE` 后直接相减，正常非负 gameTime 首次计算会溢出为负并被间隔门跳过。待修复调度并补边界验证；文档不据存在更新方法就声称上行已可用 |
+| 光学 TV／ATV 的虚拟中段准入 | [虚拟中段现状说明](现状/弹体与制导/导弹虚拟中段弹道.md#1-运行链)记载支持全部正式导弹制导类型 | [导弹实体](../src/main/java/org/ywzj/rvp/entity/projectile/RVP_MissileEntity.java#L138)的 `tryEnterVirtualMidcourse()` 会提前跳过光学 TV 和 ATV。待确认光学弹的准入规则，再核对显式开启虚拟中段后的实际行为 |
 | 维修高度限制 | `require_max_altitude` 的既有用途为离地高度上限 | [维修触发](../src/main/java/org/ywzj/rvp/maintenance/server/RVP_MaintenanceRuntimeManager.java)实际比较载具 Y 减世界最小建造高度，没有读取地表。待确认并修复高度参照；负值关闭限制不受该分歧影响 |
 | 飞机连续光学武器站列装 | 代码能力、权威包已配置与实机验证须分别说明 | 连续光学武器站和独立视线网络已有生产代码，但当前根包没有 `ywzj_rvp:optical_weapon` 条目；j10c/fa18f 仍使用原站类型。是否切换现有观瞄站需单独确认，见[现状说明](现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md) |
 | HITL 转速原始值与类型 | 配置值须能由实际字段类型表达，不能把原始 JSON 当作生效结果 | 根包三种 HITL_CLOS_TV 配置 `hitl_max_turn_deg_per_tick: 2.5`，当前 [HITL 数据模型](../src/main/java/org/ywzj/rvp/weapon/data/RVP_GuidanceDataHITL.java)和活动配置使用整数。待确认应取整数参数还是支持浮点；未改代码或权威配置 |
