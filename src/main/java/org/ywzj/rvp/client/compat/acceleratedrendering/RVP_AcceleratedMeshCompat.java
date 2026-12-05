@@ -32,6 +32,11 @@ public final class RVP_AcceleratedMeshCompat {
         }
         /** 只认可不增加材质/顶点语义的 AR GUI 包装，未知包装一律不旁路。 */
         default boolean isPanelSource(MultiBufferSource source, MultiBufferSource expected) { return false; }
+
+        default void withOwnshipLayer(MultiBufferSource world, MultiBufferSource.BufferSource fallback,
+                                      Runnable before, Runnable after, Runnable submit) {
+            submit.run();
+        }
     }
 
     private RVP_AcceleratedMeshCompat() {}
@@ -73,6 +78,16 @@ public final class RVP_AcceleratedMeshCompat {
     public static boolean isPanelSource(MultiBufferSource source, MultiBufferSource expected) {
         ConsumerWrapper bridge = getWrapper();
         return bridge != null && bridge.isPanelSource(source, expected);
+    }
+
+    public static void withOwnshipLayer(MultiBufferSource world, MultiBufferSource.BufferSource fallback,
+                                       Runnable before, Runnable after, Runnable submit) {
+        ConsumerWrapper bridge = getWrapper();
+        if (bridge == null) {
+            submit.run();
+        } else {
+            bridge.withOwnshipLayer(world, fallback, before, after, submit);
+        }
     }
 
     /** 延迟加载公开 AR API；卸载 AR 时既不解析其类型，也不改变原始消费者。 */

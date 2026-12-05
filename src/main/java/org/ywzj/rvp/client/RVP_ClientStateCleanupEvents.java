@@ -7,8 +7,10 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.RVP_CustomMountRenderLogic;
+import org.ywzj.rvp.client.shader.RVP_EodasRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
+import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.visual.vehicle.RVP_MuzzleSmokeEmitter;
 import org.ywzj.rvp.event.RVP_StateCleanupEvents;
 import org.ywzj.rvp.guidance.RVP_OpticalConfidenceFormula;
@@ -46,6 +48,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        RVP_EodasState.reset();
+        RVP_EodasRenderer.clear();
         // 炮口烟节流表的 value 反向引用载具 key，必须显式清空。
         RVP_MuzzleSmokeEmitter.clearAll();
         // 挂架弹药预测按实体 id 记录，断线/换世界后无恢复意义。

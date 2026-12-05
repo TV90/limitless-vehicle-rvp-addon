@@ -329,7 +329,7 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             if (optical == null) {
                 // 发送键位组件，由接收端读取玩家当前的按键绑定。
                 player.displayClientMessage(net.minecraft.network.chat.Component.translatable("ui.rvp.optical.need_lock",
-                        net.minecraft.network.chat.Component.keybind("key.ywzj_rvp.hitl_redesignate.desc")), true);
+                        net.minecraft.network.chat.Component.keybind("key.ywzj_vehicle.toggle_seeker.desc")), true);
                 noteLaunchResult("SHOT_REJECTED", "OPTICAL_LOCK_LOST", 0);
                 return null;
             }

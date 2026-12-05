@@ -45,6 +45,7 @@ import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
 import org.ywzj.rvp.client.state.RVP_ClientHbmMissileState;
 import org.ywzj.rvp.client.state.RVP_ClientHmdState;
+import org.ywzj.rvp.client.state.RVP_ClientInfraredSearch;
 import org.ywzj.rvp.client.state.RVP_ClientLoiterState;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
@@ -1322,12 +1323,34 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         renderLocalVehicles(guiGraphics);
         renderLocalContacts(guiGraphics);
         renderRemoteEntities(guiGraphics);
+        renderInfraredContacts(guiGraphics);
         renderVehicleAndPlayer(guiGraphics);
         renderLoiterCenter(guiGraphics);
         renderArtilleryCcipMarker(guiGraphics);
         renderRecentImpactCrosses(guiGraphics);
         syncSelectedMarkerHit();
         renderSelectedMarkerHighlight(guiGraphics);
+    }
+
+    /** 被动接触只补画未显示的目标图标，雷达锁定和弹着记录继续从各自数据源读取。 */
+    private void renderInfraredContacts(GuiGraphics guiGraphics) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        AbstractVehicle own = player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
+        for (var contact : RVP_ClientInfraredSearch.contacts()) {
+            Entity entity = contact.entity();
+            if (!entity.isAlive() || shouldShowEntityOnTacticalMap(player, own, entity)) continue;
+            if (entity instanceof AbstractVehicle vehicle) {
+                int color = contact.kind() == RVP_ClientInfraredSearch.Kind.FRIENDLY_VEHICLE
+                        ? FRIEND_ICON_COLOR : relationColorForVehicle(player, vehicle);
+                drawVehicleMarker(guiGraphics, vehicle, color, MarkerKind.REMOTE_VEHICLE);
+            } else {
+                int color = entity instanceof RVP_BaseBullet bullet ? relationColorForBullet(player, own, bullet)
+                        : entity instanceof AmmoEntity ammo ? relationColorForBaseAmmo(player, own, ammo)
+                        : relationColorForEntity(player, entity);
+                drawMissileMarker(guiGraphics, entity, color);
+            }
+        }
     }
 
     private void renderLocalProjectiles(GuiGraphics guiGraphics) {

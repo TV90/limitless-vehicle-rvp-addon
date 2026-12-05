@@ -24,8 +24,8 @@ public class InputHandlerAirburstMixin {
             )
     )
     private static void ywzj_rvp$redirectFireControlLock(WeaponUnit weaponUnit, int key, int scanCode, int action) {
-        if (org.ywzj.rvp.client.state.RVP_ClientOpticalState.isOpticalWeapon(weaponUnit)
-                || RVP_SaclosLockInput.tryConsumeLockKey(weaponUnit)) {
+        // 调用指令线锁定输入，TV 的发射前锁定由独立的导引头按键处理。
+        if (RVP_SaclosLockInput.tryConsumeLockKey(weaponUnit)) {
             return;
         }
         if (RVP_AirburstInput.tryMeasureOnLockKey(weaponUnit)) {

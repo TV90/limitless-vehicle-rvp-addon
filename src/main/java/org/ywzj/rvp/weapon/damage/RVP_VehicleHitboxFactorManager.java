@@ -35,6 +35,7 @@ import org.ywzj.rvp.vehicle.BoneMaintenanceConfig;
 import org.ywzj.rvp.vehicle.BoneEcmPassiveConfig;
 import org.ywzj.rvp.vehicle.BoneDircmConfig;
 import org.ywzj.rvp.vehicle.BoneEngineConfig;
+import org.ywzj.rvp.vehicle.BoneInfraredSearchConfig;
 import org.ywzj.rvp.vehicle.BoneJammerConfig;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.BoneTurretTraverseConfig;
@@ -356,6 +357,12 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             }
         }
         return out;
+    }
+
+    /** 读取载具配置中已经绑定受击骨的 EODAS 和 IRST。 */
+    public List<BoneInfraredSearchConfig.Mount> resolveInfraredSearchDevices(AbstractVehicle vehicle) {
+        VehicleHitboxConfig cfg = configs.get(vehicle.getVehicleId());
+        return cfg == null ? List.of() : cfg.infraredSearchDevices();
     }
 
     /**
@@ -948,6 +955,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             BoneModuleType.ENGINE,
             BoneModuleType.ENGINE_DAMAGED,
             BoneModuleType.RADAR,
+            BoneModuleType.EODAS,
+            BoneModuleType.IRST,
             BoneModuleType.COUNTERMEASURE,
             BoneModuleType.DIRCM,
             BoneModuleType.ECM_ACTIVE,
@@ -2052,6 +2061,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             Map<String, Float> hitboxExplosionFactorByBoneName,
             float vehicleExplosionFactorDefault,
             Map<String, BoneModuleConfig> moduleByBoneName,
+            /** 已解析的被动红外设备，供扫描、滤镜和调试命令共用。 */
+            List<BoneInfraredSearchConfig.Mount> infraredSearchDevices,
             Map<String, String> aliasByBoneName,
             Map<String, String> aliasCnByBoneName,
             float coreDistanceScaleMultiplier,
@@ -2244,6 +2255,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     blastHitboxMap == null ? Map.of() : Map.copyOf(blastHitboxMap),
                     explosionDef,
                     moduleMap == null ? Map.of() : Map.copyOf(moduleMap),
+                    collectInfraredSearchDevices(moduleMap),
                     aliasMap == null ? Map.of() : Map.copyOf(aliasMap),
                     aliasCnMap == null ? Map.of() : Map.copyOf(aliasCnMap),
                     coreM,
@@ -2253,6 +2265,21 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     maxIncidenceMap == null ? Map.of() : Map.copyOf(maxIncidenceMap),
                     maxIncidenceDefault
             );
+        }
+
+        private static List<BoneInfraredSearchConfig.Mount> collectInfraredSearchDevices(
+                @Nullable Map<String, BoneModuleConfig> modules) {
+            if (modules == null) return List.of();
+            List<BoneInfraredSearchConfig.Mount> devices = new ArrayList<>();
+            modules.forEach((bone, entry) -> {
+                if (entry.infraredSearch() == null) return;
+                for (BoneModuleType type : entry.modules()) {
+                    if (type == BoneModuleType.EODAS || type == BoneModuleType.IRST) {
+                        devices.add(new BoneInfraredSearchConfig.Mount(bone, type, entry.infraredSearch()));
+                    }
+                }
+            });
+            return List.copyOf(devices);
         }
 
         private static @Nullable ResourceLocation parseId(@Nullable String raw) {
@@ -2407,6 +2434,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             @Nullable BoneEngineConfig engine,
             @Nullable BoneBarrelConfig barrel,
             @Nullable BoneTurretTraverseConfig turretTraverse,
+            /** 两种红外设备共用的扫描角度和距离参数。 */
+            @Nullable BoneInfraredSearchConfig infraredSearch,
             boolean smoke
     ) {
         boolean hasModules() {
@@ -2440,6 +2469,12 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             var traverse = modules.contains(BoneModuleType.TURRET_TRAVERSE)
                     ? BoneTurretTraverseConfig.parse(obj.get("turret_traverse")) : null;
             if (traverse == null) modules.remove(BoneModuleType.TURRET_TRAVERSE);
+            var infraredSearch = modules.contains(BoneModuleType.EODAS) || modules.contains(BoneModuleType.IRST)
+                    ? BoneInfraredSearchConfig.parse(obj.get("infrared_search")) : null;
+            if (infraredSearch == null) {
+                modules.remove(BoneModuleType.EODAS);
+                modules.remove(BoneModuleType.IRST);
+            }
             return new BoneModuleConfig(minTriggerDamage, explosion, modules,
                     BoneJammerConfig.parse(obj.get("jammer")), BoneApsConfig.parse(obj.get("aps")),
                     BoneDircmConfig.parse(obj.get("dircm")),
@@ -2451,6 +2486,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     BoneEngineConfig.parse(obj.get("engine")),
                     BoneBarrelConfig.parse(obj.get("barrel")),
                     traverse,
+                    infraredSearch,
                     GsonHelper.getAsBoolean(obj, "smoke", true));
         }
 
@@ -2458,7 +2494,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         private static BoneModuleConfig mergeVehicleCapabilities(@Nullable BoneModuleConfig original,
                 @Nullable BoneEcmActiveConfig ecm, @Nullable BoneMaintenanceConfig maintenance) {
             BoneModuleConfig base = original == null ? new BoneModuleConfig(Float.POSITIVE_INFINITY, 0,
-                    Set.of(), null, null, null, null, null, null, null, null, null, true) : original;
+                    Set.of(), null, null, null, null, null, null, null, null, null, null, true) : original;
             Set<BoneModuleType> merged = java.util.EnumSet.noneOf(BoneModuleType.class);
             merged.addAll(base.modules());
             if (ecm != null) merged.add(BoneModuleType.ECM_ACTIVE);
@@ -2467,7 +2503,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     base.jammer(), base.aps(), base.dircm(), base.ecmPassive(),
                     base.ecmActive() == null ? ecm : base.ecmActive(),
                     base.maintenance() == null ? maintenance : base.maintenance(),
-                    base.engine(), base.barrel(), base.turretTraverse(), base.smoke());
+                    base.engine(), base.barrel(), base.turretTraverse(), base.infraredSearch(), base.smoke());
         }
 
         /** 通用触发阈值：优先 {@code min_damage}（新通用字段），回退 {@code min_trigger_damage}（旧 ERA 字段）。 */

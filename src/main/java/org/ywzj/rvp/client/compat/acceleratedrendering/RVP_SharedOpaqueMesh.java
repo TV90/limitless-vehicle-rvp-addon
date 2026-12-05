@@ -19,6 +19,7 @@ import org.joml.Matrix3fc;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.ywzj.rvp.client.light.RVP_LightingCompatibility;
+import org.ywzj.rvp.client.shader.RVP_EodasRenderer;
 import org.ywzj.rvp.config.RVP_ClientConfig;
 import org.ywzj.vehicle.client.shader.ThermalHandler;
 
@@ -38,7 +39,8 @@ public final class RVP_SharedOpaqueMesh {
     static boolean tryDraw(BakedGeometryChunk chunk, RenderType material, Matrix4fc transform,
                            Matrix3fc normal, int light, int overlay, int color, int minVertices) {
         // 调用现有客户端开关和光影查询；光影包及热成像继续沿用 AR/Oculus 原管线。
-        if (!isEnabled() || color != -1 || chunk.hasQuads() || !chunk.hasVertices()
+        // EODAS 的本机几何必须经过带深度裁剪的批次。
+        if (RVP_EodasRenderer.submittingOwnship() || !isEnabled() || color != -1 || chunk.hasQuads() || !chunk.hasVertices()
                 || chunk.vertices().vertexCount() < minVertices || !supportsTransform(transform, normal)) {
             return false;
         }

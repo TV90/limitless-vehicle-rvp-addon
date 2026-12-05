@@ -62,7 +62,8 @@ public final class RVP_VehicleActionHudModel {
         /** 电视导引头发射前的手动锁定。 */
         OPTICAL_LOCK,
         /** 激光测距装表，沿用本体导引头键。 */
-        LASER_RANGEFINDER
+        LASER_RANGEFINDER,
+        VISION_EODAS
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
@@ -163,7 +164,7 @@ public final class RVP_VehicleActionHudModel {
         for (Card card : cards) {
             boolean affected = switch (card.action()) {
                 case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF,
-                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL, LASER_RANGEFINDER -> true;
+                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS, LASER_RANGEFINDER -> true;
                 case QUICK_LOCK -> eoQuickLockDamaged;
                 default -> false;
             };
@@ -184,7 +185,7 @@ public final class RVP_VehicleActionHudModel {
             case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF -> 60;
             case GPS_MARK, GPS_SINGLE, GPS_MULTI, GPS_FAST, GPS_RADAR -> 70;
             case AIRBURST -> 80;
-            case VISION_WHITE, VISION_NIGHT, VISION_THERMAL -> 90;
+            case VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS -> 90;
             case LOITER, ROTARY_NORMAL, ROTARY_AUTO_COLLECTIVE, ROTARY_HOVER -> 100;
             case MAP, FIRE_SUPPORT_BIND, ARTILLERY_MAP -> 110;
             case STATUS -> 120;

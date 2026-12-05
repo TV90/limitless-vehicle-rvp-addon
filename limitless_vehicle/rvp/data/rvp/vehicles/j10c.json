@@ -543,9 +543,16 @@
   "bone_modules": {
     "radar": {
       "modules": [
-        "radar"
+        "radar",
+        "irst"
       ],
-      "min_damage": 20.0
+      "min_damage": 20.0,
+      "infrared_search": {
+        "range": 512,
+        "yaw_half_angle": 70,
+        "min_pitch": -50,
+        "max_pitch": 10
+      }
     },
     "decoy_flare_barrel": {
       "modules": [

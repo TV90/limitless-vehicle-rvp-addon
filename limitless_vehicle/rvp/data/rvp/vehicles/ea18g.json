@@ -218,6 +218,30 @@
     {
       "part_unit_id": "variable_agm",
       "attach_part_unit_id": "variable_agm_mount",
+      "weapon_id": "rvp:ea18g_agm65b",
+      "model": "rvp:entity/weapon_mount/weapon_mount_agm65_f18",
+      "texture": "rvp:textures/entity/weapon_mount/pylon_f18_agm65.png",
+      "rack_bones": [
+        "pylon"
+      ],
+      "missile_bones": [
+        "missile3",
+        "missile4",
+        "missile1",
+        "missile2"
+      ],
+      "shoot_structure_bones": [
+        "agm_2_shoot_barrel",
+        "agm_1_shoot_barrel",
+        "agm_4_shoot_barrel",
+        "agm_3_shoot_barrel"
+      ],
+      "replace_weapon_display": true,
+      "ammo_slot": 1
+    },
+    {
+      "part_unit_id": "variable_agm",
+      "attach_part_unit_id": "variable_agm_mount",
       "weapon_id": "rvp:f18_gbu24",
       "model": "rvp:entity/weapon_mount/weapon_mount_gbu24_f18",
       "texture": "rvp:textures/entity/weapon_mount/pylon_f18_gbu24.png",
@@ -447,7 +471,8 @@
         "rvp:ea18g_agm65f",
         "rvp:f18_gbu24",
         "rvp:f18_gbu31",
-        "rvp:ah64_zuni"
+        "rvp:ah64_zuni",
+        "rvp:ea18g_agm65b"
       ]
     },
     {

@@ -188,7 +188,8 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                 poseStack.pushPose();
                 {
                     poseStack.scale(rwrScale, rwrScale, rwrScale);
-                    guiGraphics.drawCenteredString(Minecraft.getInstance().font, "RWR", 0, -40, Color.GREEN);
+                    // 调用 EODAS 文字裁剪，保留窗口外的完整表盘标签。
+                    RVP_EodasHudMask.drawRadarLabel(guiGraphics, Minecraft.getInstance().font, "RWR", 0, -40, Color.GREEN);
                 }
                 poseStack.popPose();
                 GuiHelper.drawCircle(guiGraphics.pose(), 0, 0, 3, Color.GREEN, 0.1f, 0, 0);
@@ -237,7 +238,8 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                             int alphaInt = Math.max(4, (int) (alpha * 255));
                             color = (alphaInt << 24) | (Color.GREEN & 0x00FFFFFF);
                         }
-                        guiGraphics.drawCenteredString(Minecraft.getInstance().font, StringUtils.isEmpty(info) ? "?" : info, 0, 0, color);
+                        RVP_EodasHudMask.drawRadarLabel(guiGraphics, Minecraft.getInstance().font,
+                                StringUtils.isEmpty(info) ? "?" : info, 0, 0, color);
                     }
                     poseStack.popPose();
                 }
@@ -541,7 +543,8 @@ public class RVP_RadarOverlay implements IGuiOverlay {
         {
             poseStack.translate(x, y, 0);
             poseStack.scale(0.8f, 0.8f, 0.8f);
-            guiGraphics.drawCenteredString(font, text, 0, 0, color);
+            // 调用窗口文字裁剪，跨边缘的量程和角度读数按整条处理。
+            RVP_EodasHudMask.drawRadarLabel(guiGraphics, font, text, 0, 0, color);
         }
         poseStack.popPose();
     }
