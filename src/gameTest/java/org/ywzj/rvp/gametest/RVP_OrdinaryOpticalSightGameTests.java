@@ -1,0 +1,243 @@
+package org.ywzj.rvp.gametest;
+
+import com.mojang.authlib.GameProfile;
+import java.util.UUID;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.vehicle.all.AllEntities;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitPojo;
+import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
+import org.ywzj.vehicle.network.message.ClientVehicleAction;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB;
+
+/** L2 在真实服务端实体刻中执行本体普通站与既有 Mixin，隔离载具平移和客户端输入设备。 */
+@GameTestHolder(RVP_MOD.MOD_ID)
+@PrefixGameTestTemplate(false)
+public class RVP_OrdinaryOpticalSightGameTests {
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 30)
+    public static void alignedOrdinarySightStaysPastNadir(GameTestHelper helper) {
+        var vehicle = spawn(helper, 100, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.assertTrue(unit.getClass() == WeaponUnit.class, "测试必须运行本体普通武器站");
+        helper.startSequence().thenIdle(6).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot() - 100) < 0.03, "过正下方后俯仰被折回");
+            helper.assertTrue(Math.abs(unit.getYRot()) < 0.03, "稳定器把偏航跳到止挡");
+            vehicle.discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 40)
+    public static void canonicalFocusRequestCrossesNadirWithinOneTickBudget(GameTestHelper helper) {
+        var vehicle = spawn(helper, 80, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        // 逐刻检查真实机械状态，不能只检查最终朝向而漏掉中间跳变。
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2)
+                .thenExecute(() -> request(unit, 70, 180))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getXRot() - 110) < 0.03, "未沿连续俯仰分支到达后下方"))
+                .thenExecute(() -> {
+                    helper.assertTrue(Math.abs(unit.getYRot()) < 0.03, "焦点请求错误地翻转机械偏航");
+                    vehicle.discard();
+                }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 60)
+    public static void finiteYawUsesTheAllowedLongRouteAndStopsAtTheConfiguredLimit(GameTestHelper helper) {
+        var vehicle = spawn(helper, 0, -119);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2)
+                .thenExecute(() -> request(unit, 0, 119))
+                .thenWaitUntil(() -> helper.assertTrue(unit.getYRot() > 118.9, "有限偏航跨止挡取近路后卡住"))
+                .thenExecute(() -> request(unit, 0, 160)).thenIdle(4)
+                .thenExecute(() -> {
+                    helper.assertTrue(Math.abs(unit.getYRot() - 120) < 0.03, "偏航超过现有 120 度止挡");
+                    helper.assertTrue(unit.yRotMin == -120 && unit.yRotMax == 120, "测试改变了机械范围");
+                    vehicle.discard();
+                }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 40)
+    public static void lossOfPowerAndDestroyedPartStillFreezeActualMotion(GameTestHelper helper) {
+        var vehicle = spawn(helper, 100, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            vehicle.powered = false;
+            request(unit, 110, 0);
+        }).thenIdle(3).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot() - 100) < 0.03, "失去动力后机构仍主动转动");
+            vehicle.powered = true;
+        }).thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getXRot() - 110) < 0.03, "恢复动力后未继续请求"))
+                .thenExecute(() -> {
+                    unit.setHealth(0);
+                    request(unit, 80, 0);
+                }).thenIdle(3).thenExecute(() -> {
+                    helper.assertTrue(Math.abs(unit.getXRot() - 110) < 0.03, "部件损毁后机构仍主动转动");
+                    vehicle.discard();
+                }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 70)
+    public static void preciseRequestsImmediatelyAroundNadirSurviveServerTicks(GameTestHelper helper) {
+        var vehicle = spawn(helper, 89.99F, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        var sequence = helper.startSequence().thenIdle(2);
+        for (float pitch : new float[]{89.999F, 90, 90.001F, 90.01F, 89.999F}) {
+            sequence.thenExecute(() -> request(unit, pitch, 0)).thenIdle(3).thenExecute(() ->
+                    helper.assertTrue(Math.abs(unit.getXRot() - pitch) < 0.0001, "极点附近精确请求被查表吸回：" + pitch + " -> " + unit.getXRot()));
+        }
+        sequence.thenExecute(vehicle::discard).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 130)
+    public static void subTableRequestsAccumulateAcrossServerTicks(GameTestHelper helper) {
+        var vehicle = spawn(helper, 89.99F, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        var sequence = helper.startSequence().thenIdle(2);
+        for (int input = 1; input <= 24; input++) {
+            float pitch = 89.99F + input * 0.0013125F;
+            // 通过本体角度消息逐次提交小于三角查表间隔的增量，不能只测最终大角请求。
+            sequence.thenExecute(() -> request(unit, pitch, 0)).thenIdle(2).thenExecute(() ->
+                    helper.assertTrue(Math.abs(unit.getXRot() - pitch) < 0.0001, "连续小请求丢失：" + pitch + " -> " + unit.getXRot()));
+        }
+        sequence.thenExecute(() -> {
+            helper.assertTrue(unit.getXRot() > 90.02, "连续小请求没有越过正下方");
+            vehicle.discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 40)
+    public static void tiltedBodyKeepsPreciseNadirRequestAndExistingLimits(GameTestHelper helper) {
+        var vehicle = spawn(helper, 89.99F, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            // 调用真实机体姿态写入与世界请求更新，武器站仍是本体普通类型。
+            vehicle.setXRot(12); vehicle.setYRot(35); vehicle.setZRot(30);
+            vehicle.xRotO = 12; vehicle.yRotO = 35; vehicle.zRotO = 30;
+            request(unit, 90.001F, 15);
+        }).thenIdle(6).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot() - 90.001F) < 0.0002 && Math.abs(unit.getYRot() - 15) < 0.0002,
+                    "倾斜机体的精确请求被折角或查表覆盖");
+            helper.assertTrue(unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7, "测试改变了现有转速");
+            vehicle.discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 500)
+    public static void fullYawLoopsWrapAndReturnToTheSameMechanicalPose(GameTestHelper helper) {
+        var vehicle = spawn(helper, 80, 0, true);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        var sequence = helper.startSequence().thenIdle(2);
+        for (int lap = 0; lap < 3; lap++) {
+            for (int step = 1; step <= 72; step++) {
+                float yaw = Mth.wrapDegrees(-step * 5F);
+                // 通过本体角度消息逐刻转圈，覆盖 ±180°接缝及真实服务端运动。
+                sequence.thenExecute(() -> request(unit, 80, yaw)).thenIdle(1);
+            }
+            sequence.thenExecute(() -> helper.assertTrue(Math.abs(unit.getXRot() - 80) < 0.0001
+                    && Math.abs(unit.getYRot()) < 0.0001, "整圈后机构没有回到同一姿态"));
+        }
+        sequence.thenExecute(vehicle::discard).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 160)
+    public static void fullRangeNadirAndYawSeamCloseWithoutChangingConfiguredLimits(GameTestHelper helper) {
+        var vehicle = spawn(helper, 80, 170, true);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2).thenExecute(() -> request(unit, 90.001F, 179.9F))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getXRot() - 90.001F) < 0.0002
+                        && Math.abs(unit.getYRot() - 179.9F) < 0.0002, "未沿当前机械分支到达接缝前方"))
+                .thenExecute(() -> request(unit, 90.001F, -179.9F)).thenIdle(2)
+                .thenExecute(() -> helper.assertTrue(Math.abs(unit.getXRot() - 90.001F) < 0.0002
+                        && Math.abs(unit.getYRot() + 179.9F) < 0.0002, "过底且跨接缝时角度跳变"))
+                .thenExecute(() -> request(unit, 100, -170))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getXRot() - 100) < 0.0002
+                        && Math.abs(unit.getYRot() + 170) < 0.0002, "未到接缝另一侧的后下方"))
+                .thenExecute(() -> request(unit, 80, -170))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getXRot() - 80) < 0.0002, "闭环后俯仰没有回正"))
+                .thenExecute(() -> request(unit, 80, 170))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(unit.getYRot() - 170) < 0.0002, "闭环后偏航没有回正"))
+                .thenExecute(() -> {
+                    helper.assertTrue(unit.xRotMax == 180 && unit.yRotMin == -180 && unit.yRotMax == 180
+                            && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7, "运动改变了配置范围或转速");
+                    vehicle.discard();
+                }).thenSucceed();
+    }
+
+    /** 使用本体 POJO/构造器，机械参数与当前过极点普通站相同，不加载或修改结构模型。 */
+    private static TestVehicle spawn(GameTestHelper helper, float pitch, float yaw) {
+        // 调用普通有限站的原有默认场景，完整转圈场景单独选择 ±180°。
+        return spawn(helper, pitch, yaw, false);
+    }
+
+    private static TestVehicle spawn(GameTestHelper helper, float pitch, float yaw, boolean fullYaw) {
+        var vehicle = new TestVehicle(helper.getLevel());
+        vehicle.setVehicleId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "ordinary_optical_test"));
+        vehicle.setPos(helper.absoluteVec(new Vec3(1, 8, 1)));
+        vehicle.getMainCubeOBB().obb().setCenter(vehicle.position().toVector3f());
+        var pojo = new WeaponUnitPojo();
+        pojo.id = "sight"; pojo.maxHealth = 100;
+        pojo.withFocusLocker = true; pojo.withStabilizer = true;
+        pojo.opticalSightType = WeaponUnitData.OpticalSightType.CRT;
+        pojo.rotInfo.xRot = pitch; pojo.rotInfo.yRot = yaw;
+        pojo.rotInfo.xRotMin = -10; pojo.rotInfo.xRotMax = fullYaw ? 180 : 120;
+        pojo.rotInfo.yRotMin = fullYaw ? -180 : -120; pojo.rotInfo.yRotMax = fullYaw ? 180 : 120;
+        pojo.rotInfo.xRotSpeed = 7; pojo.rotInfo.yRotSpeed = 7;
+        // 调用真实普通站构造器与操作者入口，稳定器不依赖测试覆写。
+        var unit = new WeaponUnit(0, vehicle, new WeaponUnitData(pojo));
+        // 场景模拟已经转到此处的机构，首个实体刻之前两帧初态也必须一致。
+        unit.xRotO = pitch; unit.yRotO = yaw;
+        unit.setOwner(new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "rvp_optical")));
+        unit.updateWorldAimVec();
+        vehicle.getPartUnits().add(unit);
+        helper.assertTrue(helper.getLevel().addFreshEntity(vehicle), "普通观瞄测试载具未入世");
+        return vehicle;
+    }
+
+    /** 通过本体正式角度消息处理更新世界请求缓存，不直接调用修复辅助类。 */
+    private static void request(WeaponUnit unit, float pitch, float yaw) {
+        var message = new ClientVehicleAction();
+        message.partUnitIndex = unit.getIndex();
+        message.xAimRot = pitch; message.yAimRot = yaw;
+        unit.onClientMessageReceived(message, (FakePlayer) unit.getOwner());
+    }
+
+    private static void assertLimits(GameTestHelper helper, WeaponUnit unit) {
+        helper.assertTrue(Math.abs(unit.getXRot() - unit.xRotO) <= 7.001, "俯仰单刻超过 7 度：" + unit.xRotO + " -> " + unit.getXRot());
+        helper.assertTrue(Math.abs(unit.getYRot() - unit.yRotO) <= 7.001, "偏航单刻超过 7 度：" + unit.yRotO + " -> " + unit.getYRot());
+        helper.assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot
+                && unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot, "机械角超过配置限位");
+    }
+
+    /** 只隔离底盘运动与动力来源，真实服务端仍逐刻调用全部本体部件生命周期。 */
+    private static class TestVehicle extends WheeledVehicle {
+        /** 测试中可控的动力状态，不替换武器站动力门。 */ private boolean powered = true;
+        private TestVehicle(ServerLevel level) {
+            super(AllEntities.WHEELED_VEHICLE.get(), level);
+            centerOffset = Vec3.ZERO;
+            mainCubeOBB = VehicleCubeOBB.defaultCube();
+            dataInitialized = true;
+        }
+        @Override public boolean hasPower() { return powered; }
+        @Override public void tick() {
+            // 调用原版实体基础刻及本体部件刻，让 Mixin 在真实服务端运行。
+            baseTick();
+            tickParts();
+        }
+    }
+}

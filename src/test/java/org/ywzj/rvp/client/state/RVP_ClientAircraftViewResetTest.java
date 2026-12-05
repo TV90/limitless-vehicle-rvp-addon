@@ -19,6 +19,7 @@ import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.control.InputHandler;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.UUID;
@@ -30,13 +31,46 @@ import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*
 class RVP_ClientAircraftViewResetTest {
     /** 测试结束恢复原本的相机横滚，避免影响其他客户端回归。 */
     private float previousRoll;
+    /** 本体自由视角回正俯仰缓存，测试后恢复。 */ private float previousFreePitch;
+    /** 本体自由视角回正偏航缓存，测试后恢复。 */ private float previousFreeYaw;
 
     @BeforeAll static void bootstrap() { initialize(); }
-    @BeforeEach void rememberRoll() { previousRoll = FirstPersonHandler.zRot; }
+    @BeforeEach void rememberRoll() {
+        previousRoll = FirstPersonHandler.zRot;
+        previousFreePitch = InputHandler.playerXRotO;
+        previousFreeYaw = InputHandler.playerYRotO;
+    }
     @AfterEach void restore() {
         FirstPersonHandler.zRot = previousRoll;
+        InputHandler.playerXRotO = previousFreePitch;
+        InputHandler.playerYRotO = previousFreeYaw;
         RVP_ClientOpticalSight.clearView();
         RVP_ClientFocusLock.clear();
+    }
+
+    @Test
+    void releasingFreeCameraAfterScopeExitKeepsTheResetDirection() throws Exception {
+        for (boolean operator : new boolean[]{false, true}) {
+            Aircraft aircraft = environment(Aircraft.class);
+            aircraft.yaw = 40;
+            aircraft.pose = new Quaternionf(RVP_OpticalSightMath.rotation(12, 40, 30));
+            Fixture f = fixture(aircraft, 0);
+            InputHandler.playerXRotO = 80; InputHandler.playerYRotO = -120;
+            // 调用真实复位；按住自由视角退出时，本体松键缓存也必须指向新默认方向。
+            assertTrue(RVP_ClientAircraftViewReset.reset(f.local, f.player, false, operator));
+            float pitch = f.player.getXRot(), yaw = f.player.getYRot();
+            assertEquals(pitch, InputHandler.playerXRotO);
+            assertEquals(yaw, InputHandler.playerYRotO);
+            // 复现本体松键的三处赋值，再调用真实插值，确认下一刻不会重新拉回旧吊舱。
+            f.local.playerLerpXRot = InputHandler.playerXRotO;
+            f.local.playerLerpYRot = InputHandler.playerYRotO;
+            f.local.playerLerpSteps = 8;
+            var tick = LocalVehiclePlayer.class.getDeclaredMethod("tickLerp");
+            tick.setAccessible(true);
+            tick.invoke(f.local);
+            assertEquals(pitch, f.player.getXRot(), 0.0001);
+            assertEquals(yaw, f.player.getYRot(), 0.0001);
+        }
     }
 
     @Test
@@ -166,7 +200,7 @@ class RVP_ClientAircraftViewResetTest {
         TestPlayer player = environment(TestPlayer.class);
         player.ride = vehicle;
         player.setXRot(110); player.setYRot(-270);
-        LocalVehiclePlayer local = new LocalVehiclePlayer();
+        LocalVehiclePlayer local = new TestLocal(player);
         local.vehicle = vehicle;
         local.seat = new AbstractVehicle.Seat(0, unit);
         local.viewType = LocalVehiclePlayer.ViewType.SCOPE;
@@ -182,6 +216,13 @@ class RVP_ClientAircraftViewResetTest {
             /** 本体视角状态。 */ LocalVehiclePlayer local,
             /** 当前本地乘员。 */ TestPlayer player,
             /** 乘员所操作的站。 */ TestStation unit) {}
+
+    /** 给本体 tickLerp 提供同一名无窗口玩家，插值计算保持生产实现。 */
+    private static class TestLocal extends LocalVehiclePlayer {
+        /** 本次测试玩家。 */ private final Player player;
+        private TestLocal(Player player) { this.player = player; }
+        @Override public Player getPlayer() { return player; }
+    }
 
     /** 只提供机体姿态，不替代视角复位。 */
     private static class Aircraft extends FixedWingVehicle {

@@ -66,6 +66,8 @@ public final class RVP_ClientTurretTraverseSight {
         if (unit == null) return;
         // 在本体 PlayerTick 观瞄更新和本项目炮塔限速之后，以实际炮口更新瞄准射线。
         RVP_TurretTraverseHandler.constrain(unit);
+        // 普通过极点站由连续相机服务同步逻辑角，不能在同一刻末尾再写回本体拆角。
+        if (org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight.supports(unit)) return;
         var local = LocalVehiclePlayer.instance;
         local.cameraAimWith(unit);
         local.cameraAimRotXO = local.cameraAimRotX - Mth.wrapDegrees(local.cameraAimRotX - local.cameraAimRotXO);

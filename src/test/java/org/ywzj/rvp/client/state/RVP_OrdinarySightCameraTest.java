@@ -1,0 +1,363 @@
+package org.ywzj.rvp.client.state;
+
+import com.mojang.authlib.GameProfile;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.client.event.ViewportEvent;
+import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
+import org.joml.Quaternionf;
+import org.joml.Vector3d;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
+import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
+import org.ywzj.vehicle.client.handler.FirstPersonHandler;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
+import org.ywzj.vehicle.mixin.client.CameraMixin;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+
+import java.util.ArrayList;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
+
+/** L1 执行本体 cameraAimWith、CameraMixin 插值/拆角，再接入 RVP 事件和实际输入入口。 */
+class RVP_OrdinarySightCameraTest {
+    /** 测试前的 Minecraft 单例，测试后恢复。 */ private Minecraft oldMinecraft;
+    /** 测试前的乘员单例，测试后恢复。 */ private LocalVehiclePlayer oldLocal;
+    /** 测试前的公开横滚缓存，测试后恢复。 */ private float oldRoll;
+    /** 当前本体普通站，只有世界与毁伤环境被隔离。 */ private TestStation unit;
+    /** 真实逻辑相机，只替换乘员来源和相机位置。 */ private TestLocal local;
+    /** 本体相机 Mixin 的实例，只替换写入渲染器的边界。 */ private TestCamera camera;
+    /** 生产中同一个相机状态，避免另造一条测试专用相机。 */ private RVP_OrdinarySightView view;
+
+    @BeforeAll static void bootstrap() { initialize(); }
+    @BeforeEach void prepare() {
+        oldMinecraft = Minecraft.getInstance(); oldLocal = LocalVehiclePlayer.instance; oldRoll = FirstPersonHandler.zRot;
+        var minecraft = environment(Minecraft.class);
+        var options = environment(Options.class);
+        options.setCameraType(CameraType.FIRST_PERSON);
+        write(Minecraft.class, minecraft, "options", options);
+        write(Minecraft.class, null, "instance", minecraft);
+        local = new TestLocal();
+        LocalVehiclePlayer.instance = local;
+        local.viewType = LocalVehiclePlayer.ViewType.SCOPE;
+        local.vehicle = environment(WheeledVehicle.class);
+        // 仅提供服务端侧 FCS 查询所需的世界身份，客户端角度方法仍在本进程实际执行。
+        write(Entity.class, local.vehicle, "level", environment(ServerLevel.class));
+        unit = environment(TestStation.class);
+        unit.stabilized = true;
+        write(PartUnit.class, unit, "vehicle", local.vehicle);
+        write(WeaponUnit.class, unit, "weapons", new ArrayList<>());
+        unit.xRotMin = -10; unit.xRotMax = 120; unit.yRotMin = -120; unit.yRotMax = 120;
+        unit.setXRotSpeed(7); unit.setYRotSpeed(7); unit.needPower = false;
+        local.seat = new AbstractVehicle.Seat(0, unit);
+        camera = new TestCamera();
+        view = (RVP_OrdinarySightView) read(RVP_ClientScopeTransition.class, null, "VIEW");
+        view.clear();
+    }
+    @AfterEach void restore() {
+        view.clear();
+        LocalVehiclePlayer.instance = oldLocal;
+        write(Minecraft.class, null, "instance", oldMinecraft);
+        FirstPersonHandler.zRot = oldRoll;
+    }
+
+    @Test void realCameraChainCrossesNadirInBothDirectionsWithoutFlippingTheScreen() {
+        Quaterniond last = null;
+        for (float pitch : new float[]{89.9F, 89.99F, 89.999F, 90, 90.001F, 90.01F, 90.1F, 91, 90.01F, 90.001F, 89.999F, 89.9F}) {
+            pose(pitch, 0);
+            tickCamera();
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond shown = render(partial);
+                assertDirection(unit, partial, shown);
+                if (last != null) assertTrue(axis(last, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.9999, "正下方画面横轴翻转");
+                last = shown;
+            }
+        }
+    }
+
+    @Test void tiltedBodyAndBarrelOffsetsKeepOneCompletePoseThroughTheNativeCamera() {
+        body(12, 35, 30);
+        unit.xBarrelSelfRot = 2; unit.yBarrelSelfRot = -5;
+        pose(78, 10);
+        unit.xRotO = 78; unit.yRotO = 10;
+        Quaterniond last = null;
+        for (float pitch : new float[]{78, 80, 85, 89.999F, 90.001F, 95, 100}) {
+            pose(pitch, 10);
+            tickCamera();
+            for (float partial : new float[]{0, 0.5F, 1}) {
+                Quaterniond shown = render(partial);
+                assertDirection(unit, partial, shown);
+                if (last != null) assertTrue(axis(last, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.99, "机体倾斜导致画面横轴跳变");
+                last = shown;
+            }
+        }
+    }
+
+    @Test void oneSmallRightRequestDoesNotSpinTheScreenWhileYawCatchesUp() {
+        pose(89.99F, 0); tickCamera();
+        Quaterniond before = render(1);
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 2, 0, 1));
+        assertTrue(unit.getYAimRot() > 80, "测试必须触发极点附近的大偏航重定位");
+        for (int tick = 0; tick < 16; tick++) {
+            move(); tickCamera();
+            Quaterniond shown = render(1);
+            assertTrue(axis(before, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.9999, "机械偏航带动画面绕视线旋转");
+            assertDirection(unit, 1, shown);
+        }
+    }
+
+    @Test void continuousSmallInputAccumulatesAcrossNadirAndAcrossTicks() {
+        for (boolean tilted : new boolean[]{false, true}) {
+            view.clear(); local.mouseTurnedAfterScope = false;
+            body(tilted ? 12 : 0, tilted ? 35 : 0, tilted ? 30 : 0);
+            pose(89.99F, 0); tickCamera(); render(1);
+            float previousTarget = unit.getXAimRot();
+            for (int input = 0; input < 240; input++) {
+                // 调用生产输入，不手工构造理想相机；每次位移小于本体查表角间隔。
+                assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0, 0.02, 1));
+                assertTrue(unit.getXAimRot() > previousTarget + 0.001, "连续小输入丢失，次数=" + input);
+                previousTarget = unit.getXAimRot();
+                if (input % 3 == 2) { move(); tickCamera(); render(1); }
+            }
+            assertTrue(unit.getXRot() > 90.25 && unit.getXRot() < 90.4, "小输入未连续越过正下方");
+        }
+    }
+
+    @Test void horizontalInputKeepsItsScreenSideAtThePreviouslyFlippingAngles() {
+        for (float pitch : new float[]{89.999F, 90, 90.001F, 90.01F, 100}) {
+            view.clear(); local.mouseTurnedAfterScope = false;
+            pose(pitch, 0); tickCamera();
+            Quaterniond shown = render(1);
+            assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 2, 0, 1));
+            Vec3 target = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXAimRot(), unit.getYAimRot());
+            var screen = new Quaterniond(shown).conjugate().transform(new Vector3d(target.x, target.y, target.z));
+            assertTrue(screen.x < -0.001, "横移方向错误，俯仰=" + pitch);
+        }
+    }
+
+    @Test void disabledStabilizerAndNewStationStartDoNotInheritTheOldScreenAxis() {
+        pose(90.001F, 0); tickCamera(); render(1);
+        unit.stabilized = false;
+        pose(90.001F, 80); tickCamera();
+        assertPose(new Quaterniond(unit.baseRot()).rotateY(Math.toRadians(-80)).rotateX(Math.toRadians(90.001F)), render(1));
+        view.clear(); unit.stabilized = true;
+        pose(20, -30); tickCamera();
+        assertPose(new Quaterniond(unit.baseRot()).rotateY(Math.toRadians(30)).rotateX(Math.toRadians(20)), render(1));
+    }
+
+    @Test void fullYawLoopsReturnToTheOpeningRollOnBothSidesOfNadir() {
+        fullRange();
+        for (float pitch : new float[]{30, 60, 80, 85, 89.999F, 90.001F, 100, 179.9F, 180}) {
+            startView(pitch, 0);
+            Quaterniond opening = render(1);
+            for (int lap = 0; lap < 3; lap++) {
+                for (int step = 1; step <= 72; step++) {
+                    request(pitch, Mth.wrapDegrees(-step * 5F));
+                    move(); tickCamera();
+                    for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) assertDirection(unit, partial, render(partial));
+                }
+                // 每圈机械姿态相同，完整画面也必须相同，不能只比较中心视线。
+                assertEquals(pitch, unit.getXRot(), 0.0001);
+                assertEquals(0, unit.getYRot(), 0.0001);
+                assertPose(opening, render(1));
+            }
+        }
+    }
+
+    @Test void detouringAcrossNadirAndClosedPathsDoNotLeaveResidualRoll() {
+        for (boolean tilted : new boolean[]{false, true}) {
+            body(tilted ? 12 : 0, tilted ? 35 : 0, tilted ? 30 : 0);
+            startView(80, 0);
+            Quaterniond opening = render(1);
+            drive(100, 0);
+            Quaterniond direct = render(1);
+            drive(80, 0);
+            assertPose(opening, render(1));
+            // 与直过底部相同的最终角，经少量偏航绕行后也必须得到同一画面横轴。
+            drive(89.5F, 0); drive(89.5F, 5); drive(100, 5); drive(100, 0);
+            assertPose(direct, render(1));
+            drive(60, -100); drive(40, 80); drive(80, 0);
+            assertPose(opening, render(1));
+        }
+    }
+
+    @Test void sustainedLeftMouseTurnsCanRecenterWithoutChangingTheOpeningRoll() {
+        fullRange();
+        startView(80, 0);
+        Quaterniond opening = render(1);
+        double yawTravel = 0;
+        for (int tick = 0; tick < 6000 && Math.abs(yawTravel) < 1080; tick++) {
+            float before = unit.getYRot();
+            // 调用真实普通站鼠标入口，保持横向拖动且始终不启用焦点锁。
+            assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, -20, 0, 1));
+            move(); tickCamera(); assertDirection(unit, 1, render(1));
+            yawTravel += Mth.wrapDegrees(unit.getYRot() - before);
+        }
+        assertTrue(Math.abs(yawTravel) >= 1080, "持续横向输入未完成三圈偏航");
+        drive(80, 0);
+        assertPose(opening, render(1));
+    }
+
+    @Test void fullRangeYawSeamRemainsContinuousInBothDirections() {
+        fullRange();
+        for (float pitch : new float[]{80, 90.001F, 100, 180}) {
+            for (int side : new int[]{-1, 1}) {
+                startView(pitch, side * 179.9F);
+                Quaterniond previous = render(1);
+                request(pitch, -side * 179.9F);
+                move(); tickCamera();
+                for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                    Quaterniond shown = render(partial);
+                    assertDirection(unit, partial, shown);
+                    assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.9999, "偏航经过 ±180°时画面跳变");
+                    previous = shown;
+                }
+                request(pitch, side * 179.9F); move(); tickCamera();
+                assertDirection(unit, 1, render(1));
+            }
+        }
+    }
+
+    @Test void shiftedOpeningYawAndBarrelOffsetsKeepPeriodicCompensationContinuous() {
+        fullRange();
+        unit.xBarrelSelfRot = 2; unit.yBarrelSelfRot = -5;
+        startView(88, 47.5F);
+        Quaterniond opening = render(1);
+        for (int phase : new int[]{-180, -90, 90, 180}) {
+            // 光轴正下方且零位不为零，同时覆盖补偿折返点及相对 ±180°接缝。
+            drive(88, Mth.wrapDegrees(47.5F + phase - 0.1F));
+            Quaterniond previous = render(1);
+            request(88, Mth.wrapDegrees(47.5F + phase + 0.1F)); move(); tickCamera();
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond shown = render(partial);
+                assertDirection(unit, partial, shown);
+                assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.9999, "周期补偿在零位偏移后跳变");
+                previous = shown;
+            }
+        }
+        drive(88, 47.5F);
+        assertPose(opening, render(1));
+    }
+
+    /** 只给本例配置完整转圈范围，不改变生产或权威载具包参数。 */
+    private void fullRange() { unit.xRotMax = 180; unit.yRotMin = -180; unit.yRotMax = 180; }
+
+    /** 模拟重新开镜，成对初始化真实机械角；每个闭环期间不清理相机历史。 */
+    private void startView(float pitch, float yaw) {
+        view.clear(); local.mouseTurnedAfterScope = false;
+        pose(pitch, yaw); unit.xRotO = pitch; unit.yRotO = yaw;
+        tickCamera();
+    }
+
+    /** 通过本体目标字段和世界请求缓存接入生产机械推进。 */
+    private void request(float pitch, float yaw) {
+        unit.setXAimRot(pitch); unit.setYAimRot(yaw); unit.updateWorldAimVec();
+    }
+
+    /** 将闭环各段拆成原转速内的小请求，每段经过本体相机和 RVP 渲染入口。 */
+    private void drive(float pitch, float yaw) {
+        float fromPitch = unit.getXRot(), fromYaw = unit.getYRot();
+        for (int step = 1; step <= 40; step++) {
+            request(fromPitch + (pitch - fromPitch) * step / 40, fromYaw + (yaw - fromYaw) * step / 40);
+            move(); tickCamera(); render(1);
+        }
+    }
+
+    /** 真实本体先写相机角，再执行客户端刻末修正；不替换 cameraAimWith 的数学。 */
+    private void tickCamera() {
+        local.cameraAimWith(unit);
+        view.update(local, unit);
+    }
+
+    /** 直接运行依赖 jar 的 CameraMixin，覆盖本体的四元数插值与 getEulerAnglesYXZ。 */
+    private Quaterniond render(float partial) {
+        camera.setupVehicleCamera(null, local.player, false, false, partial, null);
+        var event = new ViewportEvent.ComputeCameraAngles(null, null, partial, camera.yaw, camera.pitch, FirstPersonHandler.zRot);
+        // 调用已有焦点事件转发的生产入口，此处不启用独立焦点相机。
+        RVP_ClientScopeTransition.applyOrdinaryCamera(event, unit);
+        return RVP_OpticalSightMath.rotation(event.getPitch(), event.getYaw(), event.getRoll());
+    }
+
+    /** 只设置场景初态，后续运动仍调用共享生产入口。 */
+    private void pose(float pitch, float yaw) {
+        unit.xRotO = unit.getXRot(); unit.yRotO = unit.getYRot();
+        unit.setXRot(pitch); unit.setYRot(yaw); unit.setXAimRot(pitch); unit.setYAimRot(yaw);
+        unit.updateWorldAimVec();
+    }
+
+    private void body(float pitch, float yaw, float roll) {
+        // 无世界环境只隔离姿态写入时的网络同步，基座读取和插值仍执行本体方法。
+        write(AbstractVehicle.class, local.vehicle, "xRot", pitch);
+        write(AbstractVehicle.class, local.vehicle, "yRot", yaw);
+        write(AbstractVehicle.class, local.vehicle, "zRot", roll);
+        local.vehicle.xRotO = pitch; local.vehicle.yRotO = yaw; local.vehicle.zRotO = roll;
+    }
+
+    /** 模拟本体 super.tickRot 保存前态后，执行既有转发；真实 Mixin 生命周期另由 L2 覆盖。 */
+    private void move() {
+        unit.xRotO = unit.getXRot(); unit.yRotO = unit.getYRot();
+        Vec3 previousDirection = unit.worldVec();
+        RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, (Vec3) read(WeaponUnit.class, unit, "worldAimVec"), previousDirection);
+        assertTrue(Math.abs(unit.getXRot() - unit.xRotO) <= 7.0001 && Math.abs(unit.getYRot() - unit.yRotO) <= 7.0001);
+        assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot
+                && unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot);
+    }
+
+    private static void assertDirection(WeaponUnit unit, float partial, Quaterniondc shown) {
+        Vec3 expected = RVP_OrdinaryOpticalSight.worldDirection(unit,
+                unit.getViewXRot(partial) + unit.xBarrelSelfRot, unit.getViewYRot(partial) + unit.yBarrelSelfRot);
+        assertTrue(axis(shown, 0, 0, 1).distance(new Vector3d(expected.x, expected.y, expected.z)) < 0.000003, "相机偏离实际机构");
+    }
+
+    private static Vector3d axis(Quaterniondc rotation, double x, double y, double z) {
+        return new Quaterniond(rotation).transform(new Vector3d(x, y, z));
+    }
+    private static void assertPose(Quaterniondc expected, Quaterniondc shown) {
+        assertTrue(axis(expected, 1, 0, 0).distance(axis(shown, 1, 0, 0)) < 0.00001);
+        assertTrue(axis(expected, 0, 0, 1).distance(axis(shown, 0, 0, 1)) < 0.00001);
+    }
+
+    private static class TestStation extends WeaponUnit {
+        /** 可切换稳定器状态，默认开启。 */ private boolean stabilized;
+        private TestStation() { super(0, null, null); }
+        @Override public boolean withFocusLocker() { return true; }
+        @Override public boolean withStabilizer() { return stabilized; }
+        @Override public boolean isDestroyed() { return false; }
+        @Override public Player getOwner() { return LocalVehiclePlayer.instance.getPlayer(); }
+    }
+    private static class TestLocal extends LocalVehiclePlayer {
+        /** 无窗口测试乘员，真实角度由原版实体保存。 */ private final TestPlayer player = environment(TestPlayer.class);
+        @Override public Player getPlayer() { return player; }
+        @Override public Vec3 cameraPosition(PartUnit<?> part, float partial) { return Vec3.ZERO; }
+    }
+    private static class TestPlayer extends Player {
+        private TestPlayer() { super(null, BlockPos.ZERO, 0, new GameProfile(UUID.randomUUID(), "ordinary_camera")); }
+        @Override public boolean isSpectator() { return false; }
+        @Override public boolean isCreative() { return false; }
+    }
+    private static class TestCamera extends CameraMixin {
+        /** 本体写入渲染相机的偏航。 */ private float yaw;
+        /** 本体写入渲染相机的俯仰。 */ private float pitch;
+        @Override protected void setRotation(float yaw, float pitch) { this.yaw = yaw; this.pitch = pitch; }
+        @Override protected void setPosition(double x, double y, double z) {}
+        @Override protected void move(double distance, double vertical, double horizontal) {}
+        @Override protected double getMaxZoom(double distance) { return distance; }
+        @Override public float getXRot() { return pitch; }
+    }
+}

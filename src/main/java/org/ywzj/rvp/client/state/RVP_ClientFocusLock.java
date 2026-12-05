@@ -244,6 +244,8 @@ public final class RVP_ClientFocusLock {
             renderedOrigin = event.getCamera().getPosition();
             return;
         }
+        // 调用普通站连续基础相机，焦点显示和解除回交仍按原有顺序覆盖。
+        RVP_ClientScopeTransition.applyOrdinaryCamera(event, currentStation);
         if (currentStation.getFocusLockPos() == null) {
             // 调用解锁回交，炮塔尚未追上时避免镜头瞬间跳回实际炮口。
             applyHandoff(event, currentStation);
@@ -451,6 +453,16 @@ public final class RVP_ClientFocusLock {
         if (station != currentStation) {
             clear();
             return;
+        }
+        if (RVP_ClientOpticalSight.usesContinuousInput(currentStation)) {
+            // 调用连续相机解角，等价姿态须先统一分支，避免三轴分别插值时绕出额外摆动。
+            var base = RVP_OpticalSightMath.cameraAngles(new Quaternionf(RVP_OpticalSightMath.rotation(
+                    event.getPitch(), event.getYaw(), event.getRoll())),
+                    new RVP_OpticalSightMath.Angles(renderedPitch, renderedYaw, renderedRoll));
+            event.setPitch(base.pitch());
+            event.setYaw(base.yaw());
+            event.setRoll(base.roll());
+            FirstPersonHandler.zRot = base.roll();
         }
         long now = System.nanoTime();
         if (renderedFocus) {

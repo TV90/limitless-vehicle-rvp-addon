@@ -13,6 +13,7 @@ import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.control.InputHandler;
 
 /** 飞机离开观瞄时恢复座位默认前方，不沿用吊舱当前瞄准点。 */
 public final class RVP_ClientAircraftViewReset {
@@ -66,6 +67,9 @@ public final class RVP_ClientAircraftViewReset {
         local.playerLerpXRot = defaults.pitch();
         local.playerLerpYRot = defaults.yaw();
         local.playerLerpSteps = 0;
+        // 同步本体自由视角松键的回正目标，防止退出后重新拉回旧吊舱方向。
+        InputHandler.playerXRotO = defaults.pitch();
+        InputHandler.playerYRotO = defaults.yaw();
         local.playerLocalXRot = LocalVehiclePlayer.CAMERA_UPWARD_ANGLE;
         local.playerLocalYRot = seatYaw;
         local.mouseTurnedAfterScope = false;

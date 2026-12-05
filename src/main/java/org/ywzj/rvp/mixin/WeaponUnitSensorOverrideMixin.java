@@ -1,13 +1,16 @@
 package org.ywzj.rvp.mixin;
 
+import net.minecraft.world.phys.Vec3;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.vehicle.RVP_FcsState;
+import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.rvp.weapon.core.RVP_FocusLockSnapState;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -33,6 +36,11 @@ import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 @Mixin(value = WeaponUnit.class, remap = false)
 public class WeaponUnitSensorOverrideMixin {
 
+    /** 本体缓存的世界请求方向，仅交给既有稳定器转发处理。 */
+    @Shadow private Vec3 worldAimVec;
+    /** 本体缓存的上一刻实际世界方向，不在 Mixin 中另存运动状态。 */
+    @Shadow private Vec3 worldVec;
+
     @Inject(method = "getFireControlSensorType", at = @At("HEAD"), cancellable = true, remap = false)
     private void ywzj_rvp$overrideSensorTypeByCurrentWeapon(CallbackInfoReturnable<WeaponUnitData.FireControlSensorType> cir) {
         WeaponUnit self = (WeaponUnit) (Object) this;
@@ -57,17 +65,14 @@ public class WeaponUnitSensorOverrideMixin {
     }
 
     /**
-     * [RVP] FCS 失效时稳定器在<b>物理层</b>失效。
-     *
-     * <p>本体 {@code WeaponUnit.tickRot()}（0.6.2.1 源码 492 行）直接读私有字段
-     * {@code withStabilizer}，不经过可覆写的 {@code withStabilizer()}——只覆写方法
-     * （如 {@code RVP_OpticalWeaponUnit}）对使用本体武器站的载具无效，实测 VT4 上下坡时
-     * 炮管仍保持世界俯仰。此处改该字段读取为「虚方法原值 && FCS 未失效」。</p>
+     * 本体直接读取稳定器字段；既有读取点同时转发 FCS 失效门与普通过极点站的连续解角。
+     * 两个世界方向缓存只读转交，转速、限位和毁伤判断由独立辅助类处理。
      */
     @Redirect(method = "tickRot", remap = false, at = @At(value = "FIELD", remap = false,
             target = "Lorg/ywzj/vehicle/vehicle/part/WeaponUnit;withStabilizer:Z", opcode = Opcodes.GETFIELD))
     private boolean rvp$fcsGateStabilizerField(WeaponUnit self) {
-        return self.withStabilizer() && !RVP_FcsState.isDestroyed(self);
+        // 调用普通观瞄连续解角，复用当前读取点；其他站仍只执行原有 FCS 门。
+        return RVP_OrdinaryOpticalSight.useBaseStabilizer(self, worldAimVec, worldVec);
     }
 
     /** FCS 失效时其余虚方法调用方（本体观瞄文字、乘员视角随车体转动等）同样读到稳定器关闭。 */
