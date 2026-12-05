@@ -1,0 +1,65 @@
+package org.ywzj.rvp.weapon.laser;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.ext.WeaponUnitDataExt;
+import org.ywzj.rvp.physics.RVP_PhysicsOnlyCollisionHelper;
+import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
+
+public final class RVP_LaserRangefinder {
+    public record Measurement(Vec3 point, @Nullable AbstractVehicle targetVehicle) {}
+
+    private RVP_LaserRangefinder() {}
+
+    @Nullable
+    public static AbstractVehicleWeapon<?> selectedWeapon(@Nullable WeaponUnit station) {
+        if (station == null || !(station.getData() instanceof WeaponUnitDataExt ext)
+                || !ext.ywzj_rvp$usesLaserRangefinder()) {
+            return null;
+        }
+        AbstractVehicleWeapon<?> weapon = RVP_WeaponResolveHelper.currentPrimary(station);
+        return weapon != null && weapon.getData() instanceof RVP_WeaponData data
+                && data.getWeaponKind() == RVP_EnumWeaponKind.MACHINEGUN ? weapon : null;
+    }
+
+    @Nullable
+    public static Measurement measure(Level level, AbstractVehicle vehicle, LivingEntity operator,
+                                      Vec3 origin, Vec3 direction, double maxRange) {
+        if (!Double.isFinite(maxRange) || maxRange <= 0 || !level.hasChunkAt(BlockPos.containing(origin))) {
+            return null;
+        }
+        Vec3 end = origin.add(direction.scale(maxRange));
+        // 裁在第一个未加载区块前，既不把未知地形当成无遮挡，也不为测距加载区块。
+        BlockPos unloaded = BlockGetter.traverseBlocks(origin, end, level,
+                (world, pos) -> world.hasChunkAt(pos) ? null : pos.immutable(), world -> null);
+        if (unloaded != null) {
+            Vec3 border = new AABB(unloaded).clip(origin, end).orElse(origin);
+            maxRange = Math.max(0, origin.distanceTo(border) - 1.0E-3);
+        }
+        RVP_LaserBeam beam = RVP_LaserRaycast.computeBeam(level, vehicle, operator,
+                origin, direction, (float) maxRange, 0);
+        if (!beam.hitSomething() || beam.smokeBlocked()) {
+            return null;
+        }
+        if (beam.hitEntity() instanceof AbstractVehicle target) {
+            if (beam.vehicleHit() != null) {
+                return new Measurement(beam.vehicleHit().box().center(), target);
+            }
+            // 普通 LV 载具沿用原射线筛过纯物理盒的查询，取得同一个 OBB 的中心。
+            var hit = RVP_PhysicsOnlyCollisionHelper.closestNonPhysicsOnlyHit(
+                    target, origin, beam.impactPoint().add(direction.scale(0.01)));
+            return new Measurement(hit == null ? beam.impactPoint() : new Vec3(hit.obb().center()), target);
+        }
+        return new Measurement(beam.impactPoint(), null);
+    }
+}

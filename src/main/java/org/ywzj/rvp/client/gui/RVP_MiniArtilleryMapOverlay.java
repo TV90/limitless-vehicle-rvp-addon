@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.rvp.client.render.RVP_MapIconTexture;
+import org.ywzj.rvp.client.render.RVP_TargetingPodMarkerRenderer;
 import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
@@ -402,6 +403,17 @@ public final class RVP_MiniArtilleryMapOverlay implements IGuiOverlay {
                 RVP_MapIconTexture.blitIcon(gg, RVP_TacticalMapScreen.resolveFallbackEntityIcon(entity),
                         x, y, CONTACT_ICON_SIZE, color, true,
                         RVP_TacticalMapScreen.mapIconYaw(entity.getViewYRot(partialTick)), true);
+            }
+        }
+        // 服务端已标记但本机追踪不到的目标也出现在小地图上。
+        for (var mark : RVP_ClientTacticalRevealState.getMarkedEntries(dimension)) {
+            if (drawnIds.contains(mark.entityId())) {
+                continue;
+            }
+            int x = worldToScreen(mark.pos().x, center.x, midX, blocksPerPixel);
+            int y = worldToScreen(mark.pos().z, center.z, midY, blocksPerPixel);
+            if (x >= contentX0 && y >= contentY0 && x < contentX1 && y < contentY1) {
+                RVP_TargetingPodMarkerRenderer.drawEntityMarker(gg, x, y, 0.5F, mark.iffType());
             }
         }
     }

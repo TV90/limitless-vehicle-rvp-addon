@@ -280,10 +280,20 @@ tasks.register('jarFull', Jar) {
 //            throw new GradleException("载具包目录缺失 vehicle_pack.meta.json：${rvpPackDirectory.get()}")
 //        }
     }
+    includeEmptyDirs = false
+    exclude '**/_bak/**', '**/bak/**', '**/backup/**', '**/backups/**', '**/logs/**'
+    // 完整版只携带游戏资源，主包和模组资源目录里的工程源文件与备份均剔除。
+    exclude { entry ->
+        String name = entry.name.toLowerCase(Locale.ROOT)
+        name.contains('副本') || name.contains('备份') || name.endsWith('~')
+                || name in ['.ds_store', 'desktop.ini', 'thumbs.db']
+                || name ==~ /.*\.(?:bbmodel|bkl|blend\d*|mqo|fbx|psd|xcf|kra|xmp|py|log|tmp|orig|old)(?:\..*)?/
+                || name ==~ /.*\.bak(?:[._-].*)?/
+                || name ==~ /(?:.*[ _-])?(?:copy|backup)(?:[ _-]*\(\d+\)|[ _-]+\d+)?(?:\.[^.]+)?/
+    }
     from sourceSets.main.output
     from(rvpPackDirectory) {
         into 'rvp' // 与 RVP_VehiclePackInstaller 的 PACK_RESOURCE_ROOT("/rvp") 对齐
-        exclude '**/*.bbmodel'
         filteringCharset = 'UTF-8'
         filesMatching(['assets/*/models/bedrock/**/*.json', 'rvp/assets/*/models/bedrock/**/*.json']) {
             filter(RvpModelJsonFilter)

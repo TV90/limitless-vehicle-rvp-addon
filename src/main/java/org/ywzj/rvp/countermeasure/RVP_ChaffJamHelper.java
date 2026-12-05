@@ -29,8 +29,8 @@ public final class RVP_ChaffJamHelper {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 雷达箔条 2 秒记忆：targetId → (chaffId → 最近一次进入目标周围半径的时间 tick)。 */
-    private static final Map<Integer, Map<Integer, Long>> RADAR_CHAFF_MEMORY = new ConcurrentHashMap<>();
+    /** 按观察方和目标保留两秒箔条记忆，防止其它雷达看到的箔条计入友方。 */
+    private static final Map<ChaffExposure, Map<Integer, Long>> RADAR_CHAFF_MEMORY = new ConcurrentHashMap<>();
     private static final long CHAFF_MEMORY_TICKS = 40; // 2 秒
 
     private RVP_ChaffJamHelper() {
@@ -49,13 +49,20 @@ public final class RVP_ChaffJamHelper {
 
     /** 统计目标周围 {@code radius} 内指定类型的干扰物实体数。 */
     public static int countDecoysNear(@Nullable Entity target, double radius, RVP_EnumCountermeasureType type) {
+        return countDecoysNear(null, target, radius, type);
+    }
+
+    /** 为当前观察载具统计可能干扰锁定的诱饵数量。 */
+    public static int countDecoysNear(@Nullable Entity observer, @Nullable Entity target, double radius,
+                                     RVP_EnumCountermeasureType type) {
         if (target == null || radius <= 0) {
             return 0;
         }
         AABB box = target.getBoundingBox().inflate(radius);
         int count = 0;
         for (Entity entity : target.level().getEntities(target, box, e -> e instanceof RVP_Decoy && e.isAlive())) {
-            if (((RVP_Decoy) entity).rvp$decoyType() == type && entity.distanceTo(target) <= radius) {
+            if (((RVP_Decoy) entity).rvp$decoyType() == type && entity.distanceTo(target) <= radius
+                    && !isFriendlyDecoy(observer, entity)) {
                 count++;
             }
         }
@@ -69,27 +76,36 @@ public final class RVP_ChaffJamHelper {
      * 每 tick 调用（不能节流）：高速机抛出的箔条在目标附近只停留极短时间，
      * 节流会漏掉它"刚好在目标旁"的那个瞬间，导致脱锁时灵时不灵。
      */
-    private static int countChaffWithMemory(Entity target, double radius, long gameTime) {
+    private static int countChaffWithMemory(Entity observer, Entity target, double radius, long gameTime) {
         if (target == null || radius <= 0) {
             return 0;
         }
         // 以目标膨胀 AABB 为扫描/计数区域：尾喷口/翼下发射的箔条可能离目标中心超过 radius，
         // 但仍紧贴机体（属于雷达杂波应计入），按中心距离判断会漏
         AABB targetBox = target.getBoundingBox().inflate(radius);
+        ChaffExposure exposure = new ChaffExposure(observer == null ? -1 : observer.getId(), target.getId(),
+                target.level().isClientSide());
+        // 观察方脱锁后可能不再访问该条目，按时间回收失效的记忆。
+        if (gameTime % 64 == 0) {
+            RADAR_CHAFF_MEMORY.entrySet().removeIf(entry -> entry.getKey().clientSide() == exposure.clientSide()
+                    && entry.getValue().values().stream().allMatch(tick -> gameTime - tick >= CHAFF_MEMORY_TICKS));
+        }
         for (Entity entity : target.level().getEntities(target, targetBox, e -> e instanceof RVP_Decoy && e.isAlive())) {
             if (((RVP_Decoy) entity).rvp$decoyType() == RVP_EnumCountermeasureType.CHAFF
-                    && entity.getBoundingBox().intersects(targetBox)) {
-                RADAR_CHAFF_MEMORY.computeIfAbsent(target.getId(), k -> new ConcurrentHashMap<>()).put(entity.getId(), gameTime);
+                    && entity.getBoundingBox().intersects(targetBox)
+                    && !isFriendlyDecoy(observer, entity)) {
+                RADAR_CHAFF_MEMORY.computeIfAbsent(exposure, k -> new ConcurrentHashMap<>()).put(entity.getId(), gameTime);
             }
         }
-        Map<Integer, Long> memory = RADAR_CHAFF_MEMORY.get(target.getId());
+        Map<Integer, Long> memory = RADAR_CHAFF_MEMORY.get(exposure);
         if (memory == null) {
             return 0;
         }
-        memory.entrySet().removeIf(e -> gameTime - e.getValue() >= CHAFF_MEMORY_TICKS);
+        memory.entrySet().removeIf(e -> gameTime - e.getValue() >= CHAFF_MEMORY_TICKS
+                || isFriendlyDecoy(observer, target.level().getEntity(e.getKey())));
         int count = memory.size();
         if (memory.isEmpty()) {
-            RADAR_CHAFF_MEMORY.remove(target.getId());
+            RADAR_CHAFF_MEMORY.remove(exposure);
         }
         return count;
     }
@@ -108,7 +124,7 @@ public final class RVP_ChaffJamHelper {
         if (chaff == null) {
             return false;
         }
-        int count = countChaffWithMemory(locked, chaff.getRadarJamRadius(), gameTime);
+        int count = countChaffWithMemory(radarOwnerVehicle, locked, chaff.getRadarJamRadius(), gameTime);
         if (count < chaff.getRadarJamCount()) {
             return false;
         }
@@ -140,7 +156,7 @@ public final class RVP_ChaffJamHelper {
         if (chaff == null) {
             return false;
         }
-        int count = countChaffWithMemory(locked, chaff.getRadarJamRadius(), gameTime);
+        int count = countChaffWithMemory(radarOwnerVehicle, locked, chaff.getRadarJamRadius(), gameTime);
         if (count < chaff.getRadarJamCount()) {
             return false;
         }
@@ -180,4 +196,13 @@ public final class RVP_ChaffJamHelper {
             }
         }
     }
+
+    /** 友方箔条不能让给本机弹药提供中继引导的雷达脱锁。 */
+    private static boolean isFriendlyDecoy(@Nullable Entity observer, @Nullable Entity candidate) {
+        return observer instanceof AbstractVehicle vehicle && candidate instanceof RVP_DecoyEntity decoy
+                && decoy.isFriendlyTo(vehicle.getDriver(), vehicle);
+    }
+
+    /** 两端各自按雷达载具和正在跟踪的目标累计实际杂波。 */
+    private record ChaffExposure(int observerId, int targetId, boolean clientSide) {}
 }

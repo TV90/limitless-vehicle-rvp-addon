@@ -13,6 +13,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.vehicle.RVP_GroupedAmmoCompatibility;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData.FireControlSensorType;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.ResourceScanner;
@@ -25,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -368,13 +371,16 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
         return out;
     }
 
-    private static VehicleExtendedConfig parseVehicle(JsonObject obj) {
+    static VehicleExtendedConfig parseVehicle(JsonObject obj) {
         Set<String> groundContactPartIds = parseGroundContactPartIds(obj);
         ResourceLocation structureModel = parseStructureModel(obj);
         Set<String> physicsOnlyBones = parsePhysicsOnlyBones(obj);
         Map<String, Set<Integer>> moddingOnlyMulti = parseModdingOnlyMulti(obj);
         Map<String, Set<Integer>> mergeIntoPreviousSlots = parseMergeIntoPreviousSlots(obj);
         Map<String, Map<Integer, String>> saveIds = parseWeaponSaveIds(obj);
+        var ammoExclusions = parseAmmoExclusions(obj, mergeIntoPreviousSlots);
+        FireControlSensorType defaultFireControlSensor = parseDefaultFireControlSensor(obj);
+        Set<String> explicitSensorParts = defaultFireControlSensor == null ? Set.of() : parseExplicitSensorParts(obj);
         float turnDepthScale = parseTurnDepthScale(obj);
         float cameraRelativeFireSoundDistance = parseCameraRelativeFireSoundDistance(obj);
         boolean persistentChunkLease = parsePersistentChunkLease(obj);
@@ -387,6 +393,7 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                 && physicsOnlyBones.isEmpty()
                 && moddingOnlyMulti.isEmpty()
                 && mergeIntoPreviousSlots.isEmpty()
+                && defaultFireControlSensor == null
                 && turnDepthScale == 1.0f
                 && cameraRelativeFireSoundDistance == 0f
                 && !persistentChunkLease
@@ -404,6 +411,9 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                 immutableIndexMap(moddingOnlyMulti),
                 immutableIndexMap(mergeIntoPreviousSlots),
                 immutableSaveIdMap(saveIds),
+                ammoExclusions,
+                defaultFireControlSensor,
+                explicitSensorParts,
                 turnDepthScale,
                 cameraRelativeFireSoundDistance,
                 persistentChunkLease,
@@ -413,6 +423,82 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                 maxIncidenceAngle,
                 obbTopIgnoresIncidence
         );
+    }
+
+    /** 读取每个合并槽首项的互斥规则，索引沿用原始 weapons 数组。 */
+    private static Map<String, Map<Integer, List<RVP_GroupedAmmoCompatibility.Exclusion>>> parseAmmoExclusions(
+            JsonObject obj, Map<String, Set<Integer>> mergeSlots) {
+        if (mergeSlots.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Map<Integer, List<RVP_GroupedAmmoCompatibility.Exclusion>>> result = new HashMap<>();
+        for (JsonElement element : obj.getAsJsonArray("parts")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject part = element.getAsJsonObject();
+            String partId = GsonHelper.getAsString(part, "id", "").trim();
+            Set<Integer> linkedIndexes = mergeSlots.get(partId);
+            if (linkedIndexes == null || !part.has("weapons") || !part.get("weapons").isJsonArray()) {
+                continue;
+            }
+            JsonArray weapons = part.getAsJsonArray("weapons");
+            Map<Integer, List<RVP_GroupedAmmoCompatibility.Exclusion>> slots = new HashMap<>();
+            for (int linkedIndex : linkedIndexes) {
+                int firstIndex = linkedIndex - 1;
+                if (firstIndex < 0 || firstIndex >= weapons.size() || !weapons.get(firstIndex).isJsonObject()) {
+                    continue;
+                }
+                // 调用统一互斥规则解析，未配置时不为该槽建立规则。
+                var rules = RVP_GroupedAmmoCompatibility.parse(
+                        weapons.get(firstIndex).getAsJsonObject().get("rvp_ammo_exclusions"));
+                if (!rules.isEmpty()) {
+                    slots.put(firstIndex, rules);
+                }
+            }
+            if (!slots.isEmpty()) {
+                result.put(partId, Map.copyOf(slots));
+            }
+        }
+        return Map.copyOf(result);
+    }
+
+    /** 载具级默认火控传感器；为空时保留所有武器站当前的配置。 */
+    @Nullable
+    private static FireControlSensorType parseDefaultFireControlSensor(JsonObject obj) {
+        JsonElement value = obj.get("rvp_default_fire_control_sensor_type");
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            try {
+                return FireControlSensorType.valueOf(value.getAsString().trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                // 载具默认值拼写错误时回退到已配置的武器站传感器。
+            }
+        }
+        LOGGER.warn("[RVP] 无法识别 rvp_default_fire_control_sensor_type {}", value);
+        return null;
+    }
+
+    /** 显式的 NONE 与其他站级值同等优先，有意关掉传感器时不继承载具默认。 */
+    private static Set<String> parseExplicitSensorParts(JsonObject obj) {
+        if (!obj.has("parts") || !obj.get("parts").isJsonArray()) {
+            return Set.of();
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (JsonElement element : obj.getAsJsonArray("parts")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            var part = element.getAsJsonObject();
+            JsonElement sensor = part.get("fire_control_sensor_type");
+            String id = GsonHelper.getAsString(part, "id", "").trim();
+            if (sensor != null && !sensor.isJsonNull() && !id.isEmpty()) {
+                ids.add(id);
+            }
+        }
+        return Set.copyOf(ids);
     }
 
     /**
@@ -797,6 +883,12 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
             Map<String, Set<Integer>> moddingOnlyMultiByPartId,
             Map<String, Set<Integer>> mergeIntoPreviousSlotsByPartId,
             Map<String, Map<Integer, String>> saveIdsByPartId,
+            /** 合并槽首项按部件 ID 和原始索引绑定的互斥规则。 */
+            Map<String, Map<Integer, List<RVP_GroupedAmmoCompatibility.Exclusion>>> ammoExclusionsByPartId,
+            /** 载具默认传感器，未声明为 null。 */
+            @Nullable FireControlSensorType defaultFireControlSensor,
+            /** 明确声明传感器的部件，包括显式设为 NONE 的武器站。 */
+            Set<String> explicitSensorParts,
             float turnDepthScale,
             /**
              * [RVP] 开火声相机相对 distance 因子（audio_info.camera_relative_fire_sound_distance）。
@@ -841,7 +933,8 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
             boolean obbTopIgnoresIncidence
     ) {
         public static final VehicleExtendedConfig EMPTY = new VehicleExtendedConfig(
-                Set.of(), null, Set.of(), Map.of(), Map.of(), Map.of(), 1.0f, 0.0f, false, null, Set.of(), null, null, true);
+                Set.of(), null, Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, Set.of(),
+                1.0f, 0.0f, false, null, Set.of(), null, null, true);
 
         /**
          * [RVP] 自动总距模式参数（{@code rvp_auto_collective} 块）：
@@ -868,6 +961,7 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                     || !physicsOnlyBones.isEmpty()
                     || !moddingOnlyMultiByPartId.isEmpty()
                     || !mergeIntoPreviousSlotsByPartId.isEmpty()
+                    || defaultFireControlSensor != null
                     || Math.abs(turnDepthScale - 1.0f) > 1.0E-6f
                     || cameraRelativeFireSoundDistance > 0f
                     || persistentChunkLease
@@ -876,6 +970,15 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                     || armorType != null
                     || maxIncidenceAngle != null
                     || !obbTopIgnoresIncidence;
+        }
+
+        public List<RVP_GroupedAmmoCompatibility.Exclusion> ammoExclusions(String partId, int weaponIndex) {
+            return ammoExclusionsByPartId.getOrDefault(partId, Map.of()).getOrDefault(weaponIndex, List.of());
+        }
+
+        @Nullable
+        public FireControlSensorType inheritedFireControlSensor(String partId) {
+            return explicitSensorParts.contains(partId) ? null : defaultFireControlSensor;
         }
 
         public boolean hasPhysicsOnlyBones() {

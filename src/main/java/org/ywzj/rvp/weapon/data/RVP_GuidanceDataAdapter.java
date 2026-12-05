@@ -44,11 +44,12 @@ public final class RVP_GuidanceDataAdapter
             "semi_correction_damping",
             "semi_correction_wobble"
     );
-    /** IR 导引头连续跟踪锁定三参数（2026-10-21）：仅 guidance_type:"IR" 可用，其余类型报错。 */
+    /** 发射前红外驻留和方向配置，仅主制导为 IR 时可用。 */
     private static final Set<String> IR_FIELDS = Set.of(
             "seeker_lock_dwell_tick",
             "seeker_dwell_grace_tick",
-            "seeker_lock_hold_grace_tick"
+            "seeker_lock_hold_grace_tick",
+            "launch_seeker_direction_part"
     );
     private static final EnumSet<RVP_EnumGuidanceType> HITL_TYPES = EnumSet.of(
             RVP_EnumGuidanceType.HITL_TV,

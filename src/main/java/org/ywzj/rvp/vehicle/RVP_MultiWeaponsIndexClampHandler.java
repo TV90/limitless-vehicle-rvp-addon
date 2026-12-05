@@ -55,20 +55,28 @@ public class RVP_MultiWeaponsIndexClampHandler {
                 continue;
             }
             for (AbstractVehicleWeapon<?> weapon : unit.getIndexedWeapons()) {   // 调用本体公开 API，遍历该站全部武器
-                if (!(weapon instanceof VehicleMultiWeapons multi)) {
-                    continue;
-                }
-                int size = multi.getSubWeapons().size();
-                if (size <= 0) {
-                    continue;
-                }
-                int index = multi.getSelectedIndex();
-                int clamped = Math.max(0, Math.min(size - 1, index));
-                if (clamped != index) {
-                    // 调用本体公开 setter，把越界索引夹回合法值，避免 getSelectedWeapon 抛异常。
-                    multi.setSelectedIndex(clamped);
-                }
+                clampSlot(weapon);
             }
+        }
+    }
+
+    /** 合并槽中的子组也从存档读索引；先夹取子组，再处理跨组互斥。 */
+    private static void clampSlot(AbstractVehicleWeapon<?> weapon) {
+        if (!(weapon instanceof VehicleMultiWeapons multi) || multi.getSubWeapons().isEmpty()) {
+            return;
+        }
+        int index = multi.getSelectedIndex();
+        int clamped = Math.max(0, Math.min(multi.getSubWeapons().size() - 1, index));
+        if (clamped != index) {
+            // 调用本体公开 setter，把越界索引夹回合法值。
+            multi.setSelectedIndex(clamped);
+        }
+        for (AbstractVehicleWeapon<?> subWeapon : multi.getSubWeapons()) {
+            clampSlot(subWeapon);
+        }
+        if (multi instanceof RVP_VehicleMultiWeapons grouped) {
+            // 调用与改装入口共用的配对规则，兼容启用约束前创建的载具。
+            grouped.repairSavedAmmoSelection();
         }
     }
 }

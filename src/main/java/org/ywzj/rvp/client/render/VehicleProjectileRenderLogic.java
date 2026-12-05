@@ -2,16 +2,20 @@ package org.ywzj.rvp.client.render;
 
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.model.BedrockModel;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.BakedModelInstance;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.joml.Vector4f;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_RocketEntity;
 import org.ywzj.rvp.weapon.data.RVP_EffectsData;
@@ -22,6 +26,7 @@ import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 import org.ywzj.vehicle.resource.BedrockModelLoader;
 import org.ywzj.vehicle.util.VectorUtil;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
 import java.util.Map;
 import java.util.Optional;
@@ -37,14 +42,22 @@ final class VehicleProjectileRenderLogic {
 
     private static final float PROJECTILE_RENDER_ROT_SMOOTH = 0.35F;
     private static final Map<AmmoEntity, RotationSmoother> ROTATION_SMOOTHERS = new WeakHashMap<>();
+    /** 镜内最靠近视点处的曳光截面宽度，按视口高度的百分之一限制。 */
+    private static final double MAX_SCOPE_TRACER_WIDTH_FRACTION = 0.01;
+    /** 用裁剪坐标表示的镜内曳光长度上限，相当于屏幕高度的四分之一。 */
+    private static final double MAX_SCOPE_TRACER_CLIP_LENGTH = 0.5;
 
     private VehicleProjectileRenderLogic() {}
 
     static void renderBullet(RVP_BulletEntity bullet, float partialTicks, PoseStack poseStack,
                              MultiBufferSource bufferSource, int packedLight) {
         // 调用共用曳光绘制，机炮弹沿用既有口径和颜色。
-        double flown = bullet.getPosition(partialTicks).distanceTo(bullet.getStartPos());
-        drawTracer(bullet.getDeltaMovement(), poseStack, bufferSource, packedLight, flown,
+        Vec3 position = bullet.getPosition(partialTicks);
+        double flown = position.distanceTo(bullet.getStartPos());
+        // 开镜时按当前绘制变换裁掉靠近镜头的一段曳光。
+        LocalVehiclePlayer player = LocalVehiclePlayer.instance;
+        boolean scoped = player != null && player.viewType == LocalVehiclePlayer.ViewType.SCOPE;
+        drawTracer(bullet.getDeltaMovement(), poseStack, bufferSource, packedLight, flown, scoped,
                 bullet.getTracerCaliber(), bullet.getTracerLengthScale(),
                 bullet.getTracerR(), bullet.getTracerG(), bullet.getTracerB());
         // 原机枪型弹体只绘制曳光；固定火炮显式提供 display 时还需绘制模型。
@@ -59,7 +72,8 @@ final class VehicleProjectileRenderLogic {
 
     private static void drawTracer(Vec3 velocity, PoseStack poseStack,
                                    MultiBufferSource bufferSource, int packedLight, double flown,
-                                   float caliber, float lengthScale, float red, float green, float blue) {
+                                   boolean scoped, float caliber, float lengthScale,
+                                   float red, float green, float blue) {
         if (lengthScale <= 0f || !(flown > 1.0)) {
             return;
         }
@@ -71,6 +85,22 @@ final class VehicleProjectileRenderLogic {
         float width = Math.min(0.04f * caliber / 7.62f, 0.2f);
         // 曳光长度 = 0.3 × 当前速度 × effects_data.tracer_length_scale，上限 = 已飞距离 × 0.8
         double trailLength = RVP_EffectsData.resolveTracerLength(speed, flown, lengthScale);
+        if (scoped) {
+            // 与实际顶点共用投影、相机和 Pose，包含炮口伪装及位置包校正。
+            Matrix4f projection = RenderSystem.getProjectionMatrix();
+            Matrix4f toClip = new Matrix4f(projection).mul(RenderSystem.getModelViewMatrix())
+                    .mul(poseStack.last().pose());
+            Vector4f head = toClip.getColumn(3, new Vector4f());
+            Vec3 tailOffset = velocity.scale(-trailLength / speed);
+            Vector4f tail = toClip.transform(new Vector4f(
+                    (float) tailOffset.x, (float) tailOffset.y, (float) tailOffset.z, 1.0f));
+            double fraction = limitScopeTracerTail(head, tail, Math.abs(projection.m11() / projection.m00()));
+            if (fraction <= 0.0) return;
+            trailLength *= fraction;
+            double nearestDepth = Math.min(head.w, Mth.lerp(fraction, head.w, tail.w));
+            width = limitScopeTracerWidth(width, nearestDepth, Math.abs(projection.m11()));
+            if (width <= 0f) return;
+        }
         BedrockModel model = BedrockModelLoader.getModel(InternalAssets.BASIC_BULLET_MODEL);
         poseStack.pushPose();
         try {
@@ -85,6 +115,38 @@ final class VehicleProjectileRenderLogic {
         } finally {
             poseStack.popPose();
         }
+    }
+
+    /** 先裁到镜头前，再按透视投影缩短尾端，并保留弹头的绘制坐标。 */
+    static double limitScopeTracerTail(Vector4f head, Vector4f tail, double aspectRatio) {
+        double nearDepth = GameRenderer.PROJECTION_Z_NEAR;
+        if (!(head.w > nearDepth)) {
+            return 0.0;
+        }
+        double fraction = tail.w < nearDepth ? (head.w - nearDepth) / (head.w - tail.w) : 1.0;
+        double tailDepth = Mth.lerp(fraction, head.w, tail.w);
+        double dx = (Mth.lerp(fraction, head.x, tail.x) / tailDepth - head.x / head.w) * aspectRatio;
+        double dy = Mth.lerp(fraction, head.y, tail.y) / tailDepth - head.y / head.w;
+        double projectedLength = Math.hypot(dx, dy);
+        if (!Double.isFinite(projectedLength)) {
+            return 0.0;
+        }
+        if (projectedLength <= MAX_SCOPE_TRACER_CLIP_LENGTH) {
+            return fraction;
+        }
+        // 屏幕比例不能直接乘到世界长度，需用两端的深度把该比例换回原线段参数。
+        double screenFraction = MAX_SCOPE_TRACER_CLIP_LENGTH / projectedLength;
+        return fraction * screenFraction * head.w
+                / ((1.0 - screenFraction) * tailDepth + screenFraction * head.w);
+    }
+
+    /** 用实际投影的纵向倍率把屏幕宽度上限换算回世界宽度。 */
+    static float limitScopeTracerWidth(float width, double nearestDepth, double projectionScale) {
+        if (!Double.isFinite(nearestDepth) || !Double.isFinite(projectionScale) || projectionScale <= 0.0) {
+            return width;
+        }
+        double screenWidthLimit = 2.0 * MAX_SCOPE_TRACER_WIDTH_FRACTION;
+        return (float) Math.min(width, Math.max(0.0, nearestDepth) * screenWidthLimit / projectionScale);
     }
 
     /** 从已验证的非零弹速计算尾迹旋转，让局部 +Z 指向速度反方向。 */
@@ -104,7 +166,7 @@ final class VehicleProjectileRenderLogic {
                 if (effects.hasTracerCaliberOverride() && effects.hasTracerLengthScaleOverride()) {
                     // 曲射弹不保存机枪弹的出生点。以起飞帧速度估算初始曳光长度上限。
                     double flown = rocket.getDeltaMovement().length() * (rocket.tickCount + partialTick);
-                    drawTracer(rocket.getDeltaMovement(), poseStack, bufferSource, packedLight, flown,
+                    drawTracer(rocket.getDeltaMovement(), poseStack, bufferSource, packedLight, flown, false,
                             effects.getTracerCaliber(), effects.getTracerLengthScale(),
                             effects.getTracerR(), effects.getTracerG(), effects.getTracerB());
                 }

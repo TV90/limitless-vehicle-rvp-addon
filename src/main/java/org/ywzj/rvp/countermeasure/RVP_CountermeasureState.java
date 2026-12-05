@@ -4,9 +4,9 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -14,10 +14,13 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
+import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
 import org.ywzj.vehicle.api.entity.SightObstruction;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.ActiveProtectionGrenadeEntity;
 
 import java.util.ArrayList;
@@ -41,8 +44,7 @@ public final class RVP_CountermeasureState {
     /** 干扰检测日志节流间隔（tick）：检测每 tick 跑，只在有干扰物计数或触发脱锁时按该间隔输出，避免刷屏。 */
     private static final int JAM_LOG_INTERVAL_TICKS = 20;
 
-    /** 导引头视场内干扰物 2 秒记忆：seekerId → (decoyId → 最近一次进入视场的 tick)。
-     * 服务端导弹制导与客户端导弹制导都会读写，须线程安全。 */
+    /** 导引头视场内干扰物 2 秒记忆：seekerId → (decoyId → 最近一次进入视场的 tick)。 */
     private static final Map<Integer, Map<Integer, Integer>> SEEK_DECOY_MEMORY = new ConcurrentHashMap<>();
     private static final int DECOY_MEMORY_TICKS = 40; // 2 秒
 
@@ -150,13 +152,14 @@ public final class RVP_CountermeasureState {
         // 追"记忆力最久"的干扰物：取记忆里最近一次进入检测区域时间最早的干扰物（最先抛撒、
         // 漂移最久、离玩家最远），而非最近的干扰物——最近的那枚通常刚抛出、就在玩家脚下，
         // 导弹追它仍会砸向玩家
-        Map<Integer, Integer> mem = SEEK_DECOY_MEMORY.get(seeker.getId());
+        Map<Integer, Integer> mem = SEEK_DECOY_MEMORY.getOrDefault(seeker.getId(), Map.of());
         Comparator<Entity> byMemoryAge = Comparator.comparingInt(
-                e -> mem == null ? Integer.MAX_VALUE : mem.getOrDefault(e.getId(), Integer.MAX_VALUE));
+                entity -> mem.getOrDefault(entity.getId(), Integer.MAX_VALUE));
         List<Entity> candidates = new ArrayList<>();
         for (Entity entity : allServerEntities(seeker)) {
             if (entity instanceof RVP_Decoy decoy
                     && decoy.rvp$decoyType() == decoyType && entity.isAlive()
+                    && !isFriendlyDecoy(seeker, entity)
                     && inDecoyRegion(seekerPos, unitAxis, halfAngle, maxDist, targetCenter, entity)) {
                 candidates.add(entity);
             }
@@ -181,7 +184,7 @@ public final class RVP_CountermeasureState {
      */
     private static boolean hasJamInSeekerCone(
             Entity seeker, Entity target, RVP_EnumCountermeasureType decoyType, RVP_GuidanceActiveConfig config) {
-        if (seeker == null || target == null) {
+        if (seeker == null || target == null || seeker.level().isClientSide()) {
             return false;
         }
         if (seeker.isRemoved() || !seeker.isAlive()) {
@@ -218,7 +221,8 @@ public final class RVP_CountermeasureState {
                     || decoy.rvp$decoyType() != decoyType || !entity.isAlive()) {
                 continue;
             }
-            if (!inDecoyRegion(seekerPos, axis, halfAngle, maxDist, targetCenter, entity)) {
+            if (isFriendlyDecoy(seeker, entity)
+                    || !inDecoyRegion(seekerPos, axis, halfAngle, maxDist, targetCenter, entity)) {
                 continue;
             }
             memory.put(entity.getId(), now);
@@ -228,8 +232,9 @@ public final class RVP_CountermeasureState {
                 nearCount++;
             }
         }
-        // 清理过期记忆（超 2 秒未再进入视场）
-        memory.entrySet().removeIf(e -> now - e.getValue() >= DECOY_MEMORY_TICKS);
+        // 记忆期内仍检查阵营，友方干扰物退出视场后也不能继续计数。
+        memory.entrySet().removeIf(seen -> now - seen.getValue() >= DECOY_MEMORY_TICKS
+                || isFriendlyDecoy(seeker, seeker.level().getEntity(seen.getKey())));
         int count = memory.size();
         boolean jam = count > config.seekerJamLimit();
         // 干扰检测节流日志（开关：/rvpdebug flags jam）：有干扰物计数、触发脱锁、或 memory 非空时按间隔输出
@@ -337,7 +342,7 @@ public final class RVP_CountermeasureState {
             int shown = 0;
             for (Entity entity : allServerEntities(seeker)) {
                 if (!(entity instanceof RVP_Decoy decoy)
-                        || decoy.rvp$decoyType() != type || !entity.isAlive()) {
+                        || decoy.rvp$decoyType() != type || !entity.isAlive() || isFriendlyDecoy(seeker, entity)) {
                     continue;
                 }
                 if (shown >= 8) {
@@ -535,9 +540,35 @@ public final class RVP_CountermeasureState {
     }
 
     private static boolean hasInterceptorNear(Entity seeker, double radius) {
+        if (!(seeker instanceof Projectile projectile) || !RVP_ApsRuntimeManager.isSupportedProjectileCaliber(projectile)) {
+            return false;
+        }
         AABB box = seeker.getBoundingBox().inflate(radius);
-        return seeker.level().getEntities(seeker, box, entity -> entity instanceof ActiveProtectionGrenadeEntity).stream()
-                .anyMatch(entity -> entity.distanceTo(seeker) < radius);
+        // 本体拦截弹参与 RVP 兼容判定时，同样跳过友方载具或乘员的弹药。
+        return !seeker.level().getEntitiesOfClass(ActiveProtectionGrenadeEntity.class, box,
+                grenade -> grenade.distanceTo(seeker) < radius && !isFriendlyInterceptor(projectile, grenade)).isEmpty();
+    }
+
+    /** 对兼容拦截弹优先使用部署载具，无载具时检查发射者。 */
+    private static boolean isFriendlyInterceptor(Projectile projectile, ActiveProtectionGrenadeEntity interceptor) {
+        AbstractVehicle interceptorVehicle = RVP_EcmIff.getProjectileLauncher(interceptor);
+        if (interceptorVehicle != null) {
+            return RVP_EcmIff.isFriendlyProjectile(interceptorVehicle, projectile);
+        }
+        AbstractVehicle projectileVehicle = RVP_EcmIff.getProjectileLauncher(projectile);
+        if (projectileVehicle != null) {
+            return RVP_EcmIff.isFriendlyProjectile(projectileVehicle, interceptor);
+        }
+        Entity owner = projectile.getOwner();
+        Entity interceptorOwner = interceptor.getOwner();
+        return owner != null && interceptorOwner != null
+                && (owner == interceptorOwner || RVP_EcmIff.areTeamsAllied(owner.getTeam(), interceptorOwner.getTeam()));
+    }
+
+    /** 烟雾沿用原遮挡规则，实体箔条和热焰弹筛除友军弹药。 */
+    private static boolean isFriendlyDecoy(Entity seeker, @Nullable Entity decoy) {
+        return seeker instanceof Projectile projectile && decoy instanceof RVP_DecoyEntity ownedDecoy
+                && ownedDecoy.isFriendlyTo(projectile);
     }
 
     public record Result(boolean lockBlocked, boolean jammedInFlight, boolean decoyed, boolean intercepted) {

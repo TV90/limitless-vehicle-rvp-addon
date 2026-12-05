@@ -3,7 +3,6 @@ package org.ywzj.rvp.gametest;
 import com.mojang.authlib.GameProfile;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -35,7 +34,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.MissileEntity;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 
-/** 在真实已加载世界调用候选收集和最终授权，避免用替身算法重复业务规则。 */
+/** 在真实已加载世界调用远距快照收集，验证视觉授权和雷达目标。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_RemoteAmmoAuthorizationGameTests {
@@ -49,7 +48,6 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
             helper.assertTrue(shot.getOwner() == null && scene.vehicle.getPartUnits().isEmpty(), "反例不应有归属或雷达");
             helper.assertFalse(shot.getBoundingBox().intersects(scene.player.getBoundingBox().inflate(1024)),
                     "反例未离开旧三维候选盒");
-            helper.assertTrue(finalAuthorization(scene.player, shot, Set.of()), "高空弹未满足原有最终授权");
             helper.assertTrue(collect(scene.player).contains(shot), "水平 500 / 高差 1500 的已加载第三方弹在候选阶段漏选");
         }
         helper.succeed();
@@ -72,7 +70,7 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
         helper.succeed();
     }
 
-    /** 授权必须使用真实地表高度，10 格包含等号，略低于 10 格仍被拒绝。 */
+    /** 远距视觉使用 10 格门限，低于门限的导弹仍可向有雷达覆盖的玩家同步。 */
     @GameTest(template = "empty", batch = "rvp_remote_ammo")
     public static void groundHeightAndEntityValidityStayIntact(GameTestHelper helper)
             throws ReflectiveOperationException {
@@ -84,10 +82,23 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
             scene.expect(shot, 500, true);
             shot.setPos(shot.getX(), ground + 9.99, shot.getZ());
             scene.expect(shot, 500, false);
+
+            scene.observe(scene.player, shot, 550, 0);
+            scene.vehicle.setPos(scene.player.position());
+            scene.vehicle.setOldPosAndRot();
+            scene.vehicle.setPower(100);
+            var radar = radar(scene.vehicle, 600);
+
+            helper.assertTrue(RVP_EntityTrackingRange.resolve(scene.player, shot) < 550, "导弹未超出实体跟踪范围");
+            helper.assertTrue(collect(scene.player, "clones").contains(shot), "雷达漏发低空导弹实体快照");
+            helper.assertFalse(collect(scene.player).contains(shot), "低空导弹快照意外获得视觉授权");
+            radar.toggle(false);
+            helper.assertFalse(collect(scene.player, "clones").contains(shot), "关闭雷达后仍发送低空导弹");
+
             shot.setPos(shot.getX(), ground + 10, shot.getZ());
             shot.discard();
-            helper.assertFalse(finalAuthorization(scene.player, shot, Set.of()), "已移除弹药仍获最终授权");
-            helper.assertFalse(collect(scene.player).contains(shot), "已移除弹药仍在实际结果");
+            helper.assertFalse(collect(scene.player).contains(shot), "已移除弹药仍获视觉授权");
+            helper.assertFalse(collect(scene.player, "clones").contains(shot), "已移除弹药仍发送实体快照");
         }
         helper.succeed();
     }
@@ -188,27 +199,30 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
         helper.succeed();
     }
 
-    /** 只读调用私有生产收集入口，不为测试扩大服务端公开 API。 */
-    @SuppressWarnings("unchecked")
     private static List<Entity> collect(ServerPlayer player) throws ReflectiveOperationException {
-        var method = RVP_RemoteAmmoVisualBroadcastService.class.getDeclaredMethod("collectEligible", ServerPlayer.class);
-        method.setAccessible(true);
-        return (List<Entity>) method.invoke(null, player);
+        return collect(player, "visible");
     }
 
-    /** 独立核对生产最终入口，让反例明确区分候选漏选与原有授权拒绝。 */
-    private static boolean finalAuthorization(ServerPlayer player, Entity shot, Set<Integer> radar)
-            throws ReflectiveOperationException {
-        var method = RVP_RemoteAmmoVisualBroadcastService.class.getDeclaredMethod("isEligible", ServerPlayer.class,
-                ServerLevel.class, Entity.class, Set.class);
+    /** 只读调用私有生产收集入口，不为测试扩大服务端公开 API。 */
+    @SuppressWarnings("unchecked")
+    private static List<Entity> collect(ServerPlayer player, String snapshot) throws ReflectiveOperationException {
+        var method = RVP_RemoteAmmoVisualBroadcastService.class.getDeclaredMethod("collectEligible", ServerPlayer.class);
         method.setAccessible(true);
-        return (boolean) method.invoke(null, player, player.serverLevel(), shot, radar);
+        Object selection = method.invoke(null, player);
+        var accessor = selection.getClass().getDeclaredMethod(snapshot);
+        accessor.setAccessible(true);
+        return (List<Entity>) accessor.invoke(selection);
     }
 
     /** 只使用雷达的正常缓存入口，零扫描距离避免新测试扫描额外区块。 */
     private static RadarUnit radar(AbstractVehicle vehicle) {
+        return radar(vehicle, 0);
+    }
+
+    /** 将使用指定范围的正常雷达装到靶车上。 */
+    private static RadarUnit radar(AbstractVehicle vehicle, int range) {
         var data = new RadarUnitPojo();
-        data.maxScanDistance = 0;
+        data.maxScanDistance = range;
         var radar = new RadarUnit(vehicle.getPartUnits().size(), vehicle, new RadarUnitData(data));
         vehicle.getPartUnits().add(radar);
         return radar;
@@ -283,7 +297,6 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
                             + "，弹药=" + shot.position() + "，玩家=" + player.position()
                             + "，AGL=" + (shot.getY() - level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                             shot.getBlockX(), shot.getBlockZ()))
-                            + "，最终授权=" + finalAuthorization(player, shot, Set.of())
                             + "，世界索引=" + (level.getEntity(shot.getId()) == shot));
         }
 

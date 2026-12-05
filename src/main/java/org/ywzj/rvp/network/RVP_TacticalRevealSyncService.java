@@ -1,10 +1,14 @@
 package org.ywzj.rvp.network;
 
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
@@ -30,6 +34,7 @@ public final class RVP_TacticalRevealSyncService {
     private static final double FIRE_REVEAL_RANGE = 1000.0;
     private static final double FIRE_REVEAL_RANGE_SQR = FIRE_REVEAL_RANGE * FIRE_REVEAL_RANGE;
     private static final Map<UUID, Long> FIRED_GROUND_VEHICLES = new LinkedHashMap<>();
+    private static final Map<UUID, BlockSnapshot> SENT_BLOCK_SNAPSHOTS = new LinkedHashMap<>();
 
     private RVP_TacticalRevealSyncService() {}
 
@@ -52,19 +57,15 @@ public final class RVP_TacticalRevealSyncService {
         }
         long gameTime = event.getServer().overworld().getGameTime();
         pruneExpired(gameTime);
-        // 清理过期的吊舱标记；方块标记发生变化时广播给客户端，避免客户端残留过期标记
         for (ServerLevel level : event.getServer().getAllLevels()) {
-            if (RVP_MarkedTargetManager.tick(level)) {
-                broadcastMarkedBlocks(level);
-            }
+            RVP_MarkedTargetManager.tick(level);
         }
         if (event.getServer().getTickCount() % SYNC_INTERVAL_TICKS != 0) {
             return;
         }
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
-            if (player.isSpectator() || player.serverLevel() == null) {
-                continue;
-            }
+            // 重算接收方权限，覆盖上线、换队、换维度和标记到期。
+            syncMarkedBlock(player);
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), buildSnapshot(player));
         }
     }
@@ -72,9 +73,13 @@ public final class RVP_TacticalRevealSyncService {
     private static S2CTacticalRevealSnapshot buildSnapshot(ServerPlayer player) {
         S2CTacticalRevealSnapshot msg = new S2CTacticalRevealSnapshot();
         msg.dimension = player.serverLevel().dimension().location();
+        if (player.isSpectator()) {
+            return msg;
+        }
+        msg.markedEntries = RVP_MarkedTargetManager.getMarkedEntityEntries(player).stream()
+                .map(e -> new S2CTacticalRevealSnapshot.MarkedEntry(e.entityId(), e.iffType(), e.pos()))
+                .toList();
         if (!(player.getVehicle() instanceof AbstractVehicle viewerVehicle)) {
-            msg.fireRevealIds = List.of();
-            msg.markedEntries = List.of();
             return msg;
         }
         AABB rangeBox = viewerVehicle.getBoundingBox().inflate(FIRE_REVEAL_RANGE);
@@ -94,9 +99,6 @@ public final class RVP_TacticalRevealSyncService {
             fireRevealIds.add(vehicle.getId());
         }
         msg.fireRevealIds = fireRevealIds;
-        msg.markedEntries = RVP_MarkedTargetManager.getMarkedEntityEntries().stream()
-                .map(e -> new S2CTacticalRevealSnapshot.MarkedEntry(e.entityId(), e.iffType()))
-                .toList();
         return msg;
     }
 
@@ -114,16 +116,52 @@ public final class RVP_TacticalRevealSyncService {
         return entity instanceof WheeledVehicle || entity instanceof TrackedVehicle;
     }
 
-    /** 广播某维度的方块标记快照给所有客户端（清理过期条目后触发，防止客户端残留）。 */
-    private static void broadcastMarkedBlocks(ServerLevel level) {
-        S2CMarkedBlockSync msg = new S2CMarkedBlockSync();
-        msg.dimension = level.dimension().location();
-        msg.blocks = RVP_MarkedTargetManager.getMarkedBlocks(level.dimension().location())
-                .stream()
-                .map(b -> new S2CMarkedBlockSync.MarkedBlockEntry(
-                        (float) b.pos().x, (float) b.pos().y, (float) b.pos().z,
-                        b.markerName()))
-                .toList();
-        RVP_Network.CHANNEL.send(PacketDistributor.ALL.noArg(), msg);
+    /** 吊舱创建方块标记时立即更新同维度内有权限的玩家。 */
+    public static void syncMarkedBlocks(ServerLevel level) {
+        for (ServerPlayer player : level.players()) {
+            syncMarkedBlock(player);
+        }
     }
+
+    private static void syncMarkedBlock(ServerPlayer player) {
+        var mark = RVP_MarkedTargetManager.getMarkedBlock(player);
+        List<S2CMarkedBlockSync.MarkedBlockEntry> entries = mark == null ? List.of()
+                : List.of(new S2CMarkedBlockSync.MarkedBlockEntry(
+                        (float) mark.pos().x, (float) mark.pos().y, (float) mark.pos().z, mark.markerName()));
+        BlockSnapshot snapshot = new BlockSnapshot(player.serverLevel().dimension().location(), entries);
+        if (snapshot.equals(SENT_BLOCK_SNAPSHOTS.get(player.getUUID()))) {
+            return;
+        }
+        S2CMarkedBlockSync msg = new S2CMarkedBlockSync();
+        msg.dimension = snapshot.dimension();
+        msg.blocks = snapshot.blocks();
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
+        SENT_BLOCK_SNAPSHOTS.put(player.getUUID(), snapshot);
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        SENT_BLOCK_SNAPSHOTS.remove(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        SENT_BLOCK_SNAPSHOTS.remove(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            RVP_MarkedTargetManager.clearLevel(level);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        RVP_MarkedTargetManager.clearAll();
+        SENT_BLOCK_SNAPSHOTS.clear();
+        FIRED_GROUND_VEHICLES.clear();
+    }
+
+    private record BlockSnapshot(ResourceLocation dimension, List<S2CMarkedBlockSync.MarkedBlockEntry> blocks) {}
 }

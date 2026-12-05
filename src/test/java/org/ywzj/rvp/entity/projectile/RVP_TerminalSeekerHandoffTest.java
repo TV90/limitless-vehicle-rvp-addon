@@ -241,6 +241,28 @@ class RVP_TerminalSeekerHandoffTest {
         assertTrue(f.m.hasTerminalSeekerCaptured()); assertTrue(f.m.hasAutonomousSeekerCatch());
     }
 
+    @Test void commandToRadarCanSwitchAtOneSecondWithIndependentSearchAltitudeAndRange() {
+        Fixture f = new Fixture("SACLOS", "ARH", """
+                ,"retain_main_guidance_until_capture":false,"guidance_altitude_range":"[[0,25]]"
+                """, 50, 20, 0);
+        f.m.setPos(0, 24, 0);
+        f.vehicle(0, 24, 70);
+        f.vehicle(0, 28, 34);
+
+        // 调用实际制导 Tick，20 刻时即使没有合格目标也应切换到雷达搜索。
+        f.guide(19);
+        assertSame(RVP_EnumGuidanceType.SACLOS, f.m.getActiveSourceType());
+        f.guide(20);
+        assertSame(RVP_EnumGuidanceType.ARH, f.m.getActiveSourceType());
+        assertTrue(f.m.isAutonomousSeekerOn());
+        assertNull(f.m.getTargetEntity());
+
+        var low = f.vehicle(0, 20, 39);
+        f.guide(22);
+        assertSame(low, f.m.getTargetEntity());
+        assertTrue(f.m.hasAutonomousSeekerCatch());
+    }
+
     @Test void radiationMemoryIsNotAFreshEmitterCapture() {
         Fixture f = new Fixture("SACLOS", "ARM", "");
         f.m.setAntiRadiationSignalAcquired(true); f.m.setAntiRadiationMemoryLeftTick(100);
@@ -340,6 +362,9 @@ class RVP_TerminalSeekerHandoffTest {
             this(main,terminal,options,900);
         }
         Fixture(String main, String terminal, String options, int searchRange) {
+            this(main, terminal, options, searchRange, 40, 100);
+        }
+        Fixture(String main, String terminal, String options, int searchRange, int startTick, int radarActivationRange) {
             data = GsonUtil.GSON.fromJson("""
                 {"type":"rvp:missile","life":1200,
                  "projectile_data":{"velocity":1,"max_speed":5,"has_rocket_engine":true,"mass":100,"fuel_mass":10,
@@ -347,11 +372,11 @@ class RVP_TerminalSeekerHandoffTest {
                     "second_pulse_burn_time":100,"second_pulse_thrust":10},
                  "guidance_data":{"guidance_type":"%s","guidance_tick_range":"[[11,inf]]",
                     "guidance_target_distance_range":"[[0,4500]]","max_guidance_angle":80,"enable_inertial_guidance":true,
-                    "terminal_guidance":{"guidance_type":"%s","guidance_start_tick":40,
+                    "terminal_guidance":{"guidance_type":"%s","guidance_start_tick":%d,
                       "max_lock_angle":15,"max_guidance_angle":50,"scan_interval_tick":2,
                       "seeker_search_distance_range":"[[0,%d]]","guidance_target_distance_range":"[[0,1800]]",
-                      "active_radar_activation_range":100,"enable_inertial_guidance":true%s}}}
-                """.formatted(main, terminal, searchRange, options), RVP_WeaponData.class);
+                      "active_radar_activation_range":%d,"enable_inertial_guidance":true%s}}}
+                """.formatted(main, terminal, startTick, searchRange, radarActivationRange, options), RVP_WeaponData.class);
             data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
             data.setWeaponId(ResourceLocation.tryParse("rvp:terminal_handoff_probe"));
             m.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, null, null,
@@ -365,10 +390,13 @@ class RVP_TerminalSeekerHandoffTest {
         Flare flare(double x, double z) { Flare t = new Flare(level); t.setPos(x,100,z); level.addObserver(t); return t; }
         /** 外部世界提供真实载具候选；不提供雷达列表或发射前锁定。 */
         VehicleTarget vehicle(double x,double z) {
+            return vehicle(x, 100, z);
+        }
+        VehicleTarget vehicle(double x, double y, double z) {
             var t=RVP_ProjectileSimulationBootstrap.environment(VehicleTarget.class);
             RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"level",level);
-            RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"position",new Vec3(x,100,z));
-            RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"bb",new net.minecraft.world.phys.AABB(x-2,99,z-4,x+2,101,z+4));
+            RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"position",new Vec3(x,y,z));
+            RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"bb",new net.minecraft.world.phys.AABB(x-2,y-1,z-4,x+2,y+1,z+4));
             RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"dimensions",net.minecraft.world.entity.EntityDimensions.scalable(4,2));
             RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class,t,"deltaMovement",Vec3.ZERO);
             t.setUUID(java.util.UUID.randomUUID()); t.setId(900001+(int)x+(int)z); level.addObserver(t); return t;

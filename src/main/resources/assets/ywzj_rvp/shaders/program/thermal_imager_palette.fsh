@@ -104,16 +104,16 @@ vec4 composeThermal(vec2 heatUV, vec2 p) {
 }
 
 // 一个低清感光单元内取四点平均，以免细节缩小时出现明显锯齿。
-vec2 cellSignal(vec2 cell, vec2 stepUV) {
+vec4 cellSignal(vec2 cell, vec2 stepUV) {
     vec2 c = (cell + 0.5) * stepUV;
     vec2 d = 0.25 * stepUV;
-    return 0.25 * (texture(DiffuseSampler, c + d).rb + texture(DiffuseSampler, c - d).rb
-                 + texture(DiffuseSampler, c + vec2(d.x, -d.y)).rb
-                 + texture(DiffuseSampler, c + vec2(-d.x, d.y)).rb);
+    return 0.25 * (texture(DiffuseSampler, c + d) + texture(DiffuseSampler, c - d)
+                 + texture(DiffuseSampler, c + vec2(d.x, -d.y))
+                 + texture(DiffuseSampler, c + vec2(-d.x, d.y)));
 }
 
-vec2 softWhiteHot(float rows) {
-    // 灰阶和强光一起降采样，按窗口宽高比重建，HUD 在后续阶段绘制。
+vec4 softSensor(float rows) {
+    // 灰阶、微光、眩光和热源覆盖率共用采样网格，按窗口宽高比重建。
     vec2 grid = max(vec2(1.0), round(OutSize * min(0.60, rows / OutSize.y)));
     vec2 pos = texCoord * grid - 0.5;
     vec2 i = floor(pos), f = fract(pos), stepUV = 1.0 / grid;
@@ -171,23 +171,19 @@ void main() {
         return;
     }
 
-    vec4 sensor = texture(DiffuseSampler, texCoord);
+    bool lowRes = Palette == 1 || Palette == 6 || Palette == 7 || Palette == 8;
+    bool greenLowLight = Palette == 2 || Palette == 8;
+    vec4 sensor = lowRes ? softSensor(Palette == 7 ? 60.0 : 240.0) : texture(DiffuseSampler, texCoord);
     vec3 color = vec3(sensor.r);
     vec3 haloTint = vec3(1.0);
     float glare = sensor.b;
-    bool lowRes = Palette == 1 || Palette == 6 || Palette == 7;
-    if (lowRes) {
-        vec2 soft = softWhiteHot(Palette == 7 ? 60.0 : 240.0);
-        float g = soft.x;
-        color = vec3(g);
-        glare = soft.y;
-        if (Palette == 6) {
-            // 暗酒红环境、暖红中间调和略浅的珊瑚红热源，均沿低清采样后的灰度连续过渡。
-            const vec3 brick = vec3(0.63, 0.294, 0.30);
-            color = mix(vec3(0.22, 0.095, 0.12), brick, clamp(g / 0.25, 0.0, 1.0));
-            color = mix(color, vec3(0.965, 0.51, 0.495), clamp((g - 0.25) / 0.70, 0.0, 1.0));
-            haloTint = vec3(1.0, 0.51, 0.48);
-        }
+    if (Palette == 6) {
+        // 暗酒红环境、暖红中间调和略浅的珊瑚红热源沿低清灰度连续过渡。
+        float g = sensor.r;
+        const vec3 brick = vec3(0.63, 0.294, 0.30);
+        color = mix(vec3(0.22, 0.095, 0.12), brick, clamp(g / 0.25, 0.0, 1.0));
+        color = mix(color, vec3(0.965, 0.51, 0.495), clamp((g - 0.25) / 0.70, 0.0, 1.0));
+        haloTint = vec3(1.0, 0.51, 0.48);
     } else if (Palette == 4) {
         // 适度增强冷背景中的地形层次，热源沿用原黑热灰阶。
         float coldScene = 0.96 - 0.38 * sensor.g;
@@ -196,11 +192,11 @@ void main() {
     } else if (Palette == 5) {
         color = ironbow(ironGray(sensor.r));
         haloTint = vec3(1.0, 0.70, 0.15);
-    } else if (Palette == 2 || Palette == 3) {
+    } else if (greenLowLight || Palette == 3) {
         float heat = clamp((sensor.r - 0.40) / 0.51, 0.0, 1.0);
         vec3 cold;
         vec3 hot;
-        if (Palette == 2) {
+        if (greenLowLight) {
             cold = mix(vec3(0.010, 0.028, 0.014), vec3(0.16, 0.86, 0.29), sensor.g);
             hot = mix(vec3(0.82, 0.79, 0.12), vec3(1.0, 1.0, 0.66), heat);
             haloTint = vec3(0.51, 1.0, 0.65);

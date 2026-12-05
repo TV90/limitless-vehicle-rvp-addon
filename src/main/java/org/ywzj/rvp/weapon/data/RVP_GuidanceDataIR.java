@@ -27,6 +27,21 @@ public class RVP_GuidanceDataIR extends RVP_GuidanceData {
     private Integer seekerHoldGraceTick;
 
     /**
+     * 发射前导引头参考的同车武器站 part ID。缺省、空值或找不到武器站时沿用发射站。
+     * 配置后，搜索、保锁和离轴判定跟随该站当前朝向，发射位置与出筒方向仍由发射站决定。
+     */
+    @SerializedName("launch_seeker_direction_part")
+    private String launchSeekerDirectionPart;
+
+    @Nullable
+    public String getLaunchSeekerDirectionPart() {
+        if (launchSeekerDirectionPart == null || launchSeekerDirectionPart.isBlank()) {
+            return null;
+        }
+        return launchSeekerDirectionPart.trim();
+    }
+
+    /**
      * 落锁驻留双端解析：非 IR 数据实例或未配置回退默认 20。
      */
     public static int resolveLockDwellTick(@Nullable RVP_GuidanceData data) {

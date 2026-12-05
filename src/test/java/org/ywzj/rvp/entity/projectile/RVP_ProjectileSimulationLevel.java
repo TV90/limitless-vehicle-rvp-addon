@@ -143,6 +143,9 @@ public final class RVP_ProjectileSimulationLevel extends ServerLevel {
         private ReadOnlyChunk() { super(null, new net.minecraft.world.level.ChunkPos(0, 0)); }
         @Override public net.minecraft.world.level.block.state.BlockState getBlockState(BlockPos pos) { return world.getBlockState(pos); }
         @Override public FluidState getFluidState(BlockPos pos) { return world.getFluidState(pos); }
+        @Override public int getHeight(Heightmap.Types type, int x, int z) {
+            return world.getHeight(type, x, z) - 1;
+        }
         @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos,
                 net.minecraft.world.level.chunk.LevelChunk.EntityCreationType creation) { return null; }
     }

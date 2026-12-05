@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
@@ -62,6 +63,17 @@ public final class RVP_JammingRuntime {
     public static double tickAndResolve(RVP_BaseBullet projectile) {
         if (projectile == null || projectile.level().isClientSide()) {
             return 0.0;
+        }
+        // 队伍变化后立即解除原干扰，避免命中缓存或滞留时间继续影响友军弹药。
+        if (projectile.jammingSourceVehicleId >= 0
+                && projectile.level().getEntity(projectile.jammingSourceVehicleId) instanceof AbstractVehicle source
+                && RVP_EcmIff.isFriendlyProjectile(source, projectile)) {
+            projectile.jammingSourceVehicleId = -1;
+            projectile.jammingExpireTick = 0;
+            projectile.jammingGraceExpireTick = 0;
+            projectile.jammingNextScanTick = 0;
+            projectile.jammingStrength = 0.0;
+            projectile.jammingSideSign = 0.0;
         }
         if (projectile.tickCount < projectile.jammingExpireTick) {
             return projectile.jammingStrength; // 命中缓存仍有效，直接沿用
@@ -143,9 +155,6 @@ public final class RVP_JammingRuntime {
             if (!(entity instanceof AbstractVehicle vehicle)) {
                 continue;
             }
-            if (isSelfMissile(vehicle, projectile)) {
-                continue;
-            }
             if (vehicle.position().distanceToSqr(missilePos) > SCAN_RANGE * SCAN_RANGE) {
                 continue;
             }
@@ -159,6 +168,10 @@ public final class RVP_JammingRuntime {
 
     /** 检查单台车辆的干扰机设备是否命中弹体；命中返回含左右侧符号的结果。 */
     private static ActiveJammer checkVehicle(RVP_BaseBullet projectile, AbstractVehicle vehicle, Vec3 missilePos) {
+        // 新扫描和已锁定来源都跳过友军弹药。
+        if (RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)) {
+            return null;
+        }
         Map<String, BoneJammerConfig> devices = RVP_VehicleHitboxFactorManager.INSTANCE.resolveJammerDevices(vehicle);
         if (devices == null || devices.isEmpty()) {
             return null;
@@ -287,24 +300,6 @@ public final class RVP_JammingRuntime {
             }
         }
         return VectorUtil.rotToVec(vehicle.getXRot(), vehicle.getYRot());
-    }
-
-    /** 导弹是否为该干扰机车辆自身发射（排除自身，只干扰敌方/他方导弹）。 */
-    private static boolean isSelfMissile(AbstractVehicle vehicle, RVP_BaseBullet projectile) {
-        AbstractVehicle shooterVehicle = projectile.getShooterVehicle();
-        if (shooterVehicle != null && shooterVehicle.getUUID().equals(vehicle.getUUID())) {
-            return true;
-        }
-        Entity owner = projectile.getOwner();
-        if (owner != null) {
-            if (owner.getUUID().equals(vehicle.getUUID())) {
-                return true; // 载具本体作为发射者（如无人机）
-            }
-            if (owner.getVehicle() == vehicle) {
-                return true; // 发射者是该车车组成员
-            }
-        }
-        return false;
     }
 
     // ─────────────────────────────────────────────────────────────

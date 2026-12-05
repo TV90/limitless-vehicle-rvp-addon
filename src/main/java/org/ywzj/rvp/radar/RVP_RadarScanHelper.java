@@ -1,19 +1,27 @@
 package org.ywzj.rvp.radar;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
+import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.weapon.BulletEntity;
+import org.ywzj.vehicle.entity.weapon.MissileEntity;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 
 import java.util.ArrayList;
@@ -21,7 +29,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.function.Function;
 
 /**
  * 雷达探测公共工具（RVP_RadarScanService 服务端扫描与
@@ -51,6 +58,11 @@ public final class RVP_RadarScanHelper {
     public static boolean isVehicleOnly(RadarUnit radar) {
         RadarUnitData data = radar.getData();
         return data instanceof RadarUnitDataExt ext && ext.ywzj_rvp$isScanVehicleOnly();
+    }
+
+    /** 识别适用导弹雷达规则的本体和 RVP 实体，以及它们的远距克隆。 */
+    public static boolean isMissileTarget(Entity target) {
+        return target instanceof MissileEntity || target instanceof RVP_MissileEntity;
     }
 
     public static boolean isWithinScanHeight(RadarUnit radar, Vec3 targetPos) {
@@ -102,8 +114,8 @@ public final class RVP_RadarScanHelper {
      * 扫描与保活共用本实现，"扫到后不会被保活门踢出"。
      */
     public static boolean isWithinScanHeight(RadarUnit radar, Entity target, Vec3 targetPos) {
-        // 调用虚拟目标地形开关：关闭时跳过离地高度门，扫描/保活/中继均不查询地形。
-        if (org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.ignoresTerrainHeight(target)) return true;
+        // 真实、克隆和虚拟导弹统一免查地表，远距雷达无需加载目标区块。
+        if (isMissileTarget(target) || RVP_VirtualMissileTargets.ignoresTerrainHeight(target)) return true;
         float minHeight = 25f;
         float maxHeight = 10000f;
         RadarUnitData data = radar.getData();
@@ -116,18 +128,44 @@ public final class RVP_RadarScanHelper {
             minHeight = maxHeight;
             maxHeight = t;
         }
-        // 调用虚拟目标高度查询，未加载处只读基础地形，不能为了扫描强制加载沿途区块。
-        double groundY = target instanceof RVP_BaseBullet bullet && bullet.isVirtualMidcourseTarget()
-                ? org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.groundHeight(
-                        target, Heightmap.Types.MOTION_BLOCKING)
-                : radar.getVehicle().level().getHeight(Heightmap.Types.MOTION_BLOCKING,
-                        (int) Math.floor(targetPos.x), (int) Math.floor(targetPos.z));
-        double heightAboveGround = targetPos.y - groundY;
+        double heightAboveGround = heightAboveGround(radar.getVehicle().level(), target, targetPos);
+        if (!Double.isFinite(heightAboveGround)) return false;
         if (heightAboveGround < minHeight && isScanSeaLargeTarget(radar, target)) {
             // scan_sea 旁路：仅豁免最低扫描高度（最高高度仍生效）
             return heightAboveGround <= maxHeight;
         }
         return heightAboveGround >= minHeight && heightAboveGround <= maxHeight;
+    }
+
+    private static double heightAboveGround(Level level, Entity target, Vec3 targetPos) {
+        // 虚拟目标有独立的服务端高度样本或基础地形估算，查询无需加载区块。
+        if (target instanceof RVP_BaseBullet bullet && bullet.isVirtualMidcourseTarget()
+                && (bullet.getVirtualMidcourseGroundHeight() != null || level instanceof ServerLevel)) {
+            return targetPos.y - RVP_VirtualMissileTargets.groundHeight(target, Heightmap.Types.MOTION_BLOCKING);
+        }
+        double terrainHeight = loadedHeightAboveGround(level, targetPos);
+        if (Double.isFinite(terrainHeight)) return terrainHeight;
+        if (level.isClientSide() && target instanceof AbstractVehicle) {
+            // 雷达样本已按服务端实际包围盒中心计算高度，远距广播对象的占位包围盒无需再换算。
+            double radarHeight = RVP_ClientActionsAccess.remoteRadarHeight(target);
+            if (Double.isFinite(radarHeight)) return radarHeight;
+            // 快照按载具原点计算离地高度，换算到扫描使用的包围盒中心。
+            return RVP_ClientActionsAccess.remoteVehicleTargetHeight(target) + (targetPos.y - target.getY());
+        }
+        return Double.NaN;
+    }
+
+    /** 读取已实际加载的地形列。目标区块缺失时返回未知，不查询或加载占位区块。 */
+    public static double loadedHeightAboveGround(Level level, Vec3 targetPos) {
+        BlockPos column = BlockPos.containing(targetPos);
+        // ClientLevel.hasChunk 恒为 true，必须从双端区块源取真正已加载的区块。
+        LevelChunk chunk = level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(column.getX()), SectionPos.blockToSectionCoord(column.getZ()));
+        if (chunk == null) return Double.NaN;
+        int topBlock = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING,
+                SectionPos.sectionRelative(column.getX()), SectionPos.sectionRelative(column.getZ()));
+        // Level.getHeight 返回地表上方第一格，区块高度图访问器返回地表方块本身。
+        return targetPos.y - (topBlock + 1);
     }
 
     /** scan_sea 判定：雷达开启海面搜索模式，且目标是 RCS 综合值 ≥ {@link #SCAN_SEA_RCS_THRESHOLD} 的载具。 */
@@ -237,9 +275,8 @@ public final class RVP_RadarScanHelper {
                 && decoy.rvp$decoyType() == RVP_EnumCountermeasureType.FLARE);
     }
 
-    /** 单次补入雷达目标表的箔条数量上限：箔条云一次可几十枚，超视距框全显示太晃眼，
-     * 只保留离雷达最近的该数量（其余本帧不显示，下一帧重新筛）。 */
-    private static final int MAX_DISPLAYED_CHAFF = 8;
+    /** 一部雷达的箔条接触数量上限。 */
+    private static final int MAX_DISPLAYED_CHAFF = 4;
 
     /**
      * 按已加载实体列表做雷达区域扫描（O(实体)）。替代本体 {@code Radar.scanTargets} 的
@@ -272,69 +309,72 @@ public final class RVP_RadarScanHelper {
     /**
      * 把箔条干扰物（CHAFF）补入雷达目标表（可被扫描显示，不产生锁定）。
      * 干扰物碰撞箱小于本体扫描体积阈值，需按扫描包络（高度/方位/扇区）显式补入。
-     * 数量超 {@link #MAX_DISPLAYED_CHAFF} 时只补最近的该数量，避免雷达界面被箔条云刷屏。
+     * 每个距离段取范围内最近的一枚，让回波覆盖近、中、远距离。
      */
     public static void appendRadarVisibleChaffDecoys(RadarUnit radar, List<Entity> entities,
                                                      Iterable<Entity> allEntities) {
         Vec3 radarPos = radar.worldRadarPosition();
         double maxScanDistance = radar.getMaxScanDistance();
         double maxScanDistanceSqr = maxScanDistance * maxScanDistance;
-        Set<Integer> existingIds = new HashSet<>();
-        for (Entity entity : entities) {
-            existingIds.add(entity.getId());
-        }
-        // 遍历已加载实体（O(实体)）而非 ±maxScanDistance 大箱子 getEntitiesOfClass（O(箱子截面)）
-        List<RVP_DecoyEntity> decoys = new ArrayList<>();
+        entities.removeIf(RVP_RadarScanHelper::isChaff);
+        if (maxScanDistance <= 0) return;
+        RVP_DecoyEntity[] nearest = new RVP_DecoyEntity[MAX_DISPLAYED_CHAFF];
+        double[] nearestDistanceSqr = new double[MAX_DISPLAYED_CHAFF];
+        float yMin = radar.getYRotMin();
+        float yMax = radar.getYRotMax();
+        float pitch = radar.getXRot();
+        float sectorHalf = radar.getScanSectorAngle() / 2.0f;
+        // 遍历已加载实体时同步选样，省去缓存整片箔条云后反复遍历的开销。
         for (Entity e : allEntities) {
-            if (!(e instanceof RVP_DecoyEntity decoy) || !decoy.isAlive()
-                    || decoy.rvp$decoyType() != RVP_EnumCountermeasureType.CHAFF) {
+            if (!(e instanceof RVP_DecoyEntity decoy) || !decoy.isAlive() || !isChaff(decoy)) {
                 continue;
             }
             Vec3 targetPos = decoy.getBoundingBox().getCenter();
-            if (targetPos.distanceToSqr(radarPos) > maxScanDistanceSqr) {
+            double distanceSqr = targetPos.distanceToSqr(radarPos);
+            if (distanceSqr > maxScanDistanceSqr) {
+                continue;
+            }
+            int bin = Math.min(MAX_DISPLAYED_CHAFF - 1,
+                    (int) (Math.sqrt(distanceSqr) * MAX_DISPLAYED_CHAFF / maxScanDistance));
+            if (nearest[bin] != null && distanceSqr >= nearestDistanceSqr[bin]) {
                 continue;
             }
             if (!isWithinScanHeight(radar, decoy, targetPos)) {
                 continue;
             }
             Vec2 aimRot = radar.aimRot(targetPos);
-            float yMin = radar.getYRotMin();
-            float yMax = radar.getYRotMax();
             float y = normalizeYawForLimits((float) aimRot.y, yMin, yMax);
-            if (!isYawWithin(y, yMin, yMax)) {
+            if (!isYawWithin(y, yMin, yMax) || Math.abs(aimRot.x - pitch) > sectorHalf) {
                 continue;
             }
-            if (Math.abs(aimRot.x - radar.getXRot()) > radar.getScanSectorAngle() / 2.0f) {
-                continue;
-            }
-            decoys.add(decoy);
+            nearest[bin] = decoy;
+            nearestDistanceSqr[bin] = distanceSqr;
         }
-        // 均匀分布采样：把 [0, maxScanDistance] 按距离分成 MAX_DISPLAYED_CHAFF 个区间，
-        // 每个区间取离雷达最近的一枚——保证雷达界面在近/中/远都显示箔条，而不是取"最近的 N 枚"
-        // （相近轮次的箔条挤在一起，取最近必然扎堆成一团）
-        int bins = MAX_DISPLAYED_CHAFF;
-        int added = 0;
-        for (int b = 0; b < bins && added < bins; b++) {
-            double binMin = maxScanDistance * b / bins;
-            double binMax = maxScanDistance * (b + 1) / bins;
-            RVP_DecoyEntity best = null;
-            double bestDistSqr = Double.MAX_VALUE;
-            for (RVP_DecoyEntity decoy : decoys) {
-                if (existingIds.contains(decoy.getId())) {
-                    continue;
-                }
-                double distSqr = decoy.getBoundingBox().getCenter().distanceToSqr(radarPos);
-                double dist = Math.sqrt(distSqr);
-                if (dist >= binMin && (b == bins - 1 ? dist <= binMax : dist < binMax)
-                        && distSqr < bestDistSqr) {
-                    best = decoy;
-                    bestDistSqr = distSqr;
-                }
-            }
-            if (best != null && existingIds.add(best.getId())) {
-                entities.add(best);
-                added++;
-            }
+        for (RVP_DecoyEntity decoy : nearest) {
+            if (decoy != null) entities.add(decoy);
         }
+    }
+
+    private static boolean isChaff(Entity entity) {
+        return entity instanceof RVP_Decoy decoy && decoy.rvp$decoyType() == RVP_EnumCountermeasureType.CHAFF;
+    }
+
+    /** 更新本轮接触，清理上一轮未入选的箔条，避免保活让箔条航迹跨轮累积。 */
+    public static void publishScanContacts(RadarUnit radar, List<Entity> targets) {
+        Set<Integer> chaffIds = new HashSet<>();
+        for (Entity target : targets) {
+            radar.detect(target);
+            if (isChaff(target)) chaffIds.add(target.getId());
+        }
+        radar.getDetectedEntities().entrySet().removeIf(entry -> isChaff(entry.getValue().entity)
+                && !chaffIds.contains(entry.getKey()));
+    }
+
+    /** 客户端回写也遵守同一容量，已入表的箔条仍可续期。 */
+    static boolean hasRoomForContact(RadarUnit radar, Entity target) {
+        if (!isChaff(target) || radar.getDetectedEntities().containsKey(target.getId())) return true;
+        long currentChaff = radar.getDetectedEntities().values().stream()
+                .filter(contact -> isChaff(contact.entity)).limit(MAX_DISPLAYED_CHAFF).count();
+        return currentChaff < MAX_DISPLAYED_CHAFF;
     }
 }

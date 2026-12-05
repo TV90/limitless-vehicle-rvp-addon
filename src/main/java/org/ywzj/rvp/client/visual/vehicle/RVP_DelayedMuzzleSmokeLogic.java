@@ -13,7 +13,8 @@ public final class RVP_DelayedMuzzleSmokeLogic {
     /** 近处保持完整烟量，从此距离开始向远处保留比例过渡。 */
     private static final double DETAIL_START_DISTANCE = 64;
     /** 口径缩放的美术基准，单位毫米；不是武器 ID 或白名单。 */
-    private static final double REFERENCE_CALIBER = 125;
+    /** 抽烟尺度的基准口径，单位毫米。 */
+    private static final double REFERENCE_CALIBER = 120;
 
     private RVP_DelayedMuzzleSmokeLogic() { }
 

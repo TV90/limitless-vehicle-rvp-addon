@@ -2,6 +2,7 @@ package org.ywzj.rvp.network;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
@@ -18,8 +19,8 @@ public class S2CTacticalRevealSnapshot {
     /** 吊舱标记的实体（含 IFF 类型） */
     public List<MarkedEntry> markedEntries = List.of();
 
-    /** 标记实体条目：entityId + IFF 类型 (0=友方蓝, 1=敌方红, 2=中立白) */
-    public record MarkedEntry(int entityId, int iffType) {
+    /** 标记实体的 ID、IFF 类型和头顶世界坐标。 */
+    public record MarkedEntry(int entityId, int iffType, Vec3 pos) {
         /** iff 常量 */
         public static final int IFF_FRIENDLY = 0;
         public static final int IFF_HOSTILE = 1;
@@ -36,6 +37,9 @@ public class S2CTacticalRevealSnapshot {
         for (MarkedEntry entry : msg.markedEntries) {
             buf.writeInt(entry.entityId());
             buf.writeByte(entry.iffType());
+            buf.writeDouble(entry.pos().x);
+            buf.writeDouble(entry.pos().y);
+            buf.writeDouble(entry.pos().z);
         }
     }
 
@@ -50,7 +54,10 @@ public class S2CTacticalRevealSnapshot {
         int markedSize = buf.readVarInt();
         List<MarkedEntry> entries = new ArrayList<>(markedSize);
         for (int i = 0; i < markedSize; i++) {
-            entries.add(new MarkedEntry(buf.readInt(), buf.readByte()));
+            int entityId = buf.readInt();
+            int iffType = buf.readByte();
+            entries.add(new MarkedEntry(entityId, iffType,
+                    new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble())));
         }
         msg.fireRevealIds = fireIds;
         msg.markedEntries = entries;

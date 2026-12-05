@@ -26,7 +26,9 @@ public enum RVP_ThermalImagerType {
     /** 低清酒红画面，热源偏浅红。 */
     @SerializedName("low_res_red_hot") LOW_RES_RED_HOT(6),
     /** 极低分辨率传感器的白热，热像中的轮廓和光晕一起软化。 */
-    @SerializedName("very_low_res_white_hot") VERY_LOW_RES_WHITE_HOT(7);
+    @SerializedName("very_low_res_white_hot") VERY_LOW_RES_WHITE_HOT(7),
+    /** 低清绿色微光，保留绿色背景和黄色热源。 */
+    @SerializedName("low_res_green_low_light") LOW_RES_GREEN_LOW_LIGHT(8);
 
     /** 省略类型或没有有效条目时使用原白热。 */
     public static final List<RVP_ThermalImagerType> DEFAULT_TYPES = List.of(WHITE_HOT);

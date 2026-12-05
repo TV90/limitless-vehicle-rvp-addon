@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -10,11 +11,14 @@ import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
+import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.vehicle.api.event.VehicleFireEvent;
 import org.ywzj.vehicle.audio.VehicleSound;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 import org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons;
@@ -85,9 +89,15 @@ public final class RVP_ClientCameraRelativeFireSound {
         if (!event.isClientSide()) {
             return;
         }
-        // display 声音参数沿用本处理器和原生 display 解析结果，不再另开武器数据声音通道。
-        if (RVP_ClientSightFireSound.resolveSightFireSound(event) == null
-                && RVP_ClientVehicleSound.playLocalLaunch(event)) {
+        // 调用观瞄音轨处理器，已配置独立音轨的武器由它统一播放。
+        if (RVP_ClientSightFireSound.resolveSightFireSound(event) != null) {
+            return;
+        }
+        // 仅本地玩家驾驶本车机枪开镜射击时，按座舱听距将声源居中。
+        boolean center = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE
+                && RVP_ClientMachineGunFireSound.canCenterScopeShot(event);
+        // 调用 display 播放入口，沿用资源包声明的样本和音量。
+        if (RVP_ClientVehicleSound.playLocalLaunch(event, center)) {
             var weapon = resolveSoundWeapon(event.getWeapon());
             var original = weapon == null ? null : weapon.getFireSound();
             if (original != null) {
@@ -98,21 +108,17 @@ public final class RVP_ClientCameraRelativeFireSound {
             }
             return;
         }
-        // 本车（本地玩家乘坐的载具）且武器配置了 sight_fire 时，开火声整体由
-        // RVP_ClientSightFireSound 接管：它同时起播 fire/sight_fire 两条音轨并按视角切换（与开火瞬间的
-        // 视角无关），此处必须让出，否则会再叠一层重放
-        if (RVP_ClientSightFireSound.resolveSightFireSound(event) != null) {
-            return;
-        }
         AbstractVehicle vehicle = event.getVehicle();
         float distanceFactor = RVP_VehicleExtendedConfigManager.getCameraRelativeFireSoundDistance(vehicle);
-        if (distanceFactor <= 0f) {
+        if (distanceFactor <= 0f && !center) {
             return;
         }
         // 多武器组合（VehicleMultiWeapons）的开火声实际由当前选中子武器发出
         // （本体 VehicleMultiWeapons.onClientFire 即委托 getSelectedWeapon().onClientFire()），
         // 声音事件与炮口坐标都必须取子武器的，抑制键才能与本体原版播放精确对上
-        AbstractVehicleWeapon<?> soundWeapon = resolveSoundWeapon(event.getWeapon());
+        // 同轴机枪可能经由子武器站代理，观瞄分支以实际击发武器取声源。
+        AbstractVehicleWeapon<?> soundWeapon = center
+                ? RVP_WeaponResolveHelper.unwrap(event.getWeapon()) : resolveSoundWeapon(event.getWeapon());
         if (soundWeapon == null) {
             return;
         }
@@ -126,7 +132,20 @@ public final class RVP_ClientCameraRelativeFireSound {
         }
         // 炮口世界坐标：与本体 onClientFire 的 level.playSound 坐标同一来源（worldPivotPosition）
         Vec3 muzzlePos = weaponUnit.worldPivotPosition();
+        if (center && distanceFactor <= 0f) {
+            // 等本体发出这次枪声，替换坐标时读取本体提供的音量与音调。
+            Vec3 centered = RVP_ClientMachineGunFireSound.centeredAtCockpit(muzzlePos, false);
+            registerPending(fireSound.getLocation(), () -> muzzlePos, 0L, System.currentTimeMillis(), centered);
+            return;
+        }
         registerPending(fireSound.getLocation(), muzzlePos);
+        if (center) {
+            // 调用本车观瞄声源入口，沿用本体相机相对模式的八格听距。
+            Vec3 centered = RVP_ClientMachineGunFireSound.centeredAtCockpit(muzzlePos, true);
+            Minecraft.getInstance().getSoundManager().play(RVP_ClientMachineGunFireSound.centered(
+                    fireSound.getLocation(), 1.0F, 1.0F, centered));
+            return;
+        }
         // 方向机同款重放：offset = 炮口相对载具原点（VehicleSound 每 tick 经 relativeRotPos
         // 随载具旋转），volume=1/pitch=1 与本体原版 clamp(4,0,1)=1 等效（响度不变），
         // distance = 配置因子（骑乘恒 8 格、非骑乘 16×distance 格远域）
@@ -144,7 +163,7 @@ public final class RVP_ClientCameraRelativeFireSound {
      */
     @SubscribeEvent
     public static void onPlaySoundAtPosition(PlayLevelSoundEvent.AtPosition event) {
-        if (PENDING.isEmpty()) {
+        if (PENDING.isEmpty() || event.getSound() == null) {
             return;
         }
         // 单机下服务端 ServerLevel.playSeededSound 也会触发本事件，只处理客户端侧
@@ -158,8 +177,15 @@ public final class RVP_ClientCameraRelativeFireSound {
         Vec3 pos = event.getPosition();
         ResourceLocation soundLocation = event.getSound().value().getLocation();
         // 调用一次性消费入口；延迟的本体冷发射声按实际播放时的发射站坐标匹配。
-        if (consumePending(soundLocation, pos, System.currentTimeMillis())) {
-            event.setCanceled(true);
+        PendingSuppress pending = consumePending(soundLocation, pos, System.currentTimeMillis());
+        if (pending == null) {
+            return;
+        }
+        event.setCanceled(true);
+        if (pending.centeredPosition() != null) {
+            // 用同一次声音事件及 Forge 已处理的音量、音调替换原世界定位声。
+            Minecraft.getInstance().getSoundManager().play(RVP_ClientMachineGunFireSound.centered(
+                    soundLocation, event.getNewVolume(), event.getNewPitch(), pending.centeredPosition()));
         }
     }
 
@@ -186,6 +212,11 @@ public final class RVP_ClientCameraRelativeFireSound {
 
     /** 共用登记入口；时间与位置供应器可控，便于验证长冷发射和载具移动。 */
     static void registerPending(ResourceLocation soundLocation, Supplier<Vec3> position, long delayMillis, long now) {
+        registerPending(soundLocation, position, delayMillis, now, null);
+    }
+
+    private static void registerPending(ResourceLocation soundLocation, Supplier<Vec3> position,
+                                        long delayMillis, long now, @Nullable Vec3 centeredPosition) {
         Iterator<PendingSuppress> it = PENDING.iterator();
         while (it.hasNext()) {
             if (it.next().isExpired(now)) {
@@ -196,11 +227,12 @@ public final class RVP_ClientCameraRelativeFireSound {
             PENDING.remove(0);
         }
         PENDING.add(new PendingSuppress(soundLocation, position, now + delayMillis,
-                now + delayMillis + PENDING_EXPIRE_MS));
+                now + delayMillis + PENDING_EXPIRE_MS, centeredPosition));
     }
 
     /** 只消费当前时间窗口内声音 ID 与坐标都匹配的一次原声。 */
-    static boolean consumePending(ResourceLocation soundLocation, Vec3 pos, long now) {
+    @Nullable
+    static PendingSuppress consumePending(ResourceLocation soundLocation, Vec3 pos, long now) {
         Iterator<PendingSuppress> iterator = PENDING.iterator();
         while (iterator.hasNext()) {
             PendingSuppress pending = iterator.next();
@@ -208,10 +240,10 @@ public final class RVP_ClientCameraRelativeFireSound {
                 iterator.remove();
             } else if (pending.matches(soundLocation, pos, now)) {
                 iterator.remove();
-                return true;
+                return pending;
             }
         }
-        return false;
+        return null;
     }
 
     /** 切换世界时释放延迟抑制键里的武器站引用，避免匹配到新世界的同名声音。 */
@@ -223,11 +255,12 @@ public final class RVP_ClientCameraRelativeFireSound {
     }
 
     /** 声音、位置供应器与有效时间窗；延迟声保留武器站引用，过期后立即释放。 */
-    private record PendingSuppress(
+    record PendingSuppress(
             /** 本体实际播放的声音 ID。 */ ResourceLocation soundLocation,
             /** 固定炮口坐标，或延迟冷发射时的当前炮口坐标。 */ Supplier<Vec3> position,
             /** 本体允许开始播放的客户端毫秒时间。 */ long readyAtMillis,
-            /** 此条一次性抑制键失效的客户端毫秒时间。 */ long expireAtMillis) {
+            /** 此条一次性抑制键失效的客户端毫秒时间。 */ long expireAtMillis,
+            /** 观瞄机枪的听者相对坐标，单位格；为空时原声已由其他入口播放。 */ @Nullable Vec3 centeredPosition) {
         boolean isExpired(long now) {
             return now >= expireAtMillis;
         }

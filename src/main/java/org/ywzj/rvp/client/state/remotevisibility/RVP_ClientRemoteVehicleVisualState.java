@@ -22,6 +22,7 @@ import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.Rota
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.SwitchablePartKind;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.SwitchablePartState;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.DoorUnit;
 import org.ywzj.vehicle.vehicle.part.LandingGearUnit;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -196,11 +197,24 @@ public final class RVP_ClientRemoteVehicleVisualState {
     /** 读取服务器已提供的离地高度；没有对应有效快照时返回 NaN，让调用方使用本地地形。 */
     public static double targetHeightAboveGround(Entity entity) {
         ProxyState state = PROXIES.get(entity.getId());
-        if (!(entity.level() instanceof ClientLevel level) || !isUsableTarget(state, level)
-                || state.proxy != entity && level.getEntity(entity.getId()) != entity) {
+        if (!(entity.level() instanceof ClientLevel level) || !isUsableTarget(state, level)) {
+            return Double.NaN;
+        }
+        Entity local = level.getEntity(entity.getId());
+        if (state.proxy != entity && local != entity && (local != null || !matchesRadarBroadcast(state, entity))) {
             return Double.NaN;
         }
         return state.latest.heightAboveGround;
+    }
+
+    private static boolean matchesRadarBroadcast(ProxyState state, Entity entity) {
+        if (!(entity instanceof AbstractVehicle vehicle) || entity.getType() != state.proxy.getType()
+                || !state.metadata.vehicleId().equals(vehicle.getVehicleId())) {
+            return false;
+        }
+        // 本体雷达广播克隆与远距代理分开创建。通过当前广播表确认同世界同 ID 的车型后，只共享高度。
+        LocalVehiclePlayer.ServerEntity broadcast = LocalVehiclePlayer.instance.serverEntities.get(entity.getId());
+        return broadcast != null && broadcast.entity == entity;
     }
 
     /** 目标资格只依赖服务端快照，不能受本帧绘制预算、Billboard 预热或视锥剔除影响。 */

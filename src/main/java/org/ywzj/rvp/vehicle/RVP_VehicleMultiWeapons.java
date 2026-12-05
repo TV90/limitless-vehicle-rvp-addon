@@ -1,5 +1,6 @@
 package org.ywzj.rvp.vehicle;
 
+import net.minecraft.resources.ResourceLocation;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
@@ -19,9 +20,87 @@ import java.util.List;
  */
 public class RVP_VehicleMultiWeapons extends VehicleMultiWeapons {
 
+    /** 此合并槽两组可以使用的弹药组合约束。 */
+    private final List<RVP_GroupedAmmoCompatibility.Exclusion> ammoExclusions;
+
     public RVP_VehicleMultiWeapons(AbstractVehicle vehicle, WeaponUnit weaponUnit, int index,
                                    List<AbstractVehicleWeapon<?>> subWeapons, String serializeId) {
+        this(vehicle, weaponUnit, index, subWeapons, serializeId, List.of());
+    }
+
+    public RVP_VehicleMultiWeapons(AbstractVehicle vehicle, WeaponUnit weaponUnit, int index,
+                                   List<AbstractVehicleWeapon<?>> subWeapons, String serializeId,
+                                   List<RVP_GroupedAmmoCompatibility.Exclusion> ammoExclusions) {
         super(vehicle, weaponUnit, index, subWeapons, serializeId);
+        this.ammoExclusions = List.copyOf(ammoExclusions);
+    }
+
+    public boolean hasAmmoExclusions() {
+        return !ammoExclusions.isEmpty() && getSubWeapons().size() == 2
+                && getSubWeapons().get(0) instanceof VehicleMultiWeapons
+                && getSubWeapons().get(1) instanceof VehicleMultiWeapons;
+    }
+
+    /** 改装申请先求得两组的兼容解，再调用本体卸弹和弹种选中逻辑提交。 */
+    public void selectCompatibleAmmo(int groupIndex, int subWeaponIndex) {
+        if (!hasAmmoExclusions() || groupIndex < 0 || groupIndex >= getSubWeapons().size()) {
+            return;
+        }
+        // 调用现有外层索引读取两个子组，保留原本的组间 F 键及同步结构。
+        VehicleMultiWeapons group = (VehicleMultiWeapons) getSubWeapons().get(groupIndex);
+        if (subWeaponIndex < 0 || subWeaponIndex >= group.getSubWeapons().size()) {
+            return;
+        }
+        VehicleMultiWeapons partner = (VehicleMultiWeapons) getSubWeapons().get(1 - groupIndex);
+        int compatible = findCompatible(group, subWeaponIndex, partner);
+        if (compatible < 0) {
+            return;
+        }
+        selectVariant(group, subWeaponIndex);
+        selectVariant(partner, compatible);
+        selectVariant(this, groupIndex);
+    }
+
+    /** 从旧存档或默认弹种读取后保证两组相容，优先保留当前激活组的弹药。 */
+    void repairSavedAmmoSelection() {
+        if (!hasAmmoExclusions()) {
+            return;
+        }
+        VehicleMultiWeapons group = (VehicleMultiWeapons) getSelectedWeapon();
+        VehicleMultiWeapons partner = (VehicleMultiWeapons) getSubWeapons().get(1 - getSelectedIndex());
+        int selected = group.getSelectedIndex();
+        int compatible = findCompatible(group, selected, partner);
+        if (compatible >= 0) {
+            // 读档修复只调整索引，沿用本体读取的存量弹药和同步字段。
+            partner.setSelectedIndex(compatible);
+            return;
+        }
+        for (int i = 0; i < group.getSubWeapons().size(); i++) {
+            compatible = findCompatible(group, i, partner);
+            if (compatible >= 0) {
+                group.setSelectedIndex(i);
+                partner.setSelectedIndex(compatible);
+                return;
+            }
+        }
+    }
+
+    private int findCompatible(VehicleMultiWeapons group, int index, VehicleMultiWeapons partner) {
+        // 调用本体武器数据入口，用资源 ID 匹配，避免受弹种排序或存档槽序号变化影响。
+        ResourceLocation requested = group.getSubWeapons().get(index).getData().getWeaponId();
+        List<ResourceLocation> alternatives = partner.getSubWeapons().stream()
+                .map(weapon -> weapon.getData().getWeaponId()).toList();
+        // 调用同一套配对规则处理手动改装和读档修复。
+        return RVP_GroupedAmmoCompatibility.compatibleIndex(ammoExclusions, requested,
+                alternatives, partner.getSelectedIndex());
+    }
+
+    /** 使用本体顺序切换逻辑，复用原有退弹、装填状态和同步行为。 */
+    public static void selectVariant(VehicleMultiWeapons multi, int targetIndex) {
+        int remaining = multi.getSubWeapons().size();
+        while (multi.getSelectedIndex() != targetIndex && remaining-- > 0) {
+            multi.cycleSubWeapon(true);
+        }
     }
 
     @Override

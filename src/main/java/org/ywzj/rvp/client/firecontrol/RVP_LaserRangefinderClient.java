@@ -1,0 +1,279 @@
+package org.ywzj.rvp.client.firecontrol;
+
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.ViewportEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.ext.WeaponUnitDataExt;
+import org.ywzj.rvp.network.C2SLaserRangefinder;
+import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.sight.RVP_ScopeOrigin;
+import org.ywzj.rvp.vehicle.RVP_FcsState;
+import org.ywzj.rvp.weapon.core.RVP_AimContexts;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.weapon.laser.RVP_LaserRangefinder;
+import org.ywzj.rvp.weapon.physics.RVP_UnguidedBallisticMath;
+import org.ywzj.vehicle.all.AllKeys;
+import org.ywzj.vehicle.network.Channel;
+import org.ywzj.vehicle.network.message.ClientVehicleAction;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
+
+@Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+public final class RVP_LaserRangefinderClient {
+    public record Readout(String range, String elevation) {}
+
+    private static final Readout EMPTY_READOUT = new Readout(RVP_LaserRangeTable.NO_RANGE, "0.0°");
+    @Nullable private static Session session;
+
+    private static final class Session {
+        final WeaponUnit station;
+        final AbstractVehicleWeapon<?> weapon;
+        final RVP_LaserRangeTable table = new RVP_LaserRangeTable();
+        /** 实际写入炮管的俯仰装表角。 */
+        float appliedElevation;
+        boolean controlsSight;
+
+        Session(WeaponUnit station, AbstractVehicleWeapon<?> weapon) {
+            this.station = station;
+            this.weapon = weapon;
+        }
+    }
+
+    private RVP_LaserRangefinderClient() {}
+
+    public static boolean usesMode(@Nullable WeaponUnit station) {
+        return isActiveScope(station) && RVP_LaserRangefinder.selectedWeapon(station) != null;
+    }
+
+    /** 同时检查载具观瞄模式和实际第一人称相机，切换相机后交还自动火控。 */
+    static boolean isOpticalView(LocalVehiclePlayer.ViewType viewType, CameraType cameraType) {
+        return viewType == LocalVehiclePlayer.ViewType.SCOPE && cameraType.isFirstPerson();
+    }
+
+    private static boolean isActiveScope(@Nullable WeaponUnit station) {
+        LocalVehiclePlayer local = LocalVehiclePlayer.instance;
+        Minecraft minecraft = Minecraft.getInstance();
+        return station != null && local != null && minecraft != null && minecraft.player != null
+                && minecraft.getCameraEntity() == minecraft.player
+                && isOpticalView(local.viewType, minecraft.options.getCameraType())
+                && local.getWeaponUnit() == station;
+    }
+
+    public static Readout readout(WeaponUnit station) {
+        Session active = currentSession(station);
+        return active == null ? EMPTY_READOUT : new Readout(active.table.rangeText(),
+                RVP_LaserRangeTable.elevationText(active.appliedElevation));
+    }
+
+    public static boolean hasMeasurement(WeaponUnit station) {
+        Session active = currentSession(station);
+        return active != null && active.table.hasMeasurement();
+    }
+
+    @Nullable
+    private static Session currentSession(WeaponUnit station) {
+        Session active = session;
+        return active != null && active.station == station && isActiveScope(station)
+                && active.weapon == RVP_LaserRangefinder.selectedWeapon(station) ? active : null;
+    }
+
+    @SubscribeEvent
+    public static void onKey(InputEvent.Key event) {
+        if (event.getAction() == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.matches(event.getKey(), event.getScanCode())) {
+            measure();
+        }
+    }
+
+    @SubscribeEvent
+    public static void onMouse(InputEvent.MouseButton.Pre event) {
+        if (event.getAction() == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.matchesMouse(event.getButton())) {
+            measure();
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        Minecraft mc = Minecraft.getInstance();
+        Session active = session;
+        if (active == null || !active.controlsSight || mc.player == null
+                || event.getCamera().getEntity() != mc.player || currentSession(active.station) != active) {
+            return;
+        }
+        WeaponUnit station = active.station;
+        Vec2 reference = currentSight(active);
+        Vec2 sight = station.worldRot(reference.x + station.xBarrelSelfRot, reference.y + station.yBarrelSelfRot);
+        // 保持底层载具相机的滚转和受击晃动，分离炮管的装表角和观瞄方向。
+        event.setPitch(event.getPitch() + Mth.wrapDegrees(sight.x - event.getCamera().getXRot()));
+        event.setYaw(event.getYaw() + Mth.wrapDegrees(sight.y - event.getCamera().getYRot()));
+    }
+
+    /** 在本体更新观瞄和子武器站之后执行。 */
+    public static void tick(@Nullable WeaponUnit station) {
+        Session active = session;
+        if (active == null) {
+            return;
+        }
+        if (active.station != station || !isActiveScope(station)) {
+            // 此刻常规瞄准可能已经更新炮管指令，退出观瞄时只清装表会话。
+            session = null;
+            return;
+        }
+        if (active.weapon != RVP_LaserRangefinder.selectedWeapon(station)) {
+            clear(active);
+            session = null;
+            return;
+        }
+        boolean resultArrived = active.table.advance(station.getVehicle().level().getGameTime(),
+                !RVP_FcsState.isDestroyed(station));
+        if (resultArrived && active.table.hasMeasurement()) {
+            station.setFocusLockPos(null);
+        }
+        if (active.controlsSight || active.table.hasMeasurement()) {
+            applyOrder(active);
+            if (resultArrived || active.table.hasMeasurement()) {
+                moveChild(station, active.weapon.getWeaponUnit());
+            }
+        }
+    }
+
+    private static void measure() {
+        Minecraft mc = Minecraft.getInstance();
+        LocalVehiclePlayer local = LocalVehiclePlayer.instance;
+        if (mc.level == null || mc.player == null || local == null || mc.player.isSpectator() || mc.screen != null) {
+            return;
+        }
+        WeaponUnit station = local.getWeaponUnit();
+        if (!isActiveScope(station)) {
+            return;
+        }
+        AbstractVehicleWeapon<?> weapon = RVP_LaserRangefinder.selectedWeapon(station);
+        if (weapon == null || !station.rotByAim) {
+            return;
+        }
+        tick(station);
+        if (RVP_FcsState.isDestroyed(station)) {
+            if (session != null) {
+                clear(session);
+                if (session.controlsSight) moveChild(station, weapon.getWeaponUnit());
+            }
+            return;
+        }
+        Session active = session;
+        if (active == null) {
+            active = new Session(station, weapon);
+            session = active;
+        }
+        Vec2 sight = currentSight(active);
+        Vec3 sightDirection = active.controlsSight ? station.worldVec(sight.x + station.xBarrelSelfRot,
+                sight.y + station.yBarrelSelfRot).normalize() : local.cameraDirection(0).normalize();
+        Vec3 sightOrigin = RVP_ScopeOrigin.position(station, 1);
+        var hit = RVP_LaserRangefinder.measure(mc.level, station.getVehicle(), mc.player, sightOrigin,
+                sightDirection, mc.options.getEffectiveRenderDistance() * 16.0);
+        if (hit == null) {
+            active.table.request(RVP_LaserRangeTable.Result.MISS, mc.level.getGameTime());
+            return;
+        }
+        if (hit.targetVehicle() != null) {
+            RVP_Network.CHANNEL.sendToServer(new C2SLaserRangefinder(hit.targetVehicle().getId(),
+                    sightDirection, mc.options.getEffectiveRenderDistance()));
+        }
+        double distance = sightOrigin.distanceTo(hit.point());
+        active.table.request(new RVP_LaserRangeTable.Result(distance,
+                calculateElevation(station, weapon, sightOrigin, sightDirection, distance)), mc.level.getGameTime());
+    }
+
+    private static float calculateElevation(WeaponUnit station, AbstractVehicleWeapon<?> weapon, Vec3 sightOrigin,
+                                            Vec3 sightDirection, double distance) {
+        var data = (RVP_WeaponData) weapon.getData();
+        WeaponUnit launch = weapon.getWeaponUnit();
+        if (launch.getBolts().isEmpty()) {
+            return 0;
+        }
+        Vec3 muzzle = RVP_AimContexts.muzzle(launch.aimContext());
+        if (station.getData() instanceof WeaponUnitDataExt ext && ext.ywzj_rvp$getSightFireDisguise() != null
+                && sightOrigin.distanceTo(station.getVehicle().position()) <= ext.ywzj_rvp$getSightFireDisguise().maxDistance()) {
+            muzzle = sightOrigin;
+        }
+        Vec3 inherited = data.isInheritVehicleVelocity() ? station.getVehicle().getDeltaMovement() : Vec3.ZERO;
+        // 载具命中盒中心只提供距离，装表解算的目标沿当前准星射线构造。
+        Vec3 sightPoint = sightOrigin.add(sightDirection.scale(distance));
+        Vec3 direction = RVP_UnguidedBallisticMath.solveCannonDirection(sightPoint.subtract(muzzle), inherited,
+                data.resolveMuzzleSpeed(RVP_EnumWeaponKind.MACHINEGUN),
+                data.getCannonFriction(), data.getCannonGravity(), data.getLife());
+        if (direction == null) {
+            return 0;
+        }
+        Vec2 line = station.worldVecToLocalRot(sightDirection);
+        Vec2 gun = station.worldVecToLocalRot(direction);
+        return Mth.wrapDegrees(gun.x - line.x);
+    }
+
+    private static void clear(Session active) {
+        active.table.clear();
+        if (active.controlsSight) {
+            applyOrder(active);
+        }
+    }
+
+    private static Vec2 currentSight(Session active) {
+        WeaponUnit station = active.station;
+        return active.controlsSight
+                ? RVP_LaserRangeTable.sightFrom(new Vec2(station.getXAimRot(), station.getYAimRot()), active.appliedElevation)
+                : new Vec2(station.getXRot(), station.getYRot());
+    }
+
+    private static void applyOrder(Session active) {
+        WeaponUnit station = active.station;
+        var order = active.table.order(currentSight(active), limits(station));
+        aimLocally(station, order.aim());
+        active.appliedElevation = order.appliedElevation();
+        active.controlsSight = true;
+        LocalVehiclePlayer.instance.mouseTurnedAfterScope = true;
+    }
+
+    /** 装表和激光意图圈共用炮塔能够追到的机械限位。 */
+    static RVP_LaserRangeTable.Limits limits(WeaponUnit unit) {
+        return new RVP_LaserRangeTable.Limits(unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot,
+                unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
+    }
+
+    private static void moveChild(WeaponUnit station, WeaponUnit launch) {
+        if (launch == station || !launch.rotByAim) {
+            return;
+        }
+        Vec3 direction = station.worldVec(station.getXAimRot() + station.xBarrelSelfRot,
+                station.getYAimRot() + station.yBarrelSelfRot);
+        Vec2 local = launch.worldVecToLocalRot(direction);
+        // 子炮也只继承俯仰装表，方位保持本体的跟瞄指令。
+        aimLocally(launch, limits(launch).clamp(new Vec2(local.x - launch.xBarrelSelfRot, launch.getYAimRot())));
+    }
+
+    private static void aimLocally(WeaponUnit unit, Vec2 aim) {
+        if (Math.abs(Mth.wrapDegrees(aim.x - unit.getXAimRot())) < 1.0e-4f
+                && Math.abs(Mth.wrapDegrees(aim.y - unit.getYAimRot())) < 1.0e-4f) {
+            return;
+        }
+        unit.setXAimRot(aim.x);
+        unit.setYAimRot(aim.y);
+        unit.updateWorldAimVec();
+        ClientVehicleAction control = new ClientVehicleAction();
+        control.vehicleEntityId = unit.getVehicle().getId();
+        control.partUnitIndex = unit.getIndex();
+        control.xAimRot = unit.getXAimRot();
+        control.yAimRot = unit.getYAimRot();
+        Channel.CHANNEL.sendToServer(control);
+    }
+}

@@ -36,6 +36,11 @@ public interface RVP_IClientActions {
     /** 返回当前快照的权威离地高度（格）；无有效快照或专用服务端返回 NaN。 */
     double remoteVehicleTargetHeight(net.minecraft.world.entity.Entity target);
 
+    /** 返回雷达独立测量的服务端包围盒中心离地高度。 */
+    default double remoteRadarHeight(net.minecraft.world.entity.Entity target) { return Double.NaN; }
+
+    default void acceptRadarTargetHeights(org.ywzj.rvp.network.S2CRadarTargetHeights message) {}
+
     /** 转交既有载具鼠标入口；电视导弹优先，其次焦点锁定；服务端恒返回 false。 */
     boolean handleVehiclePlayerTurn(double yawInput, double pitchInput);
 

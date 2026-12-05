@@ -72,6 +72,14 @@ public final class RVP_ClientActionsAccess {
         return INSTANCE.remoteVehicleTargetHeight(target);
     }
 
+    public static double remoteRadarHeight(net.minecraft.world.entity.Entity target) {
+        return INSTANCE.remoteRadarHeight(target);
+    }
+
+    public static void acceptRadarTargetHeights(org.ywzj.rvp.network.S2CRadarTargetHeights message) {
+        INSTANCE.acceptRadarTargetHeights(message);
+    }
+
     /** 经双端安全桥转交载具鼠标输入，Mixin 不直接加载任何纯客户端类型。 */
     public static boolean handleVehiclePlayerTurn(double yawInput, double pitchInput) {
         // 调用按物理端选择的输入实现；专用服务端不消费输入。

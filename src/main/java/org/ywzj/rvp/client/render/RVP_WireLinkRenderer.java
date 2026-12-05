@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntBinaryOperator;
 
 /**
  * 线导导弹视觉线缆（原版钓鱼线风格黑色细线）。
@@ -152,8 +153,12 @@ public final class RVP_WireLinkRenderer {
         poseStack.popPose();
     }
 
-    /** 曲线分段数（越高越平滑）。 */
-    private static final int CURVE_SEGMENTS = 40;
+    /** 按长度增加曲线采样，长距离时限制每条线的渲染成本。 */
+    private static final int MIN_CURVE_SEGMENTS = 40;
+    private static final int MAX_CURVE_SEGMENTS = 192;
+
+    /** 未加载区块的高度哨兵，由地面采样忽略。 */
+    private static final int NO_GROUND_SAMPLE = Integer.MIN_VALUE;
 
     /** 线缆中段下垂量 = SAG_RATIO × 线长，钳制在 MIN_SAG ~ MAX_SAG（格）。 */
     private static final float SAG_RATIO = 0.05f;
@@ -174,8 +179,13 @@ public final class RVP_WireLinkRenderer {
      */
     private static void renderCurvedWire(Level level, VertexConsumer consumer, Matrix4f matrix,
                                          Vec3 start, Vec3 end, float alpha) {
-        float sag = (float) Mth.clamp(start.distanceTo(end) * SAG_RATIO, MIN_SAG, MAX_SAG);
+        double length = start.distanceTo(end);
+        float sag = (float) Mth.clamp(length * SAG_RATIO, MIN_SAG, MAX_SAG);
         Vec3 control = start.add(end).scale(0.5).subtract(0, sag, 0);
+        int segments = Mth.clamp(Mth.ceil(length * 2), MIN_CURVE_SEGMENTS, MAX_CURVE_SEGMENTS);
+        // 高度图仅从当前客户端已加载的区块取样。
+        IntBinaryOperator heights = (x, z) -> level.hasChunk(x >> 4, z >> 4)
+                ? level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) : NO_GROUND_SAMPLE;
 
         // 晃动坐标系：横向（垂直于弦且平行于地面）与垂向
         Vec3 chord = end.subtract(start);
@@ -187,9 +197,9 @@ public final class RVP_WireLinkRenderer {
         Vec3 vertical = chord.cross(side).normalize();
 
         double phase = System.currentTimeMillis() / 1000.0 * TIME_SCALE;
-        Vec3 prev = clampToGround(level, start);
-        for (int i = 1; i <= CURVE_SEGMENTS; i++) {
-            float t = i / (float) CURVE_SEGMENTS;
+        Vec3 prev = start;
+        for (int i = 1; i <= segments; i++) {
+            float t = i / (float) segments;
             // 两端固定、中段摆动（envelope 0→1）
             double envelope = t * (1 - t) * 4;
             double sway = Math.sin(t * Math.PI * 2 * SWAY_WAVE_COUNT + phase) * SWAY_AMPLITUDE * envelope;
@@ -197,7 +207,9 @@ public final class RVP_WireLinkRenderer {
             Vec3 point = bezierPoint(start, control, end, t)
                     .add(side.scale(sway))
                     .add(vertical.scale(bob));
-            point = clampToGround(level, point);
+            if (i < segments) {
+                point = clampToGround(heights, point);
+            }
             consumer.vertex(matrix, (float) prev.x, (float) prev.y, (float) prev.z)
                     .color(0.0f, 0.0f, 0.0f, alpha)
                     .normal(0.0f, 0.0f, 1.0f)
@@ -213,13 +225,33 @@ public final class RVP_WireLinkRenderer {
     /** 线缆最低离地高度：地表上方 1 格。 */
     private static final double GROUND_MIN_Y_OFFSET = 1.0;
 
-    private static Vec3 clampToGround(Level level, Vec3 pos) {
-        int groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING, Mth.floor(pos.x), Mth.floor(pos.z));
-        double minY = groundY + GROUND_MIN_Y_OFFSET;
+    private static Vec3 clampToGround(IntBinaryOperator heights, Vec3 pos) {
+        double minY = smoothedGroundHeight(pos.x, pos.z, heights) + GROUND_MIN_Y_OFFSET;
         if (pos.y < minY) {
             return new Vec3(pos.x, minY, pos.z);
         }
         return pos;
+    }
+
+    /** 高地块在边界外半格内逐渐抬高线缆，过渡到高地时保留地面净空。 */
+    static double smoothedGroundHeight(double x, double z, IntBinaryOperator heights) {
+        int blockX = Mth.floor(x);
+        int blockZ = Mth.floor(z);
+        int center = heights.applyAsInt(blockX, blockZ);
+        if (center == NO_GROUND_SAMPLE) return Double.NEGATIVE_INFINITY;
+
+        double localX = x - blockX;
+        double localZ = z - blockZ;
+        int sideX = blockX + (localX < 0.5 ? -1 : 1);
+        int sideZ = blockZ + (localZ < 0.5 ? -1 : 1);
+        double weightX = Mth.smoothstep(Math.abs(2 * localX - 1));
+        double weightZ = Mth.smoothstep(Math.abs(2 * localZ - 1));
+        // 相邻列分别计算靠边时的高度，再沿 X 平滑抬升。阶梯拐角的两侧因此得到同一高度。
+        double near = Mth.lerp(weightZ, center, Math.max(center, heights.applyAsInt(blockX, sideZ)));
+        int adjacent = heights.applyAsInt(sideX, blockZ);
+        if (adjacent == NO_GROUND_SAMPLE) return near;
+        double far = Mth.lerp(weightZ, adjacent, Math.max(adjacent, heights.applyAsInt(sideX, sideZ)));
+        return Mth.lerp(weightX, near, Math.max(near, far));
     }
 
     private static Vec3 bezierPoint(Vec3 p0, Vec3 p1, Vec3 p2, float t) {

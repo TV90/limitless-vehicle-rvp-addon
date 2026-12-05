@@ -129,7 +129,10 @@ public final class RVP_GroupedWeaponSlotAssembler {
                         && current.secondary == next.secondary
                         && !isIndependentWeaponEntry(current)
                         && !isIndependentWeaponEntry(next)) {
-                    slots.add(SlotBlueprint.grouped(current, next));
+                    // 调用载具扩展配置，按合并槽首项的原始序号读取弹药互斥规则。
+                    var exclusions = RVP_VehicleExtendedConfigManager.INSTANCE.get(weaponUnit.getVehicle())
+                            .ammoExclusions(weaponUnit.getId(), i);
+                    slots.add(SlotBlueprint.grouped(current, next, exclusions));
                     i++;
                     continue;
                 }
@@ -155,12 +158,16 @@ public final class RVP_GroupedWeaponSlotAssembler {
         }
 
         String outerSaveId = normalizedSaveId(slot.primary().saveId, "weapon_slot_" + topLevelIndex) + "_slot";
+        // 两组同装在子站时，F 键合并壳也使用该站挂点，不能借用母站主炮的炮口。
+        WeaponUnit leftMount = leftBuilt.weapon().getWeaponUnit();
+        WeaponUnit mount = leftMount != null && leftMount == rightBuilt.weapon().getWeaponUnit() ? leftMount : root;
         VehicleMultiWeapons outer = new RVP_VehicleMultiWeapons(
                 vehicle,
-                root,
+                mount,
                 topLevelIndex,
                 List.of(leftBuilt.weapon(), rightBuilt.weapon()),
-                outerSaveId
+                outerSaveId,
+                slot.ammoExclusions()
         );
 
         WeaponBayUnit bayUnit = leftBuilt.weaponBayUnit() != null ? leftBuilt.weaponBayUnit() : rightBuilt.weaponBayUnit();
@@ -282,14 +289,17 @@ public final class RVP_GroupedWeaponSlotAssembler {
             WeaponInfo primary,
             WeaponInfo linked,
             boolean grouped,
-            boolean secondary
+            boolean secondary,
+            /** 两个子组之间的弹药互斥关系。普通武器槽为空。 */
+            List<RVP_GroupedAmmoCompatibility.Exclusion> ammoExclusions
     ) {
         static SlotBlueprint single(WeaponInfo info) {
-            return new SlotBlueprint(info, null, false, info.secondary);
+            return new SlotBlueprint(info, null, false, info.secondary, List.of());
         }
 
-        static SlotBlueprint grouped(WeaponInfo primary, WeaponInfo linked) {
-            return new SlotBlueprint(primary, linked, true, primary.secondary);
+        static SlotBlueprint grouped(WeaponInfo primary, WeaponInfo linked,
+                                     List<RVP_GroupedAmmoCompatibility.Exclusion> exclusions) {
+            return new SlotBlueprint(primary, linked, true, primary.secondary, exclusions);
         }
     }
 

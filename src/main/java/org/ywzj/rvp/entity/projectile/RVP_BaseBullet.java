@@ -37,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 import org.ywzj.rvp.all.RVP_TracerGhostOptions;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
+import org.ywzj.rvp.countermeasure.RVP_SmokeEntity;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_OpticalLock;
@@ -44,6 +45,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceController;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug;
 import org.ywzj.rvp.debug.RVP_TopAttackDebug;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawner;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
 import org.ywzj.rvp.weapon.effects.RVP_VehicleExplosion;
@@ -358,6 +360,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** 最近一次撞击的入射角（度），用于落点爆炸伤害衰减。 */
     protected float lastImpactIncidenceAngleDeg = Float.NaN;
 
+    /** 当前弹体是否已经在爆点生成过实体烟幕。 */
+    private boolean detonationSmokeSpawned;
+
     @Nullable
     protected BlockHitResult lastBlockHit;
 
@@ -478,7 +483,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     @Nullable
     private ResourceLocation remoteWeaponId;
     private int remoteOwnerId = -1;
-    private int remoteShooterVehicleId = -1;
+    /** 普通炮弹生成包或远距快照记录的发射载具 ID，早于客户端载具对象可用于碰撞过滤。 */
+    private int syncedShooterVehicleId = -1;
     @Nullable
     private Vec3 gpsTargetOffset;
     private boolean gpsTargetOffsetResolved;
@@ -746,7 +752,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
         }
         remoteOwnerId = data.contains("ownerId") ? data.getInt("ownerId") : -1;
-        remoteShooterVehicleId = data.contains("shooterVehicleId") ? data.getInt("shooterVehicleId") : -1;
+        syncedShooterVehicleId = data.contains("shooterVehicleId") ? data.getInt("shooterVehicleId") : -1;
         targetPos = readRemoteVec3(data, "targetPos");
         lastGuidancePos = readRemoteVec3(data, "lastGuidancePos");
         gpsTargetOffset = readRemoteVec3(data, "gpsTargetOffset");
@@ -2232,6 +2238,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用本体/原版存档入口保留所有父类字段。
         super.addAdditionalSaveData(tag);
         tag.putBoolean("rvpTerminalSeekerCaptured", terminalSeekerCaptured);
+        if (detonationSmokeSpawned) {
+            tag.putBoolean("rvpDetonationSmokeSpawned", true);
+        }
         tag.putString("rvpGuidancePhase", guidancePhaseState.phase().name());
         tag.putDouble("rvpAttackPitchRateDeg", attackPitchRateDeg);
         tag.putDouble("rvpAttackYawRateDeg", attackYawRateDeg);
@@ -2252,6 +2261,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用本体/原版恢复入口后，再校验并恢复本项目双轴状态。
         super.readAdditionalSaveData(tag);
         terminalSeekerCaptured = tag.getBoolean("rvpTerminalSeekerCaptured");
+        detonationSmokeSpawned = tag.getBoolean("rvpDetonationSmokeSpawned");
         guidancePhaseState.restore("TERMINAL".equals(tag.getString("rvpGuidancePhase"))
                 ? org.ywzj.rvp.guidance.RVP_GuidancePhase.TERMINAL : org.ywzj.rvp.guidance.RVP_GuidancePhase.MAIN);
         restoreAttackAngleRates(tag.getDouble("rvpAttackPitchRateDeg"), tag.getDouble("rvpAttackYawRateDeg"));
@@ -2780,6 +2790,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 实体时钟与飞行时钟分别保存，区块等待前的干扰截止刻不能在重建后错位。
         tag.putInt("runtimeVersion", 1);
         tag.putBoolean("virtualLifeEndPending", virtualLifeEndPending);
+        if (detonationSmokeSpawned) {
+            tag.putBoolean("detonationSmokeSpawned", true);
+        }
         tag.putInt("entityTickCount", tickCount);
         tag.putInt("chunkWaitTotal", entityData.get(DATA_CHUNK_WAIT_TOTAL));
         if (shooterWeaponUnit != null) virtualShooterWeaponUnitId = shooterWeaponUnit.getId();
@@ -2893,6 +2906,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     public void restoreVirtualRuntimeData(CompoundTag tag) {
         if (tag.isEmpty()) return;
         virtualLifeEndPending = tag.getBoolean("virtualLifeEndPending");
+        detonationSmokeSpawned = tag.getBoolean("detonationSmokeSpawned");
         tickCount = Math.max(0, tag.getInt("entityTickCount"));
         entityData.set(DATA_CHUNK_WAIT_TOTAL, Math.max(0, tag.getInt("chunkWaitTotal")));
         wireBoltIndex = tag.getInt("wireBoltIndex");
@@ -5273,16 +5287,15 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return vehicle == null || rootEntity == null || !vehicle.getPassengers().contains(rootEntity);
     }
 
-    /**
-     * 攻顶引信目标白名单：仅载具与生物可触发，排除掉落物/经验球/弹射物等
-     * 无生命实体（它们也能通过 {@link #canDamageEntity}，但不应引爆攻顶导弹）。
-     */
+    /** 飞越攻顶引信仅响应可命中的非友方载具。 */
     private boolean isTopAttackTarget(Entity entity) {
         if (!canDamageEntity(entity)) {
             return false;
         }
         Entity rootEntity = ywzj_rvp$resolveCollisionRoot(entity);
-        return rootEntity instanceof AbstractVehicle || rootEntity instanceof LivingEntity;
+        // 飞越攻顶引信只响应非友方载具，使用弹药发射来源识别阵营。
+        return rootEntity instanceof AbstractVehicle targetVehicle
+                && !RVP_EcmIff.isFriendlyProjectile(targetVehicle, this);
     }
 
     @Nullable
@@ -5328,24 +5341,18 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (rootEntity == vehicle || rootEntity == shooterVehicle) {
             return true;
         }
-        // 客户端引用未还原窗口兜底（2026-10-04 用户实测 HPJ-12 出膛弹在自家 HPJ-38 处显示
-        // 撞击特效）：客户端弹（双侧积分，predictBounceBeforeMotion 每 tick 预测跳弹）的
-        // shooterVehicle/owner 实体引用经 resolveRemoteRefs 还原——readSpawnData 首次查询若早于
-        // 载具实体可达则暂为 null，需等 remoteTick 补齐；窗口内上述引用分支全部失效，客户端
-        // 预测跳弹把发射载具受击盒判成可命中并显示假撞击/跳弹特效（服务端豁免正常、纯视觉
-        // 分歧，用户实测 HPJ-38 无实际掉血）。生成包里的射手载具/射手实体 id 零延迟可用，
-        // 直接按 id 兜底豁免（id 默认 -1 恒不误配）。
-        if (rootEntity.getId() == remoteShooterVehicleId) {
-            return true;
+        // 发射身份在出膛时固定。客户端即使尚未解析载具引用，也能按同步 ID 排除本车和本车乘客。
+        if (syncedShooterVehicleId >= 0) {
+            Entity mount = rootEntity.getVehicle();
+            if (rootEntity.getId() == syncedShooterVehicleId
+                    || mount != null && mount.getId() == syncedShooterVehicleId) {
+                return true;
+            }
         }
         if (remoteOwnerId >= 0 && rootEntity.getId() == remoteOwnerId) {
             return true;
         }
-        Entity owner = getOwner();
-        // 豁免口径 = 【发射该弹药的载具】及其乘客（2026-10-04 用户定版）：原 isPassengerOfSameVehicle(owner)
-        // 按 owner 当前乘坐载具动态重算——射手 TP 到目标船并登乘后，目标船根载具与 owner 一致被误豁免，
-        // 导弹穿体不命中（反舰 TP 测试实测；首次修复曾被并行会话 git 操作覆盖丢失，本次重应用）。
-        // 发射载具本身与发射载具乘客由上方分支覆盖，均锚定发射时的 shooterVehicle，不随射手移动变化。
+        // 服务端以发射载具引用为准，射手换乘后仍按原发射车过滤。
         return shooterVehicle != null && shooterVehicle.getPassengers().contains(rootEntity);
     }
 
@@ -5495,6 +5502,20 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         triggerExplosion(pos, kind, excludeEntity, null, null);
     }
 
+    /** 一个弹体在首次实际爆炸时散布烟幕，避免穿透与引信入口叠加生成。 */
+    private void spawnDetonationSmoke(@Nullable org.ywzj.rvp.weapon.data.RVP_DetonateData data, Vec3 position) {
+        if (detonationSmokeSpawned || data == null || !(level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        // 调用弹药爆点配置与现有烟幕实体的生成入口，保障 IR 遮挡和客户端表现一致。
+        var smoke = data.getSmokeScreenData();
+        if (smoke != null && smoke.isActive()) {
+            RVP_SmokeEntity cloud = RVP_SmokeEntity.createDetonationCloud(
+                    serverLevel, position, smoke.getSize(), smoke.getLifetimeTick());
+            detonationSmokeSpawned = serverLevel.addFreshEntity(cloud);
+        }
+    }
+
     /**
      * 触发爆炸，并可选发布实体直击或近炸空中目标后的导弹视觉碎片。
      *
@@ -5521,6 +5542,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             RVP_HbmEffectBridge.Result hbmResult =
                     RVP_HbmEffectBridge.apply(serverLevel, pos, detonateData.getHbmEffectData(), getOwner());
             if (hbmResult.realExplosionApplied()) {
+                // 外部爆炸实际结算后也可生成同一套烟幕。
+                spawnDetonationSmoke(detonateData, pos);
                 // 调用自动冲击波发布入口，覆盖 HBM 真实爆炸接管后提前返回的路径。
                 RVP_AutomaticShockwaveService.publish(serverLevel, automaticShockwave, false);
                 publishMissileAirTargetImpactFragments(pos, impactTarget, impactVelocity);
@@ -5759,6 +5782,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             RVP_HitVehicleListener.exitRvpDamage();
             RVP_VehicleHitboxFactorManager.INSTANCE.popExplosionRadius();
         }
+        // 调用烟幕生成入口，等爆炸伤害完成后再把遮挡实体加入世界。
+        spawnDetonationSmoke(detonateData, pos);
         // 爆炸药水效果（2026-09-22）：explosion_data.potion_effects，对杀伤半径内全体
         // LivingEntity（含载具乘员——乘员作为独立实体按各自离爆心距离判定）施加，
         // 时长线性衰减：爆心满时长 → 半径边缘 0。只随杀伤爆炸施加一次（地形爆炸 A 的
@@ -6063,6 +6088,13 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(entity, fallback);
     }
 
+    /** 从普通弹体的生成包恢复碰撞过滤所需的发射载具身份。 */
+    protected final void restoreSpawnShooterVehicle(int entityId) {
+        syncedShooterVehicleId = entityId > 0 ? entityId : -1;
+        // 调用与远距快照相同的实体解析，载具尚未可见时保留 ID 供预测过滤。
+        resolveRemoteRefs();
+    }
+
     private void resolveRemoteRefs() {
         if (remoteOwnerId >= 0) {
             Entity owner = level().getEntity(remoteOwnerId);
@@ -6070,8 +6102,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 setOwner(owner);
             }
         }
-        if (remoteShooterVehicleId >= 0) {
-            Entity entity = level().getEntity(remoteShooterVehicleId);
+        if (syncedShooterVehicleId >= 0) {
+            Entity entity = level().getEntity(syncedShooterVehicleId);
             if (entity instanceof AbstractVehicle vehicle) {
                 shooterVehicle = vehicle;
                 this.vehicle = vehicle;

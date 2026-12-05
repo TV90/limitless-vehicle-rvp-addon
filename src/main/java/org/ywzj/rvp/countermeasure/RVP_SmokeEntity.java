@@ -39,6 +39,9 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
     /** 膨胀时长上限（tick）：爆炸后云团在 min(40, (lifetime-explode)/2) tick 内从 0 膨胀到目标半径。 */
     private static final int GROW_TICKS_CAP = 40;
 
+    /** 爆炸生成的完整烟幕复用已有同步字段，-1 表示无需弹道飞行和膨胀。 */
+    private static final int INSTANT_CLOUD = -1;
+
     /** 下落加速度（仅服务端弹道飞行段用）。 */
     private float gravity;
 
@@ -58,6 +61,19 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
         this.entityData.set(DATA_RADIUS, data.getRadius());
         this.entityData.set(DATA_EXPLODE_TICK, data.getExplodeTick());
         this.entityData.set(DATA_EXPLODED, false);
+    }
+
+    /** 创建一个已展开的烟幕，装入世界前就建立完整遮挡体积。 */
+    public static RVP_SmokeEntity createDetonationCloud(Level level, Vec3 center, float size, int lifetimeTick) {
+        // 调用现有反制烟幕实体，客户端渲染和 SightObstruction 都沿用原注册。
+        RVP_SmokeEntity cloud = new RVP_SmokeEntity(RVP_Entities.RVP_SMOKE.get(), level);
+        cloud.entityData.set(DATA_LIFETIME, lifetimeTick);
+        cloud.entityData.set(DATA_RADIUS, size * 0.5F);
+        cloud.entityData.set(DATA_EXPLODE_TICK, INSTANT_CLOUD);
+        cloud.entityData.set(DATA_EXPLODED, true);
+        cloud.setPos(center);
+        cloud.setBoundingBox(cloud.makeBoundingBox());
+        return cloud;
     }
 
     /** 目标（最终）半径（格）。 */
@@ -87,6 +103,9 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
     public float getCurrentRadius() {
         if (!isExploded()) {
             return 0.0F;
+        }
+        if (entityData.get(DATA_EXPLODE_TICK) == INSTANT_CLOUD) {
+            return getTargetRadius();
         }
         int explode = getExplodeTick();
         int age = Math.max(0, tickCount - explode);
@@ -158,8 +177,13 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
             return;
         }
         Vec3 pos = position();
-        // 本体同款：白色不透明、size 1→1.5、life 20，每帧 48 粒填满云体积
-        SmokeCloudOption option = new SmokeCloudOption(true, 1, 1, 1, 1, 1, 1, 1f, 1f, 20, 1f, 1.5f, 0f);
+        // 爆点烟幕的最后一批粒子随云团到期，维持配置的可见持续时间。
+        int particleLife = entityData.get(DATA_EXPLODE_TICK) == INSTANT_CLOUD
+                ? Math.min(20, getLifetimeTick() - tickCount) : 20;
+        if (particleLife <= 0) {
+            return;
+        }
+        SmokeCloudOption option = new SmokeCloudOption(true, 1, 1, 1, 1, 1, 1, 1f, 1f, particleLife, 1f, 1.5f, 0f);
         for (int i = 0; i < 48; i++) {
             // random.triangle(base, spread) = base + (r1-r2)*spread：
             // 必须 base=0 才得到对称区间 [-cur, cur]；若写成 triangle(-cur, cur) 会得到 [-2cur, 0]，

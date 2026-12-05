@@ -6,14 +6,19 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.Team;
 import net.minecraftforge.network.PlayMessages;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.vehicle.api.entity.TargetObstruction;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.particle.SmokeCloudOption;
 
 /**
@@ -34,6 +39,12 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
             SynchedEntityData.defineId(RVP_DecoyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Float> DATA_HALO_SCALE =
             SynchedEntityData.defineId(RVP_DecoyEntity.class, EntityDataSerializers.FLOAT);
+    /** 发射箔条或热焰弹的载具，供两端制导识别友方。 */
+    private static final EntityDataAccessor<Integer> DATA_SOURCE_VEHICLE =
+            SynchedEntityData.defineId(RVP_DecoyEntity.class, EntityDataSerializers.INT);
+    /** 发射时的 Minecraft 队伍，载具离开追踪范围或驾驶者下车后仍可识别。 */
+    private static final EntityDataAccessor<String> DATA_SOURCE_TEAM =
+            SynchedEntityData.defineId(RVP_DecoyEntity.class, EntityDataSerializers.STRING);
 
     /** 空气阻力系数（仅服务端运动用，无需同步）。 */
     private float drag;
@@ -58,6 +69,40 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
         this.entityData.set(DATA_LIFETIME, decoy.getLifetimeTick());
         this.entityData.set(DATA_GLOW_COLOR, decoy.getGlowColor());
         this.entityData.set(DATA_HALO_SCALE, decoy.getHaloScale());
+    }
+
+    /** 实体进入世界前记录抛撒载具和队伍。 */
+    public void setSourceVehicle(AbstractVehicle vehicle) {
+        entityData.set(DATA_SOURCE_VEHICLE, vehicle.getId());
+        Team team = vehicle.getTeam();
+        entityData.set(DATA_SOURCE_TEAM, team == null ? "" : team.getName());
+    }
+
+    /** 使用弹药原发射载具和发射者判定诱饵是否友方。 */
+    public boolean isFriendlyTo(Projectile projectile) {
+        return isFriendlyTo(projectile.getOwner(), RVP_EcmIff.getProjectileLauncher(projectile));
+    }
+
+    /** 根据抛撒方阵营过滤诱饵，支持发射前尚未创建弹体的预检。 */
+    public boolean isFriendlyTo(@Nullable Entity shooter, @Nullable AbstractVehicle launcher) {
+        int sourceId = entityData.get(DATA_SOURCE_VEHICLE);
+        if (sourceId < 0) {
+            return false;
+        }
+        if (launcher != null && launcher.getId() == sourceId) {
+            return true;
+        }
+        if (level().getEntity(sourceId) instanceof AbstractVehicle source
+                && RVP_EcmIff.isFriendlyFireSource(source, launcher, shooter)) {
+            return true;
+        }
+        String sourceTeamName = entityData.get(DATA_SOURCE_TEAM);
+        if (sourceTeamName.isEmpty()) {
+            return false;
+        }
+        Team sourceTeam = level().getScoreboard().getPlayerTeam(sourceTeamName);
+        return RVP_EcmIff.areTeamsAllied(sourceTeam, launcher == null ? null : launcher.getTeam())
+                || RVP_EcmIff.areTeamsAllied(sourceTeam, shooter == null ? null : shooter.getTeam());
     }
 
     @Override
@@ -126,6 +171,8 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
         entityData.define(DATA_LIFETIME, 160);
         entityData.define(DATA_GLOW_COLOR, 0xFFFFFF);
         entityData.define(DATA_HALO_SCALE, 1.0F);
+        entityData.define(DATA_SOURCE_VEHICLE, -1);
+        entityData.define(DATA_SOURCE_TEAM, "");
     }
 
     /**

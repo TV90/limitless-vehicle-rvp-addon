@@ -2,6 +2,7 @@ package org.ywzj.rvp.guidance;
 
 import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -19,6 +20,8 @@ public final class RVP_SeekerTargetFilter {
     /** 发射前尚无弹体实例，使用操作手与发射载具检查同一归属关系。 */
     public static boolean allows(@Nullable Entity shooter, @Nullable AbstractVehicle carrier, @Nullable Entity target) {
         if (target == null) return false;
+        // 持续跟踪、转锁与发射前搜索都排除友方箔条和热焰弹。
+        if (target instanceof RVP_DecoyEntity decoy) return !decoy.isFriendlyTo(shooter, carrier);
         if (!(target instanceof RVP_BaseBullet ammo)) return true;
         // 调用弹体发射来源，先排除本车前一发；owner 相同不代表来自同一发射平台。
         AbstractVehicle ammoCarrier = ammo.getShooterVehicle();
