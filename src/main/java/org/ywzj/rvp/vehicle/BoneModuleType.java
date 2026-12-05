@@ -97,7 +97,11 @@ public enum BoneModuleType {
      * <p>失效后整车火控降级：稳定器强制 OFF、热成像/夜视不可用、弹道计算机与 CCIP 关闭、
      * 炮塔准星固定在中央、光电焦点锁定与快速光电搜索禁用；维修恢复后自动复活。</p>
      */
-    FCS;
+    FCS,
+    /** 分布式红外搜索与座舱透视设备。 */
+    EODAS,
+    /** 机头方向的被动红外搜索设备。 */
+    IRST;
 
     public boolean isTurretTraverse() {
         return this == TURRET_TRAVERSE || this == TURRET_TRAVERSE_DAMAGED;

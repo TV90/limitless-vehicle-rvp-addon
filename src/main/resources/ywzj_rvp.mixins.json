@@ -88,6 +88,9 @@
     "VehicleRenderLodMixin",
     "BedrockModelRenderTypesMixin",
     "EntityRenderDispatcherPhysicsOnlyMixin",
+    "EntityRenderDispatcherEodasMixin",
+    "GameRendererEodasMixin",
+    "LevelRendererEodasMixin",
     "AbstractVehicleClientMixin",
     "EntityContextEraStateMixin",
     "WarningReceiverSearchWarnMixin"

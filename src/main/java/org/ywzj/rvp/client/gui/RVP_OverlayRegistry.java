@@ -36,6 +36,8 @@ public class RVP_OverlayRegistry {
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_vehicle_actions", new RVP_VehicleActionHudOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_radar", new RVP_RadarOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_scope", new RVP_ScopeOverlay());
+        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_eodas", new RVP_EodasOverlay());
+        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_infrared_contacts", new RVP_InfraredContactOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_missile", new RVP_MissileOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_machinegun_lead", new RVP_MachinegunLeadOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_charge_bar", new RVP_ChargeBarOverlay());

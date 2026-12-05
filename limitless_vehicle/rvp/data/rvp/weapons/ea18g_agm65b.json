@@ -1,0 +1,85 @@
+{
+  "description_CN": "发射前在观瞄画面锁定可见目标或地面点，发射后由弹头跟踪。",
+  "type": "rvp:missile",
+  "launch_speed_range": "[[0.4167,inf]]",
+  "name": "AGM-65B TV-AGM",
+  "parent_weapon_unit_aim_override": true,
+  "crosshair_style_override": "circle",
+  "shoot_interval": 2000,
+  "max_capacity": 4,
+  "reload": {
+    "time": 400,
+    "ammo": "ywzj_vehicle:ammo_missile"
+  },
+  "fire_control_sensor_type_override": "eo",
+  "fire_data": {
+    "spread": 0,
+    "fire_mode": "FULL_AUTO",
+    "require_lock": true
+  },
+  "projectile_data": {
+    "collision_box_size": 0.7,
+    "has_rocket_engine": true,
+    "velocity": 0.1,
+    "rotate_to_motion": true,
+    "max_speed": 3.5,
+    "mass": 304,
+    "fuel_mass": 50,
+    "thrust": 25.01312,
+    "motor_burn_time": 60,
+    "drag_coefficient": 0.27432,
+    "rvp_induced_drag": 0.012,
+    "inherit_vehicle_velocity": true,
+    "turning_factor": {
+      "[[1,inf]]": 0.12
+    },
+    "rvp_aero_steering": true,
+    "rvp_attack_angle_limit_deg": 60
+  },
+  "fuse_data": {
+    "delay_tick": 0,
+    "proximity_radius": 0,
+    "detonate_on_life_end": true
+  },
+  "guidance_data": {
+    "guidance_type": "TV",
+    "guidance_tick_range": "[[5,inf]]",
+    "guidance_target_distance_range": "[[0,512]]",
+    "lock_target_distance_range": "[[0,512]]",
+    "max_lock_angle": 120,
+    "max_guidance_angle": 90,
+    "enable_inertial_guidance": false,
+    "allow_missile_view": true,
+    "recognition_lock_threshold": 0.65,
+    "recognition_hold_ticks": 12,
+    "scan_interval_tick": 3
+  },
+  "effects_data": {
+    "trajectory_particle": "minecraft:campfire_signal_smoke",
+    "impact_particle": "minecraft:block",
+    "explosion_particle": "minecraft:explosion_emitter"
+  },
+  "detonate_data": {
+    "explosion_data": {
+      "explode": true,
+      "damage": 500,
+      "radius": 6,
+      "proximity_fuze": false,
+      "destroy_block": true,
+      "explosion_damage_factor": {
+        "player": 0.1,
+        "living": 0.1,
+        "vehicle_default": 1.0,
+        "vehicles": {
+          "ywzj_vehicle:tracked_vehicle": 0.9,
+          "ywzj_vehicle:wheeled_vehicle": 1.2,
+          "ywzj_vehicle:vessel_vehicle": 2.0
+        }
+      }
+    }
+  },
+  "collision_data": {
+    "direct_damage": 50
+  },
+  "name_CN": "AGM-65B 电视图像制导空对地导弹"
+}

@@ -5,8 +5,10 @@ import com.github.argon4w.acceleratedrendering.compat.iris.buffers.IrisEntityAcc
 import net.minecraft.client.renderer.MultiBufferSource;
 import com.github.argon4w.acceleratedrendering.features.entities.AcceleratedEntityRenderingFeature;
 import com.github.argon4w.acceleratedrendering.core.backends.buffers.IServerBuffer;
+import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.IAcceleratedBufferSource;
 import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.IAccelerationHolder;
 import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders.AcceleratedBufferBuilder;
+import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders.IAcceleratableBufferSource;
 import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders.IAcceleratedVertexConsumer;
 import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders.AcceleratedVertexConsumerWrapper;
 import com.github.argon4w.acceleratedrendering.core.meshes.ServerMesh;
@@ -23,6 +25,8 @@ import java.util.function.BooleanSupplier;
 
 /** 复用 AR/SBM 公开接口；大块刚性 mesh 共享局部几何，其余提交保留 dense 优化。 */
 public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompat.ConsumerWrapper {
+    // 本机使用独立层，深度窗口只在这一层真正绘制时生效。
+    private static final int EODAS_OWNSHIP_LAYER = Integer.MAX_VALUE;
     /** 源 mesh 的弱引用缓存；几何重载后旧 mesh 可随 AR/SBM 原有生命周期释放。 */
     private final DenseViews denseViews = new DenseViews();
 
@@ -57,6 +61,29 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
         // AR 在 EntityRenderDispatcher 无条件加这一层；无光影且内部没有额外包装时仅透明转发。
         return source instanceof IrisEntityAcceleratableBufferSource iris
                 && iris.original() == expected && iris.wrapped() == expected;
+    }
+
+    @Override
+    public void withOwnshipLayer(MultiBufferSource world, MultiBufferSource.BufferSource fallback,
+                                 Runnable before, Runnable after, Runnable submit) {
+        if (!accelerationAllowed.getAsBoolean() || !CoreFeature.isRenderingLevel()
+                || !(world instanceof IAcceleratableBufferSource worldSource)
+                || !(fallback instanceof IAcceleratableBufferSource localSource)
+                || !worldSource.isBufferSourceAcceleratable()) {
+            submit.run();
+            return;
+        }
+        // 只重定向私有消费者。即使第三方材质改写默认层，本机也不会混入普通实体层。
+        IAcceleratedBufferSource parent = worldSource.getBoundAcceleratedBufferSource().get();
+        IAcceleratedBufferSource ownshipLayer = (type, ignoredBefore, ignoredAfter, ignoredLayer) ->
+                parent.getBuffer(type, before, after, EODAS_OWNSHIP_LAYER);
+        var previous = localSource.getBoundAcceleratedBufferSource();
+        localSource.bindAcceleratedBufferSource(() -> ownshipLayer);
+        try {
+            submit.run();
+        } finally {
+            localSource.bindAcceleratedBufferSource(previous);
+        }
     }
 
     @Override

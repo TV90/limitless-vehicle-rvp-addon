@@ -367,6 +367,24 @@
     {
       "part_unit_id": "variable_agm_2",
       "attach_part_unit_id": "variable_agm_mount_3",
+      "weapon_id": "rvp:j16_kh29t",
+      "model": "rvp:entity/weapon_mount/weapon_mount_yj80",
+      "texture": "rvp:textures/entity/weapon_mount/pylon_yj80.png",
+      "rack_bones": [
+        "pylon"
+      ],
+      "missile_bones": [
+        "missile1"
+      ],
+      "replace_weapon_display": true,
+      "ammo_slot": 1,
+      "shoot_structure_bones": [
+        "variable_agm_1_shoot_barrel"
+      ]
+    },
+    {
+      "part_unit_id": "variable_agm_2",
+      "attach_part_unit_id": "variable_agm_mount_3",
       "weapon_id": "rvp:j16_kd88a",
       "model": "rvp:entity/weapon_mount/weapon_mount_kd88a",
       "texture": "rvp:textures/entity/weapon_mount/pylon_kd88a.png",
@@ -404,6 +422,24 @@
       "part_unit_id": "variable_agm_2",
       "attach_part_unit_id": "variable_agm_mount_4",
       "weapon_id": "rvp:j16_yj80",
+      "model": "rvp:entity/weapon_mount/weapon_mount_yj80",
+      "texture": "rvp:textures/entity/weapon_mount/pylon_yj80.png",
+      "rack_bones": [
+        "pylon"
+      ],
+      "missile_bones": [
+        "missile1"
+      ],
+      "replace_weapon_display": true,
+      "ammo_slot": 2,
+      "shoot_structure_bones": [
+        "variable_agm_2_shoot_barrel"
+      ]
+    },
+    {
+      "part_unit_id": "variable_agm_2",
+      "attach_part_unit_id": "variable_agm_mount_4",
+      "weapon_id": "rvp:j16_kh29t",
       "model": "rvp:entity/weapon_mount/weapon_mount_yj80",
       "texture": "rvp:textures/entity/weapon_mount/pylon_yj80.png",
       "rack_bones": [
@@ -943,7 +979,8 @@
         "rvp:j16_130_2",
         "rvp:pl_17",
         "rvp:j15_yj15",
-        "rvp:j16d_ld10"
+        "rvp:j16d_ld10",
+        "rvp:j16_kh29t"
       ]
     },
     {
@@ -1110,9 +1147,16 @@
   "bone_modules": {
     "radar": {
       "modules": [
-        "radar"
+        "radar",
+        "irst"
       ],
-      "min_damage": 20.0
+      "min_damage": 20.0,
+      "infrared_search": {
+        "range": 512,
+        "yaw_half_angle": 70,
+        "min_pitch": -50,
+        "max_pitch": 10
+      }
     },
     "decoy_flare_barrel": {
       "modules": [

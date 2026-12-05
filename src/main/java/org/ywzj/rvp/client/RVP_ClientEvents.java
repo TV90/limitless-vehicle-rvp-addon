@@ -58,6 +58,7 @@ import org.ywzj.rvp.client.state.RVP_ClientSaclosState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.state.RVP_NvgState;
 import org.ywzj.rvp.client.state.RVP_ThermalImagerSelection;
+import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.firesupport.RVP_ClientFireSupportState;
 import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
 import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
@@ -973,6 +974,10 @@ public class RVP_ClientEvents {
         if (lvp == null || lvp.vehicle == null || !lvp.onVehicle()) {
             return;
         }
+        if (RVP_EodasState.isCockpitMode(lvp)) {
+            RVP_EodasState.toggle(lvp);
+            return;
+        }
         WeaponUnit weaponUnit = lvp.getWeaponUnit();
         if (weaponUnit == null || org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(weaponUnit)) {
             return;
@@ -1011,11 +1016,13 @@ public class RVP_ClientEvents {
         }
         LocalVehiclePlayer lvp = LocalVehiclePlayer.instance;
         if (lvp == null || lvp.vehicle == null || !lvp.onVehicle()) {
+            RVP_EodasState.reset();
             RVP_ThermalImagerSelection.bind(null);
             RVP_NvgState.reset();
             RVP_NvgHandler.setActive(false);
             return;
         }
+        RVP_EodasState.updateVehicle(lvp.vehicle);
         RVP_NvgState.bindVehicle(lvp.vehicle.getId());
         WeaponUnit weaponUnit = lvp.getWeaponUnit();
         RVP_ThermalImagerSelection.bind(weaponUnit);
@@ -1032,7 +1039,9 @@ public class RVP_ClientEvents {
         boolean hasThermal = weaponUnit.withThermalImager();
         boolean hasNightVision = ywzj_rvp$withNightVision(weaponUnit);
         boolean nvg;
-        if (lvp.viewType == LocalVehiclePlayer.ViewType.SCOPE) {
+        if (RVP_EodasState.isCockpitMode(lvp)) {
+            nvg = false;
+        } else if (lvp.viewType == LocalVehiclePlayer.ViewType.SCOPE) {
             nvg = !hasThermal && hasNightVision && RVP_NvgState.isScopeEnabled();
         } else {
             nvg = RVP_NvgState.isThirdPersonEnabled() && (hasNightVision || hasThermal);

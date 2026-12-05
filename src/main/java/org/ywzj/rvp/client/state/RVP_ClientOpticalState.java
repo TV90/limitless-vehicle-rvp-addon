@@ -40,6 +40,7 @@ import org.ywzj.rvp.network.S2COpticalFeedback;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData.RecognitionHudStyle;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.all.AllKeys;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.NoneVehicle;
@@ -116,7 +117,7 @@ public final class RVP_ClientOpticalState {
                 && mc.level.getEntity(lastLaunch.missileId()) instanceof RVP_MissileEntity missile && missile.isAlive();
     }
 
-    /** TV 炮手观瞄态才允许用重新指定键确认目标。 */
+    /** TV 炮手在观瞄态使用导引头键确认目标。 */
     public static boolean canDesignate() {
         var local = LocalVehiclePlayer.instance;
         return tvWeapon != null && local != null && local.onVehicle() && local.getWeaponUnit() == tvUnit
@@ -180,7 +181,7 @@ public final class RVP_ClientOpticalState {
             if (consumed) return true;
         }
 
-        if (inVehicle && action == GLFW.GLFW_PRESS && RVP_Keys.HITL_REDESIGNATE.isActiveAndMatches(key)
+        if (inVehicle && action == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.isActiveAndMatches(key)
                 && canDesignate() && !RVP_ClientHitlState.isNoImage(mc.level)) {
             var aimed = aimedDetection;
             if (aimed == null || !aimed.contact().entity().isAlive()) {
@@ -416,15 +417,23 @@ public final class RVP_ClientOpticalState {
                 }
             }
         }
-        // 锁定时给小十字留出空间，避免被屏幕中央的大十字吞没。
-        drawReticle(graphics, width, height, zoomed || frame != null);
-        if (frame != null) {
-            if (style != RecognitionHudStyle.NONE) {
-                ScreenBox area = frame.area();
-                graphics.renderOutline(area.left(), area.top(), area.right() - area.left(),
-                        area.bottom() - area.top(), 0xffedf4f7);
+        var target = mc.getMainRenderTarget();
+        var reticle = ReticleLayout.forSize(target.width, target.height, width, height);
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            // 准星以 framebuffer 像素绘制，GUI 档位只负责坐标换算。
+            pose.scale(reticle.guiPerPixelX(), reticle.guiPerPixelY(), 1f);
+            drawReticle(graphics, reticle, zoomed || frame != null);
+            if (frame != null) {
+                if (style != RecognitionHudStyle.NONE) {
+                    drawLockOutline(graphics, reticle, frame.area());
+                }
+                drawLockPoint(graphics, reticle.pixelX(frame.x()), reticle.pixelY(frame.y()),
+                        reticle.length(12), reticle.length(2));
             }
-            drawLockPoint(graphics, frame.x(), frame.y(), 6);
+        } finally {
+            pose.popPose();
         }
         if (scope && snapshotFrame != null) {
             int size = Math.max(40, Math.min(104, Math.min(width / 5, height / 3)));
@@ -433,35 +442,75 @@ public final class RVP_ClientOpticalState {
             graphics.blit(SNAPSHOT, x, y, size, size, 0, 0,
                     SNAPSHOT_SIZE, SNAPSHOT_SIZE, SNAPSHOT_SIZE, SNAPSHOT_SIZE);
             ScreenBox area = snapshotFrame.area();
-            int markerX = x + (snapshotFrame.x() - area.left()) * size / (area.right() - area.left());
-            int markerY = y + (snapshotFrame.y() - area.top()) * size / (area.bottom() - area.top());
+            double markerX = x + (snapshotFrame.x() - area.left()) * size / (area.right() - area.left());
+            double markerY = y + (snapshotFrame.y() - area.top()) * size / (area.bottom() - area.top());
             graphics.enableScissor(x, y, x + size, y + size);
-            drawLockPoint(graphics, markerX, markerY, 5);
-            graphics.disableScissor();
+            pose.pushPose();
+            try {
+                pose.scale(reticle.guiPerPixelX(), reticle.guiPerPixelY(), 1f);
+                drawLockPoint(graphics, reticle.pixelX(markerX), reticle.pixelY(markerY),
+                        reticle.length(10), reticle.length(2));
+            } finally {
+                pose.popPose();
+                graphics.disableScissor();
+            }
             Component caption = Component.translatable("ui.rvp.optical.snapshot_target");
             graphics.fill(x, y, x + mc.font.width(caption) + 10, y + 13, 0xb2171c22);
             graphics.drawString(mc.font, caption, x + 5, y + 3, 0xffeff3f5, false);
         }
     }
 
-    private static void drawReticle(GuiGraphics graphics, int width, int height, boolean gapAtCenter) {
-        int x = width / 2;
-        int y = height / 2;
-        int armX = Math.min(width / 3, height / 2);
-        int armY = height / 4;
-        int gap = gapAtCenter ? Math.max(6, height / 25) : 0;
-        graphics.hLine(x - armX, x - gap, y, 0xeef4f7f8);
-        graphics.hLine(x + gap, x + armX, y, 0xeef4f7f8);
-        graphics.vLine(x, y - armY, y - gap + 1, 0xeef4f7f8);
-        graphics.vLine(x, y + gap - 1, y + armY, 0xeef4f7f8);
+    /** 保留 16:9 参考准星的比例，窄窗口和超宽窗口均采用较短的有效缩放轴。 */
+    record ReticleLayout(int width, int height, float guiPerPixelX, float guiPerPixelY, float scale) {
+        static ReticleLayout forSize(int width, int height, int guiWidth, int guiHeight) {
+            return new ReticleLayout(width, height, guiWidth / (float) width, guiHeight / (float) height,
+                    Math.min(width / 1920f, height / 1080f));
+        }
+
+        int length(int referencePixels) {
+            return Math.max(1, Math.round(referencePixels * scale));
+        }
+
+        int pixelX(double guiX) { return (int) Math.round(guiX / guiPerPixelX); }
+        int pixelY(double guiY) { return (int) Math.round(guiY / guiPerPixelY); }
+    }
+
+    private static void drawReticle(GuiGraphics graphics, ReticleLayout layout, boolean gapAtCenter) {
+        int x = layout.width() / 2;
+        int y = layout.height() / 2;
+        int armX = layout.length(540);
+        int armY = layout.length(270);
+        int gap = gapAtCenter ? layout.length(43) : 0;
+        int stroke = layout.length(2);
+        int top = y - stroke / 2;
+        int left = x - stroke / 2;
+        graphics.fill(x - armX, top, x - gap, top + stroke, 0xeef4f7f8);
+        graphics.fill(x + gap, top, x + armX, top + stroke, 0xeef4f7f8);
+        graphics.fill(left, y - armY, left + stroke, y - gap, 0xeef4f7f8);
+        graphics.fill(left, y + gap, left + stroke, y + armY, 0xeef4f7f8);
+    }
+
+    /** 投影框仍以目标的屏幕坐标为准，白边与准星使用同一像素线宽。 */
+    private static void drawLockOutline(GuiGraphics graphics, ReticleLayout layout, ScreenBox area) {
+        int left = layout.pixelX(area.left());
+        int right = layout.pixelX(area.right());
+        int top = layout.pixelY(area.top());
+        int bottom = layout.pixelY(area.bottom());
+        int stroke = layout.length(2);
+        graphics.fill(left, top, right, top + stroke, 0xffedf4f7);
+        graphics.fill(left, bottom - stroke, right, bottom, 0xffedf4f7);
+        graphics.fill(left, top + stroke, left + stroke, bottom - stroke, 0xffedf4f7);
+        graphics.fill(right - stroke, top + stroke, right, bottom - stroke, 0xffedf4f7);
     }
 
     /** 小十字以暗描边维持浅色画面上的辨识度。 */
-    private static void drawLockPoint(GuiGraphics graphics, int x, int y, int halfSize) {
-        graphics.fill(x - halfSize - 1, y - 1, x + halfSize + 2, y + 2, 0xb0121820);
-        graphics.fill(x - 1, y - halfSize - 1, x + 2, y + halfSize + 2, 0xb0121820);
-        graphics.fill(x - halfSize, y, x + halfSize + 1, y + 1, 0xffedf4f7);
-        graphics.fill(x, y - halfSize, x + 1, y + halfSize + 1, 0xffedf4f7);
+    private static void drawLockPoint(GuiGraphics graphics, int x, int y, int halfSize, int stroke) {
+        int top = y - stroke / 2;
+        int left = x - stroke / 2;
+        graphics.fill(x - halfSize - stroke, top - stroke, x + halfSize + stroke, top + 2 * stroke, 0xb0121820);
+        graphics.fill(left - stroke, y - halfSize - stroke, left + 2 * stroke, y + halfSize + stroke, 0xb0121820);
+        graphics.fill(x - halfSize, top, x + halfSize, top + stroke, 0xffedf4f7);
+        graphics.fill(left, y - halfSize, left + stroke, y + halfSize, 0xffedf4f7);
     }
 
     private static LockFrame lockFrame(Vec3 point, int entityId, List<Detection> boxes,
@@ -480,7 +529,7 @@ public final class RVP_ClientOpticalState {
         int y = Math.min(height - 1, (int) Math.round(screen.y));
         int left = Math.max(0, Math.min(width - size, x - size / 2));
         int top = Math.max(0, Math.min(height - size, y - size / 2));
-        return new LockFrame(new ScreenBox(left, top, left + size, top + size), x, y);
+        return new LockFrame(new ScreenBox(left, top, left + size, top + size), screen.x, screen.y);
     }
 
     private static NativeImage captureScope(ScreenBox area, int width, int height) {
@@ -495,7 +544,7 @@ public final class RVP_ClientOpticalState {
         }
     }
 
-    private record LockFrame(ScreenBox area, int x, int y) {}
+    private record LockFrame(ScreenBox area, double x, double y) {}
     /** 通过最小画面尺寸与可见度筛选的目标及显示分数。 */
     private record Detection(RVP_OpticalTargeting.Contact contact, ScreenBox box, float confidence) {}
     /** 标签候选的完整底板范围、文本、底色和实际显示置信度。 */

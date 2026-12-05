@@ -22,6 +22,8 @@ import org.ywzj.rvp.client.state.RVP_ClientLoiterSupport;
 import org.ywzj.rvp.client.state.RVP_ClientRotaryFlightModeState;
 import org.ywzj.rvp.client.state.RVP_FireControlStabilizerState;
 import org.ywzj.rvp.client.state.RVP_NvgState;
+import org.ywzj.rvp.client.state.RVP_EodasState;
+import org.ywzj.rvp.client.state.RVP_ClientInfraredSearch;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.event.RVP_RotaryFlightMode;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
@@ -55,7 +57,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             texture("fire_support_bind"), texture("artillery_map"), texture("focus_lock"),
             // HITL 复用已有锁点、切换和空爆图标，不覆盖美术资源。
             texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
-            texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder")};
+            texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
@@ -63,7 +65,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             "gps_mark", "gps_single", "gps_multi", "gps_fast", "gps_radar", "airburst",
             "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
             "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock",
-            "laser_rangefinder"};
+            "laser_rangefinder", "vision_eodas"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -79,7 +81,9 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             // 焦点锁定沿用本体锁定键（R）
             AllKeys.FIRE_CONTROL_LOCK,
             RVP_Keys.HITL_REDESIGNATE, RVP_Keys.HITL_EXIT, RVP_Keys.HITL_EXIT, RVP_Keys.OPTICAL_MISSILE_VIEW,
-            RVP_Keys.OPTICAL_MISSILE_VIEW, RVP_Keys.HITL_REDESIGNATE, AllKeys.TOGGLE_SEEKER};
+            // TV 发射前锁定显示导引头键，弹上重新指定仍显示原人在回路键位。
+            RVP_Keys.OPTICAL_MISSILE_VIEW, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_SEEKER,
+            AllKeys.TOGGLE_THERMAL_IMAGING};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -158,7 +162,10 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         // 通道三态卡：同一按键循环白光/夜视/热成像，状态判定与 RVP_ClientEvents 的按键语义一致。
         Action visionAction = null;
         boolean visionActive = false;
-        if (unit != null) {
+        if (RVP_EodasState.isCockpitMode(LocalVehiclePlayer.instance)) {
+            visionAction = Action.VISION_EODAS;
+            visionActive = RVP_EodasState.activeAircraft() != null;
+        } else if (unit != null) {
             boolean hasThermal = unit.withThermalImager();
             boolean hasNightVision = unit.getData() instanceof WeaponUnitDataExt ext
                     && ext.ywzj_rvp$withNightVision();
@@ -212,6 +219,10 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                                 visionAction, visionActive),
                         new FlightPrompts(loiterApplicable, loitering, rotaryMode), mapAction, focusLock, focusLockActive)),
                 fcsDamaged, fcsDamaged && eoQuickLock);
+        if (visionAction == Action.VISION_EODAS && !RVP_ClientInfraredSearch.hasActiveEodas(vehicle)) {
+            cards = cards.stream().map(card -> card.action() == Action.VISION_EODAS
+                    ? new Card(card.action(), Phase.DAMAGED, false, 0) : card).toList();
+        }
         boolean opticalLock = RVP_ClientOpticalState.canDesignate();
         boolean opticalViewReady = RVP_ClientOpticalState.canOpenView(mc);
         boolean opticalView = opticalViewReady || optical && currentRvpWeapon.getData().getGuidanceData().allowsMissileView();
