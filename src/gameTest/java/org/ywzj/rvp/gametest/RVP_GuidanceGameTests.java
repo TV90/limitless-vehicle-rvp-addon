@@ -40,7 +40,7 @@ import org.ywzj.vehicle.vehicle.PhysicsEngine;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_GuidanceGameTests {
-    /** 真实主动雷达源完成捕获后，即使交会仍很远，也必须在固定窗口结束时接管至 PPN。 */
+    /** 真实主动雷达捕获需保留原高抛点，并在固定窗口内收回高度、接管至 PPN。 */
     @GameTest(template = "empty", batch = "rvp_guidance_laws", timeoutTicks = 60)
     public static void capturedSeekerFinishesPPNHandover(GameTestHelper helper) {
         Vec3 start = guidanceStart(helper);
@@ -50,15 +50,18 @@ public class RVP_GuidanceGameTests {
                  "projectile_data":{"velocity":0.2,"has_rocket_engine":false,"gravity":0,
                    "turning_factor":{"[[0,inf]]":1}},
                  "guidance_data":{"guidance_type":"ARH","predict_target_pos":true,"predict_target_pos_start_tick":0,
-                   "ppn_lead_feedforward_ticks":2,"scan_interval_tick":1,"active_radar_activation_range":1000,
+                    "ppn_lead_feedforward_ticks":2,"loft_height_above_target":8,"loft_end_distance":1,"loft_blend_distance":1,
+                    "scan_interval_tick":1,"active_radar_activation_range":1000,
                    "max_lock_angle":180,"max_guidance_angle":180}}
                 """);
         Vec3 incoming = new Vec3(0, 0, 0.2);
         // 调用纯 PPN 与球面请求混合，固定每刻几何，只让真实服务端的接管时钟推进。
         Vec3 ppn = RVP_ProportionalNavigationMath.solve(start, incoming,
                 target.getBoundingBox().getCenter(), Vec3.ZERO, 3).requestedVelocity();
-        Vec3 lead = target.getBoundingBox().getCenter().subtract(start).normalize().scale(0.2);
-        Vec3 halfway = RVP_ProportionalNavigationMath.blendDirectionRequest(incoming, ppn, lead, 0.5);
+        Vec3 toTarget = target.getBoundingBox().getCenter().subtract(start);
+        Vec3 lead = toTarget.add(0, 8, 0).normalize().scale(0.2);
+        Vec3 halfLead = toTarget.add(0, 4, 0).normalize().scale(0.2);
+        Vec3 halfway = RVP_ProportionalNavigationMath.blendDirectionRequest(incoming, ppn, halfLead, 0.5);
         Runnable reset = () -> {
             missile.setPos(start);
             missile.setDeltaMovement(incoming);
@@ -71,11 +74,11 @@ public class RVP_GuidanceGameTests {
                     // 捕获标志必须由正常导引头生成，测试不手动标记捕获。
                     helper.assertTrue(missile.hasAutonomousSeekerCatch() && missile.getTargetEntity() == target,
                             "主动雷达未实际捕获指定目标");
-                    helper.assertTrue(missile.getDeltaMovement().distanceTo(lead) < 1.0E-6, "捕获首刻未保留 PIP 请求");
+                    helper.assertTrue(missile.getDeltaMovement().distanceTo(lead) < 1.0E-6, "捕获首刻未保留高抛 PIP 请求");
                     reset.run();
                 })
                 .thenExecuteAfter(1, () -> {
-                    helper.assertTrue(missile.getDeltaMovement().distanceTo(halfway) < 1.0E-6, "接管中点权重错误");
+                    helper.assertTrue(missile.getDeltaMovement().distanceTo(halfway) < 1.0E-6, "接管中点的高抛高度或权重错误");
                     reset.run();
                 })
                 .thenExecuteAfter(1, () -> {

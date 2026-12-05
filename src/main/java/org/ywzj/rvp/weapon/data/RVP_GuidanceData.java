@@ -166,6 +166,7 @@ public class RVP_GuidanceData {
      * 实体寻的从 PIP 平滑接管至 PPN 的持续时间，单位飞行 Tick，默认 10，非有限值或负值按 0。
      * 仅有效 IR/AIR/ARH/SARH 实体寻的生效，末段继承主段；ARH/AIR 实际自主捕获后才开始计时。
      * 窗口内 PIP 权重从 1 平滑降至 0，此后持续 PPN；0 表示立即接管，不提高 G、攻角或机头转速预算。
+     * 普通高抛弹捕获后，PIP 辅助瞄点高度在同一窗口内降到真实目标高度。
      */
     @SerializedName("ppn_lead_feedforward_ticks")
     private float ppnLeadFeedforwardTicks = 10f;
@@ -369,7 +370,7 @@ public class RVP_GuidanceData {
         return Math.max(predictTargetPosStartTick, 0);
     }
 
-    /** @return 实体 PPN 前置前馈退坡时间窗，单位 Tick；0 表示关闭前馈、退回纯 PPN。 */
+    /** @return PIP 前馈与捕获后高抛辅助高度的退坡时间，单位飞行 Tick，0 表示立即接管。 */
     public float getPpnLeadFeedforwardTicks() {
         return Float.isFinite(ppnLeadFeedforwardTicks) ? Math.max(ppnLeadFeedforwardTicks, 0f) : 0f;
     }

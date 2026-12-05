@@ -155,6 +155,46 @@ class RVP_EntityPPNGuidanceTest {
         assertVector(expected, entity.getDeltaMovement());
     }
 
+    /** 捕获得比预测起始刻早时，原瞄点要保持到能够接管；半程辅助高度与 PIP 权重都应减半。 */
+    @Test
+    void earlyAutonomousCatchKeepsLoftUntilHandoverCanFadeIt() {
+        var type = RVP_EnumGuidanceType.ARH;
+        var sample = sample("rvp:missile", type, PROJECTILE,
+                "\"predict_target_pos_start_tick\":2,\"loft_height_above_target\":30,"
+                        + "\"loft_end_distance\":80,\"loft_blend_distance\":40",
+                RVP_GuidancePhase.MAIN, true);
+        var missile = sample.flight.entity();
+        // 调用共同目标构造，固定相对几何，水平距离 100 格时原高抛偏移为 15 格。
+        moveTarget(sample, new Vec3(0, 164, 100), Vec3.ZERO);
+        Vec3 incoming = new Vec3(0, 0, 5);
+        var intent = RVP_GuidanceIntent.entity(sample.target, false, 1, type);
+        int[] ticks = {0, 1, 2, 7, 12};
+        double[] weights = {1, 1, 1, 0.5, 0};
+        for (int index = 0; index < ticks.length; index++) {
+            missile.tickCount = ticks[index];
+            missile.setDeltaMovement(incoming);
+            // 调用捕获入口，在预测起始刻之前确认同一个目标。
+            if (ticks[index] == 1) missile.markAutonomousSeekerCatch();
+            if (ticks[index] == 7) {
+                // 调用正式运行态保存与恢复，确认接续高抛点的标志与时钟一起恢复。
+                var runtime = missile.saveVirtualRuntimeData();
+                missile.clearTarget();
+                missile.restoreVirtualRuntimeData(runtime);
+            }
+            // 调用正式制导入口，检查过渡各刻提交给实体的速度。
+            assertTrue(apply(sample, intent));
+            Vec3 lead = new Vec3(0, 15 * weights[index], 100).normalize().scale(5);
+            // 调用球面混合工具，用已知半程高度与权重构造期望方向。
+            assertVector(RVP_ProportionalNavigationMath.blendDirectionRequest(incoming, incoming, lead, weights[index]),
+                    missile.getDeltaMovement());
+        }
+        // 调用清锁入口模拟同一次自主捕获下重新获得观测，此时不应把已经收回的高度抬起。
+        missile.clearTarget();
+        missile.setDeltaMovement(incoming);
+        assertTrue(apply(sample, intent));
+        assertVector(incoming, missile.getDeltaMovement());
+    }
+
     /** 调用正式执行器及单刻准备，测试只替换目标观测，不提前运行额外一次气动积分。 */
     private static boolean apply(Sample sample, RVP_GuidanceIntent intent) {
         sample.flight.entity().prepareKinematicGuidanceTick();

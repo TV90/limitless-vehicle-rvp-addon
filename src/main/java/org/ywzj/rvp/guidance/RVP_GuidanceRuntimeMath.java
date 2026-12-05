@@ -71,9 +71,10 @@ public final class RVP_GuidanceRuntimeMath {
         float factor = resolveTurningFactor(context);
         float loftHeight = context.active().loftHeightAboveTarget();
         float overheadMinDistance = context.data().getGuidanceData().getLoftOverheadMinLaunchDistance();
+        boolean autonomousCatch = projectile.hasAutonomousSeekerCatch();
         boolean overheadLoft = loftHeight > 0f && overheadMinDistance > 0f
                 && context.active().guidanceType() == RVP_EnumGuidanceType.IR
-                && !projectile.hasAutonomousSeekerCatch();
+                && !autonomousCatch;
         if (overheadLoft) {
             var stage = projectile.getOverheadLoftStage();
             if (stage == RVP_BaseBullet.OverheadLoftStage.UNDECIDED) {
@@ -91,31 +92,23 @@ public final class RVP_GuidanceRuntimeMath {
                 projectile.position(), target, context.active().topAttackHeight());
         boolean isTopAttack = context.active().topAttackHeight() != null
                 && Math.abs(context.active().topAttackHeight()) > 1.0E-6f;
-        // 空空高抛（loft）：沿用原辅助点与退坡曲线，实体寻的在同一权重下由 PIP 路线衔接至 PPN。
-        // 瞄准点 = 目标实时位置 + (0, loft_height_above_target, 0)（相对目标高度差，动对动
-        // 跟随目标升降），水平距离进入 [end, end+blend] 区间按 smoothstep 平滑退坡、低于
-        // end 归零；PPN 始终观测真实目标，不把辅助高度变化当成目标自身速度。
-        // 近距（<end）blend 恒 0 等效无 loft；ARH/AIR 截获后不施加（自主导引头俯冲追击
-        // 不受干扰）；与 top_attack_height 互斥建议同时只配一个，同配时 loft 优先。
+        // 调用寻的意图与飞行时钟判定，早于预测起始刻时继续沿用原高抛点。
+        boolean entityPPNIntent = isEntityPPNIntent(context, intent);
+        float handoverDuration = context.data().getGuidanceData().getPpnLeadFeedforwardTicks();
+        // 调用捕获状态出口，换目标后的新混合窗口不能抬回已经放弃的高抛点。
+        boolean fadeCapturedLoft = autonomousCatch && loftHeight > 0f && projectile.hasPPNCaptureLoftHandover();
+        boolean waitingForPrediction = fadeCapturedLoft && entityPPNIntent && !isTopAttack
+                && handoverDuration > 0f && context.active().predictTargetPos()
+                && projectile.getFlightTickCount() < context.active().predictTargetPosStartTick();
         Vec3 loftedTarget = null;
         double loftWeight = 0.0;
-        if (loftHeight > 0f && !overheadLoft && !projectile.hasAutonomousSeekerCatch()) {
-            float loftEnd = context.active().loftEndDistance();
-            float loftBlend = context.active().loftBlendDistance();
-            double dxLoft = target.x - projectile.position().x;
-            double dzLoft = target.z - projectile.position().z;
-            double hDistLoft = Math.sqrt(dxLoft * dxLoft + dzLoft * dzLoft);
-            double blend = loftBlend > 0f
-                    ? Mth.clamp((hDistLoft - loftEnd) / loftBlend, 0.0D, 1.0D)
-                    : (hDistLoft > loftEnd ? 1.0D : 0.0D);
-            blend = blend * blend * (3.0D - 2.0D * blend);
-            loftWeight = blend;
-            loftedTarget = new Vec3(target.x, Mth.lerp(blend, target.y, target.y + loftHeight), target.z);
+        if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
+            // 调用原距离退坡，按目标实时高度构造高抛点。
+            loftWeight = resolveLoftWeight(projectile.position(), target, context.active());
+            loftedTarget = target.add(0.0, loftHeight * loftWeight, 0.0);
             steeringTarget = loftedTarget;
-            if (isTopAttack) {
-                // 同配时 loft 优先：恢复预测拦截可用性（topAttack 会禁用预测拦截分支）
-                isTopAttack = false;
-            }
+            // 同配时 loft 优先，允许预测拦截。
+            isTopAttack = false;
         }
 
         Vec3 current = projectile.getDeltaMovement();
@@ -181,8 +174,8 @@ public final class RVP_GuidanceRuntimeMath {
         RVP_ProportionalNavigationMath.Solution ppn = null;
         double leadWeight = 0.0;
         String branch = "PURSUIT";
-        // 调用严格资格入口：只替换有实体观测的 IR/AIR/ARH/SARH 导弹，其他路径继续原分派。
-        if (!isTopAttack && usesEntityPPN(context, intent)) {
+        // 调用原预测门，保留起始飞行刻和诱饵保持规则。
+        if (!isTopAttack && entityPPNIntent && canUsePredictiveIntercept(context)) {
             // 调用无状态 PPN，只使用实际速度和真实目标；不外推相遇点，也不读取目标加速度。
             ppn = RVP_ProportionalNavigationMath.solve(projectile.position(), current,
                     targetMotion.position(), targetMotion.velocity(), context.active().predictTargetPosGain());
@@ -198,14 +191,18 @@ public final class RVP_GuidanceRuntimeMath {
             branch = "PPN";
             // 调用接管时钟：有效寻的开始后按固定窗口退坡到持续 PPN，不再由剩余相遇时间反复切换。
             int handoverTicks = projectile.updatePPNHandoverTicks();
-            // 目标取 steeringTarget（高抛时为辅助点），与旧 PIP/高抛路线同源，避免边界跳变。
+            double handoverWeight = resolveLeadWeight(handoverTicks, handoverDuration);
+            if (fadeCapturedLoft && handoverWeight > 0.0) {
+                // 调用同一距离退坡，把捕获时仍有效的高抛高度随接管窗口收回到真实目标。
+                double remainingLoft = resolveLoftWeight(projectile.position(), target, context.active());
+                steeringTarget = target.add(0.0, loftHeight * remainingLoft * handoverWeight, 0.0);
+            }
+            // 高抛辅助点只给 PIP 前馈，PPN 继续使用真实目标观测。
             RVP_TargetMotionState leadMotion = targetMotion.withPosition(steeringTarget);
             intercept = RVP_PredictiveInterceptMath.solve(projectile.position(), current,
                     leadMotion.position(), leadMotion.velocity(), leadMotion.effectiveAcceleration());
             leadWeight = intercept.usable() && ppn.status() == RVP_ProportionalNavigationMath.Status.ACTIVE
-                    ? resolveLeadWeight(handoverTicks,
-                        context.data().getGuidanceData().getPpnLeadFeedforwardTicks())
-                    : 0.0;
+                    ? handoverWeight : 0.0;
             Vec3 pipRequest = null;
             if (intercept.usable() && (leadWeight > 0.0 || loftWeight > 0.0)) {
                 // 调用旧 PIP 分支同一方向插值；攻角路径再走同一单步反解，保持原受限响应补偿。
@@ -237,10 +234,12 @@ public final class RVP_GuidanceRuntimeMath {
                         && (loftWeight >= 1.0 || (loftWeight <= 0.0 && leadWeight >= 1.0));
                 if (!reusePipControl) {
                     // 调用已生成航迹请求入口，禁止再乘一次 turning_factor 或叠加一次 PIP 提前量。
+                    // 机头随接管恢复原有惯量，PIP 试算可用性变化不改变机头响应。
+                    double pipResponseWeight = Mth.lerp(loftWeight, handoverWeight, 1.0);
                     pipControl = RVP_PIPAttackAngleController.solveVelocityRequest(current,
                             projectile.getAttackAngleState(), next, limits,
                             RVP_ProjectileMotion.resolvePIPMotorState(projectile),
-                            RVP_ProjectileMotion.resolveAttackAngleMass(projectile));
+                            RVP_ProjectileMotion.resolveAttackAngleMass(projectile), pipResponseWeight);
                 }
                 // 调用单次提交入口；推力、重力与诱导阻力仍由原运动阶段结算。
                 next = RVP_ProjectileMotion.applyAttackAngleSolution(projectile, pipControl.steering());
@@ -415,12 +414,12 @@ public final class RVP_GuidanceRuntimeMath {
                 || type == RVP_EnumGuidanceType.ARH || type == RVP_EnumGuidanceType.SARH;
     }
 
-    /** 复用预测开关、总飞行时间和诱饵门控；主动寻的实际捕获前保留中段 PIP。 */
-    private static boolean usesEntityPPN(RVP_GuidanceRuntimeContext context, RVP_GuidanceIntent intent) {
-        // 调用原资格判定，只改变被授权分支内部的制导律，不改变捕获与反制时序。
+    /** 检查实体寻的来源；主动寻的捕获前保持中段 PIP。 */
+    private static boolean isEntityPPNIntent(RVP_GuidanceRuntimeContext context, RVP_GuidanceIntent intent) {
+        // 调用原寻的类型与捕获判定，以便早于预测起始刻的捕获也能保留高抛点。
         return context.projectile().isMissile() && intent.aimEntity() != null && intent.aimEntity().isAlive()
                 && !intent.directMotion() && isEntityPPNSource(context.active().guidanceType())
-                && intent.sourceType() == context.active().guidanceType() && canUsePredictiveIntercept(context)
+                && intent.sourceType() == context.active().guidanceType()
                 && (context.active().guidanceType() != RVP_EnumGuidanceType.ARH
                     && context.active().guidanceType() != RVP_EnumGuidanceType.AIR
                     || context.projectile().hasAutonomousSeekerCatch());
@@ -730,6 +729,18 @@ public final class RVP_GuidanceRuntimeMath {
         double dx = to.x - from.x;
         double dz = to.z - from.z;
         return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /** 高抛辅助高度按水平距离退坡，捕获前后共用相同的路线权重。 */
+    private static double resolveLoftWeight(Vec3 position, Vec3 target, RVP_GuidanceActiveConfig config) {
+        // 调用共同水平距离入口，保持原高抛退坡的距离口径。
+        double distance = horizontalDistance(position, target);
+        float end = config.loftEndDistance();
+        float blendDistance = config.loftBlendDistance();
+        double progress = blendDistance > 0f
+                ? Mth.clamp((distance - end) / blendDistance, 0.0, 1.0)
+                : (distance > end ? 1.0 : 0.0);
+        return progress * progress * (3.0 - 2.0 * progress);
     }
 
     private static boolean passesGuidanceAngle(

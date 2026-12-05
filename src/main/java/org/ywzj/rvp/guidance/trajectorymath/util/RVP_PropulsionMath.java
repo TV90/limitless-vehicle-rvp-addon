@@ -118,11 +118,8 @@ public final class RVP_PropulsionMath {
             double forwardSpeed = powered.dot(axis);
             Vec3 forward = axis.scale(forwardSpeed);
             Vec3 lateral = powered.subtract(forward);
-            double lateralLimit = steering.maxLateralStep();
-            // 锥内机头与气动速度均朝前；转角小于 90 度时可从前向速度直接换算侧向上限。
-            if (steering.maxTurnRadians() < Math.PI * 0.5) {
-                lateralLimit = Math.min(lateralLimit, Math.max(0.0, forwardSpeed) * Math.tan(steering.maxTurnRadians()));
-            }
+            // 调用共用合计预算，使 PIP 反解在与实际推进相同的位置识别饱和。
+            double lateralLimit = steering.lateralLimit(forwardSpeed);
             double lateralSpeed = lateral.length();
             if (lateralSpeed > lateralLimit) {
                 powered = forward.add(lateral.scale(lateralLimit / lateralSpeed));

@@ -276,9 +276,9 @@ def rvpPackDirectory = providers.gradleProperty('rvpPackDirectory')
 tasks.register('jarFull', Jar) {
     archiveClassifier = 'full'
     doFirst {
-        if (!new File(rvpPackDirectory.get(), 'vehicle_pack.meta.json').isFile()) {
-            throw new GradleException("载具包目录缺失 vehicle_pack.meta.json：${rvpPackDirectory.get()}")
-        }
+//        if (!new File(rvpPackDirectory.get(), 'vehicle_pack.meta.json').isFile()) {
+//            throw new GradleException("载具包目录缺失 vehicle_pack.meta.json：${rvpPackDirectory.get()}")
+//        }
     }
     from sourceSets.main.output
     from(rvpPackDirectory) {

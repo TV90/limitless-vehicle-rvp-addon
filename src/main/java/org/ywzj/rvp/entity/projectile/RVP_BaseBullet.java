@@ -383,6 +383,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     private int guidanceMotionSampleTick = Integer.MIN_VALUE;
     /** 本次目标寻的首次执行 PPN 的飞行刻；-1 表示尚未接管，供短时 PIP 混合退坡。 */
     private int ppnHandoverStartTick = -1;
+    /** 本次自主捕获可接续高抛瞄点，失锁或换目标后结束原路线的退坡。 */
+    private boolean ppnCaptureLoftHandover;
     /** True when launch captured an entity lock snapshot; prevents accidental post-launch retargeting. */
     protected boolean launchTargetSnapshot;
     /** IR seeker temporary retain window for brief off-axis loss. */
@@ -1661,6 +1663,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         guidanceMotionConfidence = 0.0D;
         guidanceMotionSampleTick = Integer.MIN_VALUE;
         ppnHandoverStartTick = -1;
+        ppnCaptureLoftHandover = false;
     }
 
     /** 首次有效寻的开始计时；同刻重复计算不推进，虚实交接继续使用原飞行时钟。 */
@@ -1669,6 +1672,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         int tick = getFlightTickCount();
         if (ppnHandoverStartTick < 0) ppnHandoverStartTick = tick;
         return Math.max(0, tick - ppnHandoverStartTick);
+    }
+
+    /** 查询本次捕获能否接续原高抛点，避免重置 PIP 混合时抬回高抛瞄点。 */
+    public boolean hasPPNCaptureLoftHandover() {
+        return ppnCaptureLoftHandover;
     }
 
     /** 目标运动采样的有限向量判据，避免把实体同步异常传入制导求解器。 */
@@ -2048,7 +2056,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     public void markAutonomousSeekerCatch() {
         // 首次自主捕获重新开始接管；重复确认同一次捕获不能延长混合窗口。
-        if (!hasAutonomousSeekerCatch()) ppnHandoverStartTick = -1;
+        if (!hasAutonomousSeekerCatch()) {
+            ppnHandoverStartTick = -1;
+            ppnCaptureLoftHandover = true;
+        }
         this.activeRadarCatch = true;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, true);
         this.activeRadarLostTargetTick = 0;
@@ -2059,6 +2070,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         this.activeRadarCatch = false;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, false);
         ppnHandoverStartTick = -1;
+        ppnCaptureLoftHandover = false;
     }
 
     /** AIR 失去本次捕获，保留指定身份、记忆点及已经完成的末段接管。 */
@@ -2808,6 +2820,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tag.putInt("ecmActiveJamRemainTick", ecmActiveJamRemainTick);
         tag.putInt("guidanceMotionSampleTick", guidanceMotionSampleTick);
         tag.putInt("ppnHandoverStartTick", ppnHandoverStartTick);
+        tag.putBoolean("ppnCaptureLoftHandover", ppnCaptureLoftHandover);
         tag.putInt("virtualReentryFlightTick", virtualReentryFlightTick);
         tag.putBoolean("airburstTriggered", airburstTriggered);
         tag.putBoolean("selfDestructTriggered", selfDestructTriggered);
@@ -2916,6 +2929,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         guidanceMotionSampleTick = tag.getInt("guidanceMotionSampleTick");
         ppnHandoverStartTick = tag.contains("ppnHandoverStartTick", Tag.TAG_INT)
                 ? tag.getInt("ppnHandoverStartTick") : -1;
+        ppnCaptureLoftHandover = tag.getBoolean("ppnCaptureLoftHandover");
         virtualReentryFlightTick = tag.getInt("virtualReentryFlightTick");
         airburstTriggered = tag.getBoolean("airburstTriggered");
         selfDestructTriggered = tag.getBoolean("selfDestructTriggered");

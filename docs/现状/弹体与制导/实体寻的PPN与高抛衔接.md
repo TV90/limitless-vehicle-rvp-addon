@@ -52,6 +52,8 @@ leadWeight = 1-x²×(3-2x)
 
 窗口首刻 PIP 权重为 1，中点为 0.5，结束时为 0；即使目标仍很远，也不再混回 PIP。预测无解或 PPN 不处于有效状态时不混入 PIP。失锁清目标、换目标或重新自主捕获时重新开始计时；同刻重复计算不会推进时钟，虚实交接和运行态存档保留起始刻。当前权重为 0 时仍会求一次 PIP 相遇解用于诊断，不能据此声称末段不调用 PIP 求解器。
 
+攻角执行器随接管权重退去 PIP 的单刻惯量补偿。纯 PPN 用已有的双轴惯量推进俯仰和偏航转速，并由同一气动、攻角和转角上限裁决。高抛路线单独占满权重时仍使用 PIP 执行器。
+
 ```mermaid
 flowchart LR
     A[真实目标观测] --> B[PPN速度请求]
@@ -74,7 +76,7 @@ flowchart LR
 | 0～1 | PIP 高抛路线与“PPN＋接管混合”请求之间球面混合 |
 | 0 | 接管窗口内保留短时混合，结束后持续 PPN |
 
-PPN 仍观测真实目标，辅助高度变化不冒充目标自身速度。ARH/AIR 自主捕获后撤销高抛路线，实际机头继续受惯量和转角限制；不保证理想请求在捕获事件前后完全连续。普通高抛与 `top_attack_height` 同配时，当前高抛请求优先。
+PPN 始终观测真实目标。ARH/AIR 自主捕获并可以执行 PPN 后，首刻仍用按当前距离算出的高抛辅助高度计算 PIP 前馈。随后把该辅助高度乘以接管权重，窗口结束时回到真实目标高度。预测起始刻还未到时继续用原高抛点。窗口为 0 时立即使用真实目标。清锁或换目标后结束本次高抛退坡，随后从真实目标高度接管。高抛路线生效时优先于 `top_attack_height`。
 
 ### IR 目标上空路线
 
@@ -88,15 +90,18 @@ PPN 仍观测真实目标，辅助高度变化不冒充目标自身速度。ARH/
 
 `/rvpdebug projectilelife on` 可观察 `PPN`、`LOFT_PIP`、`LOFT_PIP_PPN_BLEND`、`OVERHEAD_APPROACH`／`OVERHEAD_DIVE`，开启攻角时有相应后缀；还应检查 `ppnStatus`、`ppnGain`、视线转速、请求法向加速度、`loftRouteWeight` 和前馈权重。
 
-现有测试 [RVP_EntityPPNGuidanceTest](../../../src/test/java/org/ywzj/rvp/projectile/simulation/RVP_EntityPPNGuidanceTest.java)覆盖实际捕获准入、接管首刻/中点/结束、远距持续 PPN、二脉冲等待、弹轴角度门与接管运行态恢复。[RVP_GuidanceGameTests](../../../src/gameTest/java/org/ywzj/rvp/gametest/RVP_GuidanceGameTests.java)使用真实服务端验证捕获接管、等待制导与弹轴角度门。专项回放输入见 [PPN 场景目录](../../../src/test/resources/projectile-ppn-simulation/README.md)。另一类 `RVP_ProjectileInertiaSimulationTest` 的场景 `@TestFactory` 仍被注释，不属于当前默认测试覆盖。
+现有测试 [RVP_EntityPPNGuidanceTest](../../../src/test/java/org/ywzj/rvp/projectile/simulation/RVP_EntityPPNGuidanceTest.java)覆盖捕获准入、提前捕获保持高抛点、接管首刻/中点/结束、远距持续 PPN、二脉冲等待、弹轴角度门与接管运行态恢复。[RVP_PIPAttackAngleControllerTest](../../../src/test/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_PIPAttackAngleControllerTest.java)核对俯仰和偏航的惯量制动。[RVP_GuidanceGameTests](../../../src/gameTest/java/org/ywzj/rvp/gametest/RVP_GuidanceGameTests.java)使用真实服务端验证捕获后的高抛退坡、等待制导与弹轴角度门。专项回放输入见 [PPN 场景目录](../../../src/test/resources/projectile-ppn-simulation/README.md)。另一类 `RVP_ProjectileInertiaSimulationTest` 的场景 `@TestFactory` 仍被注释，不属于当前默认测试覆盖。
 
 ```powershell
-./gradlew test "--tests=org.ywzj.rvp.projectile.simulation.RVP_EntityPPNGuidanceTest"
-./gradlew projectileSimulation "-PprojectileScenario=src/test/resources/projectile-ppn-simulation" "-PprojectileOutput=build/projectile-ppn-current"
+./gradlew test "--tests=*RVP_EntityPPNGuidanceTest" "--tests=*RVP_PIPAttackAngleControllerTest"
+./gradlew runGameTestServer --console=plain
+./gradlew projectileSimulation "-PprojectileScenario=src/test/resources/projectile-ppn-simulation/sarh_crossing.json" "-PprojectileOutput=build/projectile-ppn-current"
 ```
 
-执行前使用项目 Java 17 环境。当前 `projectileSimulation` 导出生产控制链；`-PprojectileGuidance=PIP` 目前没有构建读取方，不能靠该参数切成旧算法。
+执行前使用项目 Java 17 环境。`projectileSimulation` 导出生产控制链，ARH/AIR 主动捕获对照需向场景提供捕获事件。整目录回放的输入和覆盖缺口见[开发总索引](../../README.md#待核对的实现偏差)。
 
-2026-12-05 本批自动验证：Microsoft JDK 17.0.16 下相关 L1 共 42 类、351/351，通过且失败、错误、跳过均为 0；真实服务端 L2 为 31/31 必测通过，包含 `capturedSeekerFinishesPPNHandover`、`secondPulseWaitKeepsPPNGuidance`、`seekerTrackAngleFollowsBody`。L2 场景位于绝对高空，先断言弹目间无遮挡，再核对制导行为。完整命令和范围见[验证记录](../../../stage-jars/guidance-20261205-first3/verification.json)，[L1 报告](../../../stage-jars/guidance-20261205-first3/l1-html/index.html)、[L2 服务端日志](../../../stage-jars/guidance-20261205-first3/l2-server.log)及 [SHA-256 清单](../../../stage-jars/guidance-20261205-first3/sha256.csv)已独立保存；这些自动结果不代表玩家实射、完整机动矩阵或客户端画面通过。
+2026-12-05 平滑过渡验收使用 Microsoft JDK 17.0.16，相关 L1 为 43 类、367/367，真实服务端 L2 为 31/31 必测通过。PL-15 横穿回放在相同的捕获条件下，PIP 瞄点最大单刻高度变化由 49.140 格降至 6.839 格。ESSM 横穿回放的纯 PPN 第 38 至 39 刻，偏航转速变化由 0.763°/刻降至 0.343°/刻。回放以脚本提供目标与 PL-15 捕获事件，实际画面与多人同步待验证。
+
+同日上一批接管门控验证覆盖 L1 351/351 和 L2 31/31。用例范围、环境和命令见[验证记录](../../../stage-jars/guidance-20261205-first3/verification.json)，对应的[L1 报告](../../../stage-jars/guidance-20261205-first3/l1-html/index.html)、[L2 日志](../../../stage-jars/guidance-20261205-first3/l2-server.log)和 [SHA-256 清单](../../../stage-jars/guidance-20261205-first3/sha256.csv)随当批证据保存。
 
 历史 2026-11-05 的 14 个基本场景和六类连续机动数据发生在后续前馈／路线变更之前。其“最差小于 2 格”只适用于当时基本场景，不是当前全部机动的结论。历史六类矩阵的数值、条件与当前复现限制见[PIP 与 PPN 连续机动对照](PIP与PPN连续机动对照.md)。本轮未重新确认旧 JAR、旧 class 指纹或实机命中率。

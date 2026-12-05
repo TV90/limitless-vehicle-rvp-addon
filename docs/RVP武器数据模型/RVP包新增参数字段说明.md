@@ -1475,7 +1475,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `predict_target_pos` | 是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `predict_target_pos_gain` | 比例制导增益系数（收敛速度）。 | `float` | `3.0` |
 | `predict_target_pos_start_tick` | 预测制导生效的起始 tick（发射后多久才开始预测）。 | `int` | `10` |
-| `ppn_lead_feedforward_ticks` | 有效实体寻的由 PIP 接管至 PPN 的持续时间（飞行 Tick）。IR/SARH 从首次有效寻的计时，ARH/AIR 从实际自主捕获后的首次有效寻的计时；PIP 权重从 1 平滑降至 0，结束后持续 PPN，不再按剩余相遇时间切换。`0` 立即接管，不提高 G/攻角/机头转速预算。 | `float` | `10` |
+| `ppn_lead_feedforward_ticks` | 有效实体寻的由 PIP 接管至 PPN 的持续时间（飞行 Tick）。IR/SARH 从首次有效寻的计时，ARH/AIR 从实际自主捕获后的首次有效寻的计时。PIP 权重从 1 平滑降至 0，普通高抛弹在捕获后的同一窗口内收回 PIP 辅助瞄点的高度。窗口结束后持续 PPN。`0` 表示立即接管。 | `float` | `10` |
 | `max_lateral_accel` | 最大横向加速度的配置占位，默认 `0`。当前仅进入活动制导配置，运动链未读取该值。 | `float` | `0` |
 | `top_attack_height` | 攻顶最大高度；`null` 为不启用，可填负数（如潜射武器）。 | `Float` | `null` |
 | `loft_height_above_target` | 空空高抛（loft）高度 = **目标高度 + 本值**（格）；`> 0` 启用，默认 `0` 禁用。瞄准点垂直塑形叠加在现有比例引导（预测拦截）之上：远距满偏置爬向目标上方并跟随目标升降（动对动），水平距离进入退坡区间后按 smoothstep 平滑归零、末端原生比例引导无缝接管。与 `top_attack_height` 互斥建议同时只配一个，同配时 loft 优先（恢复预测拦截可用性）。ARH/AIR 截获后（自主导引头接管）不施加。适用所有制导类型（SARH/ARH/AIR/GPS/IR），现役弹未配零变化。 | `float` | `0` |
