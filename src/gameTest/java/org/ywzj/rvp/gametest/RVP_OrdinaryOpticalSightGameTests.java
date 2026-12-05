@@ -17,6 +17,7 @@ import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitPojo;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.network.message.ClientVehicleAction;
+import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB;
 
@@ -49,6 +50,51 @@ public class RVP_OrdinaryOpticalSightGameTests {
                     helper.assertTrue(Math.abs(unit.getYRot()) < 0.03, "焦点请求错误地翻转机械偏航");
                     vehicle.discard();
                 }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 70)
+    public static void reachableRequestUsesTheLegalBranchInsteadOfAnUnreachableCloserBranch(GameTestHelper helper) {
+        var vehicle = spawn(helper, 100, 0);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        // 调用现有逐刻检查，切换到可达分支也不能越过止挡或额外消耗转速。
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot() - 100) < 0.03 && Math.abs(unit.getYRot()) < 0.03,
+                    "收到请求前必须保持 100/0 的过底机械姿态");
+            // 调用真实角度消息；0/100 合法，不能改选越界的 180/-80 再钳成 120/-80。
+            request(unit, 0, 100);
+        }).thenIdle(40).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot()) < 0.03 && Math.abs(unit.getYRot() - 100) < 0.03,
+                    "合法目标没有到达：" + unit.getXRot() + "/" + unit.getYRot());
+            helper.assertTrue(unit.xRotMin == -10 && unit.xRotMax == 120 && unit.yRotMin == -120 && unit.yRotMax == 120
+                    && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7, "运动改变了配置范围或转速");
+            vehicle.discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 70)
+    public static void branchChangePreservesTheWorldOpticalAxisWithBarrelPitchOffset(GameTestHelper helper) {
+        // 调用完整偏航夹具并关闭稳定器，让 68/180 与另一机械分支都合法，隔离固定偏角换算。
+        var vehicle = spawn(helper, 100, 0, true, false);
+        var unit = (WeaponUnit) vehicle.getPartUnits().get(0);
+        unit.xBarrelSelfRot = 2;
+        helper.assertTrue(unit.withFocusLocker() && !unit.withStabilizer(), "本例必须开启焦点能力并关闭稳定器");
+        helper.assertTrue(unit.xRotMin <= 68 && unit.xRotMax >= 112 && unit.yRotMin <= 0 && unit.yRotMax >= 180,
+                "偏角换算前后的机械分支都必须合法");
+        // 调用本体世界方向换算，预期光轴是机械请求 68/180 加上固定俯仰偏角 2 度。
+        Vec3 expected = unit.worldVec(70, 180);
+        helper.onEachTick(() -> assertLimits(helper, unit));
+        helper.startSequence().thenIdle(2).thenExecute(() -> request(unit, 68, 180)).thenIdle(40).thenExecute(() -> {
+            // 调用本体实际机械角及炮口偏角计算世界光轴，不能只比较两组机械角的等价方向。
+            Vec3 actual = unit.worldVec(unit.getXRot() + unit.xBarrelSelfRot, unit.getYRot() + unit.yBarrelSelfRot);
+            double error = Math.toDegrees(VectorUtil.angleBetween(actual, expected));
+            helper.assertTrue(error < 0.03, "换分支后光轴偏离请求 " + error + " 度，机械角="
+                    + unit.getXRot() + "/" + unit.getYRot());
+            helper.assertTrue(unit.xBarrelSelfRot == 2 && unit.xRotMin == -10 && unit.xRotMax == 180
+                    && unit.yRotMin == -180 && unit.yRotMax == 180 && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7,
+                    "运动改变了固定偏角、配置范围或转速");
+            vehicle.discard();
+        }).thenSucceed();
     }
 
     @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 60)
@@ -186,13 +232,18 @@ public class RVP_OrdinaryOpticalSightGameTests {
     }
 
     private static TestVehicle spawn(GameTestHelper helper, float pitch, float yaw, boolean fullYaw) {
+        // 调用共用构造入口，既有场景继续开启本体稳定器。
+        return spawn(helper, pitch, yaw, fullYaw, true);
+    }
+
+    private static TestVehicle spawn(GameTestHelper helper, float pitch, float yaw, boolean fullYaw, boolean withStabilizer) {
         var vehicle = new TestVehicle(helper.getLevel());
         vehicle.setVehicleId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "ordinary_optical_test"));
         vehicle.setPos(helper.absoluteVec(new Vec3(1, 8, 1)));
         vehicle.getMainCubeOBB().obb().setCenter(vehicle.position().toVector3f());
         var pojo = new WeaponUnitPojo();
         pojo.id = "sight"; pojo.maxHealth = 100;
-        pojo.withFocusLocker = true; pojo.withStabilizer = true;
+        pojo.withFocusLocker = true; pojo.withStabilizer = withStabilizer;
         pojo.opticalSightType = WeaponUnitData.OpticalSightType.CRT;
         pojo.rotInfo.xRot = pitch; pojo.rotInfo.yRot = yaw;
         pojo.rotInfo.xRotMin = -10; pojo.rotInfo.xRotMax = fullYaw ? 180 : 120;

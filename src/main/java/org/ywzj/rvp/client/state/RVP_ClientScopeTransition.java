@@ -199,9 +199,17 @@ public final class RVP_ClientScopeTransition {
         VIEW.update(local, station);
     }
 
-    /** 由已有焦点相机事件先修正基础画面，保持震屏和焦点覆盖的原顺序。 */
-    static void applyOrdinaryCamera(ViewportEvent.ComputeCameraAngles event, WeaponUnit station) {
-        if (RVP_OrdinaryOpticalSight.supports(station)) VIEW.apply(station, event);
+    /** 先修正本地普通观瞄基础画面；菜单不关闭相机，焦点与震屏仍随后覆盖。 */
+    static void applyOrdinaryCamera(ViewportEvent.ComputeCameraAngles event) {
+        var minecraft = Minecraft.getInstance();
+        var local = LocalVehiclePlayer.instance;
+        // 调用不含菜单门的座位检查，仍拒绝其他操作员、世界、载具和事件相机。
+        WeaponUnit station = sightStation(minecraft, local);
+        if (minecraft.level == null || local.viewType != LocalVehiclePlayer.ViewType.SCOPE
+                || !RVP_OrdinaryOpticalSight.supports(station) || station.getVehicle() != local.vehicle
+                || station.getVehicle().level() != minecraft.level || station.getOwner() != minecraft.player
+                || event.getCamera().getEntity() != minecraft.player) return;
+        VIEW.apply(station, event);
     }
 
     /** 在渲染相机的竖直平面内扣除本体观察偏角，得到鼠标主准星射线。 */

@@ -227,6 +227,8 @@ public final class RVP_ClientFocusLock {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // 调用普通站基础相机；菜单与 FCS 只停用焦点服务，不能恢复极点处不稳定的本体拆角。
+        RVP_ClientScopeTransition.applyOrdinaryCamera(event);
         // 调用上下文解析，只在本地操作者自己的第一人称观瞄中接管镜头。
         WeaponUnit currentStation = scopeStation(minecraft);
         if (currentStation != null && RVP_ClientFcsState.isDestroyed(currentStation)) {
@@ -244,8 +246,6 @@ public final class RVP_ClientFocusLock {
             renderedOrigin = event.getCamera().getPosition();
             return;
         }
-        // 调用普通站连续基础相机，焦点显示和解除回交仍按原有顺序覆盖。
-        RVP_ClientScopeTransition.applyOrdinaryCamera(event, currentStation);
         if (currentStation.getFocusLockPos() == null) {
             // 调用解锁回交，炮塔尚未追上时避免镜头瞬间跳回实际炮口。
             applyHandoff(event, currentStation);

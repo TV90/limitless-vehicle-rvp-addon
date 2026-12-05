@@ -1,5 +1,6 @@
 package org.ywzj.rvp.vehicle;
 
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.phys.Vec2;
@@ -9,7 +10,9 @@ import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
@@ -40,6 +43,98 @@ class RVP_OrdinaryOpticalSightTest {
         assertEquals(87, unit.getXRot(), 0.02);
         assertEquals(0, unit.getYRot(), 0.02);
         assertEquals(110, unit.getXAimRot(), 0.02);
+    }
+
+    @Test void reachableTargetTakesTheLegalBranchEvenWhenTheOtherBranchIsCloser() {
+        var unit = fixture(100, 0);
+        unit.setXAimRot(0); unit.setYAimRot(100);
+        // 调用本体缓存写入，复现第三人称或焦点 aim 提交的合法规范角。
+        unit.updateWorldAimVec();
+        for (int tick = 0; tick < 20; tick++) {
+            float beforePitch = unit.getXRot(), beforeYaw = unit.getYRot();
+            // 调用生产转发并逐次保留本体缓存，不能只验证第一刻选出的目标。
+            move(unit);
+            assertEquals(0, unit.getXAimRot(), 0.0001);
+            assertEquals(100, unit.getYAimRot(), 0.0001);
+            assertTrue(Math.abs(unit.getXRot() - beforePitch) <= 7.0001);
+            assertTrue(Math.abs(unit.getYRot() - beforeYaw) <= 7.0001);
+        }
+        assertEquals(0, unit.getXRot(), 0.0001);
+        assertEquals(100, unit.getYRot(), 0.0001);
+    }
+
+    @Test void twoUnreachableBranchesKeepTheNearestStopAndOneTickBudget() {
+        var unit = fixture(100, 0);
+        unit.setXAimRot(30); unit.setYAimRot(180);
+        // 30/180 超出偏航范围，等价 150/0 超出俯仰范围；仍应停在较近的 120/0。
+        RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, unit.worldVec(30, 180), unit.worldVec());
+        assertEquals(120, unit.getXAimRot(), 0.0001);
+        assertEquals(0, unit.getYAimRot(), 0.0001);
+        assertEquals(107, unit.getXRot(), 0.0001);
+        assertEquals(0, unit.getYRot(), 0.0001);
+    }
+
+    @Test void barrelOffsetsKeepThePhysicalOpticalAxisAndDoNotDriftBackOnLaterTicks() {
+        for (boolean stabilized : new boolean[]{false, true}) {
+            for (float pitchOffset : new float[]{-2, 2}) {
+                for (float yawOffset : new float[]{-5, 0, 5}) {
+                    var unit = fixture(100, 0);
+                    unit.xRotMin = unit.yRotMin = -180; unit.xRotMax = unit.yRotMax = 180;
+                    unit.stabilized = stabilized;
+                    unit.xBarrelSelfRot = pitchOffset; unit.yBarrelSelfRot = yawOffset;
+                    var yawGroup = new VehicleCubeGroup(null, new Quaternionf(), Vec3.ZERO);
+                    unit.xTurnGroup = new VehicleCubeGroup(yawGroup,
+                            new Quaternionf().rotateY((float) Math.toRadians(-yawOffset))
+                                    .rotateX((float) Math.toRadians(pitchOffset)), Vec3.ZERO);
+                    write(PartUnit.class, unit, "structureGroup", yawGroup);
+                    unit.setXAimRot(70 - pitchOffset); unit.setYAimRot(Mth.wrapDegrees(180 - yawOffset));
+                    // 调用本体机械缓存，等价目标须为 110-pitchOffset / -yawOffset，不能变成 110+pitchOffset。
+                    unit.updateWorldAimVec();
+                    for (int tick = 0; tick < 20; tick++) {
+                        move(unit);
+                        assertEquals(110 - pitchOffset, unit.getXAimRot(), 0.0001);
+                        assertEquals(-yawOffset, unit.getYAimRot(), 0.0001);
+                    }
+                    Vec3 expected = RVP_OrdinaryOpticalSight.worldDirection(unit, 70, 180);
+                    Vec3 camera = RVP_OrdinaryOpticalSight.worldDirection(unit,
+                            unit.getXRot() + pitchOffset, unit.getYRot() + yawOffset);
+                    assertTrue(expected.distanceTo(camera) < 0.00001, "固定偏角换支后镜头光轴改变");
+                    // 调用真实骨角更新，另核对两个轴的固定偏角下，模型光轴也和游戏镜头一致。
+                    unit.updateRot();
+                    Vec3 physical = RVP_OpticalSightMath.direction(new Quaterniond(unit.xTurnGroup.globalTransform().rotation()));
+                    assertTrue(expected.distanceTo(physical) < 0.00001, "模型光轴与请求不符");
+                }
+            }
+        }
+    }
+
+    @Test void stabilizedMechanicalCacheIsConvertedBeforeAddingBarrelOffsets() {
+        for (boolean stabilized : new boolean[]{false, true}) {
+            var unit = fixture(100, 0);
+            unit.stabilized = stabilized; unit.xBarrelSelfRot = 2;
+            Vec3 cached = unit.worldVec();
+            // 机体俯仰 10° 后，开启稳定器应请求机械 90°；关闭时继续保持局部机械 100°。
+            unit.base = new Quaternionf(RVP_OpticalSightMath.rotation(10, 0, 0));
+            RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, cached, cached);
+            assertEquals(stabilized ? 90 : 100, unit.getXAimRot(), 0.02);
+            assertEquals(0, unit.getYAimRot(), 0.02);
+        }
+    }
+
+    @Test void barrelOffsetsKeepBothFullRangeSeamsOnTheShortRoute() {
+        for (int side : new int[]{-1, 1}) {
+            var unit = fixture(side * 179.9F, side * 179.9F);
+            unit.xRotMin = unit.yRotMin = -180; unit.xRotMax = unit.yRotMax = 180;
+            unit.xBarrelSelfRot = side * 2; unit.yBarrelSelfRot = side * 5;
+            unit.setXAimRot(-side * 179.9F); unit.setYAimRot(-side * 179.9F);
+            // 调用本体请求缓存，再通过生产推进跨越两个轴的 ±180°接缝。
+            unit.updateWorldAimVec();
+            move(unit);
+            assertEquals(-side * 179.9F, unit.getXRot(), 0.0001);
+            assertEquals(-side * 179.9F, unit.getYRot(), 0.0001);
+            assertTrue(Math.abs(unit.getXRot() - unit.xRotO) < 0.201);
+            assertTrue(Math.abs(unit.getYRot() - unit.yRotO) < 0.201);
+        }
     }
 
     @Test void bodyCompensationAndTrackingShareOneAxisBudget() {
@@ -150,6 +245,23 @@ class RVP_OrdinaryOpticalSightTest {
         Vector3d screen = new Quaterniond(view).conjugate().transform(new Vector3d(next.x, next.y, next.z));
         assertTrue(screen.x < -0.0001);
         assertTrue(target.x >= -10 && target.x <= 120 && target.y >= -120 && target.y <= 120);
+    }
+
+    @Test void mouseAtPitchStopDoesNotJumpToTheDistantEquivalentBranch() {
+        var unit = fixture(120, 0);
+        unit.yRotMin = -180; unit.yRotMax = 180;
+        // 调用普通鼠标入口，虽然另一分支在范围内，继续向下仍应停在当前俯仰止挡。
+        Vec2 target = RVP_OrdinaryOpticalSight.turn(unit, RVP_OpticalSightMath.rotation(120, 0, 0), 0, 20);
+        assertEquals(120, target.x, 0.0001);
+        assertEquals(0, target.y, 0.0001);
+    }
+
+    /** 只重放普通解角边界的上一刻机械角与本体缓存；真实世界刻和 Mixin 由 L2 覆盖。 */
+    private static void move(OrdinaryStation unit) {
+        Vec3 before = unit.worldVec();
+        unit.xRotO = unit.getXRot(); unit.yRotO = unit.getYRot();
+        // 调用真实普通站转发，缓存从本体字段读取，捕捉换支后的下一刻回漂。
+        RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, (Vec3) read(WeaponUnit.class, unit, "worldAimVec"), before);
     }
 
     /** 只构造外部环境，实际目标角、方向换算和机械字段沿用本体实现。 */

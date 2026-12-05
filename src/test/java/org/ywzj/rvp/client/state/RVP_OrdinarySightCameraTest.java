@@ -1,11 +1,14 @@
 package org.ywzj.rvp.client.state;
 
-import com.mojang.authlib.GameProfile;
+import net.minecraft.client.Camera;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
-import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -21,7 +24,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
+import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.mixin.client.CameraMixin;
@@ -30,7 +35,9 @@ import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.ArrayList;
-import java.util.UUID;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
@@ -43,6 +50,7 @@ class RVP_OrdinarySightCameraTest {
     /** 当前本体普通站，只有世界与毁伤环境被隔离。 */ private TestStation unit;
     /** 真实逻辑相机，只替换乘员来源和相机位置。 */ private TestLocal local;
     /** 本体相机 Mixin 的实例，只替换写入渲染器的边界。 */ private TestCamera camera;
+    /** 事件携带的真实相机身份与原点，不替换生产事件的资格判断。 */ private Camera eventCamera;
     /** 生产中同一个相机状态，避免另造一条测试专用相机。 */ private RVP_OrdinarySightView view;
 
     @BeforeAll static void bootstrap() { initialize(); }
@@ -57,21 +65,33 @@ class RVP_OrdinarySightCameraTest {
         LocalVehiclePlayer.instance = local;
         local.viewType = LocalVehiclePlayer.ViewType.SCOPE;
         local.vehicle = environment(WheeledVehicle.class);
-        // 仅提供服务端侧 FCS 查询所需的世界身份，客户端角度方法仍在本进程实际执行。
-        write(Entity.class, local.vehicle, "level", environment(ServerLevel.class));
+        // 只补齐客户端世界和挂载身份，座位解析与相机事件均执行生产路径。
+        minecraft.level = environment(ClientLevel.class);
+        minecraft.player = local.player;
+        minecraft.cameraEntity = local.player;
+        write(Entity.class, local.vehicle, "level", minecraft.level);
+        write(Entity.class, local.player, "vehicle", local.vehicle);
         unit = environment(TestStation.class);
         unit.stabilized = true;
+        unit.operator = local.player;
+        unit.opticalSightType = WeaponUnitData.OpticalSightType.CRT;
         write(PartUnit.class, unit, "vehicle", local.vehicle);
         write(WeaponUnit.class, unit, "weapons", new ArrayList<>());
         unit.xRotMin = -10; unit.xRotMax = 120; unit.yRotMin = -120; unit.yRotMax = 120;
         unit.setXRotSpeed(7); unit.setYRotSpeed(7); unit.needPower = false;
         local.seat = new AbstractVehicle.Seat(0, unit);
+        local.seat.passengerId = local.player.getId();
+        local.vehicle.seats = List.of(local.seat);
         camera = new TestCamera();
+        eventCamera = new Camera();
+        write(Camera.class, eventCamera, "entity", local.player);
         view = (RVP_OrdinarySightView) read(RVP_ClientScopeTransition.class, null, "VIEW");
         view.clear();
+        RVP_ClientFocusLock.clear();
     }
     @AfterEach void restore() {
         view.clear();
+        RVP_ClientFocusLock.clear();
         LocalVehiclePlayer.instance = oldLocal;
         write(Minecraft.class, null, "instance", oldMinecraft);
         FirstPersonHandler.zRot = oldRoll;
@@ -159,6 +179,72 @@ class RVP_OrdinarySightCameraTest {
         view.clear(); unit.stabilized = true;
         pose(20, -30); tickCamera();
         assertPose(new Quaterniond(unit.baseRot()).rotateY(Math.toRadians(30)).rotateX(Math.toRadians(20)), render(1));
+    }
+
+    @Test void menusAndPauseKeepTheNadirCameraThroughTheProductionEvent() {
+        pose(90, 45); tickCamera();
+        var expected = RVP_OpticalSightMath.rotation(90, 45, 0);
+        assertPose(expected, render(1));
+        var minecraft = Minecraft.getInstance();
+        for (Screen screen : List.of(new ChatScreen(""), new PauseScreen(true))) {
+            minecraft.screen = screen;
+            // 调用真实相机事件，聊天与多人菜单不暂停时仍须保留同一画面横轴。
+            assertPose(expected, render(1));
+            if (screen instanceof PauseScreen) {
+                write(Minecraft.class, minecraft, "pause", true);
+                assertPose(expected, render(1));
+            }
+            minecraft.screen = null;
+            write(Minecraft.class, minecraft, "pause", false);
+            assertPose(expected, render(1));
+        }
+    }
+
+    @Test void menuStopsFocusInputButTheActiveFocusStillOwnsTheResumedCamera() {
+        pose(90, 45); tickCamera();
+        Vec3 target = new Vec3(300, -200, 400);
+        unit.setFocusLockPos(target);
+        assertTrue(axis(render(1), 0, 0, 1).distance(new Vector3d(target.normalize().toVector3f())) < 0.00001);
+        Minecraft.getInstance().screen = new ChatScreen("");
+        assertFalse(RVP_ClientFocusLock.tryHandleTurn(10, 20));
+        assertEquals(target, unit.getFocusLockPos());
+        assertPose(RVP_OpticalSightMath.rotation(90, 45, 0), render(1));
+        assertEquals(target, unit.getFocusLockPos());
+        Minecraft.getInstance().screen = null;
+        // 调用完整事件链，焦点覆盖必须晚于基础相机，关闭菜单后仍看向原锁点。
+        assertTrue(axis(render(1), 0, 0, 1).distance(new Vector3d(target.normalize().toVector3f())) < 0.00001);
+    }
+
+    @Test void menuCameraStillRejectsOtherOperatorsSeatsAndCameras() {
+        pose(90, 45); tickCamera();
+        Minecraft.getInstance().screen = new ChatScreen("");
+        unit.operator = environment(TestPlayer.class);
+        assertIgnoredCamera();
+        unit.operator = local.player;
+        local.seat.passengerId = -1;
+        assertIgnoredCamera();
+        local.seat.passengerId = local.player.getId();
+        write(Camera.class, eventCamera, "entity", environment(TestPlayer.class));
+        assertIgnoredCamera();
+        write(Camera.class, eventCamera, "entity", local.player);
+        Minecraft.getInstance().cameraEntity = environment(TestPlayer.class);
+        assertIgnoredCamera();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test void failedFcsClearsTheFocusWithoutDroppingTheBaseCamera() {
+        pose(90, 45); tickCamera();
+        unit.setFocusLockPos(new Vec3(300, -200, 400));
+        var inactive = (Map<Integer, Map<String, Set<BoneModuleType>>>) read(RVP_ClientBoneModuleState.class, null, "INACTIVE_MODULES");
+        var previous = inactive.put(local.vehicle.getId(), Map.of("fcs", Set.of(BoneModuleType.FCS)));
+        try {
+            // 调用原有 FCS 提前返回，焦点失效仍不能阻断普通站的基础相机。
+            assertPose(RVP_OpticalSightMath.rotation(90, 45, 0), render(1));
+            assertNull(unit.getFocusLockPos());
+        } finally {
+            if (previous == null) inactive.remove(local.vehicle.getId());
+            else inactive.put(local.vehicle.getId(), previous);
+        }
     }
 
     @Test void fullYawLoopsReturnToTheOpeningRollOnBothSidesOfNadir() {
@@ -288,10 +374,17 @@ class RVP_OrdinarySightCameraTest {
     /** 直接运行依赖 jar 的 CameraMixin，覆盖本体的四元数插值与 getEulerAnglesYXZ。 */
     private Quaterniond render(float partial) {
         camera.setupVehicleCamera(null, local.player, false, false, partial, null);
-        var event = new ViewportEvent.ComputeCameraAngles(null, null, partial, camera.yaw, camera.pitch, FirstPersonHandler.zRot);
-        // 调用已有焦点事件转发的生产入口，此处不启用独立焦点相机。
-        RVP_ClientScopeTransition.applyOrdinaryCamera(event, unit);
+        var event = new ViewportEvent.ComputeCameraAngles(null, eventCamera, partial, camera.yaw, camera.pitch, FirstPersonHandler.zRot);
+        // 调用生产事件分派，基础相机须经过真实的菜单、座位和操作员资格判断。
+        RVP_ClientFocusLock.onCameraAngles(event);
         return RVP_OpticalSightMath.rotation(event.getPitch(), event.getYaw(), event.getRoll());
+    }
+
+    /** 非当前观瞄身份的事件不得被菜单期间的基础相机接管。 */
+    private void assertIgnoredCamera() {
+        var event = new ViewportEvent.ComputeCameraAngles(null, eventCamera, 1, 71, 23, 9);
+        RVP_ClientFocusLock.onCameraAngles(event);
+        assertEquals(71, event.getYaw()); assertEquals(23, event.getPitch()); assertEquals(9, event.getRoll());
     }
 
     /** 只设置场景初态，后续运动仍调用共享生产入口。 */
@@ -335,19 +428,20 @@ class RVP_OrdinarySightCameraTest {
 
     private static class TestStation extends WeaponUnit {
         /** 可切换稳定器状态，默认开启。 */ private boolean stabilized;
+        /** 可切换真实操作员身份，确认菜单相机不会接管其他玩家的站。 */ private Player operator;
         private TestStation() { super(0, null, null); }
         @Override public boolean withFocusLocker() { return true; }
         @Override public boolean withStabilizer() { return stabilized; }
         @Override public boolean isDestroyed() { return false; }
-        @Override public Player getOwner() { return LocalVehiclePlayer.instance.getPlayer(); }
+        @Override public Player getOwner() { return operator; }
     }
     private static class TestLocal extends LocalVehiclePlayer {
         /** 无窗口测试乘员，真实角度由原版实体保存。 */ private final TestPlayer player = environment(TestPlayer.class);
         @Override public Player getPlayer() { return player; }
         @Override public Vec3 cameraPosition(PartUnit<?> part, float partial) { return Vec3.ZERO; }
     }
-    private static class TestPlayer extends Player {
-        private TestPlayer() { super(null, BlockPos.ZERO, 0, new GameProfile(UUID.randomUUID(), "ordinary_camera")); }
+    private static class TestPlayer extends LocalPlayer {
+        private TestPlayer() { super(null, null, null, null, null, false, false); }
         @Override public boolean isSpectator() { return false; }
         @Override public boolean isCreative() { return false; }
     }

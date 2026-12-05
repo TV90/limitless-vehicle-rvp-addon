@@ -23,16 +23,32 @@ public final class RVP_OrdinaryOpticalSight {
         // 调用原有 FCS 判定，非过极点普通站完全保留本体稳定器路径。
         boolean stabilized = unit.withStabilizer() && !RVP_FcsState.isDestroyed(unit);
         if (!supports(unit)) return stabilized;
-        // 调用本体请求方向，远离目标时也要把规范角还原为当前机械分支。
-        Vec3 nativeRequest = unit.worldVec(unit.getXAimRot(), unit.getYAimRot());
-        Vec3 direction = worldDirection(unit, unit.getXAimRot(), unit.getYAimRot());
+        float requestedPitch = unit.getXAimRot();
+        float requestedYaw = unit.getYAimRot();
+        // 调用本体机械方向缓存检查；实际求解须包含固定炮口偏角，等价光轴才不会换成另一条视线。
+        Vec3 nativeRequest = unit.worldVec(requestedPitch, requestedYaw);
+        Vec3 direction = worldDirection(unit, requestedPitch + unit.xBarrelSelfRot, requestedYaw + unit.yBarrelSelfRot);
         // 缓存仍是当前基座下的同一请求时保留精确角；只有方向已变化才使用原世界稳定缓存。
         if (stabilized && unit.getOwner() != null && VectorUtil.angleBetween(worldAim, previousWorld) < Math.PI / 36
-                && !worldAim.equals(nativeRequest)) direction = worldAim;
+                && !worldAim.equals(nativeRequest)) {
+            direction = worldAim;
+            if (unit.xBarrelSelfRot != 0 || unit.yBarrelSelfRot != 0) {
+                // 本体缓存不含炮口偏角，先沿当前请求分支还原机械角，再补成真实光轴。
+                Vec2 cached = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()), worldAim),
+                        requestedPitch, requestedYaw, unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot,
+                        unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
+                requestedYaw = cached.y;
+                direction = worldDirection(unit, cached.x + unit.xBarrelSelfRot, cached.y + unit.yBarrelSelfRot);
+            }
+        }
         // 调用连续解角，以真正的上一刻机械姿态选分支，不能以已折叠的世界俯仰作起点。
         Vec2 target = localAngles(unit, direction, unit.xRotO, unit.yRotO);
         unit.setXAimRot(target.x);
         unit.setYAimRot(target.y);
+        if (unit.xBarrelSelfRot != 0 && Math.abs(Mth.wrapDegrees(target.y - requestedYaw)) > 90) {
+            // 固定俯仰偏角换支后机械方向已改变；调用本体缓存更新，避免下一刻被旧机械方向拉回。
+            unit.updateWorldAimVec();
+        }
         if (!unit.isDestroyed() && (!unit.needPower || unit.getVehicle().hasPower())) {
             // 调用单次限速，机体补偿与手动追赶共用本刻预算；有限轴不跨止挡取圆周近路。
             float pitch = step(unit.xRotO, target.x, unit.getXRotSpeed(), unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot);
@@ -78,15 +94,31 @@ public final class RVP_OrdinaryOpticalSight {
         return 0.15F * Math.min(effective / 16, effective / Math.max(tracking * 10, 1));
     }
 
-    /** 将世界方向还原到同一机械分支，保持现有固定偏角与机械限位。 */
+    /** 将真实光轴还原为机械角；有可达分支时先保留目标，否则维持最近分支的止挡语义。 */
     private static Vec2 localAngles(WeaponUnit unit, Vec3 direction, float pitch, float yaw) {
-        // 调用本体基座逆变换，再由现有连续算法选择等价角。
-        Vec2 angles = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()), direction), pitch, yaw,
-                unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot,
-                unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
-        // 调用同一周期归位，保持机械分支，只选择范围内的等价整圈表示。
-        return new Vec2(constrain(angles.x, unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot),
-                constrain(angles.y, unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot));
+        float minPitch = unit.xRotMin - unit.xSelfRot;
+        float maxPitch = unit.xRotMax - unit.xSelfRot;
+        float minYaw = unit.yRotMin - unit.ySelfRot;
+        float maxYaw = unit.yRotMax - unit.ySelfRot;
+        // 调用现有连续算法比较带偏角的光轴，再扣回机械角；普通鼠标仍单独保留原止挡规则。
+        Vec2 optical = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()), direction),
+                pitch + unit.xBarrelSelfRot, yaw + unit.yBarrelSelfRot,
+                minPitch + unit.xBarrelSelfRot, maxPitch + unit.xBarrelSelfRot,
+                minYaw + unit.yBarrelSelfRot, maxYaw + unit.yBarrelSelfRot);
+        Vec2 angles = new Vec2(optical.x - unit.xBarrelSelfRot, optical.y - unit.yBarrelSelfRot);
+        if (!reachable(angles.x, minPitch, maxPitch) || !reachable(angles.y, minYaw, maxYaw)) {
+            // 最近分支超限时只在另一组角确实可达时换支，不能把本可瞄准的目标夹成错误视线。
+            Vec2 other = new Vec2(pitch + Mth.wrapDegrees(180 - optical.x - unit.xBarrelSelfRot - pitch),
+                    yaw + Mth.wrapDegrees(optical.y + 180 - unit.yBarrelSelfRot - yaw));
+            if (reachable(other.x, minPitch, maxPitch) && reachable(other.y, minYaw, maxYaw)) angles = other;
+        }
+        // 调用周期归位，有限偏航仍沿合法长路前进；两组都不可达时才夹到原分支止挡。
+        return new Vec2(constrain(angles.x, minPitch, maxPitch), constrain(angles.y, minYaw, maxYaw));
+    }
+
+    /** 任意整圈等价角能落入范围即视为可达，不把 ±180°接缝误判为止挡。 */
+    private static boolean reachable(float angle, float min, float max) {
+        return Math.ceil((min - (double) angle) / 360) <= Math.floor((max - (double) angle) / 360);
     }
 
     /** 等价角有合法整圈表示时使用它；无合法表示时才落在当前分支的止挡。 */
