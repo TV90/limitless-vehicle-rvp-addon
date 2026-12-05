@@ -6,13 +6,16 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataIR;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.data.RVP_Range;
 import org.ywzj.vehicle.api.entity.SightObstruction;
@@ -54,7 +57,7 @@ public final class RVP_IrLockHelper {
         if (!allowsLaunchTarget(weaponUnit, target, data)) return false;
         RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
         return isTargetWithinRangedLimits(
-                weaponUnit, target, null,
+                weaponUnit, target, resolveIrAcquireDir(weaponUnit, data),
                 launch.maxLockHalfAngle() + Math.max(0f, extraAngleMargin),
                 launch.targetDistanceRange(), launch.altitudeRange(), true);
     }
@@ -63,7 +66,7 @@ public final class RVP_IrLockHelper {
         if (!allowsLaunchTarget(weaponUnit, target, data)) return false;
         RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
         return isTargetWithinRangedLimits(
-                weaponUnit, target, null,
+                weaponUnit, target, resolveIrAcquireDir(weaponUnit, data),
                 launch.maxOffAxisLockAngle(), launch.targetDistanceRange(), launch.altitudeRange(), false);
     }
 
@@ -137,7 +140,8 @@ public final class RVP_IrLockHelper {
     ) {
         RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
         return isTargetWithinRangedLimits(
-                weaponUnit, target, referenceDir, launch.maxLockHalfAngle(),
+                weaponUnit, target, referenceDir == null ? resolveIrAcquireDir(weaponUnit, data) : referenceDir,
+                launch.maxLockHalfAngle(),
                 launch.targetDistanceRange(), launch.altitudeRange(), true);
     }
 
@@ -250,17 +254,28 @@ public final class RVP_IrLockHelper {
             }
         }
 
-        EntityHitResult entityHit = VectorUtil.hitEntity(weaponUnit.getVehicle(), checkStart, checkEnd);
-        if (entityHit != null) {
-            Entity entity = entityHit.getEntity();
-            if (entity instanceof SightObstruction) {
-                return false;
-            }
-            if (entity instanceof TargetObstruction && entity != target && !(entity instanceof PartEntity<?>)) {
-                return false;
-            }
+        var vehicle = weaponUnit.getVehicle();
+        EntityHitResult entityHit = VectorUtil.hitEntity(vehicle, checkStart, checkEnd);
+        if (entityHit == null) {
+            return true;
         }
-        return true;
+        Entity obstruction = entityHit.getEntity();
+        if (obstruction instanceof RVP_DecoyEntity decoy && decoy.isFriendlyTo(weaponUnit.getOwner(), vehicle)) {
+            // 本体射线只返回最近实体，越过友方诱饵后继续检查沿途烟雾或敌方诱饵。
+            AABB rayBox = new AABB(checkStart, checkEnd).inflate(1.0);
+            return level.getEntities(vehicle, rayBox, candidate -> !candidate.isSpectator()
+                            && isInfraredObstruction(candidate, target)
+                            && (!(candidate instanceof RVP_DecoyEntity other) || !other.isFriendlyTo(weaponUnit.getOwner(), vehicle)))
+                    .stream().map(candidate -> candidate.getBoundingBox().inflate(0.3))
+                    .noneMatch(box -> box.contains(checkStart) || box.clip(checkStart, checkEnd).isPresent());
+        }
+        return !isInfraredObstruction(obstruction, target);
+    }
+
+    /** 烟雾遮挡视线，非当前目标的干扰物同样遮挡红外锁定。 */
+    private static boolean isInfraredObstruction(Entity entity, Entity target) {
+        return entity instanceof SightObstruction
+                || entity instanceof TargetObstruction && entity != target && !(entity instanceof PartEntity<?>);
     }
 
     @Nullable
@@ -305,11 +320,44 @@ public final class RVP_IrLockHelper {
             return true;
         }
         RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
-        Vec3 boresight = resolveIrBoresightDir(weaponUnit, data.resolveLaunchOffAxisStacksWithStationRotation());
+        // 调用共享方向解析，发射前校验与搜索、HUD 使用同一个参考武器站。
+        Vec3 boresight = resolveIrBoresightDir(weaponUnit, data);
         return isTargetWithinRangedLimits(
                 weaponUnit, target, boresight,
                 launch.maxOffAxisLockAngle() + Math.max(0f, angleToleranceDeg),
                 launch.targetDistanceRange(), launch.altitudeRange(), false);
+    }
+
+    /** 按同车部件 ID 读取参考武器站，未绑定时由调用者沿用自身原有轴。 */
+    @Nullable
+    public static WeaponUnit resolveLaunchSeekerDirectionStation(@Nullable WeaponUnit weaponUnit,
+                                                                  @Nullable RVP_WeaponData data) {
+        if (weaponUnit == null || data == null || weaponUnit.getVehicle() == null
+                || !(data.getGuidanceData() instanceof RVP_GuidanceDataIR ir)) {
+            return null;
+        }
+        String partId = ir.getLaunchSeekerDirectionPart();
+        // 调用本体部件查找，只允许引用本车的武器站。
+        return partId != null && weaponUnit.getVehicle().getPartUnit(partId).orElse(null) instanceof WeaponUnit station
+                ? station : null;
+    }
+
+    /** 发射前搜索和普通保锁使用参考站当前朝向，缺省使用发射站的当前朝向。 */
+    public static Vec3 resolveIrAcquireDir(@Nullable WeaponUnit weaponUnit, RVP_WeaponData data) {
+        // 调用共享方向解析，参考站仅提供朝向，几何原点保留原站枢轴。
+        WeaponUnit station = resolveLaunchSeekerDirectionStation(weaponUnit, data);
+        if (station != null) {
+            return resolveIrBoresightDir(station, true);
+        }
+        return weaponUnit == null ? Vec3.ZERO : weaponUnit.worldVec();
+    }
+
+    /** 绑定的参考站使用实时朝向，其余导引头遵循原有离轴叠加开关。 */
+    public static Vec3 resolveIrBoresightDir(WeaponUnit weaponUnit, RVP_WeaponData data) {
+        WeaponUnit station = resolveLaunchSeekerDirectionStation(weaponUnit, data);
+        return station == null
+                ? resolveIrBoresightDir(weaponUnit, data.resolveLaunchOffAxisStacksWithStationRotation())
+                : resolveIrBoresightDir(station, true);
     }
 
     /**

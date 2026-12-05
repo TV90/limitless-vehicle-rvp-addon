@@ -11,6 +11,11 @@ public interface WeaponUnitPojoExt {
     /** 取得RVP武器站火控模式。 */
     String ywzj_rvp$getFireControlMode();
 
+    boolean ywzj_rvp$usesLaserRangefinder();
+
+    /** 读取武器站的 CRT 准星样式。 */
+    String ywzj_rvp$getScopeReticle();
+
     /** 取得预瞄圈火控三态开放子集（原始 JSON 字符串数组）；null（JSON 未配置）表示三种全有。 */
     List<String> ywzj_rvp$getFireControlModes();
 

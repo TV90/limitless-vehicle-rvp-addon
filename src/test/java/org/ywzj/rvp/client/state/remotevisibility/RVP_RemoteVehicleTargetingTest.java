@@ -1,6 +1,7 @@
 package org.ywzj.rvp.client.state.remotevisibility;
 
 import com.google.common.collect.ImmutableList;
+import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -26,6 +27,8 @@ import org.ywzj.rvp.client.state.RVP_ClientWeaponTargets;
 import org.ywzj.rvp.client.state.RVP_IrSeekerStateTable;
 import org.ywzj.rvp.guidance.RVP_GuidanceMath;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
+import org.ywzj.rvp.radar.RVP_RadarScanHelper;
+import org.ywzj.rvp.radar.RVP_RadarTestChunkCache;
 import org.ywzj.rvp.util.RVP_AimPointResolver;
 import org.ywzj.rvp.weapon.core.RVP_ProjectileWeapon;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -34,6 +37,9 @@ import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
+import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.structure.OBB;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
@@ -79,6 +85,7 @@ class RVP_RemoteVehicleTargetingTest {
         level = environment(TestLevel.class);
         level.tick = 100;
         level.live = new HashMap<>();
+        level.terrain = RVP_RadarTestChunkCache.create(() -> level.localTerrainLoaded, 0);
         write(Level.class, level, "dimension", Level.OVERWORLD);
         write(Level.class, level, "isClientSide", true);
         station = environment(TestStation.class);
@@ -108,6 +115,40 @@ class RVP_RemoteVehicleTargetingTest {
         assertFalse(RVP_GuidanceMath.isTargetPassAltFilter(proxy, 20));
         setWeapon(1000, "[[20,inf]]");
         assertNull(RVP_ClientWeaponTargets.findInfraredTarget(station, 5), "空地高度门仍须有效");
+    }
+
+    @Test void radarUsesFreshServerAltitudeForUnloadedBroadcastTargets() throws Exception {
+        var radar = environment(RadarUnit.class);
+        write(PartUnit.class, radar, "vehicle", station.vehicle);
+        addProxy(42, new Vec3(320, 100, 0), 3);
+        addProxy(43, new Vec3(340, 100, 0), 60);
+        TestVehicle ground = vehicle(42, true);
+        TestVehicle airborne = vehicle(43, true);
+        ground.setVehicleId(EntityType.getKey(EntityType.BOAT));
+        airborne.setVehicleId(ground.getVehicleId());
+        ground.setPos(320, 100, 0);
+        airborne.setPos(340, 100, 0);
+        var previousPlayer = LocalVehiclePlayer.instance;
+        try {
+            LocalVehiclePlayer.instance = new LocalVehiclePlayer();
+            for (TestVehicle target : List.of(ground, airborne)) {
+                var broadcast = new LocalVehiclePlayer.ServerEntity();
+                broadcast.entity = target;
+                broadcast.updateTick = 100;
+                LocalVehiclePlayer.instance.serverEntities.put(target.getId(), broadcast);
+            }
+            assertFalse(RVP_RadarScanHelper.isWithinScanHeight(radar, ground, ground.getBoundingBox().getCenter()));
+            assertTrue(RVP_RadarScanHelper.isWithinScanHeight(radar, airborne, airborne.getBoundingBox().getCenter()));
+            var broadcast = LocalVehiclePlayer.instance.serverEntities.remove(airborne.getId());
+            assertFalse(RVP_RadarScanHelper.isWithinScanHeight(radar, airborne, airborne.getBoundingBox().getCenter()));
+            LocalVehiclePlayer.instance.serverEntities.put(airborne.getId(), broadcast);
+            level.tick = 125;
+            assertFalse(RVP_RadarScanHelper.isWithinScanHeight(radar, airborne, airborne.getBoundingBox().getCenter()));
+            level.localTerrainLoaded = true;
+            assertTrue(RVP_RadarScanHelper.isWithinScanHeight(radar, airborne, airborne.getBoundingBox().getCenter()));
+        } finally {
+            LocalVehiclePlayer.instance = previousPlayer;
+        }
     }
 
     @Test void weaponRangeReplacesFixed512CutoffWithoutBypassingAngleOrOcclusion() throws Exception {
@@ -330,11 +371,13 @@ class RVP_RemoteVehicleTargetingTest {
         /** 已加入真实客户端世界的实体；代理不加入此表。 */ private Map<Integer, Entity> live;
         /** 是否在射线中间放一面不透光墙。 */ private boolean wall;
         /** 仅弹药兼容回归提供已加载平地；代理回归仍拒绝全部地形查询。 */ private boolean localTerrainLoaded;
+        private ClientChunkCache terrain;
         private TestLevel() { super(null, null, null, null, 2, 2, null, null, false, 0); }
         @Override public long getGameTime() { return tick; }
         @Override public Entity getEntity(int id) { return live.get(id); }
         @Override public Iterable<Entity> entitiesForRendering() { return live.values(); }
         @Override public boolean hasChunkAt(BlockPos pos) { return localTerrainLoaded; }
+        @Override public ClientChunkCache getChunkSource() { return terrain; }
         @Override public int getHeight(Heightmap.Types type, int x, int z) {
             if (localTerrainLoaded) return 0;
             throw new AssertionError("未加载地形不得用于计算远距目标高度");

@@ -189,7 +189,11 @@ public class VehicleAimAtOverlaySeekerColorMixin {
     @Redirect(method = "render", remap = false, at = @At(value = "INVOKE", remap = false,
             target = "Lorg/ywzj/vehicle/client/gui/VehicleAimAtOverlay;aimScreenPosition(Lorg/ywzj/vehicle/vehicle/part/WeaponUnit;F)Lnet/minecraft/world/phys/Vec3;"))
     private net.minecraft.world.phys.Vec3 rvp$disguiseAimPosition(WeaponUnit weaponUnit, float partialTick) {
-        // crosshair_style=none：本站不显示落点圈，白圈固定屏幕中心。
+        // 激光意图圈只画炮塔转动误差，自动弹道模式继续使用原有的炮口/观瞄射弹投影。
+        if (org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
+            return org.ywzj.rvp.client.firecontrol.RVP_LaserIntent.screenPosition(weaponUnit, partialTick);
+        }
+        // 无落点准星时将装填圈锚在屏幕中心，其余武器站按意图方向计算位置。
         if (weaponUnit.crosshairStyle == WeaponUnitData.CrosshairStyle.NONE) {
             var window = Minecraft.getInstance().getWindow();
             return new net.minecraft.world.phys.Vec3(window.getGuiScaledWidth() / 2.0, window.getGuiScaledHeight() / 2.0, 1.0);

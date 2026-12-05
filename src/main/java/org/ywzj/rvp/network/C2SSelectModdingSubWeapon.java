@@ -5,6 +5,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.network.NetworkEvent;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
+import org.ywzj.rvp.vehicle.RVP_VehicleMultiWeapons;
 import org.ywzj.vehicle.all.AllItems;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -87,11 +88,16 @@ public record C2SSelectModdingSubWeapon(
             if (multi == null) {
                 return;
             }
+            AbstractVehicleWeapon<?> topLevel = weaponUnit.weapons.get(msg.weaponIndex);
+            if (topLevel instanceof RVP_VehicleMultiWeapons grouped && grouped.hasAmmoExclusions()) {
+                // 调用合并槽的原子配对入口，普通改装包的 -1 组号仍寻址第一组，不能绕过互斥。
+                grouped.selectCompatibleAmmo(msg.groupIndex == -1 ? 0 : msg.groupIndex, msg.subWeaponIndex);
+                return;
+            }
             if (msg.groupIndex >= 0) {
                 // 分组载波（T90M/VT4 的 AP+HE 并槽）：目标 multi 是外层组的第 groupIndex 个子武器。
                 // 注意 resolveModdingTargetMulti 对 grouped carrier 已返回内层（首个嵌套 multi），
                 // 组序号须在真正的外层上寻址，这里从武器槽顶层重新取外层。
-                AbstractVehicleWeapon<?> topLevel = weaponUnit.weapons.get(msg.weaponIndex);
                 if (!(topLevel instanceof VehicleMultiWeapons outer)) {
                     return;
                 }
@@ -102,27 +108,16 @@ public record C2SSelectModdingSubWeapon(
                 if (msg.subWeaponIndex < 0 || msg.subWeaponIndex >= groupMulti.getSubWeapons().size()) {
                     return;
                 }
-                selectVariant(groupMulti, msg.subWeaponIndex);
+                RVP_VehicleMultiWeapons.selectVariant(groupMulti, msg.subWeaponIndex);
                 // 外层组同步切到该组：否则当前激活组仍是另一组，装填/开火的还是旧弹种
-                selectVariant(outer, msg.groupIndex);
+                RVP_VehicleMultiWeapons.selectVariant(outer, msg.groupIndex);
                 return;
             }
             if (msg.subWeaponIndex < 0 || msg.subWeaponIndex >= multi.getSubWeapons().size()) {
                 return;
             }
-            selectVariant(multi, msg.subWeaponIndex);
+            RVP_VehicleMultiWeapons.selectVariant(multi, msg.subWeaponIndex);
         });
-    }
-
-    private static void selectVariant(VehicleMultiWeapons multi, int targetIndex) {
-        int current = multi.getSelectedIndex();
-        if (current == targetIndex) {
-            return;
-        }
-        int guard = multi.getSubWeapons().size() + 1;
-        while (multi.getSelectedIndex() != targetIndex && guard-- > 0) {
-            multi.cycleSubWeapon(true);
-        }
     }
 
     private static boolean hasModdingTool(ItemStack mainHand, ItemStack offHand) {

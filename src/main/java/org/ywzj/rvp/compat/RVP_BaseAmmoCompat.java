@@ -67,7 +67,7 @@ public final class RVP_BaseAmmoCompat {
 
     /**
      * 本体弹药对指定载具是否友方/己方：同发射载具、同乘客、同队伍或同 gunner 阵营。
-     * 语义与 {@code RVP_DircmRuntimeManager.isFriendlyProjectile} 对齐。
+     * 供主动 ECM 兼容路径使用。
      */
     public static boolean isFriendly(AbstractVehicle vehicle, AmmoEntity ammo) {
         if (vehicle == null || ammo == null) {

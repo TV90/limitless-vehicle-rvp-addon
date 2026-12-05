@@ -340,6 +340,8 @@ public final class RVP_CountermeasureRuntimeManager {
         }
         RVP_DecoyEntity decoyEntity = new RVP_DecoyEntity(RVP_Entities.RVP_DECOY.get(), vehicle.level());
         decoyEntity.initDecoy(type, decoy);
+        // 在生成包发送前写入抛撒来源，用于两端友方诱饵过滤。
+        decoyEntity.setSourceVehicle(vehicle);
         decoyEntity.setPos(spawnPos.add(spreadOffset));
         decoyEntity.setDeltaMovement(dir.scale(decoy.getSpeed()).add(vehicleVelocity));
         vehicle.level().addFreshEntity(decoyEntity);

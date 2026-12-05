@@ -20,6 +20,15 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Unique
     private String ywzj_rvp$fireControlMode = "";
 
+    @SerializedName("rvp_laser_rangefinder")
+    @Unique
+    private boolean ywzj_rvp$laserRangefinder;
+
+    /** CRT 准星的线框样式，省略时使用现有准星。 */
+    @SerializedName("rvp_scope_reticle")
+    @Unique
+    private String ywzj_rvp$scopeReticle;
+
     /** 预瞄圈火控三态开放子集（rvp_fire_control_modes）；未配置为 null = 三种全有。
      *  <p>用 List 引用类型：Gson 反序列化 pojo 走 Unsafe 分配，"未配置"落 null，由 getter 兜底。 */
     @SerializedName("rvp_fire_control_modes")
@@ -94,6 +103,16 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @SerializedName("rvp_focus_lock_snap_radius")
     @Unique
     private Float ywzj_rvp$focusLockSnapRadius;
+
+    @Override
+    public boolean ywzj_rvp$usesLaserRangefinder() {
+        return ywzj_rvp$laserRangefinder;
+    }
+
+    @Override
+    public String ywzj_rvp$getScopeReticle() {
+        return ywzj_rvp$scopeReticle;
+    }
 
     @Override
     public String ywzj_rvp$getFireControlMode() {

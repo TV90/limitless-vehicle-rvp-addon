@@ -56,13 +56,13 @@ class RVP_DelayedMuzzleSmokeLogicTest {
         Vec3 muzzle = new Vec3(10, 20, 30);
         var spawn = RVP_DelayedMuzzleSmokeLogic.sample(settings, 45, muzzle, new Vec3(1, 0, 0),
                 new Vec3(0.02, 0, 0.03), 1, 2, 1, RandomSource.create(5));
-        assertEquals(10 + 0.1 * 45 / 125, spawn.position().x, 1.0E-12);
+        assertEquals(10 + 0.1 * 45 / 120, spawn.position().x, 1.0E-12);
         assertEquals(20, spawn.position().y);
         assertEquals(30, spawn.position().z);
         assertEquals(0.07, spawn.velocity().x, 1.0E-12);
         assertEquals(0.02, spawn.velocity().y, 1.0E-12);
         assertEquals(0.03, spawn.velocity().z, 1.0E-12);
-        assertEquals(0.4 * 45 / 125, spawn.size(), 1.0E-7);
+        assertEquals(0.4 * 45 / 120, spawn.size(), 1.0E-7);
         assertEquals(0.25, spawn.alpha());
         assertEquals(80, spawn.lifetime());
         // 调用出生范围为零的正式分支，保证缩短范围后不会继续瞬间填满旧三格烟柱。

@@ -69,8 +69,8 @@ public final class RVP_DelayedMuzzleSmokeSettings {
         SOURCE_LENGTH(Group.EMISSION, "sourceLength", "炮口前方生成长度", "烟出生时直接覆盖的长度；0只在炮口附近出生，再自行前进。", "格", 3, 0, 8),
         /** 出生点在炮管横截面上的随机半宽。 */
         SOURCE_RADIUS(Group.EMISSION, "sourceRadius", "炮口横向散布半宽", "烟出生点在炮管两条横向轴上的偏移上限。", "格", 0.2, 0, 2),
-        /** 125 mm 为比例基准，0 禁用口径缩放。 */
-        CALIBER_INFLUENCE(Group.EMISSION, "caliberInfluence", "口径对尺寸的影响", "以125毫米为基准，缩放烟团和出生范围；0各口径相同，1按口径比例缩放。", "比例", 0, 0, 1),
+        /** 120 mm 为比例基准，默认按实际口径缩放。 */
+        CALIBER_INFLUENCE(Group.EMISSION, "caliberInfluence", "口径对尺寸的影响", "以120毫米为基准，缩放烟团和出生范围。0各口径相同，1按口径比例缩放。", "比例", 1, 0, 1),
         /** 同一炮口同时存活的延时烟上限，不计殉燃烟。 */
         MAX_PARTICLES_PER_MUZZLE(Group.EMISSION, "maxParticlesPerMuzzle", "同炮口存活烟团上限", "连续开火共用预算；达到上限后跳过新烟，已有烟正常消散。", "枚", 256, 16, 512, true),
         /** 64～256 格逐渐减量，到最远端保留此比例。 */

@@ -71,7 +71,7 @@ class RVP_VehicleActionHudModelTest {
     private static WeaponPrompts weapon(boolean seeker, boolean seekerActive,
                                        Action fireControlAction, boolean fireControlActive,
                                        boolean quickLock, boolean quickLockActive) {
-        return new WeaponPrompts(seeker, seekerActive, fireControlAction, fireControlActive,
+        return new WeaponPrompts(seeker ? Action.SEEKER : null, seekerActive, fireControlAction, fireControlActive,
                 quickLock, quickLockActive, false, false, null, false, false, null, false);
     }
 
@@ -96,6 +96,22 @@ class RVP_VehicleActionHudModelTest {
                 .filter(card -> card.action() == Action.SEEKER).findFirst().orElseThrow().phase());
         assertEquals(Phase.READY, off.stream()
                 .filter(card -> card.action() == Action.QUICK_LOCK).findFirst().orElseThrow().phase());
+    }
+
+    @Test void laserRangefinderReplacesSeekerCardAndReportsMeasurementAndDamage() {
+        var ready = new WeaponPrompts(Action.LASER_RANGEFINDER, false, null, false,
+                false, false, false, false, null, false, false, null, false);
+        var measured = new WeaponPrompts(Action.LASER_RANGEFINDER, true, null, false,
+                false, false, false, false, null, false, false, null, false);
+
+        var waitingCards = sortForDisplay(cards(null, ready, FlightPrompts.NONE));
+        assertEquals(List.of(Action.LASER_RANGEFINDER, Action.MAP, Action.STATUS),
+                waitingCards.stream().map(Card::action).toList());
+        assertEquals(new Card(Action.LASER_RANGEFINDER, Phase.READY, true, 0), waitingCards.get(0));
+        var measuredCards = sortForDisplay(cards(null, measured, FlightPrompts.NONE));
+        assertEquals(new Card(Action.LASER_RANGEFINDER, Phase.ACTIVE, true, 0), measuredCards.get(0));
+        assertEquals(new Card(Action.LASER_RANGEFINDER, Phase.DAMAGED, false, 0),
+                markFcsDamaged(measuredCards, true, false).get(0));
     }
 
     @Test void fireControlCardShowsOneOfThreeModesAndLightsWhenEnabled() {
@@ -137,7 +153,7 @@ class RVP_VehicleActionHudModelTest {
     }
 
     @Test void gpsMarkerAndModeCardFollowSelectedMode() {
-        var marked = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var marked = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, true, true, Action.GPS_MULTI, false, false, null, false), FlightPrompts.NONE);
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.GPS_MARK, Action.GPS_MULTI),
                 marked.stream().map(Card::action).toList());
@@ -145,36 +161,36 @@ class RVP_VehicleActionHudModelTest {
         assertEquals(Phase.READY, marked.get(3).phase());
 
         // FAST 模式由开火键取点，R 键不可用 → 不显示标点卡，只显示当前模式卡
-        var fast = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var fast = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, Action.GPS_FAST, false, false, null, false), FlightPrompts.NONE);
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.GPS_FAST),
                 fast.stream().map(Card::action).toList());
     }
 
     @Test void visionCardShowsOneOfThreeChannelsAndLightsWhenNotWhite() {
-        var white = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var white = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, null, false, false, Action.VISION_WHITE, false), FlightPrompts.NONE);
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.VISION_WHITE),
                 white.stream().map(Card::action).toList());
         assertEquals(Phase.READY, white.get(2).phase());
-        var night = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var night = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, null, false, false, Action.VISION_NIGHT, true), FlightPrompts.NONE);
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.VISION_NIGHT),
                 night.stream().map(Card::action).toList());
         assertEquals(Phase.ACTIVE, night.get(2).phase());
-        var thermal = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var thermal = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, null, false, false, Action.VISION_THERMAL, true), FlightPrompts.NONE);
         assertEquals(Action.VISION_THERMAL, thermal.get(2).action());
         assertEquals(Phase.ACTIVE, thermal.get(2).phase());
     }
 
     @Test void airburstCardLightsUpOnlyAfterRangeProgramming() {
-        var pending = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var pending = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, null, true, false, null, false), FlightPrompts.NONE);
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.AIRBURST),
                 pending.stream().map(Card::action).toList());
         assertEquals(Phase.READY, pending.get(2).phase());
-        var programmed = cards(null, new WeaponPrompts(false, false, null, false, false,
+        var programmed = cards(null, new WeaponPrompts(null, false, null, false, false,
                 false, false, false, null, true, true, null, false), FlightPrompts.NONE);
         assertEquals(Phase.ACTIVE, programmed.get(2).phase());
     }
@@ -192,7 +208,7 @@ class RVP_VehicleActionHudModelTest {
         assertEquals(List.of(Action.ARTILLERY_MAP, Action.STATUS),
                 cards(state(ORDINARY, 0, false), Action.ARTILLERY_MAP).stream().map(Card::action).toList());
         assertEquals(List.of(Action.MAP, Action.STATUS, Action.SEEKER),
-                cards(null, new WeaponPrompts(true, false, null, false, false,
+                cards(null, new WeaponPrompts(Action.SEEKER, false, null, false, false,
                         false, false, false, null, false, false, null, false), FlightPrompts.NONE).stream()
                         .map(Card::action).toList());
     }

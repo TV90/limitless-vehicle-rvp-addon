@@ -34,10 +34,17 @@ import org.ywzj.rvp.util.RVP_ChunkPathLoader;
 public class RVP_BulletEntity extends RVP_BaseBullet {
 
     private static final int LERP_SUPPRESS_TICKS_AFTER_BOUNCE = 3;
+    /** 单刻最多追上半个预测步长，避免镜内曳光因收敛位置校正向后退。 */
+    private static final double MAX_VISUAL_CORRECTION_STEP_FRACTION = 0.5;
 
     private Vec3 startPos = Vec3.ZERO;
     /** Suppress {@link org.ywzj.vehicle.entity.weapon.AmmoEntity} position lerp briefly after a bounce. */
     private int lerpSuppressTicks;
+    /** 客户端已收到位置包，下一刻本体会在继续积分前消费它。 */
+    private boolean clientPositionSyncPending;
+    private Vec3 previousClientRenderCorrection = Vec3.ZERO;
+    private Vec3 clientRenderCorrection = Vec3.ZERO;
+    private int clientRenderCorrectionTicks;
     /** Position at tick start (after {@link #tick()} housekeeping), before hit-test / motion integration. */
     private Vec3 tickSegmentStart = Vec3.ZERO;
     /** 弹体物理口径（effects_data.caliber），供本体弹孔等物理/命中逻辑使用。 */
@@ -93,6 +100,8 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
     public void tickBullet() {
         tickSegmentStart = position();
         if (level().isClientSide()) {
+            // 本体已在当前刻应用位置包。绘制时逐刻追上新位置，避免把校正量一次性画进曳光。
+            updateClientRenderCorrection();
             if (bounceLeft > 0) {
                 performAmmoEntityTickHit(tickSegmentStart, tickSegmentStart.add(getDeltaMovement()));
             } else {
@@ -150,15 +159,49 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
 
     @Override
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps, boolean teleport) {
-        if (level().isClientSide() && lerpSuppressTicks > 0) {
-            lerpSuppressTicks--;
-            setPos(x, y, z);
-            setRot(yRot, xRot);
-            yRotO = yRot;
-            xRotO = xRot;
-            return;
+        if (level().isClientSide()) {
+            if (lerpSuppressTicks > 0) {
+                lerpSuppressTicks--;
+                setPos(x, y, z);
+                setRot(yRot, xRot);
+                yRotO = yRot;
+                xRotO = xRot;
+                return;
+            }
+            // 高速炮弹的普通位置更新也可能用传送包，仍按同一时间线消化这次校正。
+            clientPositionSyncPending = true;
         }
         super.lerpTo(x, y, z, yRot, xRot, steps, teleport);
+    }
+
+    private void updateClientRenderCorrection() {
+        previousClientRenderCorrection = clientRenderCorrection;
+        if (clientPositionSyncPending) {
+            // 与 LevelRenderer 共用上一刻位置。此时只消费了位置包，尚未积分本刻飞行。
+            clientRenderCorrection = clientRenderCorrection.add(xOld - getX(), yOld - getY(), zOld - getZ());
+            clientRenderCorrectionTicks = Math.max(1, getType().updateInterval());
+            clientPositionSyncPending = false;
+        }
+        if (clientRenderCorrectionTicks > 0) {
+            // 调用有步长上限的校正计算，较大的位置差可以延长收敛时间。
+            double fraction = renderCorrectionStepFraction(clientRenderCorrection.length(),
+                    getDeltaMovement().length(), clientRenderCorrectionTicks);
+            clientRenderCorrection = clientRenderCorrection.scale(1.0 - fraction);
+            clientRenderCorrectionTicks = fraction >= 1.0 ? 0 : Math.max(1, clientRenderCorrectionTicks - 1);
+        }
+    }
+
+    static double renderCorrectionStepFraction(double correctionDistance, double speed, int ticksRemaining) {
+        double scheduledFraction = 1.0 / ticksRemaining;
+        if (correctionDistance <= 1.0E-6 || speed <= 1.0E-6) {
+            return scheduledFraction;
+        }
+        return Math.min(scheduledFraction, speed * MAX_VISUAL_CORRECTION_STEP_FRACTION / correctionDistance);
+    }
+
+    /** 模型和曳光使用同一帧的网络位置过渡，保留实体位置供运动与碰撞读取。 */
+    public Vec3 getClientRenderCorrection(float partialTick) {
+        return previousClientRenderCorrection.lerp(clientRenderCorrection, partialTick);
     }
 
     /** Snap client state after a locally predicted bounce. */
@@ -171,6 +214,11 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
         xRotO = xRot;
         bounceLeft = bouncesLeft;
         lerpSuppressTicks = LERP_SUPPRESS_TICKS_AFTER_BOUNCE;
+        // 权威或本地预测的反弹应沿新射段绘制，不能带着上一射段的视觉偏移。
+        previousClientRenderCorrection = Vec3.ZERO;
+        clientRenderCorrection = Vec3.ZERO;
+        clientRenderCorrectionTicks = 0;
+        clientPositionSyncPending = false;
     }
 
     private boolean tickBulletServerPreMotion() {
@@ -349,6 +397,9 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
         buffer.writeBoolean(bounceOnVehicle);
         buffer.writeFloat(tracerLengthScale);
         buffer.writeFloat(tracerCaliber);
+        // 同步发射时的载具，客户端预测跳弹时才能与服务端一样排除本车受击盒。
+        var launchVehicle = getShooterVehicle();
+        buffer.writeVarInt(launchVehicle == null ? 0 : launchVehicle.getId());
     }
 
     @Override
@@ -367,6 +418,10 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
         bounceOnVehicle = buffer.readBoolean();
         tracerLengthScale = buffer.readFloat();
         tracerCaliber = buffer.readFloat();
+        // 字段位于炮弹生成数据末尾，接收旧包时先检查剩余字节。
+        if (buffer.isReadable()) {
+            restoreSpawnShooterVehicle(buffer.readVarInt());
+        }
         startPos = position();
         applyCannonFacingFromVelocity(getDeltaMovement(), false);
         yRotO = getYRot();

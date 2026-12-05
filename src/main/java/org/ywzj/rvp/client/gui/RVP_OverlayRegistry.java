@@ -42,9 +42,6 @@ public class RVP_OverlayRegistry {
         // 弹药栏上方的右侧信息栈（过热 → AHEAD 装订 → 定距空爆装订）：
         // 必须排在 rvp_machinegun_lead 之后 —— AHEAD 解算结果由该 overlay 每帧上报，本层紧随其后读取。
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_heat_hud", RVP_RightInfoStackOverlay.create());
-        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_aps_hud", new RVP_ApsHudOverlay());
-        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_dircm_hud", new RVP_DircmHudOverlay());
-        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_ecm_hud", new RVP_EcmHudOverlay());
         event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "rvp_countermeasure_hud", new RVP_CountermeasureHudOverlay());
         // 主动ECM 伪造锁定 blip：注册在 CHAT_PANEL 之下、与其他 RVP overlay 同层。
         // Forge 禁止对其他 mod 的 overlay 排序，这里靠注册顺序（RVP 在本体之后注册）

@@ -7,6 +7,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.RVP_CustomMountRenderLogic;
+import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
+import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.visual.vehicle.RVP_MuzzleSmokeEmitter;
 import org.ywzj.rvp.event.RVP_StateCleanupEvents;
 import org.ywzj.rvp.guidance.RVP_OpticalConfidenceFormula;
@@ -50,5 +52,8 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_CustomMountRenderLogic.clearPredictedAmmo();
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。
         RVP_ClientEvents.clearRadarSnapshots();
+        org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.clear();
+        RVP_ClientMarkedBlockState.clear();
+        RVP_ClientTacticalRevealState.clear();
     }
 }

@@ -16,7 +16,8 @@ class RVP_ThermalImagerTypeTest {
 
     @ParameterizedTest
     @CsvSource({"white_hot,0", "low_res_white_hot,1", "green_low_light,2", "blue_low_light,3",
-            "black_hot,4", "yellow_purple,5", "low_res_red_hot,6", "very_low_res_white_hot,7"})
+            "black_hot,4", "yellow_purple,5", "low_res_red_hot,6", "very_low_res_white_hot,7",
+            "low_res_green_low_light,8"})
     void readsStationPalette(String name, int mode) {
         var station = gson.fromJson("{\"thermal_imager_type\":\"" + name + "\"}", WeaponUnitPojoMixin.class);
         assertEquals(mode, station.ywzj_rvp$getThermalImagerType().shaderMode);

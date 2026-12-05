@@ -35,6 +35,7 @@ import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapHost;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapTool;
 import org.ywzj.rvp.client.render.RVP_MapIconTexture;
+import org.ywzj.rvp.client.render.RVP_TargetingPodMarkerRenderer;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteAmmoVisualRenderer;
 import org.ywzj.rvp.client.gui.RadarEnabledTickHelper;
 import org.ywzj.rvp.client.state.RVP_ClientExternalRadarState;
@@ -1212,6 +1213,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         RVP_TacticalViewport.scissor(guiGraphics, mapLeft,mapTop,mapRight,mapBottom);
         renderGPSMarker(guiGraphics);
         renderMarkedBlocks(guiGraphics);
+        renderUntrackedMarkedEntities(guiGraphics);
         guiGraphics.disableScissor();
         renderMapHud(guiGraphics,mouseX,mouseY);
         drawFrame(guiGraphics);
@@ -1717,7 +1719,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         ResourceLocation dimension = mc.level.dimension().location();
         for (S2CRemoteAmmoSnapshot.Entry entry : RVP_ClientRemoteAmmoState.getEntries(dimension)) {
-            if (hasTrackedAmmoEntity(mc, entry.entityId())) {
+            if (hasTrackedEntity(mc, entry.entityId())) {
                 continue;
             }
             if (!shouldShowRemoteAmmoOnTacticalMap(entry)) {
@@ -1883,7 +1885,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return yRotMin + scanAz * pingPong;
     }
 
-    private boolean hasTrackedAmmoEntity(Minecraft mc, int entityId) {
+    private boolean hasTrackedEntity(Minecraft mc, int entityId) {
         if (mc.level != null && mc.level.getEntity(entityId) != null) {
             return true;
         }
@@ -2007,6 +2009,21 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             int ty = sy + 11;
             if (ty + 8 <= mapBottom - 2) {
                 drawWaypointLabel(guiGraphics,label,tx,ty,w);
+            }
+        }
+    }
+
+    /** 超出实体追踪范围的目标使用服务端位置和倒三角，已有实体仍由常规图标绘制。 */
+    private void renderUntrackedMarkedEntities(GuiGraphics guiGraphics) {
+        Minecraft mc = Minecraft.getInstance();
+        for (var mark : RVP_ClientTacticalRevealState.getMarkedEntries(currentLevelDimension())) {
+            if (hasTrackedEntity(mc, mark.entityId())) {
+                continue;
+            }
+            int sx = Mth.floor(worldToScreenX(mark.pos().x));
+            int sy = Mth.floor(worldToScreenY(mark.pos().z));
+            if (isMarkerVisible(sx, sy, 6)) {
+                RVP_TargetingPodMarkerRenderer.drawEntityMarker(guiGraphics, sx, sy, 1.0F, mark.iffType());
             }
         }
     }

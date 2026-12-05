@@ -18,6 +18,7 @@ import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.entity.projectile.RVP_RocketEntity;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
+import org.ywzj.rvp.radar.RVP_RadarScanHelper;
 import org.ywzj.rvp.server.remotevisibility.RVP_EntityTrackingRange;
 import org.ywzj.vehicle.api.entity.RemoteTickEntity;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -50,6 +51,10 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
     /** 弹药进入超视距视觉所需的最低离地高度，单位格。 */
     private static final double MIN_AGL = 10.0D;  // 2026-10-04 用户定版：100 → 10（掠海弹可见）
 
+    private record AmmoSnapshots(
+            /** 可在客户端远距渲染的弹药。 */ List<Entity> visible,
+            /** 客户端渲染或雷达需要的远距实体。 */ List<Entity> clones) {}
+
     private RVP_RemoteAmmoVisualBroadcastService() {
     }
 
@@ -64,13 +69,13 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
             if (!(player.getVehicle() instanceof AbstractVehicle)) {
                 continue;
             }
-            List<Entity> eligible = collectEligible(player);
+            AmmoSnapshots snapshots = collectEligible(player);
             // 调用 RVP 网络通道，向当前玩家发送服务端权威的弹药视觉完整集合。
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new S2CRemoteAmmoVisualSnapshot(player.serverLevel().dimension().location(),
-                            eligible.stream().map(Entity::getId).collect(java.util.stream.Collectors.toSet()),
-                            collectMotorBurnRemainingTicks(eligible)));
-            S2CRemoteAmmoEntitySnapshot packet = buildPacket(player.serverLevel(), eligible);
+                            snapshots.visible().stream().map(Entity::getId).collect(java.util.stream.Collectors.toSet()),
+                            collectMotorBurnRemainingTicks(snapshots.visible())));
+            S2CRemoteAmmoEntitySnapshot packet = buildPacket(player.serverLevel(), snapshots.clones());
             if (!packet.entries().isEmpty()) {
                 // 调用 RVP 网络通道，补充创建客户端尚未追踪的远程弹药克隆，不触碰本体载具渲染快照。
                 RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
@@ -78,34 +83,57 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
         }
     }
 
-    /** 收集保留既有授权语义的远程弹药候选。 */
-    private static List<Entity> collectEligible(ServerPlayer player) {
+    /** 从已加载弹药收集远距视觉授权和雷达使用的实体快照。 */
+    private static AmmoSnapshots collectEligible(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
         AbstractVehicle playerVehicle = (AbstractVehicle) player.getVehicle();
-        Set<Integer> radarDetectedIds = collectRadarDetectedIds(playerVehicle);
-        // 调用 RVP 外部雷达链路，把授权中继载具的雷达发现并入当前观察者。
+        Set<Integer> radarDetectedIds = new HashSet<>();
+        List<RadarUnit> missileRadars = new ArrayList<>();
+        collectRadarContacts(playerVehicle, radarDetectedIds, missileRadars);
+        // 调用 RVP 外部雷达链路，将授权中继的探测记录和导弹扫描包络并入当前观察者。
         RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle(playerVehicle)
-                .ifPresent(relay -> radarDetectedIds.addAll(collectRadarDetectedIds(relay)));
+                .ifPresent(relay -> collectRadarContacts(relay, radarDetectedIds, missileRadars));
 
-        Map<Integer, Entity> candidates = new LinkedHashMap<>();
-
-        // 只遍历已加载的受支持弹药；水平距离、准备区及高度统一交给既有最终授权入口。
+        List<Entity> visible = new ArrayList<>();
+        List<Entity> clones = new ArrayList<>();
         for (Entity entity : level.getAllEntities()) {
-            if (!isSupportedType(entity)) {
+            if (!entity.isAlive() || !isSupportedType(entity)) {
                 continue;
             }
-            candidates.put(entity.getId(), entity);
+            double dx = entity.getX() - player.getX();
+            double dz = entity.getZ() - player.getZ();
+            double distanceSq = dx * dx + dz * dz;
+            // 调用每玩家实际跟踪范围与重叠区计算，只在接近近远交接时准备远距对象。
+            double handoverDistance = RVP_EntityTrackingRange.resolve(player, entity);
+            if (distanceSq < RVP_EntityTrackingRange.preparationDistanceSquared(handoverDistance)
+                    || distanceSq > EXTENDED_RANGE_SQ
+                    || entity instanceof RVP_BulletEntity && distanceSq > UNCONDITIONAL_RANGE_SQ) {
+                continue;
+            }
+            boolean canRender = isVisuallyEligible(player, level, entity, distanceSq, radarDetectedIds);
+            if (canRender) {
+                visible.add(entity);
+            }
+            // 调用雷达照射包络准备导弹快照，客户端收到后再按实际扫描扇区决定是否生成航迹。
+            if (canRender || RVP_RadarScanHelper.isMissileTarget(entity) && missileRadars.stream()
+                    .anyMatch(radar -> RVP_RadarScanHelper.isWithinIlluminationEnvelope(radar, entity))) {
+                clones.add(entity);
+            }
         }
-        candidates.values().removeIf(entity -> !isEligible(player, level, entity, radarDetectedIds));
-        return new ArrayList<>(candidates.values());
+        return new AmmoSnapshots(visible, clones);
     }
 
-    /** 收集指定载具所有已开启雷达当前发现的实体 ID。 */
-    private static Set<Integer> collectRadarDetectedIds(AbstractVehicle radarVehicle) {
-        Set<Integer> detectedIds = new HashSet<>();
+    /** 收集指定载具已开启雷达的发现记录和可探测导弹的雷达。 */
+    private static void collectRadarContacts(AbstractVehicle radarVehicle, Set<Integer> detectedIds,
+                                             List<RadarUnit> missileRadars) {
+        boolean radarOperational = !radarVehicle.isDestroyed() && radarVehicle.hasPower();
         for (PartUnit<?> partUnit : radarVehicle.getPartUnits()) {
             if (!(partUnit instanceof RadarUnit radarUnit) || !radarUnit.isOn()) {
                 continue;
+            }
+            // 调用雷达的载具专用配置，避免仅扫描载具的雷达额外授权导弹快照。
+            if (radarOperational && !RVP_RadarScanHelper.isVehicleOnly(radarUnit)) {
+                missileRadars.add(radarUnit);
             }
             detectedIds.addAll(radarUnit.getDetectedEntities().keySet());
             // 调用本体雷达扫描，补齐雷达当前扇区内尚未写入缓存的弹药目标。
@@ -114,7 +142,6 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
                 return aimRot.y >= radarUnit.getYRotMin() && aimRot.y <= radarUnit.getYRotMax();
             }).forEach(entity -> detectedIds.add(entity.getId()));
         }
-        return detectedIds;
     }
 
     /** 构造全部已授权弹药的克隆数据，使远程弹体在实际卸载边界前准备好显示对象。 */
@@ -194,32 +221,16 @@ public final class RVP_RemoteAmmoVisualBroadcastService {
                 S2CRemoteAmmoVisualSnapshot.MAX_MOTOR_BURN_REMAINING_TICKS));
     }
 
-    /** 应用既有弹药距离、离地高度、所有权和雷达授权规则。 */
-    private static boolean isEligible(ServerPlayer player, ServerLevel level, Entity entity,
-                                      Set<Integer> radarDetectedIds) {
-        if (!entity.isAlive()) {
-            return false;
-        }
-        double dx = entity.getX() - player.getX();
-        double dz = entity.getZ() - player.getZ();
-        double distanceSq = dx * dx + dz * dz;
-        // 调用每玩家范围与重叠区计算，在该玩家实际近远切换之前准备好显示数据。
-        double handoverDistance = RVP_EntityTrackingRange.resolve(player, entity);
-        if (distanceSq < RVP_EntityTrackingRange.preparationDistanceSquared(handoverDistance)
-                || distanceSq > EXTENDED_RANGE_SQ) {
-            return false;
-        }
-        if (entity instanceof RVP_BulletEntity && distanceSq > UNCONDITIONAL_RANGE_SQ) {
+    /** 视觉授权按距离、归属、已有雷达发现和实际地表高度判定。 */
+    private static boolean isVisuallyEligible(ServerPlayer player, ServerLevel level, Entity entity,
+                                              double distanceSq, Set<Integer> radarDetectedIds) {
+        if (distanceSq > UNCONDITIONAL_RANGE_SQ
+                && !isOwnAmmo(player, entity) && !radarDetectedIds.contains(entity.getId())) {
             return false;
         }
         int groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                 entity.getBlockX(), entity.getBlockZ());
-        if (entity.getY() - groundY < MIN_AGL) {
-            return false;
-        }
-        return distanceSq <= UNCONDITIONAL_RANGE_SQ
-                || isOwnAmmo(player, entity)
-                || radarDetectedIds.contains(entity.getId());
+        return entity.getY() - groundY >= MIN_AGL;
     }
 
     /** 判断弹药是否由当前玩家或其所乘载具发射。 */

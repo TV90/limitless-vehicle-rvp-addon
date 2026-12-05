@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.vehicle.RVP_FcsState;
 import org.ywzj.rvp.weapon.core.RVP_FocusLockSnapState;
@@ -28,7 +29,7 @@ import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
  *
  * <p>安全说明：handler 只引用公共类（RVP_WeaponBase / RVP_WeaponData / 本体枚举），
  * 无任何 @OnlyIn(CLIENT) 类型；WeaponUnit 在公共数组已有 3 个既有 mixin（改脏状态
- * 与帧重算行为不变）。若当前武器非 RVP 或未配置覆盖，不干预返回值。</p>
+ * 与帧重算行为不变）。未声明传感器的武器站可以使用载具级默认值。</p>
  */
 @Mixin(value = WeaponUnit.class, remap = false)
 public class WeaponUnitSensorOverrideMixin {
@@ -46,13 +47,24 @@ public class WeaponUnitSensorOverrideMixin {
         // 如 AH64 导弹站的 ir/arh 组）或 Agent 代理——二者均非 RVP_WeaponBase，
         // 不解包会导致覆盖判定失败、站级静态值泄漏（表现为两种传感器并存）。
         AbstractVehicleWeapon<?> weapon = RVP_WeaponResolveHelper.currentPrimary(self);
-        if (!(weapon instanceof RVP_WeaponBase rvpWeapon)) {
+        if (weapon instanceof RVP_WeaponBase rvpWeapon) {
+            RVP_WeaponData data = rvpWeapon.getData();
+            WeaponUnitData.FireControlSensorType override = data.getFireControlSensorTypeOverride();
+            if (override != null) {
+                cir.setReturnValue(override);
+                return;
+            }
+        }
+        // 本体会把传感器查询委托给活动子站；保持委托，让子站先读取自身声明。
+        var current = self.getCurrentWeapon().orElse(null);
+        if (current != null && current.getWeaponUnit() != self) {
             return;
         }
-        RVP_WeaponData data = rvpWeapon.getData();
-        WeaponUnitData.FireControlSensorType override = data.getFireControlSensorTypeOverride();
-        if (override != null) {
-            cir.setReturnValue(override);
+        // 调用载具默认配置，只给未明确声明传感器的武器站补值。
+        var inherited = RVP_VehicleExtendedConfigManager.INSTANCE.get(self.getVehicle())
+                .inheritedFireControlSensor(self.getId());
+        if (inherited != null) {
+            cir.setReturnValue(inherited);
         }
     }
 

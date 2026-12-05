@@ -11,12 +11,14 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.countermeasure.RVP_JammingRuntime;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
 import org.ywzj.rvp.util.RVP_RadarContactHelper;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.network.Channel;
@@ -383,15 +385,23 @@ public final class RVP_ApsRuntimeManager {
         if (!(entity instanceof Projectile projectile) || !entity.isAlive() || entity == vehicle) {
             return false;
         }
+        // 探测、等待拦截及爆炸范围内的弹药使用同一实际口径门槛。
+        if (!isSupportedProjectileCaliber(projectile)) {
+            return false;
+        }
         double speed = projectile.getDeltaMovement().length();
         if (speed < config.projectileSpeedMin() || speed > config.projectileSpeedMax()) {
             return false;
         }
-        if (!config.excludeOwnerProjectile()) {
-            return true;
-        }
-        Entity owner = projectile.getOwner();
-        return owner != vehicle && !vehicle.getPassengers().contains(owner);
+        // 保留自身弹药的配置开关，同时排除同阵营其他载具的弹药。
+        return !RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)
+                || !config.excludeOwnerProjectile() && RVP_EcmIff.isOwnProjectile(vehicle, projectile);
+    }
+
+    /** 机枪弹按真实口径参与 APS 探测与拦截，40 毫米起生效。 */
+    public static boolean isSupportedProjectileCaliber(Projectile projectile) {
+        return !(projectile instanceof RVP_BaseBullet bullet)
+                || bullet.getWeaponKind() != RVP_EnumWeaponKind.MACHINEGUN || bullet.getCaliber() >= 40.0f;
     }
 
     private static Projectile getPendingTarget(AbstractVehicle vehicle, ApsState state, BoneApsConfig config) {

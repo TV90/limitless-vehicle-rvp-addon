@@ -217,6 +217,12 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             noteLaunchResult("SHOT_REJECTED", "NO_AIM_CONTEXT", 0);
             return false;
         }
+        // 调用数据化发射点选择，使同站的不同炮管/弹箱各自使用自己的出弹位置。
+        aimContexts = resolveConfiguredBoltAims(aimContexts);
+        if (aimContexts.isEmpty()) {
+            noteLaunchResult("SHOT_REJECTED", "INVALID_BOLT_INDICES", 0);
+            return false;
+        }
         // 先完成所有可能拒射的检查，并将本次使用的锁定目标固定下来。
         ApprovedShot approved = prepareShot(aimContexts, shooter);
         if (approved == null) {
@@ -257,6 +263,31 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
     }
 
     /** 发射前检查：只读取本次目标并提示拒射原因，不扣弹、不消费蓄力、不生成实体。 */
+    /** 使用真实安装站的枢轴和炮闩，保留开火请求原有的视线目标。 */
+    private List<AimContext> resolveConfiguredBoltAims(List<AimContext> aims) {
+        var indices = getData().getLaunchBoltIndices();
+        WeaponUnit station = getWeaponUnit();
+        if (indices.isEmpty() || station == null) {
+            return aims;
+        }
+        var bolts = station.getBolts();
+        int fired = Math.max(0, getMaxCapacity() - getRemainAmmo());
+        int count = Math.min(aims.size(), indices.size());
+        List<AimContext> resolved = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            Integer index = indices.get((fired + i) % indices.size());
+            if (index == null || index < 0 || index >= bolts.size()) {
+                return List.of();
+            }
+            // 调用本体炮闩世界变换，跟随本站俯仰和母炮塔旋转。
+            AimContext actual = station.aimContext(bolts.get(index));
+            actual.from = actual.from.add(getVehicle().getDeltaMovement());
+            actual.position = aims.get(i).position;
+            resolved.add(actual);
+        }
+        return resolved;
+    }
+
     @Nullable
     protected ApprovedShot prepareShot(List<AimContext> aimContexts, LivingEntity shooter) {
         RVP_WeaponData data = getData();

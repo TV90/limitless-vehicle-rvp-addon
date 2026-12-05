@@ -751,6 +751,7 @@
   "hud.ywzj_rvp.action.vehicle_status": "状态",
   "hud.ywzj_rvp.action.deployed_auxiliary": "已部署",
   "hud.ywzj_rvp.action.seeker": "导引头",
+  "hud.ywzj_rvp.action.laser_rangefinder": "激光测距",
   "hud.ywzj_rvp.action.fire_control_stable": "火控稳定",
   "hud.ywzj_rvp.action.fire_control_semi_auto": "火控半自动",
   "hud.ywzj_rvp.action.fire_control_off": "火控关闭",

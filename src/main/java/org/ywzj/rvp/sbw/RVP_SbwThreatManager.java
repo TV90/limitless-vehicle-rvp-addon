@@ -3,6 +3,7 @@ package org.ywzj.rvp.sbw;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
@@ -14,6 +15,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.compat.RVP_SuperbWarfareCompat;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
+import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.countermeasure.server.RVP_CountermeasureRuntimeManager;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
@@ -159,6 +161,11 @@ public final class RVP_SbwThreatManager {
         double cosThreshold = Math.cos(Math.toRadians(DECOY_HALF_ANGLE_DEG));
         for (Entity entity : level.getEntities().getAll()) {
             if (!(entity instanceof RVP_Decoy decoy) || !entity.isAlive()) {
+                continue;
+            }
+            // 热焰弹归属只在兼容弹体能报告发射者时参与筛选。
+            if (entity instanceof RVP_DecoyEntity ownedDecoy && missile instanceof Projectile projectile
+                    && ownedDecoy.isFriendlyTo(projectile)) {
                 continue;
             }
             RVP_EnumCountermeasureType type = decoy.rvp$decoyType();

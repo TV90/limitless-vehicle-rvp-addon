@@ -64,12 +64,22 @@ public class RVP_MissileOverlay implements IGuiOverlay {
         float fov = data.resolveLaunchOffAxisLockAngle();
         if (fov < 5f) return;
 
+        // 调用共享解析，把导引头图形对准参考武器站；未绑定时沿用弹着点显示。
+        WeaponUnit seekerStation = RVP_IrLockHelper.resolveLaunchSeekerDirectionStation(weaponUnit, data);
         double x = screenWidth * 0.5D;
         double y = screenHeight * 0.5D;
         boolean aimPointVisible = false;
         Vec3 weaponHitPosO = weaponUnit.weaponHitPosO;
         Vec3 weaponHitPos = weaponUnit.weaponHitPos;
-        if (weaponHitPos != null) {
+        if (seekerStation != null) {
+            Vec3 seekerDir = RVP_IrLockHelper.resolveIrBoresightDir(seekerStation, true);
+            Vec3 screenSeekerPos = VectorUtil.worldToScreen(weaponUnit.worldPivotPosition().add(seekerDir.scale(256)));
+            if (screenSeekerPos != null && screenSeekerPos.z >= 0) {
+                x = screenSeekerPos.x;
+                y = screenSeekerPos.y;
+                aimPointVisible = true;
+            }
+        } else if (weaponHitPos != null) {
             Vec3 screenHitPos = VectorUtil.worldToScreen(weaponHitPos);
             if (screenHitPos != null && screenHitPos.z >= 0) {
                 Vec3 screenHitPosO = weaponHitPosO != null ? VectorUtil.worldToScreen(weaponHitPosO) : null;
@@ -109,10 +119,10 @@ public class RVP_MissileOverlay implements IGuiOverlay {
         // off_axis_stacks_with_station_rotation 决定；绘制必须同源，否则判定跟炮塔转、
         // 圈却钉在中立安装轴（LAVAD 等把该开关设为 true 的非 HMD 红外弹会圈内脱锁）。
         boolean irHmdActive = RVP_ClientHmdState.getInstance().isIrHmd();
-        boolean stackWithStation = irHmdActive
+        boolean stackWithStation = seekerStation != null || (irHmdActive
                 ? RVP_ClientHmdState.getInstance().isIrOffAxisStacksWithStationRotation()
-                : data.resolveLaunchOffAxisStacksWithStationRotation();
-        Vec2 rot = weaponUnit.worldRot();
+                : data.resolveLaunchOffAxisStacksWithStationRotation());
+        Vec2 rot = (seekerStation == null ? weaponUnit : seekerStation).worldRot();
         Vec3 centerDir;
         Vec3 upDir;
         Vec3 downDir;

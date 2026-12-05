@@ -39,7 +39,7 @@ public class RVP_TargetingPodData {
     @SerializedName("write_gps_target")
     private boolean writeGPSTarget = true;
 
-    /** 标记共享给同队玩家的配置开关，无单位，默认 true；当前 getter 未见生产调用，共享范围须按待核对的实现偏差确认。 */
+    /** 标记共享给同队玩家的开关，默认 true；无队伍或关闭时仅标记者可见。 */
     @SerializedName("team_share")
     private boolean teamShare = true;
 

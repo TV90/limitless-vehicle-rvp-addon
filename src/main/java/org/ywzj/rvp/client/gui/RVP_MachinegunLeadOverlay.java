@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
+import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadProgrammer;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadSolution;
 import org.ywzj.rvp.client.lead.RVP_LeadSolution;
@@ -29,7 +30,8 @@ public class RVP_MachinegunLeadOverlay implements IGuiOverlay {
             return;
         }
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
-        if (weaponUnit != null && org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(weaponUnit)) {
+        if (weaponUnit != null && (org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(weaponUnit)
+                || RVP_LaserRangefinderClient.usesMode(weaponUnit))) {
             RVP_MachinegunLeadState.clear(weaponUnit);
             RVP_RightInfoStackOverlay.reportAhead(null);
             return;

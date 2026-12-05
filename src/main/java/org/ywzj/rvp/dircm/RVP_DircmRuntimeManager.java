@@ -9,6 +9,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.countermeasure.RVP_JammingRuntime;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
@@ -207,7 +208,12 @@ public final class RVP_DircmRuntimeManager {
             // 既有照射通道可继续持有虚拟弹，后续仍按原 UUID 和敌我规则校验。
             Entity target = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.resolve(vehicle.level(), channel.busyTargetId);
             // SBW 联动：被照射的 SBW 红外（guideType=0）导弹占用通道，光束期内持续偏转
-            if (RVP_SuperbWarfareCompat.isLoaded() && target != null && !target.isRemoved()
+            if (target instanceof Projectile projectile && RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)) {
+                // 已占用的照射通道也随弹药归属变化释放。
+                channel.busyTargetId = -1;
+                channel.chargeRemainTick = config.chargeTick();
+                changed = true;
+            } else if (RVP_SuperbWarfareCompat.isLoaded() && target != null && !target.isRemoved()
                     && RVP_SuperbWarfareCompat.isSbwMissile(target)
                     && RVP_SuperbWarfareCompat.getGuideType(target) == 0) {
                 if (channel.beamRemainTick <= 0 || !target.isAlive()
@@ -342,6 +348,10 @@ public final class RVP_DircmRuntimeManager {
             if (!RVP_SuperbWarfareCompat.isSbwMissile(entity)) {
                 continue;
             }
+            // 兼容弹药带有原版发射者时同样排除友方。
+            if (entity instanceof Projectile projectile && RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)) {
+                continue;
+            }
             // 仅干扰 SBW 红外制导（guideType=0）导弹；激光/指令制导（guideType=1）不受影响
             if (RVP_SuperbWarfareCompat.getGuideType(entity) != 0) {
                 continue;
@@ -397,7 +407,7 @@ public final class RVP_DircmRuntimeManager {
             if (!RVP_BaseAmmoCompat.isInfraredHoming(missile)) {
                 continue;
             }
-            if (RVP_BaseAmmoCompat.isFriendly(vehicle, missile)) {
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, missile)) {
                 continue;
             }
             Vec3 toTarget = missile.position().subtract(vehicle.position());
@@ -605,7 +615,7 @@ public final class RVP_DircmRuntimeManager {
                 continue;
             }
             // 排除本车发射/同阵营/己方乘客发射的弹药（参照 GunnerBrain 敌我判定语义）
-            if (isFriendlyProjectile(vehicle, bullet)) {
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, bullet)) {
                 continue;
             }
             Vec3 toTarget = entity.position().subtract(vehicle.position());
@@ -630,36 +640,6 @@ public final class RVP_DircmRuntimeManager {
             }
         }
         return best;
-    }
-
-    /**
-     * 判断弹体是否对 DIRCM 载具「友方/己方」——不干扰（不占用通道）。
-     * 参照 {@code GunnerBrain} 敌我判定语义，适配载具设备（无 gunner 上下文）：
-     * <ul>
-     *   <li>弹体 owner 是本载具（自己发射）；</li>
-     *   <li>弹体 owner 是本载具乘客（乘客发射）；</li>
-     *   <li>owner 是 GunnerEntity：同 faction 视为友方；</li>
-     *   <li>owner 与本载具同队伍（Team 联盟）视为友方。</li>
-     * </ul>
-     */
-    private static boolean isFriendlyProjectile(AbstractVehicle vehicle, RVP_BaseBullet bullet) {
-        Entity owner = bullet.getOwner();
-        if (owner == null) {
-            // 无 owner（如某些抛射体）：按发射载具判定
-            Entity shooter = bullet.getShooterVehicle();
-            return shooter == vehicle || (shooter != null && vehicle.getPassengers().contains(shooter));
-        }
-        if (owner == vehicle || vehicle.getPassengers().contains(owner)) {
-            return true;
-        }
-        if (owner instanceof org.ywzj.rvp.entity.gunner.GunnerEntity ownerGunner) {
-            // 友方/同队 gunner 发射的弹药不干扰；ENEMY faction 无差别攻击
-            org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction faction = ownerGunner.getProfileFaction();
-            return faction != null && faction != org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction.ENEMY;
-        }
-        net.minecraft.world.scores.Team vehicleTeam = vehicle.getTeam();
-        net.minecraft.world.scores.Team ownerTeam = owner.getTeam();
-        return vehicleTeam != null && ownerTeam != null && ownerTeam.isAlliedTo(vehicleTeam);
     }
 
     /**

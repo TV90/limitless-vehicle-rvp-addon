@@ -13,6 +13,7 @@ import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.util.RVP_AimPointResolver;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -60,17 +61,27 @@ public final class RVP_ClientWeaponTargets {
     public static Entity findInfraredTarget(WeaponUnit unit, float searchHalfAngle) {
         // 调用包装解包入口，兼容多弹种与子武器站。
         var weapon = RVP_WeaponResolveHelper.currentPrimaryRvp(unit);
-        if (weapon == null || !(unit.getVehicle().level() instanceof ClientLevel level)) {
+        if (weapon == null) {
             // 调用本体搜索，保留非 RVP 武器原有行为。
             return Infrared.findTarget(unit, searchHalfAngle);
         }
+        return findInfraredTarget(unit, weapon.getData(), searchHalfAngle);
+    }
+
+    /** 驻留搜索传入已解包的弹种，避免从发射挂点的武器列表重新取到另一种弹。 */
+    @Nullable
+    static Entity findInfraredTarget(WeaponUnit unit, RVP_WeaponData data, float searchHalfAngle) {
+        if (!(unit.getVehicle().level() instanceof ClientLevel level)) {
+            return null;
+        }
         Vec3 origin = unit.worldPivotPosition();
-        Vec3 direction = unit.worldVec();
+        // 调用共享搜索轴，以便候选初筛和服务器校验都能跟随参考站转动。
+        Vec3 direction = RVP_IrLockHelper.resolveIrAcquireDir(unit, data);
         Entity best = null;
         double bestAngle = Double.POSITIVE_INFINITY;
         // 调用合并候选入口；逐个校验后再排序，避免最近的无效目标挡住有效目标。
         for (Entity entity : entities(level)) {
-            if (weapon.getData().getGuidanceData().getGuidanceType()
+            if (data.getGuidanceData().getGuidanceType()
                     == org.ywzj.rvp.guidance.RVP_EnumGuidanceType.AIR
                     && !org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy.isAirInfraredCandidate(entity)) continue;
             // 调用弹体信号尺寸，保留原 InfraredSignatureMixin 对小型可探测弹药的放行规则。
@@ -86,7 +97,7 @@ public final class RVP_ClientWeaponTargets {
             Vec3 offset = RVP_AimPointResolver.resolveLargestObbCenter(entity).subtract(origin);
             double angle = Math.toDegrees(VectorUtil.angleBetween(offset, direction));
             if (angle <= searchHalfAngle && angle < bestAngle
-                    && RVP_IrLockHelper.isTargetWithinAcquireLimits(unit, entity, weapon.getData())) {
+                    && RVP_IrLockHelper.isTargetWithinAcquireLimits(unit, entity, data)) {
                 best = entity;
                 bestAngle = angle;
             }

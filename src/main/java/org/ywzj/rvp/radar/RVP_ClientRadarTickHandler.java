@@ -241,7 +241,8 @@ public final class RVP_ClientRadarTickHandler {
         Entity radarLocked = radar.getLockedEntity();
         if (radarLocked != null) {
             Entity canonicalLocked = resolveCanonicalTrackedEntity(radarLocked.getId(), clientLevel);
-            if (canonicalLocked != null && canonicalLocked != radarLocked) {
+            if (canonicalLocked != null && canonicalLocked != radarLocked
+                    && RVP_RadarSelfFilter.passesPhaseHeight(radar, canonicalLocked)) {
                 // 调用本体雷达探测写入接口，先把同 ID 接触切到新对象并刷新接触时间。
                 radar.detect(canonicalLocked);
                 // 调用本体雷达锁定接口，把硬锁从失效的近距实体/旧广播克隆迁移到新对象。
@@ -262,7 +263,7 @@ public final class RVP_ClientRadarTickHandler {
                 continue;
             }
             Entity canonical = resolveCanonicalTrackedEntity(current.getId(), clientLevel);
-            if (canonical == null || canonical == current) {
+            if (canonical == null || canonical == current || !RVP_RadarSelfFilter.passesPhaseHeight(radar, canonical)) {
                 continue;
             }
             detectedObject.entity = canonical;
@@ -395,7 +396,7 @@ public final class RVP_ClientRadarTickHandler {
             return;
         }
         int count = RVP_ChaffJamHelper.countDecoysNear(
-                extLocked, chaff.getRadarJamRadius(), org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType.CHAFF);
+                vehicle, extLocked, chaff.getRadarJamRadius(), org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType.CHAFF);
         if (count < chaff.getRadarJamCount()) {
             return;
         }
@@ -535,9 +536,7 @@ public final class RVP_ClientRadarTickHandler {
             RVP_RadarAmmoDebug.logScan(radar.getVehicle(), radar.getId(),
                     radar.getMaxScanDistance(), allEntities, localIds, detectedIds);
         }
-        for (Entity entity : entities) {
-            radar.detect(entity);
-        }
+        RVP_RadarScanHelper.publishScanContacts(radar, entities);
     }
 
     /** 客户端已加载实体 = 本地跟踪实体 ∪ 新鲜 serverEntities（去重），复刻本体 getClientLevelEntities 语义。 */

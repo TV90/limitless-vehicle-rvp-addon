@@ -4,17 +4,21 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.client.state.RVP_ClientHmdState;
 import org.ywzj.vehicle.client.render.util.Color;
 import org.ywzj.vehicle.client.render.util.GuiHelper;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+
+import java.util.function.Function;
 
 public class RVP_HmdOverlay {
 
@@ -27,6 +31,10 @@ public class RVP_HmdOverlay {
     /** 对地四角框整框边长：伺服前 22px，锁定后 12px（固定像素，不随视场投影放大）。 */
     private static final int GROUND_BRACKET_MAX_SIDE = 22;
     private static final int GROUND_BRACKET_LOCKED_SIDE = 12;
+    /** 开镜捕获锥的圆周采样数，用于计算投影后的外接框。 */
+    private static final int GROUND_SCAN_EDGE_SAMPLES = 16;
+    /** 范围框略淡于表示截获进度的中央四角框。 */
+    private static final int GROUND_SCAN_FRAME_COLOR = 0xBFFFFFFF;
     /** 对空 IR 捕获弧半径：伺服前 15px，dwell 满时 11px（初始半径维持旧固定值 15，不放大）。 */
     private static final int AIR_ARC_MAX_RADIUS = 15;
     private static final int AIR_ARC_LOCKED_RADIUS = 11;
@@ -132,7 +140,7 @@ public class RVP_HmdOverlay {
         if (weaponUnit == null) return;
         // 调用本项目 HMD 状态读取 IR 通道自己的目标，避免雷达硬锁写入共享 WeaponUnit
         // 锁定字段后被误判为 IR 锁定。
-        // [RVP] 2026-10-21（方案 D2）：对地锁定框+十字只认 armed——追踪期只画瞄准角框。
+        // 对地目标框和十字在 IR 正式锁定后显示。
         Entity locked = state.getIrArmedEntity();
         Camera camera = mc.gameRenderer.getMainCamera();
         Vec3 camPos = camera.getPosition();
@@ -195,6 +203,13 @@ public class RVP_HmdOverlay {
             // 未锁定：观瞄在屏幕中心，非观瞄跟随 HMD 方向（钳制后）
             int hx, hy;
             if (isScope) {
+                // 使用开镜扫描读取的武器站朝向和捕获全角，并沿用本体当前画面投影。
+                Rect2i scanFrame = projectGroundIrScanFrame(camPos, weaponUnit.worldVec(), state.getIrSeekerFov(),
+                        guiGraphics.guiWidth(), guiGraphics.guiHeight(), VectorUtil::worldToScreen);
+                if (scanFrame != null) {
+                    drawCornerBox(guiGraphics, scanFrame.getX(), scanFrame.getX() + scanFrame.getWidth(),
+                            scanFrame.getY(), scanFrame.getY() + scanFrame.getHeight(), GROUND_SCAN_FRAME_COLOR);
+                }
                 hx = mc.getWindow().getGuiScaledWidth() / 2;
                 hy = mc.getWindow().getGuiScaledHeight() / 2;
             } else {
@@ -219,6 +234,45 @@ public class RVP_HmdOverlay {
         if (labelX != Integer.MIN_VALUE) {
             drawAcquiringLabel(guiGraphics, labelX, labelY);
         }
+    }
+
+    /** 在镜头原点投影捕获锥边缘，只表现弹轴方向和扫描角，沿用当前开镜倍率。 */
+    @Nullable
+    static Rect2i projectGroundIrScanFrame(Vec3 cameraPos, Vec3 scanAxis, float fullFov,
+                                          int width, int height, Function<Vec3, Vec3> project) {
+        double halfFov = Math.toRadians(fullFov * 0.5);
+        Vec3 axis = scanAxis.normalize();
+        if (!(halfFov > 0.0 && halfFov < Math.PI / 2.0) || axis.lengthSqr() == 0.0) return null;
+
+        // 取垂直于弹轴的两个方向，高俯仰时换用另一参考向量。
+        Vec3 reference = Math.abs(axis.y) < 0.99 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
+        Vec3 horizontal = axis.cross(reference).normalize();
+        Vec3 vertical = horizontal.cross(axis);
+        double distance = 128.0;
+        double radius = distance * Math.tan(halfFov);
+        Vec3 center = cameraPos.add(axis.scale(distance));
+
+        double left = Double.POSITIVE_INFINITY, top = Double.POSITIVE_INFINITY;
+        double right = Double.NEGATIVE_INFINITY, bottom = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < GROUND_SCAN_EDGE_SAMPLES; i++) {
+            double angle = 2.0 * Math.PI * i / GROUND_SCAN_EDGE_SAMPLES;
+            Vec3 edge = center.add(horizontal.scale(radius * Math.cos(angle)))
+                    .add(vertical.scale(radius * Math.sin(angle)));
+            Vec3 screen = project.apply(edge);
+            if (!(screen.z > 0.0) || !Double.isFinite(screen.x) || !Double.isFinite(screen.y)) return null;
+            left = Math.min(left, screen.x);
+            right = Math.max(right, screen.x);
+            top = Math.min(top, screen.y);
+            bottom = Math.max(bottom, screen.y);
+        }
+
+        // 超出视口的边界仍留在屏幕外，并限制极端投影值，避免像素坐标溢出。
+        int x0 = Mth.floor(Mth.clamp(left, -width, 2.0 * width));
+        int x1 = Mth.ceil(Mth.clamp(right, -width, 2.0 * width));
+        int y0 = Mth.floor(Mth.clamp(top, -height, 2.0 * height));
+        int y1 = Mth.ceil(Mth.clamp(bottom, -height, 2.0 * height));
+        if (x0 >= width || x1 <= 0 || y0 >= height || y1 <= 0) return null;
+        return new Rect2i(x0, y0, x1 - x0, y1 - y0);
     }
 
     // ==================== IR HMD（对空）====================
@@ -286,7 +340,7 @@ public class RVP_HmdOverlay {
     // ==================== 通用 ====================
 
     private static void drawCornerBox(GuiGraphics gg, int left, int right, int top, int bottom, int color) {
-        int cl = Math.max(4, (right - left) / 4);
+        int cl = Math.max(4, Math.min(right - left, bottom - top) / 4);
         gg.fill(left, top, left + cl, top + 1, color);
         gg.fill(left, top, left + 1, top + cl, color);
         gg.fill(right - cl, top, right, top + 1, color);

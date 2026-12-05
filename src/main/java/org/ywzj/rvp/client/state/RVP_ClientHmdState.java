@@ -326,6 +326,13 @@ public class RVP_ClientHmdState {
         return irOffAxisStacksWithStationRotation;
     }
 
+    /** 调用公共离轴轴线，让 HMD 搜索、转交和保锁沿用发射前同一参考站。 */
+    public Vec3 irBoresightDirection(WeaponUnit weaponUnit) {
+        return irLaunchWeapon == null
+                ? RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irOffAxisStacksWithStationRotation)
+                : RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irLaunchWeapon);
+    }
+
     public float getIrLockMinHeight() {
         return irLockMinHeight;
     }
@@ -613,7 +620,7 @@ public class RVP_ClientHmdState {
 
         Vec3 rawHeadLook = VectorUtil.rotToVec(aimPitch, aimYaw).normalize();
         if (channels.isIrActive() && irGuideHeadMaxAngle > 0f) {
-            Vec3 weaponDir = RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irOffAxisStacksWithStationRotation);
+            Vec3 weaponDir = irBoresightDirection(weaponUnit);
             Vec3 hmdDir = VectorUtil.rotToVec(irSmoothPitch, irSmoothYaw).normalize();
             if (weaponDir.lengthSqr() > 1.0E-6) {
                 double currentAngle = angleBetweenDeg(weaponDir, hmdDir);
@@ -717,7 +724,7 @@ public class RVP_ClientHmdState {
         return RVP_IrLockHelper.isTargetWithinLimits(
                 weaponUnit,
                 target,
-                RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irOffAxisStacksWithStationRotation),
+                irBoresightDirection(weaponUnit),
                 Math.max(1f, irGuideHeadMaxAngle),
                 Math.max(0f, irSeekerRange),
                 irLockMinHeight
@@ -950,8 +957,7 @@ public class RVP_ClientHmdState {
             radar.setLockedEntity(bestTarget);
             weaponUnit.setLockedEntity(bestTarget);
             if (channels.isIrActive()) {
-                Vec3 irBoresight = RVP_IrLockHelper.resolveIrBoresightDir(
-                        weaponUnit, irOffAxisStacksWithStationRotation);
+                Vec3 irBoresight = irBoresightDirection(weaponUnit);
                 // [RVP] §46：IR 转交确认方向与瞄准点同源（最大 OBB 中心）
                 Vec3 targetDir = org.ywzj.rvp.util.RVP_AimPointResolver
                         .resolveLargestObbCenter(bestTarget)
@@ -985,7 +991,7 @@ public class RVP_ClientHmdState {
         return RVP_IrLockHelper.isTargetWithinLimits(
                 weaponUnit,
                 target,
-                RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irOffAxisStacksWithStationRotation),
+                irBoresightDirection(weaponUnit),
                 Math.max(1f, irGuideHeadMaxAngle),
                 Math.max(0f, irSeekerRange),
                 irLockMinHeight
@@ -1019,7 +1025,7 @@ public class RVP_ClientHmdState {
                 return;
             }
             Vec3 dir = toTarget.normalize();
-            Vec3 refDir = RVP_IrLockHelper.resolveIrBoresightDir(weaponUnit, irOffAxisStacksWithStationRotation);
+            Vec3 refDir = irBoresightDirection(weaponUnit);
             double offBoresightAngle = angleBetweenDeg(refDir, dir);
             if (!irUsesNewLaunchData && !RVP_IrLockHelper.isTargetWithinLimits(
                     weaponUnit,
@@ -1121,8 +1127,7 @@ public class RVP_ClientHmdState {
      * 把原始头瞄扫描方向钳制在 IR 机械离轴锥内；只供捕获扫描使用，HUD 仍使用平滑方向。
      */
     private Vec3 clampIrScanDirection(WeaponUnit weaponUnit, Vec3 rawHeadLook) {
-        Vec3 weaponDir = RVP_IrLockHelper.resolveIrBoresightDir(
-                weaponUnit, irOffAxisStacksWithStationRotation);
+        Vec3 weaponDir = irBoresightDirection(weaponUnit);
         if (weaponDir.lengthSqr() <= 1.0E-6 || rawHeadLook.lengthSqr() <= 1.0E-6
                 || irGuideHeadMaxAngle <= 0f) {
             return rawHeadLook;

@@ -29,7 +29,7 @@ public final class RVP_ClientVehicleSound {
         var entity = mc.level.getEntity(message.entityId());
         var vehicle = entity instanceof AbstractVehicle v && v.getUUID().equals(message.vehicleId()) ? v : null;
         var config = resolveDisplay(message.weaponId());
-        if (config != null) play(config, message.position(), vehicle);
+        if (config != null) play(config, message.position(), vehicle, false);
     }
     /** 复用本体 display 的换弹音，创建时就设置世界坐标，原版声音引擎按实际距离衰减。 */
     public static void playReload(AbstractVehicleWeapon<?> weapon) {
@@ -71,11 +71,11 @@ public final class RVP_ClientVehicleSound {
         }
     }
 
-    static boolean playLocalLaunch(VehicleFireEvent.Post event) {
+    static boolean playLocalLaunch(VehicleFireEvent.Post event, boolean center) {
         var config = config(event);
         if (config == null) return false;
         var weapon = RVP_WeaponResolveHelper.unwrap(event.getWeapon());
-        return play(config, weapon.getWeaponUnit().worldPivotPosition(), event.getVehicle());
+        return play(config, weapon.getWeaponUnit().worldPivotPosition(), event.getVehicle(), center);
     }
     static boolean willTakeOver(VehicleFireEvent.Post event) {
         var config = config(event);
@@ -102,7 +102,8 @@ public final class RVP_ClientVehicleSound {
         var event = mc.getSoundManager().getSoundEvent(config.soundAt(distance));
         return event != null && event.getWeight() > 0;
     }
-    private static boolean play(RVP_DisplayFireSound config, Vec3 position, @Nullable AbstractVehicle vehicle) {
+    private static boolean play(RVP_DisplayFireSound config, Vec3 position, @Nullable AbstractVehicle vehicle,
+                                boolean center) {
         if (!available(config, position)) return false;
         var mc = Minecraft.getInstance();
         double listener = mc.gameRenderer.getMainCamera().getPosition().distanceTo(position);
@@ -110,7 +111,12 @@ public final class RVP_ClientVehicleSound {
         // 范围外仍接管为静音，防本体 volume=4 把同一事件的可听距离再次放大；骑乘者保留相机相对听感。
         boolean rider = vehicle != null && mc.player != null && mc.player.getVehicle() == vehicle;
         if (listener > config.getMaxDistance() && !(rider && relative > 0)) return true;
-        if (relative > 0) {
+        if (center) {
+            // 调用本车观瞄枪声入口，保留 display 的采样选择、音量和音调，并套用座舱听距。
+            Vec3 centered = RVP_ClientMachineGunFireSound.centeredAtCockpit(position, relative > 0);
+            mc.getSoundManager().play(RVP_ClientMachineGunFireSound.centered(
+                    config.soundAt(listener), config.getVolume(), config.getPitch(), centered));
+        } else if (relative > 0) {
             var sound = new ConfiguredVehicleSound(config, listener, vehicle, position, relative);
             sound.tick(); sound.play();
         } else mc.getSoundManager().play(createPositionSound(config, listener, position));

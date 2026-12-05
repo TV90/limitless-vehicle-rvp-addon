@@ -43,7 +43,7 @@ public class ClientRadarActionMixin {
             Entity target = message.toEntityId < 0 ? null
                     : org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.resolve(level, message.toEntityId);
             if (message.action == ClientRadarAction.Action.DETECT) {
-                // 调用本体兼容的探测写入，仅额外拒绝自身，防旧客户端重新污染服务端表。
+                // 调用本体兼容的探测写入，服务端同时校验自身、相控阵高度与箔条容量。
                 RVP_RadarSelfFilter.detectNonSelf(weaponUnit, target);
                 return;
             }
@@ -51,8 +51,9 @@ public class ClientRadarActionMixin {
             if (lockRadar == null) {
                 return;
             }
-            // 自身锁定按无效目标处理，沿用既有解锁路径并清除待定锁。
-            if (target == null || RVP_RadarSelfFilter.isSelf(vehicle, target)) {
+            // 用服务端实体校验相控阵高度，拒绝客户端原生扫描产生的越界锁定。
+            if (target == null || RVP_RadarSelfFilter.isSelf(vehicle, target)
+                    || !RVP_RadarSelfFilter.passesPhaseHeight(lockRadar, target)) {
                 RVP_RadarRoleHelper.clearPendingRadarLock(weaponUnit);
                 RVP_RadarRoleHelper.clearAllRadarLocks(weaponUnit);
                 weaponUnit.setLockedEntity(null);

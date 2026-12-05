@@ -6,11 +6,15 @@ import net.minecraft.network.chat.Component;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.client.state.RVP_ApsHudState;
+import org.ywzj.rvp.client.state.RVP_ClientBoneModuleState;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.state.RVP_ClientMaintenanceState;
 import org.ywzj.rvp.client.state.RVP_CountermeasureHudState;
+import org.ywzj.rvp.client.state.RVP_DircmHudState;
 import org.ywzj.rvp.client.state.RVP_EcmActiveHudState;
+import org.ywzj.rvp.client.state.RVP_EcmHudState;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
@@ -22,6 +26,9 @@ import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.util.VehicleHudText;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 干扰物 / ECM / 快速维修 HUD（2026-10-21 重构：对齐本体新版 HUD 样式）。
@@ -89,8 +96,9 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
         // 地面载具速度行始终显示（用户 2026-09-27），故地面载具不因"无干扰物/ECM/维修"而跳过渲染
         boolean groundVehicle = !(vehicle instanceof RotaryWingVehicle)
                 && !(vehicle instanceof FixedWingVehicle);
+        List<DefenseRow> defenseRows = defenseRows(vehicle.getId());
         if (!groundVehicle && !hasFlare && !hasChaff && !hasSmoke && !hasEcm && maintenanceState == null
-                && !flareDestroyed && !chaffDestroyed && !smokeDestroyed) {
+                && !flareDestroyed && !chaffDestroyed && !smokeDestroyed && defenseRows.isEmpty()) {
             return;
         }
 
@@ -99,8 +107,6 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
             float centerX = layout.width() / 2f;
             float leftX = VehicleHudLayout.telemetryX(centerX);
             float rowH = VehicleHudLayout.ROW_HEIGHT;
-            boolean rotaryWing = vehicle instanceof RotaryWingVehicle;
-            boolean airborne = rotaryWing || vehicle instanceof FixedWingVehicle;
             int flareRemain = state == null ? 0 : state.flareRemain();
             int flareTotal = state == null ? 0 : state.flareTotal();
             int flareReload = state == null ? 0 : state.flareReloadRemain();
@@ -110,9 +116,10 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
             int smokeRemain = state == null ? 0 : state.smokeRemain();
             int smokeTotal = state == null ? 0 : state.smokeTotal();
             int smokeReload = state == null ? 0 : state.smokeReloadRemain();
-            if (airborne) {
+            float y;
+            if (!groundVehicle) {
                 // 飞行器：本体遥测固定 4 行（末行 TELEMETRY_Y + 3 * ROW_HEIGHT），本组紧接其下
-                float y = VehicleHudLayout.TELEMETRY_Y + 4f * rowH;
+                y = VehicleHudLayout.TELEMETRY_Y + 4f * rowH;
                 boolean airDecoyDrawn = false;
                 if (hasFlare || flareDestroyed) {
                     drawDecoyRow(guiGraphics, Component.translatable("gui.ywzj_rvp.hud.label_flare"),
@@ -141,13 +148,9 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
                             smokeRemain, smokeTotal, smokeReload);
                     y = smokeY + rowH;
                 }
-                if (maintenanceState != null) {
-                    // 维修行挂在干扰物组之后（烟雾缺失时自动递补其位置）
-                    drawMaintenanceRow(guiGraphics, maintenanceState, leftX, y);
-                }
             } else {
                 // 地面载具：速度行置顶（用户 2026-09-27），其后 ECM 置于烟雾下方；无烟雾时 ECM 递补烟雾位
-                float y = VehicleHudLayout.CENTER_Y + 10f;
+                y = VehicleHudLayout.CENTER_Y + 10f;
                 if (!RVP_ClientHitlState.isActive()) {
                     drawSpeedRow(guiGraphics, vehicle, leftX, y);
                     y += rowH;
@@ -174,13 +177,73 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
                     drawEcmRow(guiGraphics, vehicle, leftX, y);
                     y += rowH;
                 }
-                if (maintenanceState != null) {
-                    // 维修行递补干扰物/ECM 组末尾的空位
-                    drawMaintenanceRow(guiGraphics, maintenanceState, leftX, y);
-                }
+            }
+            // 和热焰弹、箔条共用本次绘制的行游标，缺省的系统自然不占行。
+            for (DefenseRow row : defenseRows) {
+                VehicleHudText.drawString(guiGraphics, row.text(), leftX, y, row.color(), false);
+                y += rowH;
+            }
+            if (maintenanceState != null) {
+                drawMaintenanceRow(guiGraphics, maintenanceState, leftX, y);
             }
         }
     }
+
+    /** 从已同步的防护状态构建共同遥测列中的行。 */
+    private static List<DefenseRow> defenseRows(int vehicleId) {
+        List<DefenseRow> rows = new ArrayList<>();
+        RVP_ApsHudState.Snapshot aps = RVP_ApsHudState.get(vehicleId);
+        if (aps != null && aps.ammoMax() > 0) {
+            rows.add(new DefenseRow(Component.literal("APS: " + aps.ammoCurrent() + "/" + aps.ammoMax()),
+                    aps.ammoCurrent() > 0 ? Color.GREEN : Color.RED));
+            int reloadTicks = Math.max(0, aps.reloadOneTick() - aps.reloadProgressTick());
+            rows.add(aps.ammoCurrent() >= aps.ammoMax()
+                    ? new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.aps_reload_none"), Color.GREEN)
+                    : new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.aps_reload", (reloadTicks + 19) / 20),
+                    Color.RED));
+        }
+
+        RVP_DircmHudState.Snapshot dircm = RVP_DircmHudState.get(vehicleId);
+        if (!RVP_ClientHitlState.isActive() && dircm != null && dircm.channels() != null) {
+            for (RVP_DircmHudState.ChannelSnapshot channel : dircm.channels()) {
+                String name = channel.displayName() != null && !channel.displayName().isBlank()
+                        ? channel.displayName() : channel.boneName();
+                if (channel.boneName() != null && !RVP_ClientBoneModuleState.isModuleActive(
+                        vehicleId, channel.boneName(), BoneModuleType.DIRCM)) {
+                    rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.dircm_destroyed", name), Color.RED));
+                } else if (channel.irradiating()) {
+                    rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.dircm_irradiating", name), Color.GREEN));
+                } else if (channel.charging()) {
+                    rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.dircm_charging", name,
+                            (channel.chargeRemainTick() + 19) / 20), Color.GRAY));
+                } else {
+                    rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.dircm_ready", name), Color.GREEN));
+                }
+            }
+        }
+
+        RVP_EcmHudState.Snapshot ecm = RVP_EcmHudState.get(vehicleId);
+        if (ecm != null && ecm.channels() != null && !ecm.channels().isEmpty()) {
+            boolean jamming = false;
+            int charge = 0;
+            for (RVP_EcmHudState.ChannelSnapshot channel : ecm.channels()) {
+                jamming |= channel.decoyCount() > 0;
+                charge = Math.max(charge, channel.chargeRemainTick());
+            }
+            if (jamming) {
+                rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.passive_ecm_jamming"), Color.GREEN));
+            } else if (charge > 0) {
+                rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.passive_ecm_charging",
+                        (charge + 19) / 20), Color.GRAY));
+            } else {
+                rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.passive_ecm_ready"), Color.GREEN));
+            }
+        }
+        return rows;
+    }
+
+    /** 同一行的译文和状态颜色。 */
+    private record DefenseRow(Component text, int color) {}
 
     // ==================== 行绘制（本体 telemetry 三段式） ====================
 

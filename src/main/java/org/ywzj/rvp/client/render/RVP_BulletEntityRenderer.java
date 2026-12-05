@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteAmmoVisualRenderer;
@@ -26,8 +27,10 @@ public class RVP_BulletEntityRenderer extends EntityRenderer<RVP_BulletEntity> {
         if (bullet.isParticleProjectileVisual()) {
             return;
         }
-        // 观瞄视角射弹原点分离：伪装期把弹体/曳光平移渲染为"从炮口射出"的平行弹道并平滑合流
-        RVP_SightFireDisguiseRender.applyDisguiseTranslate(bullet, poseStack, partialTicks);
+        // 叠加炮口伪装与位置包过渡，模型和镜内曳光共用当前绘制坐标。
+        Vec3 visualOffset = RVP_SightFireDisguiseRender.renderOffset(bullet, partialTicks)
+                .add(bullet.getClientRenderCorrection(partialTicks));
+        poseStack.translate(visualOffset.x, visualOffset.y, visualOffset.z);
         // 调用本项目通用 Bullet 绘制逻辑：非粒子模式继续绘制既有曳光弹体。
         VehicleProjectileRenderLogic.renderBullet(bullet, partialTicks, poseStack, bufferSource, packedLight);
     }

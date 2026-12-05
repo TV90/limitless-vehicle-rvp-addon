@@ -52,7 +52,7 @@ public class RVP_Network {
     /** 协议 53：追加当前 TV 操作者的高精度镜头姿态，客户端和专用服务端同时更新。 */
     /** 协议 58：同步运行期图像识别公式，保证实际锁定和 HUD 采用同一个表达式。 */
     /** 协议 59：普通远程弹体 NBT 增加显示飞行进度和一级燃尽刻，客户端与服务端须同版。 */
-    private static final String PROTOCOL = "59";
+    private static final String PROTOCOL = "61";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -559,5 +559,12 @@ public class RVP_Network {
         CHANNEL.messageBuilder(S2COpticalConfidenceFormula.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(S2COpticalConfidenceFormula::encode).decoder(S2COpticalConfidenceFormula::decode)
                 .consumerMainThread(S2COpticalConfidenceFormula::handle).add();
+        CHANNEL.messageBuilder(C2SLaserRangefinder.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(C2SLaserRangefinder::encode).decoder(C2SLaserRangefinder::decode)
+                .consumerMainThread(C2SLaserRangefinder::handle).add();
+        CHANNEL.messageBuilder(S2CRadarTargetHeights.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CRadarTargetHeights::encode)
+                .decoder(S2CRadarTargetHeights::decode)
+                .consumerMainThread(S2CRadarTargetHeights::handle).add();
     }
 }

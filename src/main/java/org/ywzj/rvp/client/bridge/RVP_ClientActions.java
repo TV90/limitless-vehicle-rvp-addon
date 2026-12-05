@@ -81,6 +81,16 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public double remoteRadarHeight(net.minecraft.world.entity.Entity target) {
+        return org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.height(target);
+    }
+
+    @Override
+    public void acceptRadarTargetHeights(org.ywzj.rvp.network.S2CRadarTargetHeights message) {
+        org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.receive(message);
+    }
+
+    @Override
     public void onFocusLockChanged(org.ywzj.vehicle.vehicle.part.WeaponUnit station) {
         // 调用普通观瞄输入清理，切换焦点后不能继承尚未接管的鼠标位移。
         RVP_ClientScopeTransition.clearMouse();
