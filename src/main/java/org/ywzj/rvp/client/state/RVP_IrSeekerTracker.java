@@ -125,13 +125,13 @@ public final class RVP_IrSeekerTracker {
         } else {
             float acquireHalfAngle = RVP_IrLockHelper.halfAngleFromFull(data.resolveLaunchSeekerFullFov());
             // 调用合并真实实体与远距代理的搜索，距离限制以当前武器配置为准。
-            best = RVP_ClientWeaponTargets.findInfraredTarget(geo, acquireHalfAngle);
+            best = RVP_ClientWeaponTargets.findInfraredTarget(geo, data, acquireHalfAngle);
             if (best != null && !RVP_IrLockHelper.isTargetWithinAcquireLimits(geo, best, data)) {
                 best = null;
             }
             // [RVP] 2026-11-01 轮廓伺服：中心点出锥但机体轮廓仍在锥内的目标，放宽搜索锥后按轮廓口径复核
             if (best == null) {
-                Entity outlineBest = RVP_ClientWeaponTargets.findInfraredTarget(geo,
+                Entity outlineBest = RVP_ClientWeaponTargets.findInfraredTarget(geo, data,
                         acquireHalfAngle + RVP_IrLockHelper.ACQUIRE_OUTLINE_SEARCH_MARGIN_DEG);
                 if (outlineBest != null
                         && RVP_IrLockHelper.isTargetWithinAcquireLimits(geo, outlineBest, data)) {

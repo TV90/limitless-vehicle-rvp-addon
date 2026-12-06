@@ -137,7 +137,14 @@ public final class RVP_OpticalTargeting {
         AABB box = target.getBoundingBox();
         Vec3 center = box.getCenter();
         if (!inView(view, center, distance, angle)) return new Contact(target, center, 0f);
+        return sampleVisibility(seeker, view, target, foreground, point -> true);
+    }
 
+    /** 共用五点可见度；被动传感器可在每条射线前排除客户端未知区块。 */
+    public static Contact sampleVisibility(Entity seeker, View view, Entity target,
+                                           List<AbstractVehicle> foreground, java.util.function.Predicate<Vec3> canSample) {
+        AABB box = target.getBoundingBox();
+        Vec3 center = box.getCenter();
         Vec3 side = view.forward().cross(new Vec3(0, 1, 0)).normalize()
                 .scale(Math.min(box.getXsize(), box.getZsize()) * 0.31);
         Vec3 up = new Vec3(0, box.getYsize() * 0.31, 0);
@@ -148,7 +155,8 @@ public final class RVP_OpticalTargeting {
         int visibleWeight = 0;
         for (int i = 0; i < points.length; i++) {
             Vec3 point = points[i];
-            if (clear(seeker, view.origin(), point) && !vehicleOccludes(target, view.origin(), point, foreground)) {
+            if (canSample.test(point) && clear(seeker, view.origin(), point)
+                    && !vehicleOccludes(target, view.origin(), point, foreground)) {
                 visible++;
                 // 中心占 60%，四角各占 10%；锁点仍取可见采样点的平均位置。
                 visibleWeight += i == 0 ? 6 : 1;
@@ -214,7 +222,7 @@ public final class RVP_OpticalTargeting {
         return RVP_OpticalConfidenceRuntime.server().score(contact.confidence(), size, lighting);
     }
 
-    private static double scopeApparentSize(Entity target, View view, float magnification) {
+    public static double scopeApparentSize(Entity target, View view, float magnification) {
         AABB box = target.getBoundingBox();
         Vec3 toTarget = box.getCenter().subtract(view.origin());
         Vec3 sight = toTarget.normalize();

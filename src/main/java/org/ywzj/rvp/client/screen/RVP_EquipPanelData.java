@@ -132,6 +132,15 @@ public final class RVP_EquipPanelData {
             out.add(new Category(I18n.get("gui.ywzj_rvp.equipment.cat_radar"), summary(radarRows), radarRows));
         }
 
+        // 被动红外模块沿用设备面板的受损状态、累计血量与维修队列。
+        for (BoneModuleType type : List.of(BoneModuleType.EODAS, BoneModuleType.IRST)) {
+            var rows = typeRows(vehicle, orderedBones, modules, bonesOfType(modules, type), type, entityId);
+            if (!rows.isEmpty()) {
+                out.add(new Category(I18n.get("gui.ywzj_rvp.module." + type.name().toLowerCase(java.util.Locale.ROOT)),
+                        summary(rows), rows));
+            }
+        }
+
         // [RVP] 炮管部件（2026-09-28）：骨模块含 BARREL 的骨（本体炮管骨命名约定
         // structure_bone + "_barrel"）；失效即整个炮管所在武器站禁止射击（累计伤害单档、
         // 无衰减永久）。失效行走辅助设备维修队列（快修恢复清累计）。

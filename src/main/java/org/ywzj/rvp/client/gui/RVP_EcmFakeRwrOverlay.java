@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
@@ -100,7 +99,8 @@ public class RVP_EcmFakeRwrOverlay implements IGuiOverlay {
             pose.pushPose();
             pose.translate(sx * (radius + 3), cz * (radius + 3), 0);
             pose.scale(0.6f, 0.6f, 1.0f);
-            gg.drawCenteredString(font, Component.literal(type), 0, 0, COLOR_GREEN);
+            // 调用真实 RWR 共用的窗口文字裁剪，避免机型标签只显示一部分。
+            RVP_EodasHudMask.drawRadarLabel(gg, font, type, 0, 0, COLOR_GREEN);
             pose.popPose();
         }
         pose.popPose();

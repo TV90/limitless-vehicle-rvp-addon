@@ -19,6 +19,10 @@ public class RVP_DetonateData {
     @SerializedName("explosion_data")
     private RVP_Explosion explosionData;
 
+    /** 爆心烟幕。留空时不生成，配置后仅在实际爆炸结算时生成一次。 */
+    @SerializedName("smoke_screen_data")
+    private SmokeScreenData smokeScreenData;
+
     /** 方块点火参数对象，无单位，默认 null；非空且点火概率为正、命中类型开关允许时执行，不配置则不点火。 */
     @SerializedName("fire_data")
     private FireEffectData fireData;
@@ -69,6 +73,10 @@ public class RVP_DetonateData {
 
     public boolean hasExplosion() {
         return explosionData != null && explosionData.explode;
+    }
+
+    public SmokeScreenData getSmokeScreenData() {
+        return smokeScreenData;
     }
 
     /** 是否配置了任意自定义落点效果（不含爆炸）。 */
@@ -156,6 +164,29 @@ public class RVP_DetonateData {
             return List.of();
         }
         return visualEffectData.stream().filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** 炮弹爆炸生成的烟幕采用现有 RVP 烟幕实体及红外遮蔽。 */
+    public static final class SmokeScreenData {
+        /** 云团各轴的完整边长，单位格，默认 5；有限正数才会生成。 */
+        @SerializedName("size")
+        private float size = 5.0F;
+
+        /** 爆炸后存活时长，单位 tick，默认 80；非正值关闭烟幕。 */
+        @SerializedName("lifetime_tick")
+        private int lifetimeTick = 80;
+
+        public float getSize() {
+            return size;
+        }
+
+        public int getLifetimeTick() {
+            return lifetimeTick;
+        }
+
+        public boolean isActive() {
+            return Float.isFinite(size) && size > 0.0F && lifetimeTick > 0;
+        }
     }
 
     public static class FireEffectData {

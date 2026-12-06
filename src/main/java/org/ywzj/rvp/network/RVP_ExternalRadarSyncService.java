@@ -224,12 +224,8 @@ public final class RVP_ExternalRadarSyncService {
                 continue;
             }
             List<Entity> detectedEntities = scanTargets(radarUnit, relayVehicle);
-            for (Entity entity : detectedEntities) {
-                if (!shouldIncludeTarget(launcher, relayVehicle, entity)) {
-                    continue;
-                }
-                radarUnit.detect(entity);
-            }
+            detectedEntities.removeIf(entity -> !shouldIncludeTarget(launcher, relayVehicle, entity));
+            RVP_RadarScanHelper.publishScanContacts(radarUnit, detectedEntities);
         }
     }
 

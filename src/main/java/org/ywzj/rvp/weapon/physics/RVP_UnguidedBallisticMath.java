@@ -1,6 +1,7 @@
 package org.ywzj.rvp.weapon.physics;
 
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_QuadraticAirDrag;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -33,6 +34,46 @@ public final class RVP_UnguidedBallisticMath {
         Vec3 nextPosition = position.add(velocity);
         Vec3 nextVelocity = velocity.scale(1.0D - friction).add(0.0D, -gravity, 0.0D);
         return new Step(nextPosition, nextVelocity);
+    }
+
+    /**
+     * 求静止测距点所需的初始炮口方向。X 分量积分单位初速的位移，Y 分量积分重力下坠。
+     * 子 tick 内沿当前速度直线前进，和炮弹的碰撞射段一致。
+     */
+    @Nullable
+    public static Vec3 solveCannonDirection(Vec3 displacement, Vec3 inheritedVelocity,
+                                           double speed, float friction, float gravity, int life) {
+        if (displacement.lengthSqr() < MIN_SPEED_SQUARED || !Double.isFinite(speed) || speed <= 0) {
+            return null;
+        }
+        Vec3 position = Vec3.ZERO;
+        Vec3 velocity = new Vec3(1, 0, 0);
+        double speedSquared = speed * speed;
+        for (int tick = 0; tick < life; tick++) {
+            Step next = stepCannon(position, velocity, friction, gravity);
+            if (requiredCannonVelocity(displacement, inheritedVelocity, next.position()).lengthSqr() <= speedSquared) {
+                double low = 0;
+                double high = 1;
+                for (int step = 0; step < 20; step++) {
+                    double middle = (low + high) * 0.5;
+                    Vec3 response = position.lerp(next.position(), middle);
+                    if (requiredCannonVelocity(displacement, inheritedVelocity, response).lengthSqr() > speedSquared) {
+                        low = middle;
+                    } else {
+                        high = middle;
+                    }
+                }
+                return requiredCannonVelocity(displacement, inheritedVelocity,
+                        position.lerp(next.position(), high)).normalize();
+            }
+            position = next.position();
+            velocity = next.velocity();
+        }
+        return null;
+    }
+
+    private static Vec3 requiredCannonVelocity(Vec3 displacement, Vec3 inheritedVelocity, Vec3 response) {
+        return displacement.subtract(0, response.y, 0).scale(1.0 / response.x).subtract(inheritedVelocity);
     }
 
     /** 对齐 {@code RVP_BaseBullet.tickBallisticMotion()} 的“先受力、后移动”单 Tick。 */

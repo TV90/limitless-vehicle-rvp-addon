@@ -41,6 +41,13 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private String ywzj_rvp$fireControlMode = "";
 
+    @Unique
+    private boolean ywzj_rvp$laserRangefinder;
+
+    /** 供客户端 CRT 绘制使用的线框样式。 */
+    @Unique
+    private String ywzj_rvp$scopeReticle;
+
     /** 预瞄圈火控三态开放子集；null（JSON 未配置）= 三种全有，掩码归一由消费端负责。 */
     @Unique
     private List<String> ywzj_rvp$fireControlModes;
@@ -97,6 +104,8 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     private void ywzj_rvp$init(WeaponUnitPojo pojo, CallbackInfo ci) {
         if (pojo instanceof WeaponUnitPojoExt ext) {
             this.ywzj_rvp$fireControlMode = ext.ywzj_rvp$getFireControlMode();
+            this.ywzj_rvp$laserRangefinder = ext.ywzj_rvp$usesLaserRangefinder();
+            this.ywzj_rvp$scopeReticle = ext.ywzj_rvp$getScopeReticle();
             this.ywzj_rvp$fireControlModes = ywzj_rvp$safeCopy(ext.ywzj_rvp$getFireControlModes());
             this.ywzj_rvp$rfOffAxisDeg = ext.ywzj_rvp$getRfOffAxisDeg();
             this.ywzj_rvp$fireControlOffAxisDeg = ext.ywzj_rvp$getFireControlOffAxisDeg();
@@ -190,6 +199,16 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private static List<String> ywzj_rvp$safeCopy(List<String> values) {
         return values == null ? List.of() : List.copyOf(values);
+    }
+
+    @Override
+    public boolean ywzj_rvp$usesLaserRangefinder() {
+        return ywzj_rvp$laserRangefinder;
+    }
+
+    @Override
+    public String ywzj_rvp$getScopeReticle() {
+        return ywzj_rvp$scopeReticle;
     }
 
     @Override

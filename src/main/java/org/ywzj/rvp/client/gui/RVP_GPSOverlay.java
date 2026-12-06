@@ -17,7 +17,6 @@ import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.client.render.util.Color;
-import org.ywzj.vehicle.client.render.util.GuiHelper;
 import org.ywzj.vehicle.util.VectorUtil;
 
 import java.util.ArrayList;
@@ -25,6 +24,11 @@ import java.util.List;
 
 /** GPS 炸弹目标标记；由 {@link RVP_OverlayRegistry} 注册在 CHAT_PANEL 之下，和本体 HUD 同层。 */
 public class RVP_GPSOverlay {
+
+    private static final int PREVIEW_RADIUS = 10;
+    private static final int TARGET_RADIUS = 12;
+    private static final int ARMED_RADIUS = 14;
+    private static final int MARKER_STROKE = 2;
 
     public static void render(GuiGraphics gg) {
         Minecraft mc = Minecraft.getInstance();
@@ -36,22 +40,16 @@ public class RVP_GPSOverlay {
             return;
         }
 
-        if (RVP_ClientGPSUtil.isGPSBombSelected()) {
-            Vec3 aimPos = RVP_ClientGPSUtil.raycastGPSTarget(mc);
-            if (aimPos != null) {
-                Vec3 screenAimPos = VectorUtil.worldToScreen(aimPos);
-                if (screenAimPos.z > 0) {
-                    PoseStack pose = gg.pose();
-                    pose.pushPose();
-                    pose.translate(screenAimPos.x, screenAimPos.y, 0);
-                    GuiHelper.drawCircle(pose, 0, 0, 5, Color.WHITE, 0.05f, 0f, 1f);
-                    pose.popPose();
-                }
-            }
-        }
-
         if (!RVP_ClientGPSUtil.isGPSBombSelected()) {
             return;
+        }
+        float markerScale = RVP_HitlReticleRenderer.scale(gg);
+        Vec3 aimPos = RVP_ClientGPSUtil.raycastGPSTarget(mc);
+        if (aimPos != null) {
+            Vec3 screenAimPos = VectorUtil.worldToScreen(aimPos);
+            if (screenAimPos.z > 0) {
+                drawGpsMarker(gg, screenAimPos, PREVIEW_RADIUS, markerScale, Color.WHITE);
+            }
         }
         if (!RVP_ClientGPSState.isActive()) {
             return;
@@ -75,22 +73,15 @@ public class RVP_GPSOverlay {
 
             boolean isNext = armedPoint != null && point.equals(armedPoint);
             int color = Color.WHITE;
-            int radius = 6;
             if (isNext) {
                 color = Color.GREEN;
-                radius = 7;
                 armedWorldPos = targetPos;
                 armedScreenPos = screenPos;
             } else if (isTargetedByInFlight(inFlightTargets, targetPos)) {
                 color = Color.AMMO_WARNING;
-                radius = 6;
             }
 
-            PoseStack pose = gg.pose();
-            pose.pushPose();
-            pose.translate(screenPos.x, screenPos.y, 0);
-            GuiHelper.drawCircle(pose, 0, 0, radius, color, 0.05f, 0f, 1f);
-            pose.popPose();
+            drawGpsMarker(gg, screenPos, isNext ? ARMED_RADIUS : TARGET_RADIUS, markerScale, color);
         }
 
         if (armedWorldPos == null || armedScreenPos == null) {
@@ -109,9 +100,28 @@ public class RVP_GPSOverlay {
         int w1 = font.width(line1);
         int w2 = font.width(line2);
         int w3 = font.width(line3);
-        gg.drawString(font, line1, (int) (armedScreenPos.x - w1 / 2f), (int) (armedScreenPos.y + 12), Color.GREEN, true);
-        gg.drawString(font, line2, (int) (armedScreenPos.x - w2 / 2f), (int) (armedScreenPos.y + 22), Color.GREEN, true);
-        gg.drawString(font, line3, (int) (armedScreenPos.x - w3 / 2f), (int) (armedScreenPos.y + 32), Color.GREEN, true);
+        int labelY = (int) (armedScreenPos.y + Math.max(12, ARMED_RADIUS * markerScale + 4));
+        gg.drawString(font, line1, (int) (armedScreenPos.x - w1 / 2f), labelY, Color.GREEN, true);
+        gg.drawString(font, line2, (int) (armedScreenPos.x - w2 / 2f), labelY + 10, Color.GREEN, true);
+        gg.drawString(font, line3, (int) (armedScreenPos.x - w3 / 2f), labelY + 20, Color.GREEN, true);
+    }
+
+    /** 四条角框留出目标视野，中心点指示实际坐标。 */
+    private static void drawGpsMarker(GuiGraphics gg, Vec3 screenPos, int radius, float scale, int color) {
+        int corner = radius / 2;
+        PoseStack pose = gg.pose();
+        pose.pushPose();
+        pose.translate(screenPos.x, screenPos.y, 0);
+        pose.scale(scale, scale, 1.0F);
+        for (int sign = -1; sign <= 1; sign += 2) {
+            int edge = sign < 0 ? -radius : radius - MARKER_STROKE;
+            gg.fill(-radius, edge, -radius + corner, edge + MARKER_STROKE, color);
+            gg.fill(radius - corner, edge, radius, edge + MARKER_STROKE, color);
+            gg.fill(edge, -radius, edge + MARKER_STROKE, -radius + corner, color);
+            gg.fill(edge, radius - corner, edge + MARKER_STROKE, radius, color);
+        }
+        gg.fill(-1, -1, 1, 1, color);
+        pose.popPose();
     }
 
     private static List<Vec3> collectInFlightBombTargets(Minecraft mc, LocalPlayer player) {

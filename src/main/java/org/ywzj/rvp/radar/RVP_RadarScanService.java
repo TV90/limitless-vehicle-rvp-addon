@@ -11,6 +11,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
+import org.ywzj.rvp.network.S2CRadarTargetHeights;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
@@ -56,9 +57,14 @@ public final class RVP_RadarScanService {
             if (event.phase == TickEvent.Phase.START) {
                 // 调用既有接触检查，在本体 tickTargets 之前续期；END 每两刻执行会被 100ms 寿命抢先清表。
                 tickAllContactHold(level);
-            } else if (tick % SCAN_INTERVAL_TICK == 0) {
+                continue;
+            }
+            if (tick % SCAN_INTERVAL_TICK == 0) {
                 // 调用既有低频扫描，仅发现新目标，避免保活修复把全量扫描改为每刻执行。
                 scanLevel(level);
+            }
+            if (tick % S2CRadarTargetHeights.INTERVAL_TICKS == 0) {
+                RVP_RadarHeightSync.broadcast(level);
             }
         }
     }
@@ -139,6 +145,11 @@ public final class RVP_RadarScanService {
      * 表内条目由 {@link #tickAllContactHold} 高频保活，补扫只负责发现新目标。 */
     private static final int PLAYER_SCAN_INTERVAL_TICK = 20;
 
+    static boolean isPlayerScanDue(int serverTick, int vehicleId) {
+        int rounds = PLAYER_SCAN_INTERVAL_TICK / SCAN_INTERVAL_TICK;
+        return Math.floorMod(serverTick / SCAN_INTERVAL_TICK + vehicleId, rounds) == 0;
+    }
+
     private static void scanLevel(ServerLevel level) {
         int serverTick = level.getServer().getTickCount();
         for (Entity entity : level.getEntities().getAll()) {
@@ -156,7 +167,7 @@ public final class RVP_RadarScanService {
                 // 多雷达载具（如 ps1sm 搜索+跟踪双雷达）的搜索雷达服务端表恒空 →
                 // 远程可见性同步（读服务端表）在 >1024 格外漏掉搜索雷达独占的目标。
                 // 此处按载具错相节流补扫，把目标写回各自雷达的服务端探测表。
-                if ((serverTick + vehicle.getId()) % PLAYER_SCAN_INTERVAL_TICK != 0) {
+                if (!isPlayerScanDue(serverTick, vehicle.getId())) {
                     continue;
                 }
                 scanGunnerRadars(vehicle);
@@ -203,9 +214,7 @@ public final class RVP_RadarScanService {
                 RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
                 RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, targets, allEntities);
             }
-            for (Entity target : targets) {
-                radar.detect(target);
-            }
+            RVP_RadarScanHelper.publishScanContacts(radar, targets);
         }
     }
 }

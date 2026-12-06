@@ -174,7 +174,8 @@ public final class RVP_AimPointResolver {
             case BARREL_DAMAGED -> 0.5D;
             case TURRET_TRAVERSE_DAMAGED -> 0.5D;
             case ENGINE_DAMAGED -> 0.45D;
-            case ERA, MAINTENANCE -> 0.0D;
+            // 机身绑定的光电模块不改变已有武器的模块瞄准权重。
+            case ERA, MAINTENANCE, EODAS, IRST -> 0.0D;
         };
     }
 

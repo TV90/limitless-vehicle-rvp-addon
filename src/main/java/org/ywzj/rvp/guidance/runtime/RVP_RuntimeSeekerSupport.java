@@ -11,6 +11,7 @@ import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
+import org.ywzj.rvp.guidance.RVP_SeekerTargetFilter;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.radar.RVP_RadarScanHelper;
@@ -63,7 +64,7 @@ final class RVP_RuntimeSeekerSupport {
             boolean acquire
     ) {
         // 捕获与持续跟踪共用归属门，指定目标不能绕过自由搜索的友方弹药过滤。
-        if (!org.ywzj.rvp.guidance.RVP_SeekerTargetFilter.allows(projectile, target)) return null;
+        if (!RVP_SeekerTargetFilter.allows(projectile, target)) return null;
         // AIR 主动红外不允许把雷达指定的箔条套成自主捕获或继续跟踪。
         if (type == RVP_EnumGuidanceType.AIR && !RVP_AirSeekerPolicy.isAirInfraredCandidate(target)) return null;
         // 反舰导引头（2026-10-05 用户需求）：仅截获阶段（acquire）过滤——目标 RCS 综合值
@@ -159,7 +160,7 @@ final class RVP_RuntimeSeekerSupport {
         Vec3 pos = projectile.position();
         // O(实体) 遍历已加载实体，替代 Radar.scanTargets 的 ±range 立方体 getEntities（O(箱子截面)）
         for (Entity entity : all) {
-            if (!org.ywzj.rvp.guidance.RVP_SeekerTargetFilter.allows(projectile, entity)
+            if (!RVP_SeekerTargetFilter.allows(projectile, entity)
                     || !entity.isAlive() || entity == projectile.getShooterVehicle()
                     || (!(entity instanceof RVP_BaseBullet) && entity.getBoundingBox().getSize() < 1)
                     || !isRadarScannable(entity)) {
@@ -205,7 +206,8 @@ final class RVP_RuntimeSeekerSupport {
         for (Entity entity : all) {
             if (!(entity instanceof RVP_Decoy decoy)
                     || decoy.rvp$decoyType() != RVP_EnumCountermeasureType.CHAFF
-                    || !entity.isAlive()) {
+                    || !entity.isAlive()
+                    || !RVP_SeekerTargetFilter.allows(projectile, entity)) {
                 continue;
             }
             if (entity.distanceToSqr(projectile) > range * range) {
@@ -252,7 +254,7 @@ final class RVP_RuntimeSeekerSupport {
         for (Entity entity : all) {
             if (entity == projectile.getShooterVehicle() || !entity.isAlive()
                     || entity instanceof AbstractVehicle vehicle && vehicle.isDestroyed()
-                    || !org.ywzj.rvp.guidance.RVP_SeekerTargetFilter.allows(projectile, entity)) {
+                    || !RVP_SeekerTargetFilter.allows(projectile, entity)) {
                 continue;
             }
             // 归属由统一过滤器处理，AIR 另外检查弹种和红外信号。

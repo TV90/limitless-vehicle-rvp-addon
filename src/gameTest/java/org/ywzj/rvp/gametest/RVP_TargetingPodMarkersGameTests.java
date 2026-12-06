@@ -1,0 +1,150 @@
+package org.ywzj.rvp.gametest;
+
+import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
+import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
+import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
+import org.ywzj.rvp.weapon.core.RVP_TargetingPodWeapon;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitPojo;
+import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.pojo.AimContext;
+
+import java.util.List;
+import java.util.UUID;
+
+@GameTestHolder(RVP_MOD.MOD_ID)
+@PrefixGameTestTemplate(false)
+public class RVP_TargetingPodMarkersGameTests {
+
+    /** 同维度的两队各自得到自己的坐标，加入他队后只看到新队伍的标记。 */
+    @GameTest(template = "empty", batch = "rvp_targeting_pod")
+    public static void blockMarksStayWithTheirTeam(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var owner = player(level, "rvp_pod_owner");
+        var ally = player(level, "rvp_pod_ally");
+        var enemy = player(level, "rvp_pod_enemy");
+        var unteamed = player(level, "rvp_pod_solo");
+        var scores = level.getScoreboard();
+        var blue = scores.addPlayerTeam("rvp_pod_blue");
+        var red = scores.addPlayerTeam("rvp_pod_red");
+        Vec3 point = Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO));
+        Vec3 enemyPoint = point.add(1, 0, 0);
+        Vec3 privatePoint = point.add(0, 0, 1);
+        long expires = level.getGameTime() + 2;
+        try {
+            scores.addPlayerToTeam(owner.getScoreboardName(), blue);
+            scores.addPlayerToTeam(ally.getScoreboardName(), blue);
+            scores.addPlayerToTeam(enemy.getScoreboardName(), red);
+            RVP_MarkedTargetManager.markBlock(owner, point, expires, true);
+            helper.assertTrue(point.equals(blockPos(ally)), "同队玩家未收到方块标记");
+            helper.assertTrue(blockPos(enemy) == null && blockPos(unteamed) == null,
+                    "敌对或无队玩家看到了方块标记");
+
+            RVP_MarkedTargetManager.markBlock(enemy, enemyPoint, expires, true);
+            RVP_MarkedTargetManager.markBlock(owner, privatePoint, expires, false);
+            helper.assertTrue(privatePoint.equals(blockPos(owner)) && point.equals(blockPos(ally)),
+                    "关闭共享的标记影响了队友的标记");
+            helper.assertTrue(enemyPoint.equals(blockPos(enemy)), "敌方标记被其他队伍覆盖");
+            scores.addPlayerToTeam(ally.getScoreboardName(), red);
+            helper.assertTrue(enemyPoint.equals(blockPos(ally)), "换队后没有按新阵营计算可见坐标");
+            for (ServerLevel anotherLevel : level.getServer().getAllLevels()) {
+                if (anotherLevel != level) {
+                    var otherDimension = new FakePlayer(anotherLevel, owner.getGameProfile());
+                    helper.assertTrue(blockPos(otherDimension) == null, "方块标记跨维度泄漏");
+                }
+            }
+        } finally {
+            scores.removePlayerTeam(blue);
+            scores.removePlayerTeam(red);
+        }
+        helper.runAfterDelay(3, () -> {
+            RVP_MarkedTargetManager.tick(level);
+            helper.assertTrue(blockPos(owner) == null, "方块标记到期后仍可见");
+            helper.succeed();
+        });
+    }
+
+    /** 用实际吊舱射击入口扫描近距离的玩家和生物，并验证网络快照携带世界坐标。 */
+    @GameTest(template = "empty", batch = "rvp_targeting_pod")
+    public static void entityScanIncludesPlayerAndMobPositions(GameTestHelper helper) throws ReflectiveOperationException {
+        ServerLevel level = helper.getLevel();
+        var owner = player(level, "rvp_pod_scanner");
+        Vec3 start = Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO)).add(0, 5, 0);
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, start.add(0, -2, 0));
+        var target = RVP_MissileAlertGameTests.listen(level, "rvp_pod_target", start.add(0, 0, 4));
+        var cow = EntityType.COW.create(level);
+        try {
+            // 眼睛在锥内，脚底在窄锥外。分别验证玩家和生物类别。
+            target.player().setPos(start.add(0.05, -target.player().getEyeHeight(), 4));
+            cow.setPos(start.add(-0.05, -cow.getEyeHeight(), 5));
+            cow.setNoAi(true);
+            helper.assertTrue(level.addFreshEntity(cow), "测试目标未加入世界");
+            var pojo = new WeaponUnitPojo();
+            pojo.id = "targeting_pod_test";
+            var unit = new WeaponUnit(0, vehicle, new WeaponUnitData(pojo));
+            var data = GsonUtil.GSON.fromJson("""
+                    {"targeting_pod_data":{"mode":"entity","spot_range":10,"spot_angle":5,
+                    "mark_duration":20,"target_filter":["player","living"]}}
+                    """, RVP_WeaponData.class);
+            data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_targeting_pod"));
+            data.setWeaponKind(RVP_EnumWeaponKind.TARGETING_POD);
+            var weapon = new RVP_TargetingPodWeapon(vehicle, unit, 0, data, "targeting_pod_test");
+            weapon.setRemainAmmo(1);
+            var aim = new AimContext();
+            aim.from = start;
+            aim.direction = Vec2.ZERO;
+            helper.assertTrue(weapon.shoot(List.of(aim), owner), "实体吊舱未执行扫描");
+
+            var snapshotBuilder = RVP_TacticalRevealSyncService.class.getDeclaredMethod("buildSnapshot", ServerPlayer.class);
+            snapshotBuilder.setAccessible(true);
+            var snapshot = (S2CTacticalRevealSnapshot) snapshotBuilder.invoke(null, owner);
+            var buffer = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                S2CTacticalRevealSnapshot.encode(snapshot, buffer);
+                var decoded = S2CTacticalRevealSnapshot.decode(buffer);
+                helper.assertTrue(decoded.markedEntries.size() == 2, "服务端未同时标记玩家和生物");
+                for (var entity : List.of(target.player(), cow)) {
+                    Vec3 head = new Vec3(entity.getX(), entity.getBoundingBox().maxY + 0.8, entity.getZ());
+                    helper.assertTrue(decoded.markedEntries.stream()
+                            .anyMatch(entry -> entry.entityId() == entity.getId() && entry.pos().equals(head)),
+                            "客户端未追踪实体时无法从快照取得标记位置");
+                }
+            } finally {
+                buffer.release();
+            }
+        } finally {
+            target.close();
+            cow.discard();
+            vehicle.discard();
+        }
+        helper.succeed();
+    }
+
+    private static FakePlayer player(ServerLevel level, String name) {
+        return new FakePlayer(level, new GameProfile(UUID.randomUUID(), name));
+    }
+
+    private static Vec3 blockPos(ServerPlayer player) {
+        var mark = RVP_MarkedTargetManager.getMarkedBlock(player);
+        return mark != null ? mark.pos() : null;
+    }
+}

@@ -1,8 +1,11 @@
 package org.ywzj.rvp.radar;
 
+import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
@@ -16,6 +19,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
+import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
@@ -24,15 +29,29 @@ import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
 
 /** 执行真实 START 事件、本体过期清理及硬锁检查，复现首次发射卡顿后全表消失的时序。 */
 class RVP_RadarContactHoldOrderTest {
+    @Test
+    void playerRadarGetsOneServerScanPerSecondForEveryEntityId() {
+        for (int vehicleId = 1; vehicleId <= 20; vehicleId++) {
+            int scans = 0;
+            // 服务端只在四刻轮次调用扫描，错相后每台车都必须轮到一次。
+            for (int tick = 0; tick < 20; tick += 4) {
+                if (RVP_RadarScanService.isPlayerScanDue(tick, vehicleId)) scans++;
+            }
+            assertEquals(1, scans, "vehicle id " + vehicleId);
+        }
+    }
+
     /** 测试结束后恢复本体客户端上下文。 */ private LocalVehiclePlayer previousPlayer;
     /** 只提供实体身份、时间与平地高度的无窗口世界。 */ private TestLevel level;
     /** 当前玩家的载机。 */ private TestVehicle vehicle;
@@ -46,6 +65,8 @@ class RVP_RadarContactHoldOrderTest {
         previousPlayer = LocalVehiclePlayer.instance;
         level = environment(TestLevel.class);
         level.live = new HashMap<>();
+        level.terrainLoaded = true;
+        level.terrain = RVP_RadarTestChunkCache.create(() -> level.terrainLoaded, 75);
         write(Level.class, level, "isClientSide", true);
         vehicle = environment(TestVehicle.class);
         vehicle.setId(71);
@@ -116,6 +137,41 @@ class RVP_RadarContactHoldOrderTest {
         assertNull(radar.getLockedEntity(), "保活不得把现有 TWS 航迹升级为硬锁");
     }
 
+    @Test void emptyClientChunkDoesNotPassHeightGateDespiteWorldReportingItLoaded() {
+        Vec3 center = target.getBoundingBox().getCenter();
+        assertEquals(25.0, RVP_RadarScanHelper.loadedHeightAboveGround(level, center), 1E-6);
+        level.terrainLoaded = false;
+        assertTrue(level.hasChunkAt(BlockPos.containing(center)), "使用原版 ClientLevel 的区块存在判断");
+        assertTrue(Double.isNaN(RVP_RadarScanHelper.loadedHeightAboveGround(level, center)));
+
+        RVP_ClientRadarTickHandler.onClientTickStart(new TickEvent.ClientTickEvent(TickEvent.Phase.START));
+        assertTrue(radar.getDetectedEntities().isEmpty());
+    }
+
+    @Test void chaffChoosesFourReturnsAndDropsPreviousSweepWithoutDroppingOtherContacts() {
+        TestDecoy close = chaff(80, 100);
+        TestDecoy mid = chaff(81, 600);
+        TestDecoy far = chaff(82, 1000);
+        TestDecoy limit = chaff(83, 1800);
+        TestDecoy closeAlternative = chaff(84, 200);
+        TestDecoy midAlternative = chaff(85, 700);
+        TestDecoy farAlternative = chaff(86, 1100);
+        TestDecoy old = chaff(87, 1600);
+        radar.detect(old);
+        List<Entity> detected = new ArrayList<>();
+        RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, detected,
+                List.of(closeAlternative, midAlternative, farAlternative, close, mid, far, limit));
+        assertEquals(List.of(close, mid, far, limit), detected);
+        RVP_RadarScanHelper.publishScanContacts(radar, detected);
+        assertEquals(Set.of(72, 80, 81, 82, 83), radar.getDetectedEntities().keySet());
+        assertFalse(RVP_RadarScanHelper.hasRoomForContact(radar, old), "客户端回写不能重新累积到第五枚箔条");
+        assertTrue(RVP_RadarScanHelper.hasRoomForContact(radar, close));
+        detected.clear();
+        RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, detected, List.of(closeAlternative, old));
+        RVP_RadarScanHelper.publishScanContacts(radar, detected);
+        assertEquals(Set.of(72, 84, 87), radar.getDetectedEntities().keySet());
+    }
+
     @Test void mechanicalRadarKeepsBaseExpiration() {
         data.phase = false;
         RVP_ClientRadarTickHandler.onClientTickStart(new TickEvent.ClientTickEvent(TickEvent.Phase.START));
@@ -153,13 +209,27 @@ class RVP_RadarContactHoldOrderTest {
         return result;
     }
 
+    private TestDecoy chaff(int id, double z) {
+        TestDecoy result = environment(TestDecoy.class);
+        result.setId(id);
+        write(Entity.class, result, "level", level);
+        write(Entity.class, result, "position", new Vec3(0, 100, z));
+        write(Entity.class, result, "bb", new AABB(-.1, 99.9, z - .1, .1, 100.1, z + .1));
+        return result;
+    }
+
     /** 客户端世界环境；不构造窗口、区块或网络连接。 */
     private static final class TestLevel extends ClientLevel {
         /** 当前被原生跟踪的实体。 */ private Map<Integer, Entity> live;
+        private boolean terrainLoaded;
+        private ClientChunkCache terrain;
         private TestLevel() { super(null, null, null, null, 2, 2, null, null, false, 0); }
         @Override public Entity getEntity(int id) { return live.get(id); }
         @Override public long getGameTime() { return 100; }
-        @Override public int getHeight(Heightmap.Types type, int x, int z) { return 0; }
+        @Override public ClientChunkCache getChunkSource() { return terrain; }
+        @Override public int getHeight(Heightmap.Types type, int x, int z) {
+            throw new AssertionError("雷达应通过真实区块取得地形高度");
+        }
     }
 
     /** 只提供载机工作状态，部件检查仍执行生产代码。 */
@@ -201,6 +271,12 @@ class RVP_RadarContactHoldOrderTest {
         /** 是否模拟目标已经死亡。 */ private boolean dead;
         private TestTarget() { super(null, 0, 0, 0); }
         @Override public boolean isAlive() { return !dead; }
+    }
+
+    /** 箔条类型为测试输入，扫描与航迹写入使用实际生产逻辑。 */
+    private static final class TestDecoy extends RVP_DecoyEntity {
+        private TestDecoy() { super((EntityType<?>) null, null); }
+        @Override public RVP_EnumCountermeasureType rvp$decoyType() { return RVP_EnumCountermeasureType.CHAFF; }
     }
 
     /** 独立 JUnit 不加载 Mixin，显式提供当前 schema 的相控阵扩展接口。 */

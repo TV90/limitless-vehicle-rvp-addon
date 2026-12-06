@@ -1,5 +1,6 @@
 package org.ywzj.rvp.debug;
 
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
@@ -14,11 +15,14 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.countermeasure.RVP_JammingRuntime;
 import org.ywzj.rvp.vehicle.BoneApsConfig;
 import org.ywzj.rvp.vehicle.BoneDircmConfig;
+import org.ywzj.rvp.vehicle.BoneInfraredSearchConfig;
 import org.ywzj.rvp.vehicle.BoneJammerConfig;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -38,6 +42,7 @@ import java.util.UUID;
  *       粒子类型 {@code SOUL_FIRE_FLAME}（蓝色）。</li>
  *   <li>DIRCM 干扰锥（{@link BoneDircmConfig}）：{@code resolveFacing} 前向 + {@code scan_fov/2} 半角 + {@code detect_radius}，
  *       粒子类型 {@code END_ROD}（激光白）。</li>
+ *   <li>EODAS / IRST：使用配置的球面扫描范围和机体姿态，显示紫色边界。</li>
  * </ul>
  * 粒子直接以 {@link ClientboundLevelParticlesPacket} 发送给指定玩家，不广播。
  */
@@ -46,6 +51,10 @@ public final class RVP_CoverageDebug {
 
     /** 锥体轮廓刷新间隔（tick），0.5 秒左右刷新一次保证轮廓连续。 */
     private static final long COVERAGE_REFRESH_INTERVAL = 10L;
+
+    /** 紫色粒子同时标识 EODAS 和 IRST 的被动红外覆盖。 */
+    private static final DustParticleOptions INFRARED_DUST =
+            new DustParticleOptions(new Vector3f(0.65F, 0.16F, 1.0F), 1.25F);
 
     private static final Set<UUID> ENABLED = new HashSet<>();
 
@@ -139,6 +148,63 @@ public final class RVP_CoverageDebug {
                 drawCone(level, player, origin, facing, cfg.halfAngleDeg(), cfg.detectRadius(), ParticleTypes.END_ROD);
             }
         }
+
+        // 读取和实际扫描同源的骨、视场与距离；停止绘制损坏的设备。
+        for (var mount : RVP_VehicleHitboxFactorManager.INSTANCE.resolveInfraredSearchDevices(vehicle)) {
+            if (RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), mount.bone(), mount.type())) {
+                drawInfraredCoverage(player, mount.origin(vehicle), vehicle.rotYXZ(), mount.config());
+            }
+        }
+    }
+
+    /** 全向设备绘制三条大圆，定向设备绘制球面扇区的四条边以及顶点连线。 */
+    private static void drawInfraredCoverage(ServerPlayer player, Vec3 origin, Quaternionf rotation,
+                                             BoneInfraredSearchConfig cfg) {
+        double radius = cfg.range();
+        if (cfg.isOmnidirectional()) {
+            for (int i = 0; i < 72; i++) {
+                double angle = i * 5;
+                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, angle, 0), radius);
+                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, 0, angle), radius);
+                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, 90, angle), radius);
+            }
+            for (int yaw = 0; yaw < 360; yaw += 90) {
+                drawInfraredRay(player, origin, rotation, yaw, 0, radius);
+            }
+            drawInfraredRay(player, origin, rotation, 0, -90, radius);
+            drawInfraredRay(player, origin, rotation, 0, 90, radius);
+            return;
+        }
+
+        double halfYaw = cfg.yawHalfAngle();
+        for (int i = 0; i <= 32; i++) {
+            double yaw = -halfYaw + (2.0 * halfYaw * i / 32.0);
+            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.minPitch()), radius);
+            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.maxPitch()), radius);
+        }
+        for (int i = 1; i < 24; i++) {
+            double pitch = cfg.minPitch() + ((cfg.maxPitch() - cfg.minPitch()) * i / 24.0);
+            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, -halfYaw, pitch), radius);
+            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, halfYaw, pitch), radius);
+        }
+        drawInfraredRay(player, origin, rotation, -halfYaw, cfg.minPitch(), radius);
+        drawInfraredRay(player, origin, rotation, -halfYaw, cfg.maxPitch(), radius);
+        drawInfraredRay(player, origin, rotation, halfYaw, cfg.minPitch(), radius);
+        drawInfraredRay(player, origin, rotation, halfYaw, cfg.maxPitch(), radius);
+    }
+
+    private static void drawInfraredRay(ServerPlayer player, Vec3 origin, Quaternionf rotation,
+                                        double yaw, double pitch, double radius) {
+        Vec3 direction = BoneInfraredSearchConfig.direction(rotation, yaw, pitch);
+        // 二次间距使近机边界也可见，同时限制长程调试的粒子数量。
+        for (int i = 1; i < 32; i++) {
+            double fraction = i / 32.0;
+            spawnInfrared(player, origin, direction, radius * fraction * fraction);
+        }
+    }
+
+    private static void spawnInfrared(ServerPlayer player, Vec3 origin, Vec3 direction, double radius) {
+        spawnParticle(player, INFRARED_DUST, origin.add(direction.scale(radius)));
     }
 
     /** APS 锥顶点与运行时判定同源：传感器骨最大 cube 的实时 OBB 中心，缺失时回退车体中心。 */

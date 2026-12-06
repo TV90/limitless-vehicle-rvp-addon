@@ -1,0 +1,18 @@
+{
+  "vertex": "ywzj_rvp:eodas_window",
+  "fragment": "ywzj_rvp:eodas_window",
+  "attributes": ["Position", "UV0"],
+  "samplers": [
+    { "name": "Sampler0" },
+    { "name": "Sampler1" },
+    { "name": "Sampler2" },
+    { "name": "Sampler3" }
+  ],
+  "uniforms": [
+    { "name": "OutputSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+    { "name": "CaptureOrigin", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "CaptureSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+    { "name": "Aperture", "type": "float", "count": 4, "values": [1.0, 1.0, 0.1, 0.1] },
+    { "name": "Mode", "type": "int", "count": 1, "values": [0] }
+  ]
+}

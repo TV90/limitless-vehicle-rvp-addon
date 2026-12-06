@@ -63,6 +63,8 @@ public final class RVP_ScopeViewSyncClient {
         LocalPlayer player = mc.player;
         Level level = mc.level;
         if (player == null || level == null) {
+            org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.tick(null);
+            org.ywzj.rvp.client.firecontrol.RVP_LaserIntent.sample(null);
             reset();
             return;
         }
@@ -95,6 +97,10 @@ public final class RVP_ScopeViewSyncClient {
             lastPartUnitIndex = partUnitIndex;
             nextHeartbeatGameTime = gameTime + HEARTBEAT_TICKS;
         }
+        WeaponUnit localStation = inScope ? LocalVehiclePlayer.instance.getWeaponUnit() : null;
+        org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.tick(localStation);
+        // 装表完成后记录炮塔两种方向，激光意图圈从同一客户端刻做插值。
+        org.ywzj.rvp.client.firecontrol.RVP_LaserIntent.sample(localStation);
         adaptScopeCrosshair(player, level, inScope, vehicleId, partUnitIndex);
     }
 
@@ -128,6 +134,7 @@ public final class RVP_ScopeViewSyncClient {
         RVP_WeaponData weaponData = weapon != null && weapon.getData() instanceof RVP_WeaponData data ? data : null;
         WeaponUnit muzzleUnit = weapon == null ? null : weapon.getWeaponUnit();
         if (station == null || RVP_ClientFcsState.isDestroyed(station)
+                || org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.usesMode(station)
                 || weaponData == null || !marchable(weaponData.getWeaponKind())
                 || muzzleUnit == null || muzzleUnit.getBolts().isEmpty()) {
             // 条件失效：清上一帧覆写表，本体原逻辑自然接管（准星与实际出弹点一致——无覆盖时同为炮口）

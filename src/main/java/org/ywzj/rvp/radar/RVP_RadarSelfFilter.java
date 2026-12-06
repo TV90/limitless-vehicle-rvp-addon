@@ -1,6 +1,7 @@
 package org.ywzj.rvp.radar;
 
 import net.minecraft.world.entity.Entity;
+import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
@@ -24,12 +25,26 @@ public final class RVP_RadarSelfFilter {
         targets.removeIf(target -> isSelf(owner, target));
     }
 
-    /** 服务端沿用本体主雷达 DETECT 写入规则，仅拒绝自身目标。 */
+    public static boolean isPhaseRadar(RadarUnit radar) {
+        return radar.getData() instanceof RadarUnitDataExt ext
+                && "phase".equalsIgnoreCase(ext.ywzj_rvp$getScanAnimationMode());
+    }
+
+    public static boolean passesPhaseHeight(RadarUnit radar, Entity target) {
+        return !isPhaseRadar(radar) || RVP_RadarScanHelper.isWithinScanHeight(
+                radar, target, target.getBoundingBox().getCenter());
+    }
+
+    /** 服务端按本体主雷达路由接收 DETECT，同时校验相控阵高度与箔条容量。 */
     public static void detectNonSelf(WeaponUnit weapon, Entity target) {
-        // 调用本体载具归属与主雷达入口，不改变多雷达探测包原有的路由规则。
         if (target == null || isSelf(weapon.getVehicle(), target)) return;
         RadarUnit radar = weapon.getMainRadarUnit();
-        if (radar != null) radar.detect(target);
+        if (radar == null) return;
+        // 本体的客户端探测可能先于 RVP 相控阵过滤上报，服务端使用同一离地高度门校验。
+        if (!passesPhaseHeight(radar, target)) {
+            return;
+        }
+        if (RVP_RadarScanHelper.hasRoomForContact(radar, target)) radar.detect(target);
     }
 
     /** 清除已污染的航迹和硬锁，避免相控阵接触保活或近远对象接管把自身目标长期保留下来。 */

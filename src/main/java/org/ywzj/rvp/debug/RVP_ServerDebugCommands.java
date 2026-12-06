@@ -587,7 +587,7 @@ public final class RVP_ServerDebugCommands {
                                 .then(Commands.literal("on").executes(ctx -> {
                                     RVP_CoverageDebug.setEnabled(ctx.getSource().getPlayerOrException().getUUID(), true);
                                     ctx.getSource().sendSuccess(() ->
-                                            Component.literal("[RVP] 已开启探测范围可视化（干扰机=黄色锥体，APS=蓝色锥体）"), false);
+                                            Component.literal("[RVP] 已开启范围可视化（干扰机=黄，APS=蓝，DIRCM=白，EODAS/IRST=紫）"), false);
                                     return 1;
                                 }))
                                 .then(Commands.literal("off").executes(ctx -> {

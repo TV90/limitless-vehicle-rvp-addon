@@ -4,6 +4,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
+import org.ywzj.rvp.vehicle.RVP_VehicleMultiWeapons;
 import org.ywzj.vehicle.all.AllItems;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
@@ -93,12 +94,20 @@ public final class RVP_GunnerAmmoSelector {
 
     private static void collectLeaves(VehicleMultiWeapons multi, List<Integer> prefix, List<LeafPath> out) {
         List<AbstractVehicleWeapon<?>> subWeapons = multi.getSubWeapons();
+        // 调用改装槽的互斥配置，AI 只在玩家已经安装的两组弹种间换弹。
+        boolean fixedVariants = multi instanceof RVP_VehicleMultiWeapons grouped && grouped.hasAmmoExclusions();
         for (int index = 0; index < subWeapons.size(); index++) {
             AbstractVehicleWeapon<?> sub = subWeapons.get(index);
             List<Integer> path = new ArrayList<>(prefix);
             path.add(index);
             if (sub instanceof VehicleMultiWeapons nested) {
-                collectLeaves(nested, path, out);
+                if (fixedVariants) {
+                    LeafPath installed = currentLeaf(nested);
+                    path.addAll(installed.path());
+                    out.add(new LeafPath(List.copyOf(path), installed.weapon()));
+                } else {
+                    collectLeaves(nested, path, out);
+                }
             } else {
                 out.add(new LeafPath(List.copyOf(path), sub));
             }

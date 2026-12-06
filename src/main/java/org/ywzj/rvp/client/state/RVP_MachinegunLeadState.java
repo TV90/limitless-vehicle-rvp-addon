@@ -134,7 +134,9 @@ public final class RVP_MachinegunLeadState {
      * 预瞄圈未显示"时屏幕上会一个圈都没有，比留着抖动的意图圈更糟。</p>
      */
     public static boolean isLeadIndicatorVisible(@Nullable WeaponUnit weaponUnit, float partialTick) {
-        if (weaponUnit == null || weaponUnit.getVehicle() == null) {
+        if (weaponUnit == null || weaponUnit.getVehicle() == null
+                || RVP_ClientFcsState.isDestroyed(weaponUnit)
+                || org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
             return false;
         }
         if (RVP_MachinegunLeadSolver.resolveCurrentWeaponData(weaponUnit) == null) {

@@ -4,6 +4,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState.Caption;
+import org.ywzj.rvp.client.state.RVP_ClientOpticalState.ReticleLayout;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState.ScreenBox;
 
 import java.util.HashSet;
@@ -17,6 +18,30 @@ import static org.ywzj.rvp.client.state.RVP_ClientOpticalState.displayedConfiden
 import static org.ywzj.rvp.guidance.RVP_OpticalTargeting.canDisplay;
 
 class RVP_OpticalHudConfidenceTest {
+    @Test
+    void reticleLengthsAndProjectedCenterAreIndependentOfGuiScale() {
+        var small = ReticleLayout.forSize(1919, 1079, 960, 540);
+        var large = ReticleLayout.forSize(1919, 1079, 480, 270);
+        assertEquals(small.length(540), large.length(540));
+        assertEquals(small.length(2), large.length(2));
+        assertEquals(small.pixelX(480.0), large.pixelX(240.0));
+        assertEquals(small.pixelY(270.0), large.pixelY(135.0));
+    }
+
+    @Test
+    void reticleUsesOneScaleForBothAxesAndKeepsAVisibleStroke() {
+        var hd = ReticleLayout.forSize(1920, 1080, 960, 540);
+        var wide = ReticleLayout.forSize(2560, 1080, 640, 270);
+        var uhd = ReticleLayout.forSize(3840, 2160, 960, 540);
+        var narrow = ReticleLayout.forSize(480, 720, 480, 720);
+        assertEquals(540, hd.length(540));
+        assertEquals(hd.length(540), wide.length(540));
+        assertEquals(hd.length(270), wide.length(270));
+        assertEquals(2 * hd.length(12), uhd.length(12));
+        assertEquals(135, narrow.length(540));
+        assertEquals(1, narrow.length(2));
+    }
+
     @Test
     void overlappingCaptionsStayInPlaceWithOnlyExposedPixelsVisible() {
         var low = new ScreenBox(15, 5, 60, 14);

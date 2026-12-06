@@ -60,7 +60,7 @@ class RVP_VirtualMissileTargetsTest {
     }
 
     @Test
-    void radarKeepsAspectDistanceAndTrackingWhileVirtualTerrainHeightIsDisabled() {
+    void radarKeepsAspectDistanceAndTrackingWithoutMissileTerrainHeight() {
         Probe p = probe(new Vec3(300, 100, 0));
         ProbeRadar radar = radar(p.level);
         for (Vec3 velocity : List.of(new Vec3(-4, 0, 0), new Vec3(0, 0, 4), new Vec3(4, 0, 0))) {
@@ -73,10 +73,10 @@ class RVP_VirtualMissileTargetsTest {
         assertTrue(scanned(radar, p.target, false));
         p.real.setDeltaMovement(new Vec3(0, 0, 4));
         p.real.setPos(300, 10, 0);
-        assertFalse(scanned(radar, p.real, false), "真实弹仍保留最低离地高度限制");
         p.target.setPos(300, 10, 0);
         p.level.forbidTerrainQueries();
-        assertTrue(scanned(radar, p.target, false), "关闭后虚拟弹忽略最低离地高度，且不得查询高度图");
+        assertTrue(scanned(radar, p.real, false), "真实导弹的雷达扫描不依赖地表高度");
+        assertTrue(scanned(radar, p.target, false), "虚拟导弹的雷达扫描不依赖地表高度");
         p.target.setPos(300, 100, 0); radar.targetAim = new Vec2(0, 30);
         assertFalse(scanned(radar, p.target, true), "机械扫描线尚未扫到");
         assertTrue(scanned(radar, p.target, false), "相控阵不要求机械扫描线");

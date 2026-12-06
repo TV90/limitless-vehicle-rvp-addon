@@ -76,6 +76,13 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
     @SerializedName("ccip_average_launch_points")
     private boolean ccipAverageLaunchPoints = false;
 
+    /**
+     * 当前武器在本站 bolts 中使用的零基索引，按列出的顺序轮流发射。缺省使用武器站原有发射点。
+     * 同站具备多个枪口或独立弹箱且发射点不共用时，由服务端按当前弹量选择。
+     */
+    @SerializedName("rvp_bolt_indices")
+    private java.util.List<Integer> launchBoltIndices;
+
     /** 落点爆炸与自定义效果对象，无单位，默认使用完整默认对象；对应碰撞或引信引爆路径生效，null 回退默认对象。 */
     @SerializedName("detonate_data")
     private RVP_DetonateData detonateData = new RVP_DetonateData();
@@ -222,6 +229,10 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
 
     public RVP_FuseData getFuseData() {
         return fuseData == null ? new RVP_FuseData() : fuseData;
+    }
+
+    public java.util.List<Integer> getLaunchBoltIndices() {
+        return launchBoltIndices == null ? java.util.List.of() : launchBoltIndices;
     }
 
     public RVP_CollisionData getCollisionData() {

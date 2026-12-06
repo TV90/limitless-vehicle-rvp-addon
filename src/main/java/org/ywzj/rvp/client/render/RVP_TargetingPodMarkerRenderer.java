@@ -1,41 +1,28 @@
 package org.ywzj.rvp.client.render;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix4f;
-import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.gui.RVP_HitlReticleRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
+import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
 import org.ywzj.vehicle.client.render.util.GuiHelper;
 import org.ywzj.vehicle.util.VectorUtil;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * 目标指示吊舱标记渲染器：
  * <ul>
- *   <li>实体头顶倒三角（3D 世界空间）：红(敌对)/白(中立)/蓝(友方)</li>
- *   <li>方块标记红圈+玩家名（2D 屏幕空间，抄 GPS 炸弹 overlay 渲染）</li>
+ *   <li>实体头顶倒三角，红色为敌对、白色为中立、蓝色为友方。</li>
+ *   <li>方块标记红圈及标记者名称。</li>
  * </ul>
  */
-@Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = net.minecraftforge.api.distmarker.Dist.CLIENT)
 public final class RVP_TargetingPodMarkerRenderer {
 
     private static final int COLOR_FRIENDLY = 0xFF2B6CFF;
@@ -45,24 +32,7 @@ public final class RVP_TargetingPodMarkerRenderer {
 
     private RVP_TargetingPodMarkerRenderer() {}
 
-    /** 实体头顶倒三角：3D 世界空间渲染 */
-    @SubscribeEvent
-    public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return;
-        }
-        ResourceLocation dim = mc.level.dimension().location();
-        PoseStack poseStack = event.getPoseStack();
-        Vec3 cameraPos = event.getCamera().getPosition();
-
-        renderEntityMarkers(mc, dim, poseStack, cameraPos);
-    }
-
-    /** 方块标记红圈+玩家名：2D 屏幕空间渲染（参考 GPS 炸弹 overlay）；由 RVP_OverlayRegistry 注册在 CHAT_PANEL 之下。 */
+    /** 将实体和方块位置投影到由 RVP_OverlayRegistry 注册的 HUD 图层。 */
     public static void renderOverlay(GuiGraphics gg) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
@@ -72,6 +42,7 @@ public final class RVP_TargetingPodMarkerRenderer {
             return;
         }
         ResourceLocation dim = mc.level.dimension().location();
+        renderEntityMarkers(gg, mc, dim);
         List<S2CMarkedBlockSync.MarkedBlockEntry> blocks =
                 RVP_ClientMarkedBlockState.getMarkedBlocks(dim);
         if (blocks.isEmpty()) {
@@ -109,61 +80,37 @@ public final class RVP_TargetingPodMarkerRenderer {
         }
     }
 
-    private static void renderEntityMarkers(Minecraft mc, ResourceLocation dim,
-                                            PoseStack poseStack, Vec3 cameraPos) {
-        Map<Integer, Integer> iffMap = RVP_ClientTacticalRevealState.getMarkedEntityIffMap(dim);
-        if (iffMap.isEmpty()) {
-            return;
-        }
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        RenderSystem.disableDepthTest();
-
-        for (Map.Entry<Integer, Integer> entry : iffMap.entrySet()) {
-            Entity entity = mc.level.getEntity(entry.getKey());
-            if (entity == null || !entity.isAlive()) {
+    private static void renderEntityMarkers(GuiGraphics gg, Minecraft mc, ResourceLocation dim) {
+        float scale = RVP_HitlReticleRenderer.scale(gg);
+        for (S2CTacticalRevealSnapshot.MarkedEntry entry : RVP_ClientTacticalRevealState.getMarkedEntries(dim)) {
+            Entity entity = mc.level.getEntity(entry.entityId());
+            if (entity != null && !entity.isAlive()) {
                 continue;
             }
-            int iffType = entry.getValue();
-            int color = iffToColor(iffType);
-
-            Vec3 markerPos = new Vec3(
-                    entity.getX(),
-                    entity.getBoundingBox().maxY + 0.8,
-                    entity.getZ()
-            );
-            double dist = cameraPos.distanceTo(markerPos);
-            if (dist > 512.0) {
+            // 就近追踪时使用插值坐标，超出客户端实体追踪范围时使用服务端头顶坐标。
+            Vec3 markerPos = entity == null ? entry.pos()
+                    : entity.getPosition(mc.getFrameTime()).add(0, entity.getBoundingBox().maxY - entity.getY() + 0.8, 0);
+            Vec3 screenPos = VectorUtil.worldToScreen(markerPos);
+            if (screenPos.z <= 0 || screenPos.x < 0 || screenPos.x >= gg.guiWidth()
+                    || screenPos.y < 0 || screenPos.y >= gg.guiHeight()) {
                 continue;
             }
-            float scale = Mth.clamp(0.04f * (48.0f / (float) Math.max(1.0, dist)), 0.02f, 0.15f);
-
-            int a = (color >>> 24) & 0xFF;
-            int r = (color >>> 16) & 0xFF;
-            int g = (color >>> 8) & 0xFF;
-            int b = color & 0xFF;
-
-            poseStack.pushPose();
-            poseStack.translate(markerPos.x - cameraPos.x, markerPos.y - cameraPos.y, markerPos.z - cameraPos.z);
-            poseStack.mulPose(mc.gameRenderer.getMainCamera().rotation());
-            poseStack.scale(scale, scale, scale);
-
-            // 倒三角形
-            BufferBuilder buffer = Tesselator.getInstance().getBuilder();
-            buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
-            Matrix4f mat = poseStack.last().pose();
-            buffer.vertex(mat, 0.0f, 0.8f, 0.0f).color(r, g, b, a).endVertex();
-            buffer.vertex(mat, -0.7f, -0.5f, 0.0f).color(r, g, b, a).endVertex();
-            buffer.vertex(mat, 0.7f, -0.5f, 0.0f).color(r, g, b, a).endVertex();
-            BufferUploader.drawWithShader(buffer.end());
-
-            poseStack.popPose();
+            drawEntityMarker(gg, screenPos.x, screenPos.y, scale, entry.iffType());
         }
+    }
 
-        RenderSystem.enableDepthTest();
-        RenderSystem.disableBlend();
+    /** 固定按视口缩放的倒三角，顶点指向标记位置。 */
+    public static void drawEntityMarker(GuiGraphics gg, double x, double y, float scale, int iffType) {
+        int color = iffToColor(iffType);
+        PoseStack pose = gg.pose();
+        pose.pushPose();
+        pose.translate(x, y, 0);
+        pose.scale(scale, scale, 1.0F);
+        for (int row = -6; row < 0; row++) {
+            int halfWidth = -row;
+            gg.fill(-halfWidth, row, halfWidth, row + 1, color);
+        }
+        pose.popPose();
     }
 
     private static int iffToColor(int iffType) {

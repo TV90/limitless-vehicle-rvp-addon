@@ -1,10 +1,12 @@
 package org.ywzj.rvp.entity.projectile;
 
+import com.google.common.collect.ImmutableList;
 import io.netty.buffer.Unpooled;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -24,8 +26,11 @@ import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.visual.RVP_RocketFlameRuntimeTuning;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
+import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,6 +45,98 @@ class RVP_ProjectileDisplayProgressTest {
         // 调用会话覆盖和授权清理，避免测试互相继承视觉状态。
         RVP_RocketFlameRuntimeTuning.resetAll();
         RVP_ClientRemoteAmmoVisualState.clear();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void cannonPositionCorrectionIsSpreadAcrossItsTrackingInterval(boolean teleport) throws ReflectiveOperationException {
+        var bullet = new RVP_BulletEntity(RVP_Entities.RVP_BULLET.get(), clientWorld(100));
+        Vec3 previous = new Vec3(0, 100, 10);
+        Vec3 correction = new Vec3(0, 2, 15);
+        Vec3 received = previous.add(correction);
+        bullet.setPos(previous);
+        bullet.setDeltaMovement(0.0, 0.0, 12.0);
+        // ClientLevel 在实体 Tick 前同时记录渲染插值和实体查询的上一刻位置。
+        bullet.setOldPosAndRot();
+        bullet.lerpTo(received.x, received.y, received.z, 0, 0, 1, teleport);
+
+        // 按实体 Tick 的实际顺序调用本体位置校正及 RVP 渲染过渡。
+        var applyPacket = AmmoEntity.class.getDeclaredMethod("tickLerp");
+        applyPacket.setAccessible(true);
+        applyPacket.invoke(bullet);
+        var updateCorrection = RVP_BulletEntity.class.getDeclaredMethod("updateClientRenderCorrection");
+        updateCorrection.setAccessible(true);
+        updateCorrection.invoke(bullet);
+        int interval = bullet.getType().updateInterval();
+        assertEquals(received, bullet.position());
+        assertEquals(0.0, bullet.getPosition(0.5f).add(bullet.getClientRenderCorrection(0.5f))
+                .distanceTo(previous.add(correction.scale(0.5 / interval))), 1E-6);
+
+        for (int tick = 1; tick < interval; tick++) updateCorrection.invoke(bullet);
+        assertEquals(0.0, bullet.getClientRenderCorrection(1.0f).length(), 1E-6);
+
+        bullet.setOldPosAndRot();
+        Vec3 second = received.add(correction);
+        bullet.lerpTo(second.x, second.y, second.z, 0, 0, 1, teleport);
+        applyPacket.invoke(bullet);
+        updateCorrection.invoke(bullet);
+        assertTrue(bullet.getClientRenderCorrection(1.0f).lengthSqr() > 0.0);
+        bullet.applyBounceVisualState(second, new Vec3(0, 1, 10), 0, 0, 0);
+        assertEquals(Vec3.ZERO, bullet.getClientRenderCorrection(0.5f));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void cannonSpawnExcludesTheLaunchingVehicleEvenBeforeItIsTracked(boolean vehicleTracked) {
+        var server = RVP_ProjectileSimulationLevel.create(0, null);
+        var client = clientWorld(100);
+        var sourceVehicle = launchVehicle(41);
+        var launcher = launchVehicle(sourceVehicle.getId());
+        if (vehicleTracked) client.addObserver(launcher);
+        var otherVehicle = launchVehicle(42);
+        var data = GsonUtil.GSON.fromJson("""
+                {"name":"Cannon spawn test", "collision_data":{"bounce":1,"bounce_on_vehicle":true}}
+                """, RVP_WeaponData.class);
+        data.setWeaponId(WEAPON);
+        var source = new RVP_BulletEntity(RVP_Entities.RVP_BULLET.get(), server, WEAPON);
+        source.initFromWeapon(data, RVP_EnumWeaponKind.MACHINEGUN, sourceVehicle, null, new Vec3(0, 100, 0),
+                new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, 12));
+        source.name = Component.literal(data.getName());
+
+        var tracked = new RVP_BulletEntity(RVP_Entities.RVP_BULLET.get(), client);
+        var packet = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            // 走真实生成包入口，分别验证已解析和未解析发射载具的碰撞筛选。
+            source.writeSpawnData(packet);
+            tracked.readSpawnData(packet);
+            assertEquals(0, packet.readableBytes());
+            assertSame(vehicleTracked ? launcher : null, tracked.getShooterVehicle());
+            assertFalse(tracked.canDamageEntity(launcher));
+            assertTrue(tracked.canDamageEntity(otherVehicle));
+
+            // 旧生成包没有末尾的发射载具 ID，旧负载仍应完整解码。
+            packet.setIndex(0, packet.writerIndex() - 1);
+            var legacy = new RVP_BulletEntity(RVP_Entities.RVP_BULLET.get(), client);
+            legacy.readSpawnData(packet);
+            assertEquals(0, packet.readableBytes());
+            assertEquals(source.getDeltaMovement(), legacy.getDeltaMovement());
+        } finally {
+            packet.release();
+        }
+    }
+
+    /** 为碰撞过滤提供载具身份和乘客查询，无需启动车体物理或加载载具包。 */
+    private static LaunchVehicle launchVehicle(int id) {
+        var vehicle = RVP_ProjectileSimulationBootstrap.environment(LaunchVehicle.class);
+        vehicle.setId(id);
+        vehicle.setUUID(UUID.randomUUID());
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, vehicle, "passengers", ImmutableList.of());
+        return vehicle;
+    }
+
+    private static final class LaunchVehicle extends TrackedVehicle {
+        private LaunchVehicle() { super(null, null); }
+        @Override public boolean isAlive() { return true; }
     }
 
     /** 初段、中段、燃尽及燃尽后都必须在真实实体与普通克隆上得到同一条旧曲线。 */

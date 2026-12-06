@@ -4,14 +4,15 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 import org.ywzj.rvp.network.S2CGPSStateSync;
-import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.rvp.weapon.data.RVP_TargetingPodData;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -21,11 +22,10 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 
 import java.util.List;
-import net.minecraft.world.entity.player.Player;
 
 /**
  * 目标指示吊舱武器。按下发射键时执行一次标记扫描，支持实体标记和方块标记。
- * 标记结果写入 {@link RVP_MarkedTargetManager}，通过战术揭示同步包广播给客户端。
+ * 标记结果写入 {@link RVP_MarkedTargetManager}，由服务端按玩家的共享权限同步。
  */
 public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
 
@@ -129,19 +129,17 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
             if (isFriendly(player, entity)) {
                 continue;
             }
-            // 距离检查
-            double distSq = entity.distanceToSqr(start);
-            if (distSq > range * range) {
+            // 距离、扫描角和遮挡都取同一个瞄准点，避免瞄着头部时被脚底位置排除。
+            Vec3 eyePos = entity.getEyePosition();
+            Vec3 toEntity = eyePos.subtract(start);
+            if (toEntity.lengthSqr() > range * range) {
                 continue;
             }
-            // 锥形角度检查
-            Vec3 toEntity = entity.position().subtract(start).normalize();
-            double dot = look.dot(toEntity);
+            double dot = look.dot(toEntity.normalize());
             if (dot < cosHalfAngle) {
                 continue;
             }
             // 视线检查
-            Vec3 eyePos = entity.position().add(0, entity.getEyeHeight(), 0);
             BlockHitResult blockHit = player.level().clip(new ClipContext(start, eyePos,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, ownVehicle));
             if (blockHit.getType() == HitResult.Type.BLOCK) {
@@ -149,7 +147,7 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
             }
             // 标记
             int iffType = classifyIff(player, entity);
-            RVP_MarkedTargetManager.markEntity(entity.getId(), expireTick, iffType);
+            RVP_MarkedTargetManager.markEntity(player, entity, expireTick, iffType, podData.isTeamShare());
             marked++;
         }
         return marked;
@@ -176,20 +174,8 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
         }
 
         // 写入方块标记
-        RVP_MarkedTargetManager.markBlock(
-                player.level().dimension().location(), target, expireTick, player.getGameProfile().getName());
-
-        // 广播方块标记给客户端
-        S2CMarkedBlockSync msg = new S2CMarkedBlockSync();
-        msg.dimension = player.level().dimension().location();
-        msg.blocks = RVP_MarkedTargetManager.getMarkedBlocks(player.level().dimension().location())
-                .stream()
-                .map(b -> new S2CMarkedBlockSync.MarkedBlockEntry(
-                        (float) b.pos().x, (float) b.pos().y, (float) b.pos().z,
-                        b.markerName()))
-                .toList();
-        RVP_Network.CHANNEL.send(
-                net.minecraftforge.network.PacketDistributor.ALL.noArg(), msg);
+        RVP_MarkedTargetManager.markBlock(player, target, expireTick, podData.isTeamShare());
+        RVP_TacticalRevealSyncService.syncMarkedBlocks(player.serverLevel());
 
         // 可选写入 GPS 目标点
         if (podData.isWriteGPSTarget()) {
@@ -209,7 +195,7 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
         if (entity instanceof AbstractVehicle) {
             return podData.isFilterVehicle();
         }
-        if (entity instanceof net.minecraft.world.entity.player.Player) {
+        if (entity instanceof Player) {
             return podData.isFilterPlayer();
         }
         if (entity instanceof LivingEntity) {

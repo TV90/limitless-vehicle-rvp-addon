@@ -60,16 +60,19 @@ public final class RVP_VehicleActionHudModel {
         /** 图像制导弹头视角退出。 */
         OPTICAL_EXIT,
         /** 电视导引头发射前的手动锁定。 */
-        OPTICAL_LOCK
+        OPTICAL_LOCK,
+        /** 激光测距装表，沿用本体导引头键。 */
+        LASER_RANGEFINDER,
+        VISION_EODAS
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
 
     /**
-     * 武器类提示：applicable 决定是否出卡，active 决定是否常亮（替代只有按键瞬间的反馈）。
+     * 武器类提示。导引头键按当前武器显示导引头或激光测距，active 表示常亮。
      * {@code gpsModeAction} 为当前 GPS 模式对应的动作枚举，null 表示非 GPS 武器。
      */
-    public record WeaponPrompts(boolean seeker, boolean seekerActive,
+    public record WeaponPrompts(@Nullable Action seekerKeyAction, boolean seekerKeyActive,
                                 @Nullable Action fireControlAction, boolean fireControlActive,
                                 boolean quickLock, boolean quickLockActive,
                                 boolean gpsMark, boolean gpsMarkActive,
@@ -77,7 +80,7 @@ public final class RVP_VehicleActionHudModel {
                                 boolean airburst, boolean airburstActive,
                                 @Nullable Action visionAction, boolean visionActive) {
         public static final WeaponPrompts NONE =
-                new WeaponPrompts(false, false, null, false, false, false, false, false, null,
+                new WeaponPrompts(null, false, null, false, false, false, false, false, null,
                         false, false, null, false);
     }
 
@@ -125,7 +128,9 @@ public final class RVP_VehicleActionHudModel {
                 case HOVER -> Action.ROTARY_HOVER;
             }));
         }
-        if (weapon.seeker()) cards.add(toggle(Action.SEEKER, weapon.seekerActive()));
+        if (weapon.seekerKeyAction() != null) {
+            cards.add(toggle(weapon.seekerKeyAction(), weapon.seekerKeyActive()));
+        }
         if (weapon.fireControlAction() != null) {
             cards.add(toggle(weapon.fireControlAction(), weapon.fireControlActive()));
         }
@@ -150,7 +155,7 @@ public final class RVP_VehicleActionHudModel {
         return sorted;
     }
 
-    /** FCS 失效时把火控、视觉、焦点锁定与光电快速锁定卡转成红色受损态。 */
+    /** FCS 失效时把依赖火控的动作卡转成红色受损态。 */
     public static List<Card> markFcsDamaged(List<Card> cards, boolean damaged, boolean eoQuickLockDamaged) {
         if (!damaged || cards.isEmpty()) {
             return cards;
@@ -159,7 +164,7 @@ public final class RVP_VehicleActionHudModel {
         for (Card card : cards) {
             boolean affected = switch (card.action()) {
                 case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF,
-                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL -> true;
+                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS, LASER_RANGEFINDER -> true;
                 case QUICK_LOCK -> eoQuickLockDamaged;
                 default -> false;
             };
@@ -172,7 +177,7 @@ public final class RVP_VehicleActionHudModel {
         return switch (action) {
             case HITL_REDESIGNATE, OPTICAL_LOCK -> 10;
             case HITL_EXIT, HITL_DETONATE, HITL_VIEW, OPTICAL_EXIT -> 20;
-            case SEEKER -> 10;
+            case SEEKER, LASER_RANGEFINDER -> 10;
             case QUICK_LOCK -> 20;
             case FOCUS_LOCK -> 30;
             case DEPLOY -> 40;
@@ -180,7 +185,7 @@ public final class RVP_VehicleActionHudModel {
             case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF -> 60;
             case GPS_MARK, GPS_SINGLE, GPS_MULTI, GPS_FAST, GPS_RADAR -> 70;
             case AIRBURST -> 80;
-            case VISION_WHITE, VISION_NIGHT, VISION_THERMAL -> 90;
+            case VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS -> 90;
             case LOITER, ROTARY_NORMAL, ROTARY_AUTO_COLLECTIVE, ROTARY_HOVER -> 100;
             case MAP, FIRE_SUPPORT_BIND, ARTILLERY_MAP -> 110;
             case STATUS -> 120;

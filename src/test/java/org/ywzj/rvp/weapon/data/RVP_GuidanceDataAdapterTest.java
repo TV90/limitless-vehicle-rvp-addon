@@ -99,6 +99,17 @@ class RVP_GuidanceDataAdapterTest {
     }
 
     @Test
+    void linkedLaunchDirectionRequiresMainInfraredGuidance() {
+        var infrared = assertInstanceOf(RVP_GuidanceDataIR.class, parseGuidance("""
+                {"guidance_type":"IR","launch_seeker_direction_part":"  cannon  "}
+                """));
+        assertEquals("cannon", infrared.getLaunchSeekerDirectionPart());
+        assertThrows(JsonParseException.class, () -> parseGuidance("""
+                {"guidance_type":"ARH","launch_seeker_direction_part":"cannon"}
+                """));
+    }
+
+    @Test
     void loadsHitlSubtype() {
         RVP_GuidanceData guidance = parseGuidance("""
                 {

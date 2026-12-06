@@ -57,7 +57,8 @@ public final class RVP_BallisticLeadFireControlExecutor {
      */
     public static boolean tryApply(WeaponUnit weaponUnit, Vec3 trackedTargetWorldPos) {
         // 火控系统失效：不再驱动炮塔追提前量，保留玩家手动瞄准。
-        if (weaponUnit != null && RVP_ClientFcsState.isDestroyed(weaponUnit)) {
+        if (weaponUnit != null && (RVP_ClientFcsState.isDestroyed(weaponUnit)
+                || RVP_LaserRangefinderClient.usesMode(weaponUnit))) {
             clearAimAssist(weaponUnit);
             RVP_SemiAutoLeadTrimState.clear(weaponUnit);
             return true;

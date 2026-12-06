@@ -141,7 +141,9 @@ public final class RVP_ClientSightFireSound {
         if (distance <= 0f) {
             distance = 4f;
         }
-        return new Shot(vehicle, weapon.getFireSound(), sightSound, muzzlePos, offset, distance);
+        // 调用本车机枪判定。已配置观瞄样本时，仍使用该样本并按观瞄声道居中。
+        boolean centerSight = RVP_ClientMachineGunFireSound.canCenterScopeShot(event);
+        return new Shot(vehicle, weapon.getFireSound(), sightSound, muzzlePos, offset, distance, centerSight);
     }
 
     /**
@@ -210,6 +212,8 @@ public final class RVP_ClientSightFireSound {
         private final Vec3 offset;
         /** 相机相对距离因子（VehicleSound 的 distance 参数）。 */
         private final float distance;
+        /** 本地操作者的机枪观瞄音轨是否居中。 */
+        private final boolean centerSight;
         /** 车外音轨实例。 */
         private ViewFireSound external;
         /** 观瞄音轨实例。 */
@@ -218,13 +222,14 @@ public final class RVP_ClientSightFireSound {
         private int ageTicks;
 
         private Shot(AbstractVehicle vehicle, SoundEvent fireSound, SoundEvent sightSound,
-                     Vec3 muzzlePos, Vec3 offset, float distance) {
+                     Vec3 muzzlePos, Vec3 offset, float distance, boolean centerSight) {
             this.vehicle = vehicle;
             this.fireSound = fireSound;
             this.sightSound = sightSound;
             this.muzzlePos = muzzlePos;
             this.offset = offset;
             this.distance = distance;
+            this.centerSight = centerSight;
         }
 
         private void start() {
@@ -283,6 +288,7 @@ public final class RVP_ClientSightFireSound {
             // 本路径只服务"本地玩家乘坐自己载具"，声源又被 VehicleSound 锚到相机附近，
             // 因此关掉距离衰减、只保留位置声像，两条音轨音量可控且与本体等响。
             this.attenuation = SoundInstance.Attenuation.NONE;
+            this.relative = sightVariant && shot.centerSight;
         }
 
         /** 先 tick 一次把 x/y/z 定位到炮口再 play：VehicleSound 构造时实体尚未解析，坐标还是 0,0,0。 */
@@ -295,6 +301,10 @@ public final class RVP_ClientSightFireSound {
         public void tick() {
             // super：重锚定声源位置（随载具旋转/相机相对），载具被移除时自行 stop
             super.tick();
+            if (relative) {
+                // 观瞄音轨只在开镜时可听；保持听者局部坐标居中。
+                x = y = z = 0.0D;
+            }
             setVolume(isAudible() ? AUDIBLE_VOLUME : MUTED_VOLUME);
         }
 

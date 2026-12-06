@@ -12,7 +12,7 @@ public final class RVP_ManualSightInput {
 
     /** 按既有条件在全自动跟踪时抑制鼠标，不能只看模式而误伤未跟踪状态。 */
     public static boolean suppressed(WeaponUnit unit) {
-        if (unit == null || LocalVehiclePlayer.instance == null
+        if (unit == null || LocalVehiclePlayer.instance == null || RVP_LaserRangefinderClient.usesMode(unit)
                 || LocalVehiclePlayer.instance.viewType != LocalVehiclePlayer.ViewType.SCOPE
                 || RVP_FireControlStabilizerState.getMode(unit) != RVP_FireControlStabilizerState.Mode.STABLE) return false;
         // 调用既有轻量资格解析，不在输入事件中运行弹道计算。
@@ -23,7 +23,8 @@ public final class RVP_ManualSightInput {
 
     /** 在写入目标前锁存俯仰微调，自动对齐不算玩家输入。 */
     public static void recordPitch(WeaponUnit unit, float requested, boolean manual) {
-        if (manual && RVP_FireControlStabilizerState.getMode(unit) == RVP_FireControlStabilizerState.Mode.SEMI_AUTO) {
+        if (manual && !RVP_LaserRangefinderClient.usesMode(unit)
+                && RVP_FireControlStabilizerState.getMode(unit) == RVP_FireControlStabilizerState.Mode.SEMI_AUTO) {
             // 调用原半自动状态，保持与原输入相同的局部机械偏置语义。
             RVP_SemiAutoLeadTrimState.recordPitchInput(unit, requested);
         }
@@ -31,7 +32,8 @@ public final class RVP_ManualSightInput {
 
     /** 在写入目标前锁存偏航微调。 */
     public static void recordYaw(WeaponUnit unit, float requested, boolean manual) {
-        if (manual && RVP_FireControlStabilizerState.getMode(unit) == RVP_FireControlStabilizerState.Mode.SEMI_AUTO) {
+        if (manual && !RVP_LaserRangefinderClient.usesMode(unit)
+                && RVP_FireControlStabilizerState.getMode(unit) == RVP_FireControlStabilizerState.Mode.SEMI_AUTO) {
             // 调用原半自动状态，不能等真实角被覆盖后再计算差值。
             RVP_SemiAutoLeadTrimState.recordYawInput(unit, requested);
         }

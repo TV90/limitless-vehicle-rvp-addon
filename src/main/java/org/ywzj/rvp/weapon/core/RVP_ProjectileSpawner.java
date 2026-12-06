@@ -29,7 +29,6 @@ import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.util.RVP_AimPointResolver;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.weapon.physics.RVP_UnguidedBallisticMath;
-import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -245,9 +244,7 @@ public final class RVP_ProjectileSpawner {
         }
         RVP_SightFireDisguiseConfig config = ext.ywzj_rvp$getSightFireDisguise();
         // 观瞄相机坐标服务端现算（与本体 LocalVehiclePlayer SCOPE 分支同源；partialTick=1 取当前 tick）
-        Vec3 sightMuzzle = root.getOpticalSightType() == WeaponUnitData.OpticalSightType.OPERATOR
-                ? root.worldOwnerViewPosition(1.0f)
-                : root.worldOpticalSightPosition(1.0f);
+        Vec3 sightMuzzle = org.ywzj.rvp.sight.RVP_ScopeOrigin.position(root, 1.0f);
         if (sightMuzzle.distanceTo(vehicle.position()) > config.maxDistance()) {
             return null;
         }
