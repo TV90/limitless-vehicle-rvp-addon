@@ -29,7 +29,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 运行时路径约定：
 
-- 开发与诊断的唯一权威载具包：项目根 `limitless_vehicle/rvp/`；`run/**` 只作冒烟沙盒。
+- 开发与诊断的唯一权威来源：`rvp-asset/pack/`；主包通过项目根 `limitless_vehicle/rvp/` Junction 入口读取，资产改动在资产仓库提交。`run/**` 只作冒烟沙盒，接入方法见[Windows 联接指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)。
 - 运行时载具包目录：`.minecraft/limitless_vehicle/rvp/`
 - 武器 JSON：`data/rvp/weapons/<id>.json`（资源 ID 为 `rvp:<id>`）
 - 显示配置：`assets/rvp/display/weapon/<id>.json`

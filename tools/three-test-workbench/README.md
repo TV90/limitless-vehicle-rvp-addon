@@ -24,6 +24,8 @@ npm start
 
 RVP 弹体仿真在项目根运行 `./gradlew projectileSimulation`，刷新页面与目录后选择 **RVP 弹体仿真**。武器只读 `limitless_vehicle/rvp/data/rvp/weapons/`。默认六个场景包含炮弹、火箭、炸弹、GPS 导弹、鱼雷入水和冷发射二脉冲。指定其他武器：`./gradlew projectileSimulation "-PprojectileWeapon=rvp:ah64_hydra70"`。
 
+`limitless_vehicle/` 是指向私有资产仓库 `rvp-asset/pack/` 的本地 Junction。首次使用前按[资产接入指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)配置；修改武器后在实际资产仓库提交。
+
 气动和运动直接执行真实实体方法，包含六类弹体、二脉冲、风漂、部署、水中运动、姿态与制导执行器；不使用虚拟段积分器。场景提供理想目标观测与简化环境，不验证实际探测锁定或伤害。回放已升级第 2 版，旧结果需重新计算。[详细范围、初态与对照验证](plugins/projectile/README.md)。
 
 页首新增 **弹体用例生成器 ↗**：以现有 `projectile-simulation` 场景为模板，在三维画面拖动发射点、目标起点与速度端点，分别调整机头与初速方向，按时间轴预览目标。支持双击路线任意处插点、拖动轨迹点与修改到达时刻，设置转弯、爬升和停留；Java 仿真读取同一条分段路线。支持全部当前场景字段、JSON 导入导出、本机草稿、保存新用例和复制单例仿真命令；真实导弹路线仍由 Java 生成。[编辑器用法与预览边界](plugins/projectile-scenario/README.md)。已经运行旧版服务时请重启 `npm start` 后刷新页面。

@@ -82,3 +82,5 @@ F-14A 与 F-14D 支持可变后掠翼。14 台空中载具支持自定义挂架�
 ## 开发文档
 
 开发与载具包配置文档见 [docs/README.md](docs/README.md)。
+
+载具资产与配置的唯一来源为私有仓库 `rvp-asset/pack/`。开发环境将本项目 `limitless_vehicle/` 通过 Windows Junction 接到该目录；成员需具有资产仓库权限，按[接入指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)设置。

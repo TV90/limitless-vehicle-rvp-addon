@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 修改文档、归档或切换引用 | [文档治理](规范/文档治理.md) | 文档职责、状态区分、迁移与检查方式 |
 | 添加或运行自动测试 | [RVP 测试分层规范](规范/测试分层.md) | L1 JUnit、L2 Forge GameTest 的适用范围、运行命令与通过条件 |
+| 接入或维护载具包资产 | [资产仓库与 Windows Junction 指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md) | 私有资产仓库权限、LFS、旧目录归档、目录联接与双仓库提交 |
 | 新增或修改配置字段 | [数据字段说明规范](规范/数据字段说明规范.md)、[参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 核对实际键名、单位、有效默认值、生效条件和调用方 |
 | 新增武器、改弹道或制导 | [火炮导弹火箭数据模型](<RVP武器数据模型/RVP 火炮导弹火箭武器数据模型文档.md>)、[武器类型注册](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java) | 当前注册 8 个公开类型；旧类型和旧键不作为新配置入口 |
 | 配置鱼雷、激光或目标指示吊舱 | [鱼雷](<RVP武器数据模型/RVP 鱼雷武器数据模型文档.md>)、[激光](<RVP武器数据模型/RVP 激光武器数据模型文档.md>)、[吊舱](<RVP武器数据模型/RVP 目标指示吊舱数据模型文档.md>) | 专用字段完整表按专题维护，使用实际 JSON 键；通用武器字段查参数手册 |
@@ -19,7 +20,8 @@
 
 ## 配置与验证依据
 
-- 载具包唯一权威副本为项目根 `limitless_vehicle/`，武器位于 `rvp/data/rvp/weapons/`，Gunner 位于 `rvp/data/rvp/gunner/`，炮火支援位于 `rvp/data/rvp/fire_support_profiles/`。`run/**` 下的载具包副本只作冒烟沙盒，不能提供部署现状或配置是否过期的判断依据。
+- 载具包唯一权威来源为私有仓库 [rvp-asset](https://github.com/fishking0721/rvp-asset) 的 `pack/`。主项目根 `limitless_vehicle/` 是指向该目录的 Windows Junction，构建与工具仍按原路径读取同一份文件，整个入口不由主项目 Git 跟踪。武器位于 `rvp/data/rvp/weapons/`，Gunner 位于 `rvp/data/rvp/gunner/`，炮火支援位于 `rvp/data/rvp/fire_support_profiles/`；资产改动在实际资产仓库根提交。
+- 下文“根权威包”均指上述联接目标。旧配置快照和自动验收仅适用于原资产基线，不能因目录接入而认定在新基线上重新通过。旧目录归档、`run/**` 沙盒及游戏安装副本都不能代替权威资产提供开发依据。
 - 当前配置按对应数据类、手动解析器和权威包核对；文档与已确认规则不一致时按规则修正文档，实现与规则不一致时登记下表核验。
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。

@@ -82,3 +82,5 @@ When reporting a problem, include the RVP version, base mod version, Minecraft/F
 ## Development Documentation
 
 Development and vehicle-pack configuration documentation: [docs/README.md](docs/README.md).
+
+The private `rvp-asset` repository's `pack/` directory is the authoritative source for vehicle assets and configuration. On Windows, connect this project's `limitless_vehicle/` to that directory with a Junction. Team members need asset-repository access; follow the [setup guide](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md).
