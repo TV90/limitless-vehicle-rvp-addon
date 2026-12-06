@@ -17,7 +17,6 @@
 - [中文 README](README_ZH.md)
 - [English README](README_EN.md)
 - [Development docs / 开发文档](docs/README.md)
-- [Private vehicle assets and Windows Junction / 私有资产与开发目录接入](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)
 
 ## Gallery
 
