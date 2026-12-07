@@ -58,6 +58,8 @@ public final class RVP_ClientScopeTransition {
         thirdPersonFrame = null;
         clearMouse();
         VIEW.clear();
+        // 调用试点会话清理；切镜或断线后不能继续读上一帧光轴。
+        RVP_ClientOpticalPod.clear();
         if (!toScope) {
             return;
         }
@@ -181,6 +183,8 @@ public final class RVP_ClientScopeTransition {
         thirdPersonFrame = null;
         clearMouse();
         VIEW.clear();
+        // 调用试点会话清理；切镜或断线后不能继续读上一帧光轴。
+        RVP_ClientOpticalPod.clear();
     }
 
     /** 在本体逻辑相机及方向机约束更新之后同步普通站；焦点请求和原机械字段不变。 */
@@ -209,6 +213,12 @@ public final class RVP_ClientScopeTransition {
                 || station.getVehicle().level() != minecraft.level || station.getOwner() != minecraft.player
                 || event.getCamera().getEntity() != minecraft.player) return;
         VIEW.apply(station, event);
+    }
+
+    /** 以同一固定基座参考采样实际光轴，供鼠标、渲染和试点会话共用。 */
+    static org.joml.Quaterniond actualRotation(WeaponUnit station, float partialTick) {
+        // 调用普通相机的姿态采样，保留试点站已经验证的动态基座补偿。
+        return VIEW.rotation(station, partialTick);
     }
 
     /** 在渲染相机的竖直平面内扣除本体观察偏角，得到鼠标主准星射线。 */

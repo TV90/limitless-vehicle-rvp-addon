@@ -177,9 +177,14 @@ public final class RVP_LaserRangefinderClient {
             session = active;
         }
         Vec2 sight = currentSight(active);
+        // 调用试点实际光轴；独立装表控制仍从自己保存的未抬高视线测距。
+        var podRay = active.controlsSight ? null
+                : org.ywzj.rvp.client.state.RVP_ClientOpticalPod.actualRay(station, 1);
         Vec3 sightDirection = active.controlsSight ? station.worldVec(sight.x + station.xBarrelSelfRot,
-                sight.y + station.yBarrelSelfRot).normalize() : local.cameraDirection(0).normalize();
-        Vec3 sightOrigin = RVP_ScopeOrigin.position(station, 1);
+                sight.y + station.yBarrelSelfRot).normalize()
+                : podRay != null ? podRay.direction() : local.cameraDirection(0).normalize();
+        // 调用客户端和服务端共用的观瞄挂点；非试点继续走原测距路径。
+        Vec3 sightOrigin = podRay != null ? podRay.origin() : RVP_ScopeOrigin.position(station, 1);
         var hit = RVP_LaserRangefinder.measure(mc.level, station.getVehicle(), mc.player, sightOrigin,
                 sightDirection, mc.options.getEffectiveRenderDistance() * 16.0);
         if (hit == null) {

@@ -106,6 +106,13 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
         return vehicle == null ? VehicleExtendedConfig.EMPTY : configs.getOrDefault(vehicle.getVehicleId(), VehicleExtendedConfig.EMPTY);
     }
 
+    /** 读取指定载具的观瞄吊舱试点站 ID 集合（不可变）；未知载具或缺省配置返回空集合。 */
+    public static Set<String> getOpticalPodStations(@Nullable ResourceLocation vehicleId) {
+        VehicleExtendedConfig config = vehicleId == null ? null : INSTANCE.configs.get(vehicleId);
+        // 读取已解析的站 ID，确保只使用该载具自己声明的配置。
+        return config == null ? Set.of() : config.opticalPodStations();
+    }
+
     public boolean hasGroundContact(AbstractVehicle vehicle) {
         return !get(vehicle).groundContactPartIds().isEmpty();
     }
@@ -389,6 +396,8 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
         ResourceLocation armorType = parseArmorType(obj);
         Float maxIncidenceAngle = parseMaxIncidenceAngle(obj);
         boolean obbTopIgnoresIncidence = GsonHelper.getAsBoolean(obj, "rvp_obb_top_ignore_incidence", true);
+        // 用顶层站 ID 清单判定该载具是否有观瞄吊舱试点配置。
+        Set<String> opticalPodStations = parseOpticalPodStations(obj);
         if (groundContactPartIds.isEmpty()
                 && physicsOnlyBones.isEmpty()
                 && moddingOnlyMulti.isEmpty()
@@ -401,7 +410,8 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                 && helipadBones.isEmpty()
                 && armorType == null
                 && maxIncidenceAngle == null
-                && obbTopIgnoresIncidence) {
+                && obbTopIgnoresIncidence
+                && opticalPodStations.isEmpty()) {
             return VehicleExtendedConfig.EMPTY;
         }
         return new VehicleExtendedConfig(
@@ -421,8 +431,27 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                 Set.copyOf(helipadBones),
                 armorType,
                 maxIncidenceAngle,
-                obbTopIgnoresIncidence
+                obbTopIgnoresIncidence,
+                opticalPodStations
         );
+    }
+
+    /** 只读顶层字符串数组；忽略空白和非字符串项，原样保留有效站 ID 供精确匹配。 */
+    private static Set<String> parseOpticalPodStations(JsonObject obj) {
+        JsonElement value = obj.get("rvp_optical_pod_stations");
+        if (value == null || !value.isJsonArray()) {
+            return Set.of();
+        }
+        Set<String> stations = new LinkedHashSet<>();
+        for (JsonElement entry : value.getAsJsonArray()) {
+            if (entry.isJsonPrimitive() && entry.getAsJsonPrimitive().isString()) {
+                String stationId = entry.getAsString();
+                if (!stationId.isBlank()) {
+                    stations.add(stationId);
+                }
+            }
+        }
+        return Set.copyOf(stations);
     }
 
     /** 读取每个合并槽首项的互斥规则，索引沿用原始 weapons 数组。 */
@@ -930,11 +959,13 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
              */
             @Nullable Float maxIncidenceAngle,
             /** OBB 局部 +Y 面是否免除跳弹和直击角度倍率，默认开启。 */
-            boolean obbTopIgnoresIncidence
+            boolean obbTopIgnoresIncidence,
+            /** 顶层 {@code rvp_optical_pod_stations}：参与观瞄吊舱试点的本站 ID 集合，无单位；缺省为空，仅对精确匹配的站生效。 */
+            Set<String> opticalPodStations
     ) {
         public static final VehicleExtendedConfig EMPTY = new VehicleExtendedConfig(
                 Set.of(), null, Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, Set.of(),
-                1.0f, 0.0f, false, null, Set.of(), null, null, true);
+                1.0f, 0.0f, false, null, Set.of(), null, null, true, Set.of());
 
         /**
          * [RVP] 自动总距模式参数（{@code rvp_auto_collective} 块）：
@@ -969,7 +1000,8 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
                     || !helipadBones.isEmpty()
                     || armorType != null
                     || maxIncidenceAngle != null
-                    || !obbTopIgnoresIncidence;
+                    || !obbTopIgnoresIncidence
+                    || !opticalPodStations.isEmpty();
         }
 
         public List<RVP_GroupedAmmoCompatibility.Exclusion> ammoExclusions(String partId, int weaponIndex) {

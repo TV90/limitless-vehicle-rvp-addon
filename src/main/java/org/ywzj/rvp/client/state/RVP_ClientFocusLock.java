@@ -94,8 +94,10 @@ public final class RVP_ClientFocusLock {
         if (scopeStation(minecraft) != changedStation) {
             return;
         }
-        Vec3 origin = minecraft.gameRenderer.getMainCamera().getPosition();
-        Vec3 direction = new Vec3(minecraft.gameRenderer.getMainCamera().getLookVector());
+        // 调用试点显示射线，首次锁点以震屏前实际显示的光轴取点。
+        var view = RVP_ClientOpticalPod.displayRay(changedStation, 1);
+        Vec3 origin = view == null ? minecraft.gameRenderer.getMainCamera().getPosition() : view.origin();
+        Vec3 direction = view == null ? new Vec3(minecraft.gameRenderer.getMainCamera().getLookVector()) : view.direction();
         // 调用有限性检查，客户端首帧未就绪时不替换本体状态。
         if (!RVP_FocusLockAim.isFinite(origin) || !RVP_FocusLockAim.isFinite(direction)) {
             return;
@@ -106,7 +108,7 @@ public final class RVP_ClientFocusLock {
         // 调用普通站资格判断；只有可过极点的站需要保留画面横轴。
         if (RVP_OrdinaryOpticalSight.supports(changedStation)) {
             // 调用完整画面姿态初始化，按 R 前后保持同一横轴，不从世界方位重新猜测横滚。
-            newAim.viewRotation(origin, currentViewRotation(minecraft));
+            newAim.viewRotation(origin, currentViewRotation(minecraft, changedStation));
         }
         LOCKS.put(changedStation, newAim);
         // 调用本体写入接口保留焦点开关；未知距离的位置仅供原有火控对准方向。
@@ -153,8 +155,10 @@ public final class RVP_ClientFocusLock {
             LOCKS.remove(currentStation);
             return true;
         }
-        // 调用本体观瞄位置入口作首帧回退，已渲染后始终使用真实画面原点。
-        Vec3 origin = station == currentStation && renderedOrigin != null ? renderedOrigin
+        // 调用试点画面采样；其余站仍使用原焦点原点和本体首帧回退。
+        var view = RVP_ClientOpticalPod.displayRay(currentStation, 1);
+        Vec3 origin = view != null ? view.origin()
+                : station == currentStation && renderedOrigin != null ? renderedOrigin
                 : LocalVehiclePlayer.instance.cameraPosition(currentStation, minecraft.getFrameTime());
         // 调用有限性检查，世界/相机初始化未完成时不进行无效碰撞检测。
         if (!RVP_FocusLockAim.isFinite(origin)) {
@@ -170,7 +174,7 @@ public final class RVP_ClientFocusLock {
                 minecraft.options.fov().get(), currentStation.getZoom());
         // 调用普通站资格判断和独立瞄准状态累加输入；过极点时按实际画面轴转向，其余站保留原双轴控制。
         Vec3 requestedTarget = RVP_OrdinaryOpticalSight.supports(currentStation)
-                ? aim.turnInView(origin, currentViewRotation(minecraft),
+                ? aim.turnInView(origin, currentViewRotation(minecraft, currentStation),
                         yawInput * INPUT_DEGREES * scale, pitchInput * INPUT_DEGREES * scale)
                 : aim.turn(origin, yawInput * INPUT_DEGREES * scale, pitchInput * INPUT_DEGREES * scale);
         // 调用默认关闭的只读诊断，记录本次焦点输入实际使用的原点、比例和射线前请求点。
@@ -194,6 +198,18 @@ public final class RVP_ClientFocusLock {
         Minecraft minecraft = Minecraft.getInstance();
         // 调用普通站基础相机；菜单与 FCS 只停用焦点服务，不能恢复极点处不稳定的本体拆角。
         RVP_ClientScopeTransition.applyOrdinaryCamera(event);
+        // 调用原焦点和解锁回交，最后在低优先级震屏之前记录同一帧。
+        applyFocusCamera(event, minecraft);
+        if (minecraft.player != null && minecraft.gameRenderer != null && event.getCamera().getEntity() == minecraft.player
+                && event.getCamera() == minecraft.gameRenderer.getMainCamera()) {
+            // 调用试点会话提交，不接受第三方摄像机事件覆盖本地画面。
+            RVP_ClientOpticalPod.capture(LocalVehiclePlayer.instance.getWeaponUnit(), event.getCamera().getPosition(),
+                    event.getPitch(), event.getYaw(), event.getRoll());
+        }
+    }
+
+    /** 更新焦点及解锁过渡；最终画面由事件入口提交。 */
+    private static void applyFocusCamera(ViewportEvent.ComputeCameraAngles event, Minecraft minecraft) {
         // 调用上下文解析，只在本地操作者自己的第一人称观瞄中接管镜头。
         WeaponUnit currentStation = scopeStation(minecraft);
         if (currentStation != null && RVP_ClientFcsState.isDestroyed(currentStation)) {
@@ -295,7 +311,10 @@ public final class RVP_ClientFocusLock {
     }
 
     /** 重建已经显示的普通观瞄姿态，焦点输入沿当前画面而非仍在追赶的炮口。 */
-    private static Quaterniond currentViewRotation(Minecraft minecraft) {
+    private static Quaterniond currentViewRotation(Minecraft minecraft, WeaponUnit unit) {
+        // 调用试点会话横轴，不把本体拆角或震屏方向重新送回焦点输入。
+        var rotation = RVP_ClientOpticalPod.displayRotation(unit, 1);
+        if (rotation != null) return rotation;
         var camera = minecraft.gameRenderer.getMainCamera();
         // 调用完整姿态换算；相机对象不包含事件横滚，从本体公开的横滚值补齐。
         return RVP_OpticalSightMath.rotation(camera.getXRot(), camera.getYRot(), FirstPersonHandler.zRot);

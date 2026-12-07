@@ -178,14 +178,20 @@ public class RVP_ClientGPSUtil {
         PartUnit<?> operatorUnit = vehicle == null
                 ? null
                 : vehicle.getOwnOperatorUnit(LocalVehiclePlayer.instance.getPlayer());
+        // 调用试点吊舱选点，焦点语义由会话统一提供；未接入的座位保留原路径。
+        var podRay = operatorUnit instanceof WeaponUnit unit ? RVP_ClientOpticalPod.gpsRay(unit) : null;
         Vec3 start;
-        if (operatorUnit != null) {
+        if (podRay != null) {
+            start = podRay.origin();
+        } else if (operatorUnit != null) {
             start = LocalVehiclePlayer.instance.cameraPosition(operatorUnit, 1.0F);
         } else {
             start = mc.gameRenderer.getMainCamera().getPosition();
         }
         Vec3 direction;
-        if (LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE
+        if (podRay != null) {
+            direction = podRay.direction();
+        } else if (LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE
                 && !RVP_ClientHitlState.isActive()
                 && operatorUnit instanceof WeaponUnit station && station.withFocusLocker()
                 && station.getFocusLockPos() != null) {

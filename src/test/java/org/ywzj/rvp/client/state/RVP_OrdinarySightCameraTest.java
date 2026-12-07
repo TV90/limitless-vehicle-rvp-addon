@@ -242,6 +242,54 @@ class RVP_OrdinarySightCameraTest {
         assertTrue(axis(render(1), 0, 0, 1).distance(new Vector3d(target.normalize().toVector3f())) < 0.00001);
     }
 
+    @Test void pilotSharesPreShakeViewWithoutReplacingTheActualOpticalAxis() {
+        var manager = org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.INSTANCE;
+        var type = org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.class;
+        var previousConfigs = read(type, manager, "configs");
+        var previousRaw = read(type, manager, "rawVehicleJson");
+        var vehicleId = new net.minecraft.resources.ResourceLocation("test:optical_pod_pilot");
+        try {
+            // 使用现有同步解析、真实座位和主相机事件，只有窗口及世界数据由夹具提供。
+            manager.applyFromJsonMap(Map.of(vehicleId, com.google.gson.JsonParser.parseString(
+                    "{\"rvp_optical_pod_stations\":[\"rear\"]}")));
+            write(AbstractVehicle.class, local.vehicle, "vehicleId", vehicleId);
+            write(PartUnit.class, unit, "id", "rear");
+            write(PartUnit.class, unit, "data", new WeaponUnitData("rear"));
+            write(PartUnit.class, unit, "pivotOffset", Vec3.ZERO);
+            write(AbstractVehicle.class, local.vehicle, "centerOffset", Vec3.ZERO);
+            write(Entity.class, local.vehicle, "position", Vec3.ZERO);
+            var renderer = environment(net.minecraft.client.renderer.GameRenderer.class);
+            write(net.minecraft.client.renderer.GameRenderer.class, renderer, "mainCamera", eventCamera);
+            write(Minecraft.class, Minecraft.getInstance(), "gameRenderer", renderer);
+            pose(0, 0);
+            tickCamera();
+            // 调用无渲染首帧取样，必须以实际机构回退。
+            assertEquals(Vec3.ZERO, RVP_ClientOpticalPod.actualRay(unit, 1).direction().subtract(new Vec3(0, 0, 1)));
+            Vec3 target = new Vec3(-200, 40, 300);
+            unit.setFocusLockPos(target);
+            Quaterniond shown = render(1);
+            // 模拟后续事件改动横滚；试点保存的是前一优先级提交的完整姿态。
+            FirstPersonHandler.zRot += 50;
+            assertTrue(RVP_OpticalSightMath.direction(shown).distanceTo(RVP_ClientOpticalPod.displayRay(unit, 1).direction()) < 1.0E-6);
+            assertTrue(axis(shown, 1, 0, 0).distance(axis(RVP_ClientOpticalPod.displayRotation(unit, 1), 1, 0, 0)) < 1.0E-6);
+            assertTrue(RVP_ClientOpticalPod.actualRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
+            var gps = RVP_ClientOpticalPod.gpsRay(unit);
+            assertTrue(gps.direction().distanceTo(target.subtract(gps.origin()).normalize()) < 1.0E-6);
+
+            // 试点不能被旧座位或同一载具的另一部件继承；退出后不得继续返回上一帧。
+            write(PartUnit.class, unit, "id", "front");
+            assertNull(RVP_ClientOpticalPod.displayRay(unit, 1));
+            write(PartUnit.class, unit, "id", "rear");
+            assertTrue(RVP_ClientOpticalPod.displayRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
+            local.viewType = LocalVehiclePlayer.ViewType.OPERATOR;
+            assertNull(RVP_ClientOpticalPod.actualRay(unit, 1));
+        } finally {
+            RVP_ClientOpticalPod.clear();
+            write(type, manager, "configs", previousConfigs);
+            write(type, manager, "rawVehicleJson", previousRaw);
+        }
+    }
+
     @Test void menuCameraStillRejectsOtherOperatorsSeatsAndCameras() {
         pose(90, 45); tickCamera();
         Minecraft.getInstance().screen = new ChatScreen("");

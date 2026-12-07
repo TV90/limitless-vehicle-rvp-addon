@@ -127,19 +127,30 @@ public final class RVP_ClientWeaponTargets {
                 || station.getMainRadarUnit() != null && station.getMainRadarUnit().getLockedEntity() != null) {
             return false;
         }
-        Vec3 lookAt;
-        var view = LocalVehiclePlayer.instance.viewType;
-        if (view == LocalVehiclePlayer.ViewType.SCOPE) {
-            lookAt = LocalVehiclePlayer.instance.scopeAimPos();
-        } else if (view == LocalVehiclePlayer.ViewType.THIRD_PERSON || view == LocalVehiclePlayer.ViewType.OPERATOR) {
-            lookAt = LocalVehiclePlayer.instance.freeAimPos();
+        // 调用试点实际光轴，保持光电选取与本体机构视线同义，不读取焦点画面或震屏。
+        var podRay = RVP_ClientOpticalPod.actualRay(station, 1);
+        Vec3 start;
+        Vec3 direction;
+        if (podRay != null) {
+            start = podRay.origin();
+            direction = podRay.direction();
         } else {
-            return false;
+            Vec3 lookAt;
+            var view = LocalVehiclePlayer.instance.viewType;
+            // 调用本体取点保留其他部件的原光电行为。
+            if (view == LocalVehiclePlayer.ViewType.SCOPE) {
+                lookAt = LocalVehiclePlayer.instance.scopeAimPos();
+            } else if (view == LocalVehiclePlayer.ViewType.THIRD_PERSON || view == LocalVehiclePlayer.ViewType.OPERATOR) {
+                lookAt = LocalVehiclePlayer.instance.freeAimPos();
+            } else {
+                return false;
+            }
+            // 调用本体光瞄挂点作为原光电分支的搜索原点。
+            start = station.worldOpticalSightPosition(1f);
+            direction = lookAt.subtract(start).normalize();
         }
-        // 调用本体光瞄挂点作为光电搜索原点，方向仍取当前视角的瞄准点。
-        Vec3 start = station.worldOpticalSightPosition(1f);
         // 光电沿用现有 512 格最大范围；画面视距调为 2 区块不能截断实体选择射线。
-        Vec3 end = start.add(lookAt.subtract(start).normalize().scale(RVP_ClientHmdState.EO_HMD_MAX_RANGE));
+        Vec3 end = start.add(direction.scale(RVP_ClientHmdState.EO_HMD_MAX_RANGE));
         EntityHitResult closest = VectorUtil.hitEntity(station.getVehicle(), start, end);
         double nearest = closest == null ? Double.POSITIVE_INFINITY : start.distanceToSqr(closest.getLocation());
         AbstractVehicle target = null;
