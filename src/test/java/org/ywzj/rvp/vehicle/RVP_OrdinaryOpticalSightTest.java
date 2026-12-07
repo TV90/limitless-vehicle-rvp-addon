@@ -311,7 +311,6 @@ class RVP_OrdinaryOpticalSightTest {
         unit.xRotMax = 90;
         assertFalse(RVP_OrdinaryOpticalSight.supports(unit));
         assertTrue(RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, unit.worldVec(), unit.worldVec()));
-        assertFalse(RVP_OrdinaryOpticalSight.supports(environment(RVP_OpticalWeaponUnit.class)));
         assertEquals(20, unit.getXRot());
     }
 

@@ -76,7 +76,6 @@ public final class RVP_ClientAircraftViewReset {
         FirstPersonHandler.zRot = defaults.roll();
         // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
         RVP_ClientFocusLock.clear();
-        RVP_ClientOpticalSight.clearView();
         // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
         org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
                 toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());

@@ -64,7 +64,7 @@ public final class RVP_FocusLockSnap {
         station.setLockedEntity(target);
         // 登记吸附锁定：本体传感器查询在此期间按 EO 返回，实体锁定分支才会正常保留
         RVP_FocusLockSnapState.mark(station, target);
-        // 复用既有解除分支：清 LOCKS 并把连续吊舱交回实际姿态，镜头不停在旧焦点
+        // 调用焦点解除入口清理旧焦点，让观瞄镜头交回机构实际姿态。
         RVP_ClientActionsAccess.onFocusLockChanged(station);
         return true;
     }

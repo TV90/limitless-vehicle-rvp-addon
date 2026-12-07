@@ -21,7 +21,6 @@ import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
-import org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.control.InputHandler;
@@ -151,12 +150,6 @@ public final class RVP_OpticalSightDebug {
                 + " default_pitch=" + pitch + " default_yaw=" + yaw + " default_roll=" + roll);
     }
 
-    /** 已有吊舱相机事件的前后观测，便于区分本体相机和连续姿态接管造成的变化。 */
-    public static void opticalCamera(String stage, WeaponUnit unit, ViewportEvent.ComputeCameraAngles event) {
-        if (!enabled()) return;
-        write(stage, cameraAngles(event) + snapshot(unit));
-    }
-
     /** 在原有相机处理和普通优先级震屏之后记录事件角度；不修改事件。 */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onCamera(ViewportEvent.ComputeCameraAngles event) {
@@ -202,8 +195,7 @@ public final class RVP_OpticalSightDebug {
         if (unit != observedStation) {
             observedStation = unit;
             if (unit != null) {
-                write("CONFIG", "station_class=" + unit.getClass().getName() + " optical_subclass="
-                        + (unit instanceof RVP_OpticalWeaponUnit)
+                write("CONFIG", "station_class=" + unit.getClass().getName()
                         + " pitch_limits=" + unit.xRotMin + "," + unit.xRotMax
                         + " yaw_limits=" + unit.yRotMin + "," + unit.yRotMax
                         + " self_angles=" + unit.xSelfRot + "," + unit.ySelfRot
@@ -229,7 +221,7 @@ public final class RVP_OpticalSightDebug {
         lastContext = "";
     }
 
-    /** 只读取得本地观瞄站；兼容原站，以便日志发现未更新载具部件类型的情况。 */
+    /** 只读取得本地观瞄站，普通站也记录输入、相机和焦点状态。 */
     @Nullable
     private static WeaponUnit scopeStation() {
         LocalVehiclePlayer local = LocalVehiclePlayer.instance;
@@ -247,8 +239,6 @@ public final class RVP_OpticalSightDebug {
         return " tick=" + vehicle.level().getGameTime() + " vehicle=" + vehicle.getVehicleId()
                 + " entity=" + vehicle.getId() + " station=" + unit.getId() + " station_index=" + unit.getIndex()
                 + " actual_pitch=" + unit.getXRot() + " actual_yaw=" + unit.getYRot()
-                + (unit instanceof RVP_OpticalWeaponUnit optical ? " motion_phase=" + optical.motionPhase()
-                    + " accepted_sequence=" + optical.acceptedSequence() + " acceleration_seconds=" + optical.accelerationSeconds() : "")
                 + " aim_pitch=" + unit.getXAimRot() + " aim_yaw=" + unit.getYAimRot()
                 + " previous_pitch=" + unit.xRotO + " previous_yaw=" + unit.yRotO
                 + " actual_world_direction=" + unit.worldVec()

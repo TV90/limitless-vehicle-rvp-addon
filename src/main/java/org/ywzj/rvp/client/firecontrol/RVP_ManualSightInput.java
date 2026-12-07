@@ -6,7 +6,7 @@ import org.ywzj.rvp.client.state.RVP_SemiAutoLeadTrimState;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
-/** 旧输入注入和新版吊舱共用的火控规则；不增加注入点，不改变普通站资格。 */
+/** 本体输入入口和普通过极点观瞄共用的手动火控规则。 */
 public final class RVP_ManualSightInput {
     private RVP_ManualSightInput() {}
 

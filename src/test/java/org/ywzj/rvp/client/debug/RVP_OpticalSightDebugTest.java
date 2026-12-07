@@ -24,7 +24,7 @@ class RVP_OpticalSightDebugTest {
         assertFalse(log.isOpen());
         assertFalse(Files.exists(target.getParent()));
         assertEquals(0L, RVP_OpticalSightDebug.beforeInput(1, 1));
-        assertDoesNotThrow(() -> RVP_OpticalSightDebug.opticalCamera("unused", null, null));
+        assertDoesNotThrow(() -> RVP_OpticalSightDebug.focusRequest(null, null, 1, null));
     }
 
     @Test

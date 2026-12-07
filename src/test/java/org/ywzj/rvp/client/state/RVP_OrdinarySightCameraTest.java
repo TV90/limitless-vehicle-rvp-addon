@@ -26,7 +26,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.ywzj.rvp.event.RVP_TurretTraverseHandler;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
-import org.ywzj.rvp.vehicle.RVP_OpticalSightMotion;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
@@ -625,9 +624,9 @@ class RVP_OrdinarySightCameraTest {
 
     private static void assertDirection(WeaponUnit unit, float partial, Quaterniondc shown) {
         // 调用模型所用的插值基座，以双精度构造真实光轴，避免额外的 float 欧拉/四元数量化混入断言。
-        Vec3 optical = RVP_OpticalSightMotion.direction(unit.getViewXRot(partial) + unit.xBarrelSelfRot,
+        Vec3 optical = RVP_OpticalSightMath.direction(unit.getViewXRot(partial) + unit.xBarrelSelfRot,
                 unit.getViewYRot(partial) + unit.yBarrelSelfRot);
-        Vec3 expected = RVP_OpticalSightMotion.transform(new Quaterniond(RVP_TurretTraverseHandler.sightBaseRotation(unit, partial)), optical);
+        Vec3 expected = RVP_OpticalSightMath.transform(new Quaterniond(RVP_TurretTraverseHandler.sightBaseRotation(unit, partial)), optical);
         double error = axis(shown, 0, 0, 1).distance(new Vector3d(expected.x, expected.y, expected.z));
         assertTrue(error < 0.000003, () -> "相机偏离实际机构 error=" + error + " partial=" + partial
                 + " pitch=" + unit.getViewXRot(partial) + " yaw=" + unit.getViewYRot(partial));

@@ -37,8 +37,6 @@ public abstract class WeaponUnitFireControlLockMixin {
             ci.cancel();
             return;
         }
-        // 调用既有 HEAD 的安全桥，仅新版吊舱对齐本体光电射线与实际画面。
-        RVP_ClientActionsAccess.prepareOpticalSelection(self);
         Optional<?> weaponOpt = self.getCurrentWeapon();
         AbstractVehicleWeapon<?> currentWeapon = weaponOpt.isPresent() && weaponOpt.get() instanceof AbstractVehicleWeapon<?> weapon
                 ? weapon

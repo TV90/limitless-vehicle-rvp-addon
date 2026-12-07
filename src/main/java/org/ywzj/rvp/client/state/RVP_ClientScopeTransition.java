@@ -13,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.firecontrol.RVP_ManualSightInput;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
-import org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
@@ -142,7 +141,7 @@ public final class RVP_ClientScopeTransition {
         }
     }
 
-    /** 普通过极点站只改机械目标，焦点与新版站仍由各自入口处理。 */
+    /** 普通过极点站只改机械目标；焦点锁定仍由焦点输入入口处理。 */
     static boolean turnOrdinary(LocalVehiclePlayer local, WeaponUnit station, double yaw, double pitch, float partial) {
         // 调用共享资格判断，范围内普通站保持本体控制方式。
         if (!RVP_OrdinaryOpticalSight.supports(station)) return false;
@@ -221,7 +220,7 @@ public final class RVP_ClientScopeTransition {
         return RVP_OpticalSightMath.direction(rotation);
     }
 
-    /** 当前本地普通武器站，焦点锁定、新版连续吊舱和弹上镜头有自己的控制入口。 */
+    /** 当前本地普通武器站；焦点锁定和弹上镜头有自己的控制入口。 */
     @Nullable
     private static WeaponUnit ordinaryStation(Minecraft minecraft, LocalVehiclePlayer local) {
         // 调用共用座位检查，输入和预瞄仍排除已经锁定的焦点。
@@ -240,8 +239,7 @@ public final class RVP_ClientScopeTransition {
         // 调用本体操作者解析，确认是本地玩家实际控制的座位。
         WeaponUnit station = local.getWeaponUnit();
         // 调用本体观瞄类型查询；焦点仅由输入入口排除，基础相机仍沿实际机构更新。
-        return station == null || station instanceof RVP_OpticalWeaponUnit
-                || station.getOpticalSightType() == WeaponUnitData.OpticalSightType.NONE
+        return station == null || station.getOpticalSightType() == WeaponUnitData.OpticalSightType.NONE
                 ? null : station;
     }
 

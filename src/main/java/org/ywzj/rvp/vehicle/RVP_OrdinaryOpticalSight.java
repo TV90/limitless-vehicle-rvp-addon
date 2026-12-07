@@ -12,9 +12,9 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 public final class RVP_OrdinaryOpticalSight {
     private RVP_OrdinaryOpticalSight() {}
 
-    /** 只接管明确允许经过竖直方向的普通焦点站，新版连续站仍执行自己的运动。 */
+    /** 只接管明确允许经过竖直方向的普通焦点站。 */
     public static boolean supports(WeaponUnit unit) {
-        return unit != null && !(unit instanceof RVP_OpticalWeaponUnit) && unit.withFocusLocker()
+        return unit != null && unit.withFocusLocker()
                 && (unit.xRotMax - unit.xSelfRot > 90 || unit.xRotMin - unit.xSelfRot < -90);
     }
 
@@ -39,7 +39,7 @@ public final class RVP_OrdinaryOpticalSight {
             direction = worldAim;
             if (unit.xBarrelSelfRot != 0 || unit.yBarrelSelfRot != 0) {
                 // 本体缓存不含炮口偏角，先沿当前请求分支还原机械角，再补成真实光轴。
-                Vec2 cached = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()), worldAim),
+                Vec2 cached = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()), worldAim),
                         requestedPitch, requestedYaw, unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot,
                         unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
                 requestedYaw = cached.y;
@@ -78,7 +78,7 @@ public final class RVP_OrdinaryOpticalSight {
                 yawInput * inputStep(unit.getYRotSpeed(), unit.getYAimRot() - unit.getYRot()),
                 pitchInput * inputStep(unit.getXRotSpeed(), unit.getXAimRot() - unit.getXRot()));
         // 调用连续解角，求光轴角时带上炮口偏角，写回机械目标时再扣除。
-        Vec2 angles = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()),
+        Vec2 angles = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()),
                         RVP_OpticalSightMath.direction(rotation)),
                 unit.getXAimRot() + unit.xBarrelSelfRot, unit.getYAimRot() + unit.yBarrelSelfRot,
                 unit.xRotMin - unit.xSelfRot + unit.xBarrelSelfRot, unit.xRotMax - unit.xSelfRot + unit.xBarrelSelfRot,
@@ -91,7 +91,7 @@ public final class RVP_OrdinaryOpticalSight {
     /** 沿用本体基座和两轴顺序，以双精度保留每次小输入，不经过本体三角函数查表。 */
     public static Vec3 worldDirection(WeaponUnit unit, double pitch, double yaw) {
         // 调用已有双精度方向与基座变换，固定炮口偏角由调用方按用途传入。
-        return RVP_OpticalSightMotion.transform(new Quaterniond(unit.baseRot()), RVP_OpticalSightMotion.direction(pitch, yaw));
+        return RVP_OpticalSightMath.transform(new Quaterniond(unit.baseRot()), RVP_OpticalSightMath.direction(pitch, yaw));
     }
 
     /** 本体灵敏度方法为私有；此处保留其转速、追赶误差和 0.15 输入系数，不引入新版倍率配置。 */
@@ -109,7 +109,7 @@ public final class RVP_OrdinaryOpticalSight {
         float minYaw = unit.yRotMin - unit.ySelfRot;
         float maxYaw = unit.yRotMax - unit.ySelfRot;
         // 调用现有连续算法比较带偏角的光轴，再扣回机械角；普通鼠标仍单独保留原止挡规则。
-        Vec2 optical = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMotion.inverse(new Quaterniond(unit.baseRot()), direction),
+        Vec2 optical = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()), direction),
                 pitch + unit.xBarrelSelfRot, yaw + unit.yBarrelSelfRot,
                 minPitch + unit.xBarrelSelfRot, maxPitch + unit.xBarrelSelfRot,
                 minYaw + unit.yBarrelSelfRot, maxYaw + unit.yBarrelSelfRot);

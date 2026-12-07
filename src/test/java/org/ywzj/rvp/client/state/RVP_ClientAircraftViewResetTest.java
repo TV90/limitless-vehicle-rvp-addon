@@ -5,7 +5,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Quaterniond;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterEach;
@@ -44,7 +43,6 @@ class RVP_ClientAircraftViewResetTest {
         FirstPersonHandler.zRot = previousRoll;
         InputHandler.playerXRotO = previousFreePitch;
         InputHandler.playerYRotO = previousFreeYaw;
-        RVP_ClientOpticalSight.clearView();
         RVP_ClientFocusLock.clear();
     }
 
@@ -139,7 +137,7 @@ class RVP_ClientAircraftViewResetTest {
     }
 
     @Test
-    void repeatedScopeExitResetsOnceAndReleasesOldOpticalPose() {
+    void repeatedScopeExitResetsOncePerViewChange() {
         Aircraft aircraft = environment(Aircraft.class);
         aircraft.yaw = 40;
         aircraft.pose = new Quaternionf(RVP_OpticalSightMath.rotation(0, 40, 0));
@@ -148,12 +146,7 @@ class RVP_ClientAircraftViewResetTest {
             f.local.viewType = LocalVehiclePlayer.ViewType.SCOPE;
             f.local.cameraAimRotX = 110;
             f.local.cameraAimRotY = -270;
-            // 仅注入显示缓存环境，实际退出清理必须由生产复位入口完成。
-            write(RVP_ClientOpticalSight.class, null, "previous", new RVP_OpticalSightMath.Angles(110, -270, 85));
-            write(RVP_ClientOpticalSight.class, null, "inputRotation", new Quaterniond());
             assertTrue(RVP_ClientAircraftViewReset.reset(f.local, f.player, false, false));
-            assertNull(read(RVP_ClientOpticalSight.class, null, "previous"));
-            assertNull(read(RVP_ClientOpticalSight.class, null, "inputRotation"));
             assertResetEndpoints(f);
             // 模拟既有注入点之后本体写入最终模式；退出后的正常鼠标环视不应再被强制归正。
             f.local.viewType = LocalVehiclePlayer.ViewType.THIRD_PERSON;

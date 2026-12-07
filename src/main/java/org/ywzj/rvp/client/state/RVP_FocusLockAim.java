@@ -202,7 +202,7 @@ public final class RVP_FocusLockAim {
         return target;
     }
 
-    /** 连续吊舱的屏幕轴输入，不把世界俯仰钳在九十度；保持原有命中距离与方向锁语义。 */
+    /** 过极点焦点观瞄的屏幕轴输入，不把世界俯仰钳在九十度；保持命中距离与方向锁语义。 */
     @Nullable
     public Vec3 turnInView(Vec3 origin, Quaterniondc fallback, double yawDeltaDeg, double pitchDeltaDeg) {
         if (!Double.isFinite(yawDeltaDeg) || !Double.isFinite(pitchDeltaDeg)) return target;

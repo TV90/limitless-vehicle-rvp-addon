@@ -1,7 +1,5 @@
 package org.ywzj.rvp.vehicle;
 
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -9,55 +7,12 @@ import org.joml.Quaterniond;
 import org.joml.Vector3f;
 import org.joml.Vector3d;
 import org.ywzj.rvp.client.state.RVP_FocusLockAim;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.ywzj.vehicle.vehicle.part.WeaponUnit;
-
-import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 执行真实稳定器虚方法，并回归相机过极点、机体倾斜和机械范围；无需启动游戏窗口。 */
+/** 回归普通吊舱共用的画面轴、连续解角和焦点视线数学。 */
 class RVP_OpticalSightTest {
-    @BeforeAll
-    static void bootstrap() throws Exception {
-        // 调用已有无窗口环境初始化，真实 Minecraft 类型不使用测试替代实现。
-        org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.initialize();
-        OWNER = allocate(ArmorStand.class);
-    }
-
-    @Test
-    void originalStabilizerReproducesYawStopButOpticalSubclassPassesNadir() throws Exception {
-        OriginalStation old = allocate(OriginalStation.class);
-        OpticalStation fixed = allocate(OpticalStation.class);
-        // 调用同一初态设置，稳定器只需跨过半度就会暴露旧版左右掉头及止挡问题。
-        prepare(old, 89.5F, 0.0F);
-        prepare(fixed, 89.5F, 0.0F);
-        old.setXAimRot(90.5F);
-        fixed.setXAimRot(90.5F);
-        old.updateWorldAimVec();
-        fixed.updateWorldAimVec();
-        old.runTick();
-        fixed.runTick();
-        assertTrue(old.getYAimRot() >= 119.0F, "必须能复现旧稳定器错误地撞向一百二十度左右止挡");
-        assertEquals(90.5F, fixed.getXAimRot(), 0.02F);
-        assertEquals(0.0F, fixed.getYAimRot(), 0.02F);
-
-        for (float pitch = 91.0F; pitch <= 120.0F; pitch += 0.5F) {
-            fixed.setXAimRot(pitch);
-            fixed.updateWorldAimVec();
-            fixed.runTick();
-            assertEquals(pitch, fixed.getXRot(), 0.02F);
-            assertEquals(0.0F, fixed.getYRot(), 0.02F);
-        }
-        assertTrue(fixed.worldVec().z < -0.49D, "一百二十度下俯必须实际看向机头后下方");
-        for (int tick = 0; tick < 100; tick++) {
-            fixed.runTick();
-            assertEquals(120.0F, fixed.getXRot(), 0.02F);
-            assertEquals(0.0F, fixed.getYRot(), 0.02F);
-        }
-    }
-
     @Test
     void verticalDirectionKeepsYawDespiteFloatingPointNoise() {
         for (float pitch : new float[]{-90.0F, 90.0F}) {
@@ -128,22 +83,6 @@ class RVP_OpticalSightTest {
                     previous = angles;
                 }
             }
-        }
-    }
-
-    @Test
-    void logicalCameraRollMatchesActualBarrelIncludingBeyondNadir() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        prepare(unit, 0, 0);
-        unit.base = rotation(17, 122, -36);
-        unit.xBarrelSelfRot = 1.5F;
-        unit.yBarrelSelfRot = -2.0F;
-        for (float pitch : new float[]{60, 89.9F, 90, 90.1F, 120}) {
-            unit.setXRot(pitch);
-            Vec2 direction = unit.worldRot(pitch + unit.xBarrelSelfRot, unit.yBarrelSelfRot);
-            // 调用正式横滚入口核对逻辑相机，不能仅修画面而让选点射线仍向错误方向。
-            assertPose(new Quaternionf(unit.base).mul(rotation(pitch + 1.5F, -2, 0)),
-                    rotation(direction.x, direction.y, unit.worldZRot()));
         }
     }
 
@@ -247,28 +186,6 @@ class RVP_OpticalSightTest {
     }
 
     @Test
-    void normalSightMapsMouseToScreenAndOnlyUpdatesRequestedAngles() throws Exception {
-        for (float pitch : new float[]{89, 90, 91, 110}) {
-            OpticalStation unit = allocate(OpticalStation.class);
-            prepare(unit, pitch, 0);
-            Quaterniond view = RVP_OpticalSightMath.rotation(pitch, 0, 0);
-            Vec3 before = unit.worldVec();
-            // 调用正式武器站输入，包含基座逆变换、等价机械角选择与机械范围钳制。
-            unit.turnInView(view, 0.2, 0);
-            Vec3 after = unit.worldVec(unit.getXAimRot(), unit.getYAimRot());
-            assertTrue(after.subtract(before).dot(new Vec3(-1, 0, 0)) > 0.003D,
-                    "正下方和后下方的向右输入必须都指向画面右边");
-            assertEquals(pitch, unit.getXRot(), 0.0F, "输入不能直接修改实际角而绕过限速");
-            assertEquals(0, unit.getYRot(), 0.0F);
-            assertTrue(unit.getXAimRot() >= -40 && unit.getXAimRot() <= 120);
-            assertTrue(unit.getYAimRot() >= -120 && unit.getYAimRot() <= 120);
-            unit.runTick();
-            assertTrue(Math.abs(unit.getXRot() - pitch) <= 7.01F);
-            assertTrue(Math.abs(unit.getYRot()) <= 7.01F);
-        }
-    }
-
-    @Test
     void mechanicalYawAtNadirDoesNotRollStabilizedImage() {
         Quaterniond view = RVP_OpticalSightMath.rotation(90, 0, 0);
         for (int yaw = -120; yaw <= 120; yaw++) {
@@ -278,79 +195,6 @@ class RVP_OpticalSightTest {
             Vector3d right = view.transform(new Vector3d(-1, 0, 0));
             assertTrue(right.distance(new Vector3d(-1, 0, 0)) < 1.0E-10D);
         }
-    }
-
-    @Test
-    void normalSightUsesScreenAxesWithTheAircraftPoseRecordedInTheLog() throws Exception {
-        for (float pitch : new float[]{80, 90, 110}) {
-            OpticalStation unit = allocate(OpticalStation.class);
-            // 实机日志的基座姿态，包含约九点五度机头上仰与非零世界航向，不能只测试水平飞机。
-            unit.base = new Quaternionf(-0.048003845F, 0.8135707F, 0.06786156F, 0.5754939F).normalize();
-            prepare(unit, pitch, 0);
-            Quaterniond view = new Quaterniond(unit.base).rotateX(Math.toRadians(pitch));
-            Vec3 before = unit.worldVec();
-            Vector3d rightAxis = view.transform(new Vector3d(-1, 0, 0));
-            Vector3d upAxis = view.transform(new Vector3d(0, 1, 0));
-            unit.turnInView(view, 0.2, 0.1);
-            Vec3 movement = unit.worldVec(unit.getXAimRot(), unit.getYAimRot()).subtract(before);
-            assertTrue(movement.dot(new Vec3(rightAxis.x, rightAxis.y, rightAxis.z)) > 0.003);
-            assertTrue(movement.dot(new Vec3(upAxis.x, upAxis.y, upAxis.z)) < -0.001);
-        }
-    }
-
-    @Test
-    void reversingScreenInputAtMechanicalStopDoesNotQueueAnImpossibleAngle() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        prepare(unit, 119.95F, 0);
-        // 调用正式输入：请求越过上限后只保存可达的一百二十度，反向输入立即退出止挡。
-        Quaterniond atStop = unit.turnInView(RVP_OpticalSightMath.rotation(119.95, 0, 0), 0, 10);
-        assertEquals(120, unit.getXAimRot(), 0.0F);
-        unit.turnInView(atStop, 0, -0.2);
-        assertTrue(unit.getXAimRot() < 119.9F);
-        assertEquals(119.95F, unit.getXRot(), 0.0F);
-    }
-
-    @Test
-    void logDerivedSideStopMustNotChooseTheOppositeReachableBranch() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        unit.base = new Quaternionf(-0.0048511163F, 0.7926664F, 0.006307753F, 0.6096037F);
-        prepare(unit, -0.2966311F, 119.99817F);
-        unit.xRotMax = 179;
-        unit.setXAimRot(0.9559173F);
-        unit.setYAimRot(120);
-        // 新日志 seq=54572：一格向下鼠标令偏航略超止挡；旧实现会跳成约 179/-60 度。
-        Quaterniond view = RVP_OpticalSightMath.rotation(-1.5873504, -344.8523, 327.79114);
-        unit.turnInView(view, 0, 1.0000000894069698D * 0.15D * 0.4375D);
-        assertTrue(Math.abs(unit.getXAimRot() - 0.9559173F) < 0.2F, "碰左右边缘不能把俯仰翻到另一侧");
-        assertEquals(120, unit.getYAimRot(), 0.001F);
-    }
-
-    @Test
-    void logDerivedNadirStopMustNotSwingYawAcrossTheOtherSide() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        unit.base = new Quaternionf(-0.0048511163F, 0.7926664F, 0.006307753F, 0.6096037F);
-        prepare(unit, 89.24744F, -21.974365F);
-        unit.xRotMax = 179;
-        unit.setXAimRot(89.14272F);
-        unit.setYAimRot(-117.567F);
-        // 新日志 seq=8408：鼠标向下本来只需停在 -120 度，旧实现却将目标偏航跳到 +58 度。
-        Quaterniond view = RVP_OpticalSightMath.rotation(86.959885, -116.30191, 10.946412);
-        unit.turnInView(view, 0, 1.0000000894069698D * 0.15D * 0.4375D);
-        assertTrue(Math.abs(unit.getXAimRot() - 89.14272F) < 0.2F);
-        assertEquals(-120, unit.getYAimRot(), 0.001F, "正下方附近不能为绕过止挡而横转近半圈");
-    }
-
-    @Test
-    void pitchNearOneEightyClampsContinuouslyAndReversesImmediately() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        prepare(unit, 178.95F, 0);
-        unit.xRotMax = 179;
-        // 调用正式输入，跨过角度表示的正负一百八十度边界后仍应停在 +179，而非钳到 -40。
-        Quaterniond atStop = unit.turnInView(RVP_OpticalSightMath.rotation(178.95, 0, 0), 0, 10);
-        assertEquals(179, unit.getXAimRot(), 0.0F);
-        assertEquals(0, unit.getYAimRot(), 0.01F);
-        unit.turnInView(atStop, 0, -0.2);
-        assertTrue(unit.getXAimRot() < 178.9F && unit.getXAimRot() > 178.6F);
     }
 
     @Test
@@ -372,43 +216,6 @@ class RVP_OpticalSightTest {
                 .rotateX(Math.toRadians(pitch)).rotateZ(Math.toRadians(roll)));
     }
 
-    @Test
-    void disabledStabilizerKeepsLocalAimWhileAircraftTurnsAcrossTicks() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        prepare(unit, 35, 12);
-        Field stabilizer = WeaponUnit.class.getDeclaredField("withStabilizer");
-        stabilizer.setAccessible(true); stabilizer.setBoolean(unit, false);
-        for (int tick = 0; tick < 60; tick++) {
-            unit.base = rotation(0, tick * 0.5F, tick * 0.2F);
-            // 调用真实子类逻辑刻，关闭稳定器后机械目标应相对机体保持不变。
-            unit.runTick();
-            assertEquals(35, unit.getXRot(), 0.002);
-            assertEquals(12, unit.getYRot(), 0.002);
-        }
-    }
-
-    @Test
-    void ordinaryWeaponUnitsNeverEnterTheNewOpticalRayEvenWithOverVerticalRange() throws Exception {
-        OriginalStation ordinary = allocate(OriginalStation.class);
-        prepare(ordinary, 100, 20);
-        // 调用正式资格门，旧站即使俯仰超过九十度也不进入新相机/选点通道。
-        assertNull(org.ywzj.rvp.client.state.RVP_ClientOpticalSight.sampleRay(ordinary, 0.5F));
-        assertNull(org.ywzj.rvp.client.state.RVP_ClientOpticalSight.sampleRay(null, 1));
-    }
-
-    @Test
-    void targetAngleMirrorKeepsTheRequestedWorldDirectionWhileAircraftTurns() throws Exception {
-        OpticalStation unit = allocate(OpticalStation.class);
-        prepare(unit, 70, 0);
-        Vec3 requested = unit.worldVec();
-        for (int tick = 0; tick < 40; tick++) {
-            unit.base = rotation((float) Math.sin(tick * 0.1) * 6, tick * 0.3F, (float) Math.sin(tick * 0.15) * 15);
-            // 调用真实转动与目标字段镜像，目标圈读取也应保持同一世界方向。
-            unit.runTick();
-            assertTrue(unit.worldVec(unit.getXAimRot(), unit.getYAimRot()).distanceTo(requested) < 1.0E-5);
-        }
-    }
-
     /** 同时核对前、右、上三个方向，不能只验视线而漏掉画面翻滚。 */
     private static void assertPose(Quaternionf expected, Quaternionf actual) {
         for (Vector3f axis : new Vector3f[]{new Vector3f(1, 0, 0), new Vector3f(0, 1, 0), new Vector3f(0, 0, 1)}) {
@@ -417,53 +224,4 @@ class RVP_OpticalSightTest {
                     + ", expected=" + expected + ", actual=" + actual);
         }
     }
-
-    /** 仅设置环境与稳定器初态，实际 tickRot 和角度转换全部执行生产代码。 */
-    private static void prepare(WeaponUnit unit, float pitch, float yaw) throws Exception {
-        unit.needPower = false;
-        unit.xRotMin = -40; unit.xRotMax = 120; unit.yRotMin = -120; unit.yRotMax = 120;
-        unit.xRotSpeed = unit.yRotSpeed = 7;
-        unit.setXRot(pitch); unit.setYRot(yaw); unit.setXAimRot(pitch); unit.setYAimRot(yaw);
-        Field stabilizer = WeaponUnit.class.getDeclaredField("withStabilizer");
-        stabilizer.setAccessible(true);
-        stabilizer.setBoolean(unit, true);
-        Field previousDirection = WeaponUnit.class.getDeclaredField("worldVec");
-        previousDirection.setAccessible(true);
-        previousDirection.set(unit, unit.worldVec());
-        // 调用正式意图方向刷新，不复制稳定器使用的内部方向计算。
-        unit.updateWorldAimVec();
-    }
-
-    /** 跳过实体/武器站构造期的世界与网络环境，避免为几何回归启动 Minecraft。 */
-    @SuppressWarnings("unchecked")
-    private static <T> T allocate(Class<T> type) throws Exception {
-        Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-        field.setAccessible(true);
-        return (T) ((sun.misc.Unsafe) field.get(null)).allocateInstance(type);
-    }
-
-    /** 原始站仅隔离基座/乘员环境，用于证明回归确实能触发旧错误。 */
-    private static class OriginalStation extends WeaponUnit {
-        private OriginalStation() { super(0, null, null); }
-        @Override public Quaternionf baseRot() { return new Quaternionf(); }
-        @Override public boolean isDestroyed() { return false; }
-        @Override public LivingEntity getOwner() { return OWNER; }
-        /** 调用本体真实稳定器，暴露给无窗口测试。 */
-        void runTick() { super.tickRot(); }
-    }
-
-    /** 新站仅隔离基座/乘员环境，不覆写本次修复的任何计算。 */
-    private static class OpticalStation extends RVP_OpticalWeaponUnit {
-        /** 可切换的飞机基座姿态；null 表示水平。 */ private Quaternionf base;
-        private OpticalStation() { super(0, null, null); }
-        @Override public Quaternionf baseRot() { return base == null ? new Quaternionf() : new Quaternionf(base); }
-        @Override public boolean isDestroyed() { return false; }
-        @Override public LivingEntity getOwner() { return OWNER; }
-        /** 调用继承的本体真实稳定器，不能在测试中复制一套循环。 */
-        void runTick() { super.tickRot(); }
-    }
-
-    /** 稳定器要求存在乘员；仅提供非空实体，不创建窗口或世界。 */
-    private static LivingEntity OWNER;
-
 }
