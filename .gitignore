@@ -44,6 +44,7 @@ debug-*.md
 # other
 eclipse
 /run/
+.skills/
 
 # Files from Forge MDK
 forge*changelog.txt

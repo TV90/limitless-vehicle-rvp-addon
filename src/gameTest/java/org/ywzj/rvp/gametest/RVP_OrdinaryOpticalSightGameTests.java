@@ -113,6 +113,92 @@ public class RVP_OrdinaryOpticalSightGameTests {
                 }).thenSucceed();
     }
 
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 90)
+    public static void nativeFinitePitchSeamsUseBothLegalLongRoutes(GameTestHelper helper) {
+        // 调用真实实体刻场景，独立记录实际前态，不能用可能已被本体改写的 O 自证转速合规。
+        finiteSeamScenario(helper, true);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 90)
+    public static void nativeFiniteYawSeamsUseBothLegalLongRoutes(GameTestHelper helper) {
+        // 调用同一服务端场景覆盖偏航两侧，保留严格小于 360 度的真实机械范围。
+        finiteSeamScenario(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 30)
+    public static void zeroSpeedFiniteAxesUndoNativeWrapAndClampInOffsetPeriods(GameTestHelper helper) {
+        var vehicles = new TestVehicle[4];
+        var units = new WeaponUnit[4];
+        for (int index = 0; index < units.length; index++) {
+            int side = index < 2 ? -1 : 1;
+            float period = side * 360;
+            boolean zeroPitch = index % 2 == 0;
+            // 调用真实普通站构造入口；有效区间移一整圈，以暴露零速度下仍发生的原生 wrap/clamp。
+            vehicles[index] = spawn(helper, side * 179 + period, side * 179 + period, true, false);
+            var unit = (WeaponUnit) vehicles[index].getPartUnits().get(0);
+            units[index] = unit;
+            unit.xSelfRot = side * 23; unit.ySelfRot = side * 37;
+            unit.xRotMin = (side > 0 ? -10 : -180) + period + unit.xSelfRot;
+            unit.xRotMax = (side > 0 ? 180 : 10) + period + unit.xSelfRot;
+            unit.yRotMin = -179 + period + unit.ySelfRot; unit.yRotMax = 179 + period + unit.ySelfRot;
+            unit.xBarrelSelfRot = side * 2; unit.yBarrelSelfRot = side * 5;
+            unit.setXRotSpeed(zeroPitch ? 0 : 7); unit.setYRotSpeed(zeroPitch ? 7 : 0);
+            // 调用独立前态预算检查，静止轴的实际值也必须完全不变。
+            observeActualBudget(helper, unit);
+        }
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index < 2 ? -1 : 1;
+                request(units[index], -side * 9 + side * 360, -side * 179 + side * 360);
+            }
+        }).thenIdle(1).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index < 2 ? -1 : 1;
+                boolean zeroPitch = index % 2 == 0;
+                helper.assertTrue(Math.abs(units[index].getXRot() - (side * (zeroPitch ? 179 : 172) + side * 360)) < 0.0002
+                        && Math.abs(units[index].getYRot() - (side * (zeroPitch ? 172 : 179) + side * 360)) < 0.0002,
+                        "零速度轴没有恢复真实前态，或另一轴未沿合法长路推进：" + index);
+                vehicles[index].discard();
+            }
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 30)
+    public static void finiteSeamRequestsStayFrozenUntilPowerAndHealthRecover(GameTestHelper helper) {
+        var vehicles = new TestVehicle[4];
+        var units = new WeaponUnit[4];
+        for (int index = 0; index < units.length; index++) {
+            int side = index < 2 ? -1 : 1;
+            vehicles[index] = spawn(helper, side * 179, side * 179, true);
+            var unit = (WeaponUnit) vehicles[index].getPartUnits().get(0);
+            units[index] = unit;
+            unit.xRotMin = side > 0 ? -10 : -180; unit.xRotMax = side > 0 ? 180 : 10;
+            unit.yRotMin = -179; unit.yRotMax = 179;
+            unit.needPower = true;
+            if (index % 2 == 0) vehicles[index].powered = false;
+            else unit.setHealth(0);
+            // 调用真实请求入口，停止条件须在本体父链及生产转发中同时生效。
+            request(unit, -side * 9, -side * 179);
+            observeActualBudget(helper, unit);
+        }
+        helper.startSequence().thenIdle(3).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index < 2 ? -1 : 1;
+                helper.assertTrue(Math.abs(units[index].getXRot() - side * 179) < 0.0002
+                        && Math.abs(units[index].getYRot() - side * 179) < 0.0002, "失去动力或毁伤时机构仍跨止挡运动");
+                vehicles[index].powered = true;
+                units[index].setHealth(100);
+            }
+        }).thenIdle(1).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index < 2 ? -1 : 1;
+                helper.assertTrue(Math.abs(units[index].getXRot() - side * 172) < 0.0002
+                        && Math.abs(units[index].getYRot() - side * 172) < 0.0002, "恢复后首刻没有从真实前态按 7 度推进");
+                vehicles[index].discard();
+            }
+        }).thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 40)
     public static void lossOfPowerAndDestroyedPartStillFreezeActualMotion(GameTestHelper helper) {
         var vehicle = spawn(helper, 100, 0);
@@ -223,6 +309,63 @@ public class RVP_OrdinaryOpticalSightGameTests {
                             && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7, "运动改变了配置范围或转速");
                     vehicle.discard();
                 }).thenSucceed();
+    }
+
+    /** 在真实实体 Tick 中同时覆盖有限轴正负止挡，并等待合法长路完整到达。 */
+    private static void finiteSeamScenario(GameTestHelper helper, boolean pitchAxis) {
+        var vehicles = new TestVehicle[2];
+        var units = new WeaponUnit[2];
+        for (int index = 0; index < units.length; index++) {
+            int side = index == 0 ? -1 : 1;
+            // 调用普通站构造器，关闭稳定器只隔离世界保持，不绕过原生旋转和既有转发点。
+            vehicles[index] = spawn(helper, pitchAxis ? side * 179 : 0, pitchAxis ? 0 : side * 179, true, false);
+            var unit = (WeaponUnit) vehicles[index].getPartUnits().get(0);
+            units[index] = unit;
+            unit.xSelfRot = side * 23; unit.ySelfRot = side * 37;
+            unit.xRotMin = (pitchAxis && side < 0 ? -180 : -10) + unit.xSelfRot;
+            unit.xRotMax = (pitchAxis ? side > 0 ? 180 : 10 : 120) + unit.xSelfRot;
+            unit.yRotMin = (pitchAxis ? -120 : -179) + unit.ySelfRot;
+            unit.yRotMax = (pitchAxis ? 120 : 179) + unit.ySelfRot;
+            unit.xBarrelSelfRot = side * 2; unit.yBarrelSelfRot = side * 5;
+            observeActualBudget(helper, unit);
+        }
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index == 0 ? -1 : 1;
+                // 调用正式角度消息，使父类先走跨接缝近路，辅助类随后必须还原真实前态。
+                request(units[index], pitchAxis ? -side * 9 : 0, pitchAxis ? 0 : -side * 179);
+            }
+        }).thenIdle(1).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index == 0 ? -1 : 1;
+                float actual = pitchAxis ? units[index].getXRot() : units[index].getYRot();
+                float previous = pitchAxis ? units[index].xRotO : units[index].yRotO;
+                helper.assertTrue(Math.abs(actual - side * 172) < 0.0002
+                        && Math.abs(previous - side * 179) < 0.0002, "有限轴首刻未恢复前态并沿合法长路推进：" + previous + " -> " + actual);
+            }
+        }).thenIdle(60).thenExecute(() -> {
+            for (int index = 0; index < units.length; index++) {
+                int side = index == 0 ? -1 : 1;
+                helper.assertTrue(Math.abs(units[index].getXRot() - (pitchAxis ? -side * 9 : 0)) < 0.0002
+                        && Math.abs(units[index].getYRot() - (pitchAxis ? 0 : -side * 179)) < 0.0002, "有限轴合法长路没有完整到达请求");
+                vehicles[index].discard();
+            }
+        }).thenSucceed();
+    }
+
+    /** 独立保存上一服务端刻的实际角，避免生产 O 被错误改写后预算断言也跟着失真。 */
+    private static void observeActualBudget(GameTestHelper helper, WeaponUnit unit) {
+        float[] previous = {unit.getXRot(), unit.getYRot()};
+        helper.onEachTick(() -> {
+            helper.assertTrue(Math.abs(unit.getXRot() - previous[0]) <= unit.getXRotSpeed() + 0.0002,
+                    "真实俯仰单刻超预算：" + previous[0] + " -> " + unit.getXRot());
+            helper.assertTrue(Math.abs(unit.getYRot() - previous[1]) <= unit.getYRotSpeed() + 0.0002,
+                    "真实偏航单刻超预算：" + previous[1] + " -> " + unit.getYRot());
+            helper.assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot
+                    && unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot,
+                    "真实实体刻机械角越过有限轴止挡");
+            previous[0] = unit.getXRot(); previous[1] = unit.getYRot();
+        });
     }
 
     /** 使用本体 POJO/构造器，机械参数与当前过极点普通站相同，不加载或修改结构模型。 */

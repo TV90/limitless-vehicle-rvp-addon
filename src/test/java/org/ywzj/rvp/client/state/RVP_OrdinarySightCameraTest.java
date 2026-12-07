@@ -22,7 +22,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.ywzj.rvp.event.RVP_TurretTraverseHandler;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
+import org.ywzj.rvp.vehicle.RVP_OpticalSightMotion;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
@@ -32,8 +36,12 @@ import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.mixin.client.CameraMixin;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
+import org.ywzj.vehicle.vehicle.part.RotatableUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +52,8 @@ import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*
 
 /** L1 执行本体 cameraAimWith、CameraMixin 插值/拆角，再接入 RVP 事件和实际输入入口。 */
 class RVP_OrdinarySightCameraTest {
+    /** 显式执行原生父类旋转，避免普通反射虚派发到 WeaponUnit 的整个覆写方法。 */
+    private static final MethodHandle NATIVE_ROTATION = nativeRotation();
     /** 测试前的 Minecraft 单例，测试后恢复。 */ private Minecraft oldMinecraft;
     /** 测试前的乘员单例，测试后恢复。 */ private LocalVehiclePlayer oldLocal;
     /** 测试前的公开横滚缓存，测试后恢复。 */ private float oldRoll;
@@ -127,6 +137,24 @@ class RVP_OrdinarySightCameraTest {
                 last = shown;
             }
         }
+    }
+
+    @Test void bodyYawCompensationDoesNotRollAnOtherwiseStationaryWorldPose() {
+        body(0, 0, 0);
+        startView(80, 0);
+        Quaterniond opening = render(1);
+        for (int tick = 1; tick <= 30; tick++) {
+            // 调用生产稳定器逐刻抵消机体偏航，不写机构角，也不发送鼠标输入。
+            movingBody(0, tick, 0);
+            moveNative(); tickCamera();
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond shown = render(partial);
+                assertDirection(unit, partial, shown);
+                assertTrue(axis(opening, 0, 0, 1).distance(axis(shown, 0, 0, 1)) < 0.0001, "稳定器未保持世界视线");
+                assertTrue(axis(opening, 1, 0, 0).distance(axis(shown, 1, 0, 0)) < 0.0001, "机体补偿被再次计入画面横滚");
+            }
+        }
+        assertEquals(-30, unit.getYRot(), 0.001, "必须实际发生机构补偿，而不是跳过机体运动");
     }
 
     @Test void oneSmallRightRequestDoesNotSpinTheScreenWhileYawCatchesUp() {
@@ -341,6 +369,153 @@ class RVP_OrdinarySightCameraTest {
         assertPose(opening, render(1));
     }
 
+    @ParameterizedTest(name = "运动机体闭环 pitch={0},yaw={1},roll={2},sight={3},direction={4}")
+    @CsvSource({"0,0,0,30,1,0,0", "12,35,30,80,-1,2,-5", "-25,-60,-45,100,1,-2,4",
+            "45,170,80,89.99,-1,0,0", "-30,-170,-100,90.001,1,0,0", "10,60,170,160,-1,2,-5"})
+    void movingBodyAndContinuousMechanicalLoopsShareOneProductionCamera(float bodyPitch, float bodyYaw, float bodyRoll,
+            float sightPitch, int direction, float barrelPitch, float barrelYaw) {
+        fullRange();
+        unit.xBarrelSelfRot = barrelPitch; unit.yBarrelSelfRot = barrelYaw;
+        body(bodyPitch, bodyYaw, bodyRoll);
+        startView(sightPitch, 47.5F);
+        Quaterniond opening = render(1), previous = opening;
+        double travel = 0;
+        for (int step = 1; step <= 216; step++) {
+            double phase = Math.PI * 2 * (step % 72) / 72;
+            // 三轴机体与机构同时逐刻运动，每 72 刻闭合一圈；不逐帧推进机械运动。
+            movingBody(bodyPitch + (float) (12 * Math.sin(phase)), bodyYaw + (float) (25 * Math.sin(2 * phase)),
+                    bodyRoll + (float) (20 * Math.sin(phase)));
+            request(sightPitch + (float) (10 * Math.sin(phase)), Mth.wrapDegrees(47.5F + direction * step * 5F));
+            float beforeYaw = unit.getYRot();
+            moveNative(); tickCamera();
+            travel += Mth.wrapDegrees(unit.getYRot() - beforeYaw);
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond shown = render(partial);
+                assertDirection(unit, partial, shown);
+                assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.98, "多姿态持续转动出现横轴突跳");
+                // 同一采样重读不得累乘相机运动，也不得依赖帧率。
+                assertPose(shown, render(partial));
+                previous = shown;
+            }
+            if (step % 72 == 0) {
+                assertEquals(sightPitch, unit.getXRot(), 0.001);
+                assertEquals(47.5F, unit.getYRot(), 0.001);
+                assertPose(opening, render(1));
+            }
+        }
+        assertEquals(direction * 1080, travel, 0.01, "必须完成三圈真实机构转动");
+    }
+
+    /** 等价分解对照先核对实际姿态一致；大偏航接缝和真实连续运动由独立矩阵覆盖。 */
+    @ParameterizedTest(name = "等价世界姿态 base={0}/{1}/{2}")
+    @CsvSource({"0,0,0", "12,35,30", "-25,70,150"})
+    void equivalentWorldPosesKeepTheSameScreenAcrossMovingBaseDecompositions(float pitch, float yaw, float roll) {
+        fullRange();
+        unit.xBarrelSelfRot = 2; unit.yBarrelSelfRot = -5;
+        body(pitch, yaw, roll); startView(80, 47.5F);
+        List<Quaterniond> physical = new ArrayList<>(), shown = new ArrayList<>();
+        for (int step = 1; step <= 144; step++) {
+            double phase = Math.PI * 2 * (step % 72) / 72;
+            request(80 + (float) (12 * Math.sin(phase)), Mth.wrapDegrees(47.5F + step * 5F));
+            moveNative(); tickCamera();
+            // 先通过静止基座的真实相机链记录独立对照，不在断言里重写生产补偿公式。
+            physical.add(new Quaterniond(unit.baseRot()).rotateY(Math.toRadians(-unit.getYRot() - unit.yBarrelSelfRot))
+                    .rotateX(Math.toRadians(unit.getXRot() + unit.xBarrelSelfRot)));
+            shown.add(render(1));
+        }
+        body(pitch, yaw, roll); startView(80, 47.5F);
+        double pitchMotion = 0, yawMotion = 0, rollMotion = 0;
+        for (int step = 1; step <= 144; step++) {
+            double phase = Math.PI * 2 * (step % 72) / 72;
+            float mechanicalPitch = 80 + (float) (12 * Math.sin(phase) + 5 * Math.sin(2 * phase));
+            float mechanicalYaw = Mth.wrapDegrees(47.5F + step * 5F + (float) (20 * Math.sin(phase)));
+            // 从同一完整世界姿态反解另一组基座/机构分工，明确隔离机体补偿与手动扫视。
+            Quaterniond mechanism = RVP_OpticalSightMath.rotation(mechanicalPitch + unit.xBarrelSelfRot,
+                    mechanicalYaw + unit.yBarrelSelfRot, 0);
+            Quaterniond base = new Quaterniond(physical.get(step - 1)).mul(mechanism.conjugate());
+            // 仅在场景构造时以双精度拆机体角，最后写入字段才转 float；实际相机仍运行生产拆角。
+            Vector3d bodyEuler = base.normalize().getEulerAnglesYXZ(new Vector3d());
+            float replayPitch = (float) Math.toDegrees(bodyEuler.x), replayYaw = (float) -Math.toDegrees(bodyEuler.y),
+                    replayRoll = (float) Math.toDegrees(bodyEuler.z);
+            movingBody(replayPitch, replayYaw, replayRoll);
+            pitchMotion = Math.max(pitchMotion, Math.abs(Mth.wrapDegrees(replayPitch - pitch)));
+            yawMotion = Math.max(yawMotion, Math.abs(Mth.wrapDegrees(replayYaw - yaw)));
+            rollMotion = Math.max(rollMotion, Math.abs(Mth.wrapDegrees(replayRoll - roll)));
+            // 这里是完整姿态的等价分解对照，直接布置实际机构端点，避免把解角数值误差当作同姿态输入。
+            // 真实逐刻机构转动及转速预算由独立的三圈运动矩阵、持续鼠标和原生前态回归覆盖。
+            pose(mechanicalPitch, mechanicalYaw); tickCamera();
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) assertDirection(unit, partial, render(partial));
+            Quaterniond replayedActual = new Quaterniond(unit.baseRot()).rotateY(Math.toRadians(-unit.getYRot() - unit.yBarrelSelfRot))
+                    .rotateX(Math.toRadians(unit.getXRot() + unit.xBarrelSelfRot));
+            double physicalError = axis(physical.get(step - 1), 1, 0, 0).distance(axis(replayedActual, 1, 0, 0));
+            assertTrue(physicalError < 0.000001, "对照场景必须先构造相同实际世界姿态 error=" + physicalError + " step=" + step
+                    + " normalizedError=" + axis(physical.get(step - 1), 1, 0, 0).normalize().distance(axis(replayedActual, 1, 0, 0).normalize())
+                    + " pitchDelta=" + (unit.getXRot() - mechanicalPitch) + " yawDelta=" + (unit.getYRot() - mechanicalYaw)
+                    + " baseRightError=" + axis(base, 1, 0, 0).distance(axis(new Quaterniond(unit.baseRot()), 1, 0, 0)));
+            assertPose(shown.get(step - 1), render(1));
+        }
+        assertTrue(pitchMotion > 1 && yawMotion > 1 && rollMotion > 1, "对照必须包含三轴实际机体运动");
+    }
+
+    @Test void verticalRightProjectionRemainsContinuousDuringAFullBodyRoll() {
+        fullRange(); body(0, 0, 0); startView(80, 0);
+        Quaterniond opening = render(1), previous = opening;
+        for (int degree = 1; degree <= 360; degree++) {
+            // 机体整圈横滚期间机构持续俯仰，明确穿过开镜参考系中右轴竖直的退化位置。
+            movingBody(0, 0, degree);
+            request(80 + (float) (5 * Math.sin(Math.toRadians(degree))), 0);
+            moveNative(); tickCamera();
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond sample = render(partial);
+                assertDirection(unit, partial, sample);
+                assertTrue(axis(previous, 1, 0, 0).dot(axis(sample, 1, 0, 0)) > 0.9999,
+                        "右轴投影经过竖直位置时相机突跳或出现非有限数值");
+                previous = sample;
+            }
+        }
+        assertPose(opening, render(1));
+    }
+
+    @ParameterizedTest(name = "持续鼠标 direction={0},body={1}/{2}/{3},sight={4}")
+    @CsvSource({"1,12,35,30,80", "-1,-25,170,150,100"})
+    void continuousMouseInputKeepsUsingTheRenderedAxesWhileTheBodyMoves(int direction, float pitch, float yaw,
+            float roll, float sightPitch) {
+        fullRange(); body(pitch, yaw, roll); startView(sightPitch, 0);
+        double mechanicalTravel = 0;
+        int screenDirectedInputs = 0;
+        Quaterniond previous = render(1);
+        for (int tick = 1; tick <= 600; tick++) {
+            double phase = Math.PI * 2 * (tick % 120) / 120;
+            float beforePitch = unit.getXRot(), beforeYaw = unit.getYRot();
+            // 调用真实鼠标接管和画面轴换算；输入仅修改请求，不得直接推进机构。
+            Vec3 beforeTarget = RVP_OrdinaryOpticalSight.worldDirection(unit,
+                    unit.getXAimRot() + unit.xBarrelSelfRot, unit.getYAimRot() + unit.yBarrelSelfRot);
+            assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, direction * 12, 0.2 * Math.sin(phase), 1));
+            assertEquals(beforePitch, unit.getXRot()); assertEquals(beforeYaw, unit.getYRot());
+            if (unit.getXAimRot() > unit.xRotMin + 1 && unit.getXAimRot() < unit.xRotMax - 1) {
+                // 调用真实目标方向，对照上一帧实际显示的横轴；机械止挡上的钳制另由限位测试负责。
+                Vec3 afterTarget = RVP_OrdinaryOpticalSight.worldDirection(unit,
+                        unit.getXAimRot() + unit.xBarrelSelfRot, unit.getYAimRot() + unit.yBarrelSelfRot);
+                Vec3 delta = afterTarget.subtract(beforeTarget);
+                assertTrue(direction * axis(previous, 1, 0, 0).dot(new Vector3d(delta.x, delta.y, delta.z)) < -0.000001,
+                        "运动机体下鼠标横移与真实画面横轴反向");
+                screenDirectedInputs++;
+            }
+            movingBody(pitch + (float) (10 * Math.sin(phase)), yaw + (float) (15 * Math.sin(2 * phase)),
+                    roll + (float) (20 * Math.sin(phase)));
+            moveNative(); tickCamera();
+            mechanicalTravel += Math.abs(unit.getXRot() - beforePitch) + Math.abs(Mth.wrapDegrees(unit.getYRot() - beforeYaw));
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                Quaterniond sample = render(partial);
+                assertDirection(unit, partial, sample);
+                assertTrue(axis(previous, 1, 0, 0).dot(axis(sample, 1, 0, 0)) > 0.98, "连续输入期间画面横轴突跳");
+                previous = sample;
+            }
+        }
+        assertTrue(mechanicalTravel > 200, "必须实际持续转动，不能以机构停在原地通过测试");
+        assertTrue(screenDirectedInputs > 100, "必须在非止挡区持续核对真实屏幕轴输入");
+    }
+
     /** 只给本例配置完整转圈范围，不改变生产或权威载具包参数。 */
     private void fullRange() { unit.xRotMax = 180; unit.yRotMin = -180; unit.yRotMax = 180; }
 
@@ -402,6 +577,42 @@ class RVP_OrdinarySightCameraTest {
         local.vehicle.xRotO = pitch; local.vehicle.yRotO = yaw; local.vehicle.zRotO = roll;
     }
 
+    /** 保留机体上一刻姿态，让渲染实际采样运动中的基座，而非只检查静态倾斜。 */
+    private void movingBody(float pitch, float yaw, float roll) {
+        float previousPitch = local.vehicle.getXRot(), previousYaw = local.vehicle.getYRot(), previousRoll = local.vehicle.getZRot();
+        // 调用既有姿态场景入口后恢复上一刻端点，插值由本体执行。
+        body(pitch, yaw, roll);
+        local.vehicle.xRotO = previousPitch; local.vehicle.yRotO = previousYaw; local.vehicle.zRotO = previousRoll;
+    }
+
+    /** 缓存原生 super 调用入口，仅替代未启动 Forge 时不会织入的转发边界。 */
+    private static MethodHandle nativeRotation() {
+        try {
+            return MethodHandles.privateLookupIn(WeaponUnit.class, MethodHandles.lookup())
+                    .findSpecial(RotatableUnit.class, "tickRot", MethodType.methodType(void.class), WeaponUnit.class);
+        } catch (ReflectiveOperationException exception) {
+            throw new ExceptionInInitializerError(exception);
+        }
+    }
+
+    /** 先执行原生机械旋转，再执行既有 RVP 转发；覆盖真实的前态写回顺序。 */
+    private void moveNative() {
+        float beforePitch = unit.getXRot(), beforeYaw = unit.getYRot();
+        Vec3 previousDirection = unit.worldVec();
+        Vec3 requestedDirection = (Vec3) read(WeaponUnit.class, unit, "worldAimVec");
+        try {
+            NATIVE_ROTATION.invokeExact((WeaponUnit) unit);
+        } catch (Throwable failure) {
+            throw new AssertionError("原生机械旋转调用失败", failure);
+        }
+        // 调用实际 Mixin 转交的生产逻辑，前态必须来自原生方法而不是测试手动赋值。
+        RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, requestedDirection, previousDirection);
+        assertTrue(Math.abs(unit.getXRot() - beforePitch) <= 7.0001, "俯仰超过单刻机械预算");
+        assertTrue(Math.abs(Mth.wrapDegrees(unit.getYRot() - beforeYaw)) <= 7.0001, "偏航超过单刻机械预算");
+        assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot);
+        assertTrue(unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot);
+    }
+
     /** 模拟本体 super.tickRot 保存前态后，执行既有转发；真实 Mixin 生命周期另由 L2 覆盖。 */
     private void move() {
         unit.xRotO = unit.getXRot(); unit.yRotO = unit.getYRot();
@@ -413,17 +624,23 @@ class RVP_OrdinarySightCameraTest {
     }
 
     private static void assertDirection(WeaponUnit unit, float partial, Quaterniondc shown) {
-        Vec3 expected = RVP_OrdinaryOpticalSight.worldDirection(unit,
-                unit.getViewXRot(partial) + unit.xBarrelSelfRot, unit.getViewYRot(partial) + unit.yBarrelSelfRot);
-        assertTrue(axis(shown, 0, 0, 1).distance(new Vector3d(expected.x, expected.y, expected.z)) < 0.000003, "相机偏离实际机构");
+        // 调用模型所用的插值基座，以双精度构造真实光轴，避免额外的 float 欧拉/四元数量化混入断言。
+        Vec3 optical = RVP_OpticalSightMotion.direction(unit.getViewXRot(partial) + unit.xBarrelSelfRot,
+                unit.getViewYRot(partial) + unit.yBarrelSelfRot);
+        Vec3 expected = RVP_OpticalSightMotion.transform(new Quaterniond(RVP_TurretTraverseHandler.sightBaseRotation(unit, partial)), optical);
+        double error = axis(shown, 0, 0, 1).distance(new Vector3d(expected.x, expected.y, expected.z));
+        assertTrue(error < 0.000003, () -> "相机偏离实际机构 error=" + error + " partial=" + partial
+                + " pitch=" + unit.getViewXRot(partial) + " yaw=" + unit.getViewYRot(partial));
     }
 
     private static Vector3d axis(Quaterniondc rotation, double x, double y, double z) {
         return new Quaterniond(rotation).transform(new Vector3d(x, y, z));
     }
     private static void assertPose(Quaterniondc expected, Quaterniondc shown) {
-        assertTrue(axis(expected, 1, 0, 0).distance(axis(shown, 1, 0, 0)) < 0.00001);
-        assertTrue(axis(expected, 0, 0, 1).distance(axis(shown, 0, 0, 1)) < 0.00001);
+        assertTrue(axis(expected, 1, 0, 0).distance(axis(shown, 1, 0, 0)) < 0.00001,
+                () -> "完整横轴不一致 error=" + axis(expected, 1, 0, 0).distance(axis(shown, 1, 0, 0))
+                        + " expected=" + axis(expected, 1, 0, 0) + " shown=" + axis(shown, 1, 0, 0));
+        assertTrue(axis(expected, 0, 0, 1).distance(axis(shown, 0, 0, 1)) < 0.00001, "完整姿态的视线不一致");
     }
 
     private static class TestStation extends WeaponUnit {

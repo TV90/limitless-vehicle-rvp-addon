@@ -23,6 +23,11 @@ public final class RVP_OrdinaryOpticalSight {
         // 调用原有 FCS 判定，非过极点普通站完全保留本体稳定器路径。
         boolean stabilized = unit.withStabilizer() && !RVP_FcsState.isDestroyed(unit);
         if (!supports(unit)) return stabilized;
+        float minPitch = unit.xRotMin - unit.xSelfRot, maxPitch = unit.xRotMax - unit.xSelfRot;
+        float minYaw = unit.yRotMin - unit.ySelfRot, maxYaw = unit.yRotMax - unit.ySelfRot;
+        // 本体可能已为跨接缝插值把 O 改写一整圈；调用周期归位恢复有限轴的真实前态，无限轴保留接缝表示。
+        if (maxPitch - minPitch < 360) unit.xRotO = constrain(unit.xRotO, minPitch, maxPitch);
+        if (maxYaw - minYaw < 360) unit.yRotO = constrain(unit.yRotO, minYaw, maxYaw);
         float requestedPitch = unit.getXAimRot();
         float requestedYaw = unit.getYAimRot();
         // 调用本体机械方向缓存检查；实际求解须包含固定炮口偏角，等价光轴才不会换成另一条视线。
@@ -49,15 +54,18 @@ public final class RVP_OrdinaryOpticalSight {
             // 固定俯仰偏角换支后机械方向已改变；调用本体缓存更新，避免下一刻被旧机械方向拉回。
             unit.updateWorldAimVec();
         }
+        float pitch = unit.xRotO, yaw = unit.yRotO;
         if (!unit.isDestroyed() && (!unit.needPower || unit.getVehicle().hasPower())) {
-            // 调用单次限速，机体补偿与手动追赶共用本刻预算；有限轴不跨止挡取圆周近路。
-            float pitch = step(unit.xRotO, target.x, unit.getXRotSpeed(), unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot);
-            float yaw = step(unit.yRotO, target.y, unit.getYRotSpeed(), unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
-            unit.setXRot(pitch);
-            unit.setYRot(yaw);
-            unit.xRotO = pitch - Mth.wrapDegrees(pitch - unit.xRotO);
-            unit.yRotO = yaw - Mth.wrapDegrees(yaw - unit.yRotO);
+            // 调用单次限速，机体补偿与手动追赶共用本刻预算；有限轴不跨止挡取圆周近路，零速度也从真实前态重算。
+            pitch = step(unit.xRotO, target.x, unit.getXRotSpeed(), minPitch, maxPitch);
+            yaw = step(unit.yRotO, target.y, unit.getYRotSpeed(), minYaw, maxYaw);
         }
+        // 调用本体实际角写入；冻结时同样恢复前态，不能把父链已经 wrap/clamp 的实际角当作静止结果。
+        unit.setXRot(pitch);
+        unit.setYRot(yaw);
+        // 只有无限轴才折回接缝插值；有限轴即使单刻预算超过半圈，也必须保留合法长路的前态。
+        if (maxPitch - minPitch >= 360) unit.xRotO = pitch - Mth.wrapDegrees(pitch - unit.xRotO);
+        if (maxYaw - minYaw >= 360) unit.yRotO = yaw - Mth.wrapDegrees(yaw - unit.yRotO);
         return false;
     }
 

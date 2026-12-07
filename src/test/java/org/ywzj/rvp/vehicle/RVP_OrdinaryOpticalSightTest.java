@@ -1,5 +1,7 @@
 package org.ywzj.rvp.vehicle;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Cow;
@@ -11,6 +13,7 @@ import org.joml.Vector3d;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
+import org.ywzj.vehicle.vehicle.part.RotatableUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 
@@ -163,6 +166,132 @@ class RVP_OrdinaryOpticalSightTest {
         assertEquals(120, unit.yRotMax);
     }
 
+    @Test void nativePitchTickRestoresTheLegalPreviousPeriodBeforeTakingTheLongRoute() throws Throwable {
+        for (int side : new int[]{1, -1}) {
+            for (float period : new float[]{0, -360, 360}) {
+                for (float barrelOffset : new float[]{-2, 2}) {
+                    float before = side * 179 + period;
+                    var unit = fixture(before, 0);
+                    unit.xSelfRot = side * 23;
+                    unit.xRotMin = (side > 0 ? -10 : -180) + period + unit.xSelfRot;
+                    unit.xRotMax = (side > 0 ? 180 : 10) + period + unit.xSelfRot;
+                    unit.xBarrelSelfRot = barrelOffset; unit.yBarrelSelfRot = side * 5;
+                    unit.setXAimRot(-side * 9 + period);
+                    // 调用原生父类旋转后再进入生产辅助类，不能用手写前态遗漏本体对 O 的整圈改写。
+                    nativeMove(unit);
+                    assertEquals(before - side * 7, unit.getXRot(), 0.0001,
+                            "有限俯仰跨止挡跳转：side=" + side + ", period=" + period + ", barrel=" + barrelOffset);
+                    assertEquals(before, unit.xRotO, 0.0001, "插值前态未恢复到合法机械周期");
+                    assertEquals(-side * 9 + period, unit.getXAimRot(), 0.0001);
+                    assertEquals(0, unit.getYRot(), 0.0001);
+                }
+            }
+        }
+    }
+
+    @Test void nativeYawTickRestoresBothFiniteStopsWithSelfAndBarrelOffsets() throws Throwable {
+        for (int side : new int[]{1, -1}) {
+            for (float period : new float[]{0, -360, 360}) {
+                var unit = fixture(100, side * 179 + period);
+                unit.ySelfRot = side * 37;
+                unit.yRotMin = -179 + period + unit.ySelfRot;
+                unit.yRotMax = 179 + period + unit.ySelfRot;
+                unit.xBarrelSelfRot = side * 2; unit.yBarrelSelfRot = side * 5;
+                unit.setYAimRot(-side * 179 + period);
+                // 调用完整原生旋转前半链，有限偏航必须经过区间内部而不是跨越两个止挡。
+                nativeMove(unit);
+                assertEquals(side * 172 + period, unit.getYRot(), 0.0001);
+                assertEquals(side * 179 + period, unit.yRotO, 0.0001);
+                assertEquals(-side * 179 + period, unit.getYAimRot(), 0.0001);
+                assertEquals(100, unit.getXRot(), 0.0001);
+            }
+        }
+    }
+
+    @Test void zeroAxisSpeedUndoesNativeWrapAndClampInsteadOfFreezingTheWrongActualAngle() throws Throwable {
+        for (int side : new int[]{-1, 1}) {
+            for (boolean zeroPitch : new boolean[]{false, true}) {
+                float period = side * 360;
+                var unit = fixture(side * 179 + period, side * 179 + period);
+                unit.xRotMin = (side > 0 ? -10 : -180) + period;
+                unit.xRotMax = (side > 0 ? 180 : 10) + period;
+                unit.yRotMin = -179 + period; unit.yRotMax = 179 + period;
+                unit.setXRotSpeed(zeroPitch ? 0 : 7); unit.setYRotSpeed(zeroPitch ? 7 : 0);
+                unit.setXAimRot(-side * 9 + period); unit.setYAimRot(-side * 179 + period);
+                // 原生即使转速为零也会 wrap/clamp 实际角；生产重算必须恢复静止轴，只推进另一轴。
+                nativeMove(unit);
+                assertEquals(side * (zeroPitch ? 179 : 172) + period, unit.getXRot(), 0.0001);
+                assertEquals(side * (zeroPitch ? 172 : 179) + period, unit.getYRot(), 0.0001);
+                assertEquals(side * 179 + period, unit.xRotO, 0.0001);
+                assertEquals(side * 179 + period, unit.yRotO, 0.0001);
+            }
+        }
+    }
+
+    @Test void fastFiniteAxesKeepTheirLegalInterpolationOriginsEvenForStepsOverHalfATurn() throws Throwable {
+        for (int side : new int[]{-1, 1}) {
+            var unit = fixture(side * 179, side * 179);
+            unit.xRotMin = side > 0 ? -10 : -180; unit.xRotMax = side > 0 ? 180 : 10;
+            unit.yRotMin = -179; unit.yRotMax = 179;
+            unit.setXRotSpeed(200); unit.setYRotSpeed(400);
+            unit.setXAimRot(-side * 9); unit.setYAimRot(-side * 179);
+            // 调用真实原生父链；大预算可一刻走完合法长路，但插值不得另取跨止挡的短路。
+            nativeMove(unit);
+            assertEquals(-side * 9, unit.getXRot(), 0.0001);
+            assertEquals(-side * 179, unit.getYRot(), 0.0001);
+            assertEquals(side * 179, unit.xRotO, 0.0001);
+            assertEquals(side * 179, unit.yRotO, 0.0001);
+        }
+    }
+
+    @Test void destroyedFiniteAxesRemainAtTheirLegalPreviousAnglesThroughTheNativeTick() throws Throwable {
+        for (int side : new int[]{-1, 1}) {
+            var unit = fixture(side * 179, side * 179);
+            unit.xRotMin = side > 0 ? -10 : -180; unit.xRotMax = side > 0 ? 180 : 10;
+            unit.yRotMin = -179; unit.yRotMax = 179;
+            unit.destroyed = true;
+            unit.setXAimRot(-side * 9); unit.setYAimRot(-side * 179);
+            // 调用原生毁伤门及生产转发，不能因修复有限轴前态而重新推进损毁机构。
+            nativeMove(unit);
+            assertEquals(side * 179, unit.getXRot(), 0.0001);
+            assertEquals(side * 179, unit.getYRot(), 0.0001);
+            assertEquals(side * 179, unit.xRotO, 0.0001);
+            assertEquals(side * 179, unit.yRotO, 0.0001);
+        }
+    }
+
+    @Test void frozenUnlimitedAxesKeepTheirActualPeriodInsteadOfReusingTheLastTickSeamOrigin() throws Throwable {
+        for (int side : new int[]{-1, 1}) {
+            var unit = fixture(side * 179.9F, side * 179.9F);
+            unit.xRotMin = unit.yRotMin = -180; unit.xRotMax = unit.yRotMax = 180;
+            unit.destroyed = true;
+            // 上一刻的接缝插值 O 可以在界外；原生本刻必须先以 actual 重置 O，再执行冻结门。
+            unit.xRotO = unit.yRotO = -side * 180.1F;
+            unit.setXAimRot(-side * 179.9F); unit.setYAimRot(-side * 179.9F);
+            // 调用原生父链和生产转发，验证冻结写回不会把界外的旧插值原点当成本刻实际角。
+            nativeMove(unit);
+            assertEquals(side * 179.9F, unit.getXRot(), 0.0001);
+            assertEquals(side * 179.9F, unit.getYRot(), 0.0001);
+            assertEquals(side * 179.9F, unit.xRotO, 0.0001);
+            assertEquals(side * 179.9F, unit.yRotO, 0.0001);
+        }
+    }
+
+    @Test void nativeUnlimitedAxesKeepTheShortSeamRouteAndInterpolationPeriod() throws Throwable {
+        for (int side : new int[]{-1, 1}) {
+            var unit = fixture(side * 179.9F, side * 179.9F);
+            unit.xRotMin = unit.yRotMin = -180; unit.xRotMax = unit.yRotMax = 180;
+            unit.xBarrelSelfRot = side * 2; unit.yBarrelSelfRot = side * 5;
+            unit.setXAimRot(-side * 179.9F); unit.setYAimRot(-side * 179.9F);
+            // 调用原生父链，完整旋转轴仍须保留插值用的跨接缝周期，而非强制恢复有限区间。
+            nativeMove(unit);
+            assertEquals(-side * 179.9F, unit.getXRot(), 0.0001);
+            assertEquals(-side * 179.9F, unit.getYRot(), 0.0001);
+            assertEquals(-side * 180.1F, unit.xRotO, 0.0001);
+            assertEquals(-side * 180.1F, unit.yRotO, 0.0001);
+        }
+    }
+
     @Test void damagedStationDoesNotMoveAndDisabledStabilizerDoesNotCompensateBody() {
         var unit = fixture(100, 0);
         unit.destroyed = true;
@@ -254,6 +383,20 @@ class RVP_OrdinaryOpticalSightTest {
         Vec2 target = RVP_OrdinaryOpticalSight.turn(unit, RVP_OpticalSightMath.rotation(120, 0, 0), 0, 20);
         assertEquals(120, target.x, 0.0001);
         assertEquals(0, target.y, 0.0001);
+    }
+
+    /** 使用 invokespecial 精确执行 WeaponUnit 的原生父类旋转，再重放现有稳定器读取点。 */
+    private static void nativeMove(OrdinaryStation unit) throws Throwable {
+        // 调用本体请求缓存刷新与世界方向读取，固定生产辅助类收到的请求和上一刻视线。
+        unit.updateWorldAimVec();
+        Vec3 requested = (Vec3) read(WeaponUnit.class, unit, "worldAimVec");
+        Vec3 before = unit.worldVec();
+        // 调用原生 RotatableUnit.tickRot；反射 invoke 会虚派发到 WeaponUnit，不能用于此边界。
+        MethodHandles.privateLookupIn(WeaponUnit.class, MethodHandles.lookup())
+                .findSpecial(RotatableUnit.class, "tickRot", MethodType.methodType(void.class), WeaponUnit.class)
+                .bindTo(unit).invokeWithArguments();
+        // 调用生产转发，O 与 actual 均保留原生父链刚写入的值，不在测试中预先纠正。
+        RVP_OrdinaryOpticalSight.useBaseStabilizer(unit, requested, before);
     }
 
     /** 只重放普通解角边界的上一刻机械角与本体缓存；真实世界刻和 Mixin 由 L2 覆盖。 */
