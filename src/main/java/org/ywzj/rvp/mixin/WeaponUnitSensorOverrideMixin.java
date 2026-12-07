@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
@@ -76,10 +77,19 @@ public class WeaponUnitSensorOverrideMixin {
         }
     }
 
-    /**
-     * 本体直接读取稳定器字段；既有读取点同时转发 FCS 失效门与普通过极点站的连续解角。
-     * 两个世界方向缓存只读转交，转速、限位和毁伤判断由独立辅助类处理。
-     */
+    /** 固定翼观瞄在父类写角前分流，外层部件刻仍负责结构刷新。 */
+    @Inject(method = "tickRot", at = @At("HEAD"), cancellable = true, remap = false)
+    private void ywzj_rvp$advanceAircraftSight(CallbackInfo ci) {
+        WeaponUnit self = (WeaponUnit) (Object) this;
+        // 调用双端姿态推进；其他站继续执行本体与既有稳定器入口。
+        if (RVP_OrdinaryOpticalSight.advanceAircraft(self, worldAimVec, worldVec)) {
+            // 调用本体世界方向换算，保留原 tickRot 尾部缓存刷新。
+            worldVec = self.worldVec();
+            ci.cancel();
+        }
+    }
+
+    /** 本体直接读取稳定器字段；非接管站保留现有 FCS 门与过极点修正。 */
     @Redirect(method = "tickRot", remap = false, at = @At(value = "FIELD", remap = false,
             target = "Lorg/ywzj/vehicle/vehicle/part/WeaponUnit;withStabilizer:Z", opcode = Opcodes.GETFIELD))
     private boolean rvp$fcsGateStabilizerField(WeaponUnit self) {

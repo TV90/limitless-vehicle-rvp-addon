@@ -9,8 +9,6 @@ import org.joml.Quaterniondc;
 import org.ywzj.rvp.sight.RVP_ScopeOrigin;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
-import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
-import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -43,14 +41,6 @@ public final class RVP_ClientOpticalPod {
 
     /** 结束开镜会话，释放上一个座位的请求与画面采样。 */
     static void clear() { session = null; }
-
-    /** 使用已验收的过极点条件；普通炮塔、旋翼及不具备观瞄的武器站不进入本会话。 */
-    private static boolean supports(WeaponUnit unit) {
-        // 调用普通站能力门，俯仰范围内或无焦点能力的飞机继续走原路径。
-        return unit != null && unit.getVehicle() instanceof FixedWingVehicle
-                && RVP_OrdinaryOpticalSight.supports(unit) && unit.getOpticalSightType() != null
-                && unit.getOpticalSightType() != WeaponUnitData.OpticalSightType.NONE;
-    }
 
     /** 在逻辑刻检查宿主上下文，即使不渲染也会释放离座、切镜、卸载或弹上接管的会话。 */
     static void refresh() {
@@ -153,7 +143,7 @@ public final class RVP_ClientOpticalPod {
         }
         // 调用本体座位解析和已验收能力门，去掉任何机型或部件 ID 名单。
         WeaponUnit controlled = local.getWeaponUnit();
-        if (!supports(controlled) || controlled.getVehicle() != local.vehicle
+        if (!RVP_OrdinaryOpticalSight.supportsAircraft(controlled) || controlled.getVehicle() != local.vehicle
                 || controlled.getVehicle().level() != minecraft.level || controlled.getOwner() != minecraft.player) {
             clear();
             return null;

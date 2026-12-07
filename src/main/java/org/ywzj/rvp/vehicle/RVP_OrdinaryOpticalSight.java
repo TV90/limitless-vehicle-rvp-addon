@@ -5,6 +5,8 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -18,11 +20,44 @@ public final class RVP_OrdinaryOpticalSight {
                 && (unit.xRotMax - unit.xSelfRot > 90 || unit.xRotMin - unit.xSelfRot < -90);
     }
 
-    /** 由既有稳定器读取转发；本体已保存上一刻实际角，重算一次运动以避免重复消耗转速。 */
+    /** 固定翼观瞄会话与机构接管共用此资格，不依赖本地玩家或当前是否开镜。 */
+    public static boolean supportsAircraft(WeaponUnit unit) {
+        // 调用既有过极点资格与本体类型查询；地面、旋翼和无观瞄站仍走原路径。
+        return unit != null && unit.getVehicle() instanceof FixedWingVehicle && supports(unit)
+                && unit.getOpticalSightType() != null
+                && unit.getOpticalSightType() != WeaponUnitData.OpticalSightType.NONE;
+    }
+
+    /** 在本体父类写实际角前接管；只有成功处理的固定翼站才跳过本体运动。 */
+    public static boolean advanceAircraft(WeaponUnit unit, Vec3 worldAim, Vec3 previousWorld) {
+        // 调用双端资格门，开关镜或切换操作者不会改变机构推进者。
+        if (!supportsAircraft(unit)) return false;
+        // 调用本体实际角入口，保存真正前态，而不是从已经环绕的父类插值角倒推。
+        unit.xRotO = unit.getXRot();
+        unit.yRotO = unit.getYRot();
+        // 调用共用已验收的推进算法与稳定器判定，整个刻只计算和提交一次实际角。
+        advance(unit, worldAim, previousWorld, stabilized(unit));
+        return true;
+    }
+
+    /** 非接管站的原转发；普通过极点站仍可在本体已保存前态后修正结果。 */
     public static boolean useBaseStabilizer(WeaponUnit unit, Vec3 worldAim, Vec3 previousWorld) {
-        // 调用原有 FCS 判定，非过极点普通站完全保留本体稳定器路径。
-        boolean stabilized = unit.withStabilizer() && !RVP_FcsState.isDestroyed(unit);
+        // 调用共用稳定器判定；不满足过极点条件时让本体继续处理稳定器。
+        boolean stabilized = stabilized(unit);
         if (!supports(unit)) return stabilized;
+        // 调用原修正规则，地面或旋翼等非接管站不改变机械路径。
+        advance(unit, worldAim, previousWorld, stabilized);
+        return false;
+    }
+
+    /** 判定武器站的稳定器是否可用，保持 FCS 失效规则。 */
+    private static boolean stabilized(WeaponUnit unit) {
+        // 调用本体开关和 RVP 毁伤状态，保持双端一致。
+        return unit.withStabilizer() && !RVP_FcsState.isDestroyed(unit);
+    }
+
+    /** 使用已经记录的机械前态限速推进，不读可能经过父链推进的当前实际角。 */
+    private static void advance(WeaponUnit unit, Vec3 worldAim, Vec3 previousWorld, boolean stabilized) {
         float minPitch = unit.xRotMin - unit.xSelfRot, maxPitch = unit.xRotMax - unit.xSelfRot;
         float minYaw = unit.yRotMin - unit.ySelfRot, maxYaw = unit.yRotMax - unit.ySelfRot;
         // 本体可能已为跨接缝插值把 O 改写一整圈；调用周期归位恢复有限轴的真实前态，无限轴保留接缝表示。
@@ -66,7 +101,6 @@ public final class RVP_OrdinaryOpticalSight {
         // 只有无限轴才折回接缝插值；有限轴即使单刻预算超过半圈，也必须保留合法长路的前态。
         if (maxPitch - minPitch >= 360) unit.xRotO = pitch - Mth.wrapDegrees(pitch - unit.xRotO);
         if (maxYaw - minYaw >= 360) unit.yRotO = yaw - Mth.wrapDegrees(yaw - unit.yRotO);
-        return false;
     }
 
     /** 鼠标沿画面轴修改目标，保留普通站的输入幅度；只返回目标，不推进机构或移动相机。 */

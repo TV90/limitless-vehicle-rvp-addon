@@ -11,14 +11,18 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.joml.Quaternionf;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.vehicle.all.AllEntities;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitPojo;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.network.message.ClientVehicleAction;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB;
 
 /** L2 在真实服务端实体刻中执行本体普通站与既有 Mixin，隔离载具平移和客户端输入设备。 */
@@ -311,6 +315,61 @@ public class RVP_OrdinaryOpticalSightGameTests {
                 }).thenSucceed();
     }
 
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 40)
+    public static void fixedWingSightAdvancesBeforeNativeParentAndRefreshesWorldAndBones(GameTestHelper helper) {
+        // 调用固定翼夹具和独立预算检查；不直接调用 RVP 运动辅助类。
+        var unit = spawnAircraftSight(helper, WeaponUnitData.OpticalSightType.CRT);
+        observeActualBudget(helper, unit);
+        // 调用本体世界方向换算，保存越过正下方后的请求光轴。
+        Vec3 expectedWorld = unit.worldVec(70, 180);
+        var bone = unit.getStructureGroup();
+        var forward = new Vec3(0, 0, 1);
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            // 调用真实角度消息；本体父类会先向 70 度退到 73 度，连续解应从 80 度出发前进到 87 度。
+            request(unit, 70, 180);
+            unit.observeNextTick = true;
+            unit.rotationUpdates = 0;
+        }).thenIdle(1).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.observedPitch - 80) < 0.0002 && Math.abs(unit.observedYaw) < 0.0002,
+                    "稳定器判定前本体父类已改写实际角：" + unit.observedPitch + "/" + unit.observedYaw);
+            helper.assertTrue(Math.abs(unit.getXRot() - 87) < 0.0002 && Math.abs(unit.getYRot()) < 0.0002,
+                    "固定翼首刻未沿连续俯仰分支推进 7 度");
+            // 调用本体方向换算比对测试骨；夹具的基座未转动，因此局部骨方向等于世界方向。
+            helper.assertTrue(unit.rotationUpdates == 1
+                            && new Vec3(bone.rotationO.transform(forward.toVector3f())).distanceTo(unit.worldVec(80, 0)) < 0.0002
+                            && new Vec3(bone.rotation.transform(forward.toVector3f())).distanceTo(unit.worldVec(87, 0)) < 0.0002,
+                    "固定翼角度提交后没有由外层恰好刷新一次骨骼及其插值前态");
+        }).thenWaitUntil(() -> {
+            // 本体角度消息先经过三角查表；用独立保存的原始世界请求验证实际视线，而不是钳到理论整数 110°。
+            helper.assertTrue(unit.getXRot() > 90 && unit.worldVec().distanceTo(expectedWorld) < 0.00005
+                            && Math.abs(unit.getXRot() - unit.getXAimRot()) < 0.0002,
+                    "固定翼未到达请求光轴，实际俯仰=" + unit.getXRot() + " 目标俯仰=" + unit.getXAimRot());
+        }).thenExecute(() -> {
+            // 调用本体姿态入口只转机身，不重发请求；补偿需要上一刻实际方向缓存已经跟到当前光轴。
+            unit.getVehicle().setYRot(6);
+        }).thenIdle(1).thenExecute(() -> {
+            // 调用本体实际世界方向，不能只用目标角判断稳定器是否保轴。
+            helper.assertTrue(Math.abs(unit.getYRot() + 6) < 0.03 && unit.worldVec().distanceTo(expectedWorld) < 0.0005,
+                    "机身转动后未按上一刻世界方向补偿");
+            unit.getVehicle().discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 30)
+    public static void fixedWingStationWithoutOpticalSightStillRunsNativeParent(GameTestHelper helper) {
+        // 调用同一个固定翼过极点夹具，仅关闭光学类型；原有稳定器转发仍可看到本体父类步进。
+        var unit = spawnAircraftSight(helper, WeaponUnitData.OpticalSightType.NONE);
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            // 调用与光学站相同的角度消息，验证接管资格不会误纳入 NONE 站。
+            request(unit, 70, 180);
+            unit.observeNextTick = true;
+        }).thenIdle(1).thenExecute(() -> {
+            helper.assertTrue(Math.abs(unit.observedPitch - 73) < 0.0002,
+                    "光学类型 NONE 的站没有先执行本体父类步进：" + unit.observedPitch);
+            unit.getVehicle().discard();
+        }).thenSucceed();
+    }
+
     /** 在真实实体 Tick 中同时覆盖有限轴正负止挡，并等待合法长路完整到达。 */
     private static void finiteSeamScenario(GameTestHelper helper, boolean pitchAxis) {
         var vehicles = new TestVehicle[2];
@@ -381,9 +440,37 @@ public class RVP_OrdinaryOpticalSightGameTests {
 
     private static TestVehicle spawn(GameTestHelper helper, float pitch, float yaw, boolean fullYaw, boolean withStabilizer) {
         var vehicle = new TestVehicle(helper.getLevel());
+        // 调用共用放置和武器站配置，地面场景仍使用未经覆写的本体普通站。
+        placeVehicle(helper, vehicle);
+        var pojo = sightPojo(pitch, yaw, fullYaw, withStabilizer);
+        var unit = new WeaponUnit(0, vehicle, new WeaponUnitData(pojo));
+        // 调用共用入世入口，初始化操作者和世界请求。
+        installSight(helper, vehicle, unit, pitch, yaw);
+        return vehicle;
+    }
+
+    private static ObservedWeaponUnit spawnAircraftSight(GameTestHelper helper, WeaponUnitData.OpticalSightType type) {
+        var aircraft = new TestAircraft(helper.getLevel());
+        // 调用与地面站相同的放置和有限轴配置，只切换宿主及测试指定的光学类型。
+        placeVehicle(helper, aircraft);
+        var pojo = sightPojo(80, 0, false, true);
+        pojo.opticalSightType = type;
+        var unit = new ObservedWeaponUnit(aircraft, new WeaponUnitData(pojo));
+        // 调用本体读档初始化上一刻世界方向；若推进后漏刷缓存，它会停在 80 度而不是零向量。
+        unit.deserializeNBT(unit.serializeNBT());
+        // 调用共用入世入口，让服务端执行实际的部件刻。
+        installSight(helper, aircraft, unit, 80, 0);
+        return unit;
+    }
+
+    private static void placeVehicle(GameTestHelper helper, AbstractVehicle vehicle) {
+        // 调用本体载具及 OBB 接口，把碰撞中心放到场景中的实体位置。
         vehicle.setVehicleId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "ordinary_optical_test"));
         vehicle.setPos(helper.absoluteVec(new Vec3(1, 8, 1)));
         vehicle.getMainCubeOBB().obb().setCenter(vehicle.position().toVector3f());
+    }
+
+    private static WeaponUnitPojo sightPojo(float pitch, float yaw, boolean fullYaw, boolean withStabilizer) {
         var pojo = new WeaponUnitPojo();
         pojo.id = "sight"; pojo.maxHealth = 100;
         pojo.withFocusLocker = true; pojo.withStabilizer = withStabilizer;
@@ -392,15 +479,17 @@ public class RVP_OrdinaryOpticalSightGameTests {
         pojo.rotInfo.xRotMin = -10; pojo.rotInfo.xRotMax = fullYaw ? 180 : 120;
         pojo.rotInfo.yRotMin = fullYaw ? -180 : -120; pojo.rotInfo.yRotMax = fullYaw ? 180 : 120;
         pojo.rotInfo.xRotSpeed = 7; pojo.rotInfo.yRotSpeed = 7;
-        // 调用真实普通站构造器与操作者入口，稳定器不依赖测试覆写。
-        var unit = new WeaponUnit(0, vehicle, new WeaponUnitData(pojo));
+        return pojo;
+    }
+
+    private static void installSight(GameTestHelper helper, AbstractVehicle vehicle, WeaponUnit unit, float pitch, float yaw) {
         // 场景模拟已经转到此处的机构，首个实体刻之前两帧初态也必须一致。
         unit.xRotO = pitch; unit.yRotO = yaw;
+        // 调用本体操作者与方向缓存入口，并将普通站挂到实体的部件刻链。
         unit.setOwner(new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "rvp_optical")));
         unit.updateWorldAimVec();
         vehicle.getPartUnits().add(unit);
         helper.assertTrue(helper.getLevel().addFreshEntity(vehicle), "普通观瞄测试载具未入世");
-        return vehicle;
     }
 
     /** 通过本体正式角度消息处理更新世界请求缓存，不直接调用修复辅助类。 */
@@ -416,6 +505,61 @@ public class RVP_OrdinaryOpticalSightGameTests {
         helper.assertTrue(Math.abs(unit.getYRot() - unit.yRotO) <= 7.001, "偏航单刻超过 7 度：" + unit.yRotO + " -> " + unit.getYRot());
         helper.assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot
                 && unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot, "机械角超过配置限位");
+    }
+
+    /** 只隔离飞行物理与供电，固定翼的武器站仍由真实服务端的部件刻驱动。 */
+    private static final class TestAircraft extends FixedWingVehicle {
+        private TestAircraft(ServerLevel level) {
+            // 调用本体固定翼构造器和默认碰撞体，不加载载具包。
+            super(AllEntities.FIXED_WING_VEHICLE.get(), level);
+            centerOffset = Vec3.ZERO;
+            mainCubeOBB = VehicleCubeOBB.defaultCube();
+            dataInitialized = true;
+        }
+
+        @Override public boolean hasPower() { return true; }
+
+        @Override public void tick() {
+            // 调用原版基础刻和本体部件刻，不手动推进武器站旋转。
+            baseTick();
+            tickParts();
+        }
+    }
+
+    /** 只读取普通武器站的中间角和记录骨骼刷新，不覆写实际旋转路径。 */
+    private static final class ObservedWeaponUnit extends WeaponUnit {
+        /** 是否记录发出请求后的第一次稳定器判定。 */
+        private boolean observeNextTick;
+        /** 稳定器判定时的实际俯仰（度），NaN 表示未观测。 */
+        private float observedPitch = Float.NaN;
+        /** 稳定器判定时的实际偏航（度），NaN 表示未观测。 */
+        private float observedYaw = Float.NaN;
+        /** 从观测窗口开始累计的本体骨骼刷新次数。 */
+        private int rotationUpdates;
+
+        private ObservedWeaponUnit(TestAircraft aircraft, WeaponUnitData data) {
+            // 调用本体普通站构造器；单个内存骨同时承担俯仰和偏航，不改动模型文件。
+            super(0, aircraft, data);
+            structureGroup = new VehicleCubeGroup(null, new Quaternionf(), Vec3.ZERO);
+            xTurnGroup = structureGroup;
+        }
+
+        @Override public boolean withStabilizer() {
+            if (observeNextTick) {
+                // 调用本体实际角入口，区分父类步进后的读值与 HEAD 接管时的真实前态。
+                observedPitch = getXRot();
+                observedYaw = getYRot();
+                observeNextTick = false;
+            }
+            // 调用本体原有稳定器判定，不改变开关或毁伤结果。
+            return super.withStabilizer();
+        }
+
+        @Override public void updateRot() {
+            // 调用本体骨骼更新，计数不代替实际的骨旋转。
+            super.updateRot();
+            rotationUpdates++;
+        }
     }
 
     /** 只隔离底盘运动与动力来源，真实服务端仍逐刻调用全部本体部件生命周期。 */

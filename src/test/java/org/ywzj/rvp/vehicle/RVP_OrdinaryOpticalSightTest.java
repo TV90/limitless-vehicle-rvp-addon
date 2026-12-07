@@ -2,7 +2,9 @@ package org.ywzj.rvp.vehicle;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.phys.Vec2;
@@ -12,6 +14,8 @@ import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RotatableUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -46,6 +50,36 @@ class RVP_OrdinaryOpticalSightTest {
         assertEquals(87, unit.getXRot(), 0.02);
         assertEquals(0, unit.getYRot(), 0.02);
         assertEquals(110, unit.getXAimRot(), 0.02);
+    }
+
+    @Test void fixedWingStartsFromActualAnglesAndMatchesTheExistingLongRoute() throws Throwable {
+        var aircraft = environment(FixedWingVehicle.class);
+        write(Entity.class, aircraft, "level", environment(ClientLevel.class));
+        var single = fixture(179, -179);
+        var compatible = fixture(179, -179);
+        for (var unit : new OrdinaryStation[]{single, compatible}) {
+            unit.xRotMax = 180;
+            unit.yRotMin = -179;
+            unit.yRotMax = 179;
+            unit.stabilized = false;
+            unit.setXAimRot(-9);
+            unit.setYAimRot(179);
+        }
+        write(PartUnit.class, single, "vehicle", aircraft);
+        single.opticalSightType = WeaponUnitData.OpticalSightType.NONE;
+        // 调用真实接管入口，无观瞄部件不得消费机械刻。
+        assertFalse(RVP_OrdinaryOpticalSight.advanceAircraft(single, single.worldVec(), single.worldVec()));
+        single.opticalSightType = WeaponUnitData.OpticalSightType.CRT;
+        single.xRotO = -181; single.yRotO = 181;
+        // 调用单写入口与兼容入口对照，有限轴必须从实际前态走长路，不能沿旧插值缓存跨止挡。
+        assertTrue(RVP_OrdinaryOpticalSight.advanceAircraft(single, single.worldVec(), single.worldVec()));
+        nativeMove(compatible);
+        assertEquals(179, single.xRotO);
+        assertEquals(-179, single.yRotO);
+        assertEquals(172, single.getXRot());
+        assertEquals(-172, single.getYRot());
+        assertEquals(compatible.getXRot(), single.getXRot());
+        assertEquals(compatible.getYRot(), single.getYRot());
     }
 
     @Test void reachableTargetTakesTheLegalBranchEvenWhenTheOtherBranchIsCloser() {
