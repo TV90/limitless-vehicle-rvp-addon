@@ -178,7 +178,7 @@ public class RVP_ClientGPSUtil {
         PartUnit<?> operatorUnit = vehicle == null
                 ? null
                 : vehicle.getOwnOperatorUnit(LocalVehiclePlayer.instance.getPlayer());
-        // 调用试点吊舱选点，焦点语义由会话统一提供；未接入的座位保留原路径。
+        // 调用飞机吊舱选点，焦点语义由会话统一提供；未接入的座位保留原路径。
         var podRay = operatorUnit instanceof WeaponUnit unit ? RVP_ClientOpticalPod.gpsRay(unit) : null;
         Vec3 start;
         if (podRay != null) {

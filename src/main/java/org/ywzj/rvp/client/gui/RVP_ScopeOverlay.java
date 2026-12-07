@@ -25,6 +25,7 @@ import org.ywzj.rvp.config.VehicleUIPresetCache;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.client.state.RVP_ClientFcsState;
+import org.ywzj.rvp.client.state.RVP_ClientFocusLock;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_FocusLockAim;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
@@ -269,7 +270,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                             25, 28, color);
                     // 焦点锁定
                     if (weaponUnit.withFocusLocker()) {
-                        Vec3 focusLockPos = weaponUnit.getFocusLockPos();
+                        Vec3 focusLockPos = RVP_ClientFocusLock.focusTarget(weaponUnit);
                         if (focusLockPos != null) {
                             poseStack.pushPose();
                             {
@@ -364,7 +365,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             }
             return;
         }
-        if (weaponUnit == null || weaponUnit.getFocusLockPos() == null
+        if (weaponUnit == null || RVP_ClientFocusLock.focusTarget(weaponUnit) == null
                 || weaponUnit.getOpticalSightType() != WeaponUnitData.OpticalSightType.CRT) {
             // 调用本体原绘制；光学瞄具遮罩始终留在屏幕中心，不受 CRT 落点修正影响。
             overlay.renderCrosshair(graphics, partialTick, vehicle);
@@ -450,7 +451,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         poseStack.pushPose();
         try {
             poseStack.translate(screenPosition.x, screenPosition.y, 0);
-            boolean focusLocked = weaponUnit.withFocusLocker() && weaponUnit.getFocusLockPos() != null;
+            boolean focusLocked = weaponUnit.withFocusLocker() && RVP_ClientFocusLock.focusTarget(weaponUnit) != null;
             boolean chinaScope = usesChinaScope(weaponUnit);
             float sightScale = graphics.guiHeight() / VehicleHudLayout.HEIGHT;
             drawCrtReticle(graphics, chinaScope ? CHINA_SCOPE_SEGMENTS : BASE_CRT_RETICLE_SEGMENTS,

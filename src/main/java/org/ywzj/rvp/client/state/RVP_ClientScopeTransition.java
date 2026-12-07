@@ -58,7 +58,7 @@ public final class RVP_ClientScopeTransition {
         thirdPersonFrame = null;
         clearMouse();
         VIEW.clear();
-        // 调用试点会话清理；切镜或断线后不能继续读上一帧光轴。
+        // 调用飞机吊舱会话清理；切镜或断线后不能继续读上一帧光轴。
         RVP_ClientOpticalPod.clear();
         if (!toScope) {
             return;
@@ -154,7 +154,9 @@ public final class RVP_ClientScopeTransition {
         }
         // 调用显示共用的实际插值姿态，首次开镜也不读取本体已翻转的三轴。
         var view = VIEW.rotation(station, partial);
-        var target = RVP_OrdinaryOpticalSight.turn(station, view, yaw, pitch);
+        // 调用飞机会话续写手动请求；其他普通过极点站继续用原路径。
+        var target = RVP_ClientOpticalPod.turn(station, view, yaw, pitch);
+        if (target == null) target = RVP_OrdinaryOpticalSight.turn(station, view, yaw, pitch);
         // 调用既有微调记录后再写入，半自动模式仍保存同一机械偏置。
         RVP_ManualSightInput.recordPitch(station, target.x, true);
         RVP_ManualSightInput.recordYaw(station, target.y, true);
@@ -183,7 +185,7 @@ public final class RVP_ClientScopeTransition {
         thirdPersonFrame = null;
         clearMouse();
         VIEW.clear();
-        // 调用试点会话清理；切镜或断线后不能继续读上一帧光轴。
+        // 调用飞机吊舱会话清理；切镜或断线后不能继续读上一帧光轴。
         RVP_ClientOpticalPod.clear();
     }
 
@@ -191,6 +193,8 @@ public final class RVP_ClientScopeTransition {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        // 调用会话刷新，未渲染时也释放换座、退镜或弹上接管前的请求和画面。
+        RVP_ClientOpticalPod.refresh();
         var minecraft = Minecraft.getInstance();
         var local = LocalVehiclePlayer.instance;
         WeaponUnit station = sightStation(minecraft, local);
@@ -215,9 +219,9 @@ public final class RVP_ClientScopeTransition {
         VIEW.apply(station, event);
     }
 
-    /** 以同一固定基座参考采样实际光轴，供鼠标、渲染和试点会话共用。 */
+    /** 以同一固定基座参考采样实际光轴，供鼠标、渲染和飞机吊舱会话共用。 */
     static org.joml.Quaterniond actualRotation(WeaponUnit station, float partialTick) {
-        // 调用普通相机的姿态采样，保留试点站已经验证的动态基座补偿。
+        // 调用普通相机的姿态采样，保留已验收的动态基座补偿。
         return VIEW.rotation(station, partialTick);
     }
 

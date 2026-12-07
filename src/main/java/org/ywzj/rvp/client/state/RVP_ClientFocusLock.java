@@ -94,7 +94,7 @@ public final class RVP_ClientFocusLock {
         if (scopeStation(minecraft) != changedStation) {
             return;
         }
-        // 调用试点显示射线，首次锁点以震屏前实际显示的光轴取点。
+        // 调用飞机吊舱显示射线，首次锁点以震屏前实际显示的光轴取点。
         var view = RVP_ClientOpticalPod.displayRay(changedStation, 1);
         Vec3 origin = view == null ? minecraft.gameRenderer.getMainCamera().getPosition() : view.origin();
         Vec3 direction = view == null ? new Vec3(minecraft.gameRenderer.getMainCamera().getLookVector()) : view.direction();
@@ -117,6 +117,15 @@ public final class RVP_ClientFocusLock {
         synchronize(changedStation, origin);
         // 焦点落在载具轮廓内时直接升级为 EO 实体锁，退出焦点链。
         RVP_FocusLockSnap.trySnap(changedStation, origin);
+    }
+
+    /** HUD 等读取当前焦点；外部设置、解除或升级成实体锁时接受武器站通知的目标。 */
+    @Nullable
+    public static Vec3 focusTarget(WeaponUnit unit) {
+        // 调用本体兼容槽确认当前焦点，只有该槽仍匹配时才使用 RVP 会话的请求。
+        Vec3 hostTarget = unit.getFocusLockPos();
+        RVP_FocusLockAim stored = LOCKS.get(unit);
+        return stored != null && Objects.equals(stored.target(), hostTarget) ? stored.target() : hostTarget;
     }
 
     /** 让 GPS 等选点共享当前焦点方向，未知距离时不得从旧的位置代理反算近距离视差。 */
@@ -155,7 +164,7 @@ public final class RVP_ClientFocusLock {
             LOCKS.remove(currentStation);
             return true;
         }
-        // 调用试点画面采样；其余站仍使用原焦点原点和本体首帧回退。
+        // 调用飞机吊舱画面采样；其余站仍使用原焦点原点和本体首帧回退。
         var view = RVP_ClientOpticalPod.displayRay(currentStation, 1);
         Vec3 origin = view != null ? view.origin()
                 : station == currentStation && renderedOrigin != null ? renderedOrigin
@@ -202,7 +211,7 @@ public final class RVP_ClientFocusLock {
         applyFocusCamera(event, minecraft);
         if (minecraft.player != null && minecraft.gameRenderer != null && event.getCamera().getEntity() == minecraft.player
                 && event.getCamera() == minecraft.gameRenderer.getMainCamera()) {
-            // 调用试点会话提交，不接受第三方摄像机事件覆盖本地画面。
+            // 调用飞机吊舱会话提交，不接受第三方摄像机事件覆盖本地画面。
             RVP_ClientOpticalPod.capture(LocalVehiclePlayer.instance.getWeaponUnit(), event.getCamera().getPosition(),
                     event.getPitch(), event.getYaw(), event.getRoll());
         }
@@ -312,7 +321,7 @@ public final class RVP_ClientFocusLock {
 
     /** 重建已经显示的普通观瞄姿态，焦点输入沿当前画面而非仍在追赶的炮口。 */
     private static Quaterniond currentViewRotation(Minecraft minecraft, WeaponUnit unit) {
-        // 调用试点会话横轴，不把本体拆角或震屏方向重新送回焦点输入。
+        // 调用飞机吊舱会话横轴，不把本体拆角或震屏方向重新送回焦点输入。
         var rotation = RVP_ClientOpticalPod.displayRotation(unit, 1);
         if (rotation != null) return rotation;
         var camera = minecraft.gameRenderer.getMainCamera();

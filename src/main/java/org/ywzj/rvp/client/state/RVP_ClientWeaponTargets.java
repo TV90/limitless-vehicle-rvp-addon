@@ -127,7 +127,7 @@ public final class RVP_ClientWeaponTargets {
                 || station.getMainRadarUnit() != null && station.getMainRadarUnit().getLockedEntity() != null) {
             return false;
         }
-        // 调用试点实际光轴，保持光电选取与本体机构视线同义，不读取焦点画面或震屏。
+        // 调用飞机吊舱实际光轴，保持光电选取与本体机构视线同义，不读取焦点画面或震屏。
         var podRay = RVP_ClientOpticalPod.actualRay(station, 1);
         Vec3 start;
         Vec3 direction;

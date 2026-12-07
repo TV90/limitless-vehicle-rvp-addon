@@ -71,16 +71,22 @@ public final class RVP_OrdinaryOpticalSight {
 
     /** 鼠标沿画面轴修改目标，保留普通站的输入幅度；只返回目标，不推进机构或移动相机。 */
     public static Vec2 turn(WeaponUnit unit, Quaterniondc view, double yawInput, double pitchInput) {
+        // 调用同一套已验收解角，普通宿主路径从武器站读请求。
+        return turn(unit, view, new Vec2(unit.getXAimRot(), unit.getYAimRot()), yawInput, pitchInput);
+    }
+
+    /** 用明确传入的局部请求角（度）续写鼠标目标，不直接推进机构。 */
+    public static Vec2 turn(WeaponUnit unit, Quaterniondc view, Vec2 request, double yawInput, double pitchInput) {
         // 调用双精度方向换算保留固定炮口偏角，请求尚未追上时也能继续累加。
-        Vec3 requested = worldDirection(unit, unit.getXAimRot() + unit.xBarrelSelfRot, unit.getYAimRot() + unit.yBarrelSelfRot);
+        Vec3 requested = worldDirection(unit, request.x + unit.xBarrelSelfRot, request.y + unit.yBarrelSelfRot);
         // 调用现有画面轴旋转，过正下方后横移仍沿画面左右，而不是直接加机械偏航。
         var rotation = RVP_OpticalSightMath.turnInView(view, requested,
-                yawInput * inputStep(unit.getYRotSpeed(), unit.getYAimRot() - unit.getYRot()),
-                pitchInput * inputStep(unit.getXRotSpeed(), unit.getXAimRot() - unit.getXRot()));
+                yawInput * inputStep(unit.getYRotSpeed(), request.y - unit.getYRot()),
+                pitchInput * inputStep(unit.getXRotSpeed(), request.x - unit.getXRot()));
         // 调用连续解角，求光轴角时带上炮口偏角，写回机械目标时再扣除。
         Vec2 angles = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()),
                         RVP_OpticalSightMath.direction(rotation)),
-                unit.getXAimRot() + unit.xBarrelSelfRot, unit.getYAimRot() + unit.yBarrelSelfRot,
+                request.x + unit.xBarrelSelfRot, request.y + unit.yBarrelSelfRot,
                 unit.xRotMin - unit.xSelfRot + unit.xBarrelSelfRot, unit.xRotMax - unit.xSelfRot + unit.xBarrelSelfRot,
                 unit.yRotMin - unit.ySelfRot + unit.yBarrelSelfRot, unit.yRotMax - unit.ySelfRot + unit.yBarrelSelfRot);
         // 调用同分支周期归位，有限偏航存在合法长路时不得先钳在另一侧止挡。

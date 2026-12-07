@@ -31,6 +31,7 @@ import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.mixin.client.CameraMixin;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
@@ -242,52 +243,93 @@ class RVP_OrdinarySightCameraTest {
         assertTrue(axis(render(1), 0, 0, 1).distance(new Vector3d(target.normalize().toVector3f())) < 0.00001);
     }
 
-    @Test void pilotSharesPreShakeViewWithoutReplacingTheActualOpticalAxis() {
-        var manager = org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.INSTANCE;
-        var type = org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.class;
-        var previousConfigs = read(type, manager, "configs");
-        var previousRaw = read(type, manager, "rawVehicleJson");
-        var vehicleId = new net.minecraft.resources.ResourceLocation("test:optical_pod_pilot");
-        try {
-            // 使用现有同步解析、真实座位和主相机事件，只有窗口及世界数据由夹具提供。
-            manager.applyFromJsonMap(Map.of(vehicleId, com.google.gson.JsonParser.parseString(
-                    "{\"rvp_optical_pod_stations\":[\"rear\"]}")));
-            write(AbstractVehicle.class, local.vehicle, "vehicleId", vehicleId);
-            write(PartUnit.class, unit, "id", "rear");
-            write(PartUnit.class, unit, "data", new WeaponUnitData("rear"));
-            write(PartUnit.class, unit, "pivotOffset", Vec3.ZERO);
-            write(AbstractVehicle.class, local.vehicle, "centerOffset", Vec3.ZERO);
-            write(Entity.class, local.vehicle, "position", Vec3.ZERO);
-            var renderer = environment(net.minecraft.client.renderer.GameRenderer.class);
-            write(net.minecraft.client.renderer.GameRenderer.class, renderer, "mainCamera", eventCamera);
-            write(Minecraft.class, Minecraft.getInstance(), "gameRenderer", renderer);
-            pose(0, 0);
-            tickCamera();
-            // 调用无渲染首帧取样，必须以实际机构回退。
-            assertEquals(Vec3.ZERO, RVP_ClientOpticalPod.actualRay(unit, 1).direction().subtract(new Vec3(0, 0, 1)));
-            Vec3 target = new Vec3(-200, 40, 300);
-            unit.setFocusLockPos(target);
-            Quaterniond shown = render(1);
-            // 模拟后续事件改动横滚；试点保存的是前一优先级提交的完整姿态。
-            FirstPersonHandler.zRot += 50;
-            assertTrue(RVP_OpticalSightMath.direction(shown).distanceTo(RVP_ClientOpticalPod.displayRay(unit, 1).direction()) < 1.0E-6);
-            assertTrue(axis(shown, 1, 0, 0).distance(axis(RVP_ClientOpticalPod.displayRotation(unit, 1), 1, 0, 0)) < 1.0E-6);
-            assertTrue(RVP_ClientOpticalPod.actualRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
-            var gps = RVP_ClientOpticalPod.gpsRay(unit);
-            assertTrue(gps.direction().distanceTo(target.subtract(gps.origin()).normalize()) < 1.0E-6);
+    @Test void aircraftDefaultsToPreShakeViewWithoutReplacingTheActualOpticalAxis() {
+        // 调用默认接入夹具，不提供载具 ID、站 ID 或任何试点配置。
+        mountAircraft();
+        pose(0, 0);
+        tickCamera();
+        assertEquals(new Vec3(0, 0, 1), RVP_ClientOpticalPod.actualRay(unit, 1).direction());
+        Vec3 target = new Vec3(-200, 40, 300);
+        unit.setFocusLockPos(target);
+        Quaterniond shown = render(1);
+        // 模拟后续事件改动横滚；会话仍读取震屏前提交的完整姿态。
+        FirstPersonHandler.zRot += 50;
+        assertTrue(RVP_OpticalSightMath.direction(shown).distanceTo(RVP_ClientOpticalPod.displayRay(unit, 1).direction()) < 1.0E-6);
+        assertTrue(axis(shown, 1, 0, 0).distance(axis(RVP_ClientOpticalPod.displayRotation(unit, 1), 1, 0, 0)) < 1.0E-6);
+        assertTrue(RVP_ClientOpticalPod.actualRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
+        var gps = RVP_ClientOpticalPod.gpsRay(unit);
+        assertEquals(target, RVP_ClientFocusLock.focusTarget(unit));
+        assertTrue(gps.direction().distanceTo(target.subtract(gps.origin()).normalize()) < 1.0E-6);
+    }
 
-            // 试点不能被旧座位或同一载具的另一部件继承；退出后不得继续返回上一帧。
-            write(PartUnit.class, unit, "id", "front");
-            assertNull(RVP_ClientOpticalPod.displayRay(unit, 1));
-            write(PartUnit.class, unit, "id", "rear");
-            assertTrue(RVP_ClientOpticalPod.displayRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
-            local.viewType = LocalVehiclePlayer.ViewType.OPERATOR;
-            assertNull(RVP_ClientOpticalPod.actualRay(unit, 1));
-        } finally {
-            RVP_ClientOpticalPod.clear();
-            write(type, manager, "configs", previousConfigs);
-            write(type, manager, "rawVehicleJson", previousRaw);
+    @Test void aircraftSessionDoesNotLeakAcrossSeatsOrScopeExit() {
+        // 地面夹具具备相同焦点和俯仰能力，仍不能被当作飞机吊舱。
+        assertNull(RVP_ClientOpticalPod.displayRay(unit, 1));
+        mountAircraft();
+        unit.xRotMax = 90;
+        assertNull(RVP_ClientOpticalPod.displayRay(unit, 1));
+        unit.xRotMax = 120;
+        var first = unit;
+        unit.setFocusLockPos(new Vec3(-200, 40, 300));
+        pose(0, 0);
+        tickCamera();
+        render(1);
+        assertTrue(RVP_ClientOpticalPod.displayRay(first, 1).direction().distanceTo(new Vec3(0, 0, 1)) > 0.1);
+
+        // 改用同一飞机上的另一站对象，未渲染时只能读取新站的实际光轴。
+        unit = environment(TestStation.class);
+        bindAircraftStation(unit);
+        pose(0, 0);
+        assertNull(RVP_ClientOpticalPod.displayRay(first, 1));
+        assertTrue(RVP_ClientOpticalPod.displayRay(unit, 1).direction().distanceTo(new Vec3(0, 0, 1)) < 1.0E-6);
+        local.viewType = LocalVehiclePlayer.ViewType.OPERATOR;
+        assertNull(RVP_ClientOpticalPod.actualRay(unit, 1));
+    }
+
+    @Test void aircraftManualRequestKeepsHostAnglesAndAcceptsExternalAimChanges() {
+        mountAircraft();
+        pose(92, 14);
+        local.mouseTurnedAfterScope = true;
+        for (float externalYaw : new float[]{14, 45}) {
+            // 用宿主公开入口模拟稳定器或火控改写，调用既有解角独立计算期望。
+            unit.setYAimRot(externalYaw);
+            var expected = RVP_OrdinaryOpticalSight.turn(unit, view.rotation(unit, 1), 0.4, -0.2);
+            assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0.4, -0.2, 1));
+            assertEquals(expected.x, unit.getXAimRot());
+            assertEquals(expected.y, unit.getYAimRot());
+            assertEquals(92, unit.getXRot());
+            assertEquals(14, unit.getYRot());
         }
+    }
+
+    /** 接入真实固定翼类型并补齐相机边界，不使用任何资产配置。 */
+    private void mountAircraft() {
+        var mc = Minecraft.getInstance();
+        local.vehicle = environment(FixedWingVehicle.class);
+        write(Entity.class, local.vehicle, "level", mc.level);
+        write(Entity.class, local.vehicle, "position", Vec3.ZERO);
+        write(AbstractVehicle.class, local.vehicle, "centerOffset", Vec3.ZERO);
+        write(Entity.class, local.player, "vehicle", local.vehicle);
+        bindAircraftStation(unit);
+        var renderer = environment(net.minecraft.client.renderer.GameRenderer.class);
+        write(net.minecraft.client.renderer.GameRenderer.class, renderer, "mainCamera", eventCamera);
+        write(Minecraft.class, mc, "gameRenderer", renderer);
+    }
+
+    /** 补齐实体站与操作员，仍用本体座位查询、挂点和武器站方法。 */
+    private void bindAircraftStation(TestStation station) {
+        station.stabilized = true;
+        station.operator = local.player;
+        station.opticalSightType = WeaponUnitData.OpticalSightType.CRT;
+        station.xRotMin = -10; station.xRotMax = 120; station.yRotMin = -120; station.yRotMax = 120;
+        station.setXRotSpeed(7); station.setYRotSpeed(7);
+        write(PartUnit.class, station, "vehicle", local.vehicle);
+        write(PartUnit.class, station, "data", new WeaponUnitData("sight"));
+        write(PartUnit.class, station, "pivotOffset", Vec3.ZERO);
+        write(WeaponUnit.class, station, "weapons", new ArrayList<>());
+        local.seat = new AbstractVehicle.Seat(0, station);
+        local.seat.passengerId = local.player.getId();
+        local.vehicle.seats = List.of(local.seat);
     }
 
     @Test void menuCameraStillRejectsOtherOperatorsSeatsAndCameras() {
