@@ -1,4 +1,7 @@
 {
+  "death.attack.ywzj_rvp.incendiary": "%1$s succumbed to an incendiary fire",
+  "death.attack.ywzj_rvp.incendiary.player": "%1$s succumbed to %2$s's incendiary fire",
+  "death.attack.ywzj_rvp.incendiary.item": "%1$s succumbed to an incendiary fire started by %2$s using %3$s",
   "gui.ywzj_rvp.workshop.field.muzzle": "Muzzle velocity",
   "gui.ywzj_rvp.workshop.field.forces": "Engine thrust / drag",
   "gui.ywzj_rvp.workshop.field.lock_fov": "Lock range / FOV",
@@ -680,6 +683,8 @@
   "rvp.lock_warning.ir": "%s: IR locked",
   "rvp.lock_warning.ir_ground": "%s: IR locked (low alt, smoke)",
   "rvp.lock_warning.ir_none": "IR locked, no countermeasure",
+  "rvp.engine_flooding.delay": "Engine flooding. Power will drop in %s s.",
+  "rvp.engine_flooding.shutdown": "Severe engine flooding. Engine shuts down in %s s.",
   "rvp.lock_warning.radar": "%s: radar locked",
   "rvp.lock_warning.radar_ecm": "%s: radar locked (jamming)",
   "rvp.lock_warning.radar_none": "Radar locked, no countermeasure",

@@ -13,6 +13,7 @@ import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
 import org.ywzj.rvp.vehicle.RVP_BoneCumulativeDamageTable;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
+import org.ywzj.rvp.weapon.effects.RVP_IncendiaryFire;
 import org.ywzj.vehicle.all.AllItems;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -116,6 +117,9 @@ public final class RVP_WrenchRepairHandler {
             state.boneName = boneName;
             state.ticks = 0;
             AIMING.put(playerId, state);
+        }
+        if ((player.tickCount & 1) != 0 && RVP_IncendiaryFire.isBurning(vehicle)) {
+            return;
         }
         state.ticks++;
         // [RVP] 进度反馈（每 20t 动作栏）：让玩家确认"对准且在累计"，区分无目标状态
