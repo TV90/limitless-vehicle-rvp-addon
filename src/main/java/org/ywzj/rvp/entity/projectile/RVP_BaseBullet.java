@@ -86,6 +86,7 @@ import org.ywzj.rvp.weapon.effects.RVP_DetonateApplier;
 import org.ywzj.rvp.weapon.effects.RVP_DispenserPlacement;
 import org.ywzj.rvp.weapon.effects.RVP_HbmEffectBridge;
 import org.ywzj.rvp.weapon.effects.RVP_HitPotionEffectService;
+import org.ywzj.rvp.weapon.effects.RVP_IncendiaryFire;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionDamageFactor;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionImmediatePath;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionVisualSuppression;
@@ -4919,6 +4920,22 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
         } else {
             EntityUtil.hurt(source, entity, hurtAmount);
+        }
+        if (config != null && !level().isClientSide()) {
+            var incendiary = config.getCollisionData().getIncendiaryData();
+            if (incendiary != null) {
+                if (entity instanceof AbstractVehicle vehicle) {
+                    // 比较扣血后的血量，避免大血量载具上浮点差值把 0.1 点擦伤算成有效直伤。
+                    if (vehicle.getHealth() < healthBeforeHit - RVP_VehicleHurtScalingHandler.DAMAGE_FLOOR
+                            && RVP_VehicleHurtScalingHandler.penetratesArmor(vehicle, preHitboxDamage, hitboxMult)) {
+                        RVP_IncendiaryFire.tryIgnite(vehicle, owner, incendiary, config.getDirectDamageFactor(),
+                                hitboxRes, collisionSegmentStart(), collisionSegmentEnd());
+                    }
+                } else if (entity instanceof LivingEntity living && !living.isInvulnerableTo(source)) {
+                    RVP_IncendiaryFire.tryIgnite(living, owner, incendiary, config.getDirectDamageFactor(),
+                            null, null, null);
+                }
+            }
         }
         // RVP 命中提示：仅向射手本人推送（右上角展板 UI）；载具 JSON 配置 hit_indicator_rvp=false 时走本体。
         // 必须在本体 DamageSystem.hurt（内部发送 ServerHitVehicleEvent 到附近玩家）之后再发包，

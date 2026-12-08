@@ -2,6 +2,7 @@ package org.ywzj.rvp.weapon.data;
 
 import com.google.gson.annotations.SerializedName;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,6 +20,10 @@ public class RVP_CollisionData {
     /** 直击伤害的目标类别倍率，无单位，默认 null；缺省采用 RVP_DamageFactor.DEFAULT，仅实体直击结算使用。 */
     @SerializedName("direct_damage_factor")
     private RVP_DamageFactor directDamageFactor;
+
+    /** 直击点燃配置，无单位，默认 null；仅命中生物或有效击穿载具时使用。 */
+    @SerializedName("incendiary_data")
+    private RVP_IncendiaryData incendiaryData;
 
     /** 直击与碰撞爆炸使用的衰减规则列表，无单位，默认空列表，null 同样视为空；距离规则相乘，入射角规则分段互斥且只作用于直击。 */
     @SerializedName("damage_decay")
@@ -83,6 +88,11 @@ public class RVP_CollisionData {
         return directDamageFactor == null ? RVP_DamageFactor.DEFAULT : directDamageFactor;
     }
 
+    @Nullable
+    public RVP_IncendiaryData getIncendiaryData() {
+        return incendiaryData;
+    }
+
     public boolean hasDirectDamageFactor() {
         return directDamageFactor != null && directDamageFactor.isConfigured();
     }
@@ -111,7 +121,7 @@ public class RVP_CollisionData {
     }
 
     public boolean isSpecified() {
-        return directDamage != null || hasDirectDamageFactor() || hasDamageDecay()
+        return directDamage != null || hasDirectDamageFactor() || incendiaryData != null || hasDamageDecay()
                 || hasHitPotionEffects()
                 || livingPenetration > 0 || wallPenetration > 0 || bounce > 0 || bounceFuseTick > 0
                 || bounceStrength != null || bounceIncidenceAngle > 0f || bounceOnVehicle

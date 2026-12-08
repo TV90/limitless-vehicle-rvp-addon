@@ -1,4 +1,7 @@
 {
+  "death.attack.ywzj_rvp.incendiary": "%1$s 死于穿燃弹引起的燃烧",
+  "death.attack.ywzj_rvp.incendiary.player": "%1$s 死于 %2$s 的穿燃弹引起的燃烧",
+  "death.attack.ywzj_rvp.incendiary.item": "%1$s 死于 %2$s 使用 %3$s 引起的燃烧",
   "gui.ywzj_rvp.workshop.field.muzzle": "弹药初速",
   "gui.ywzj_rvp.workshop.field.forces": "发动机推力/阻力",
   "gui.ywzj_rvp.workshop.field.lock_fov": "锁定距离/视场",
@@ -680,6 +683,8 @@
   "rvp.lock_warning.ir": "%s：被红外锁定",
   "rvp.lock_warning.ir_ground": "%s：被红外锁定（低空放烟）",
   "rvp.lock_warning.ir_none": "被红外锁定，无反制手段",
+  "rvp.engine_flooding.delay": "发动机已进水，%s 秒后发动机功率下降",
+  "rvp.engine_flooding.shutdown": "发动机进水严重，%s 秒后彻底关闭发动机",
   "rvp.lock_warning.radar": "%s：被雷达锁定",
   "rvp.lock_warning.radar_ecm": "%s：被雷达锁定（干扰中）",
   "rvp.lock_warning.radar_none": "被雷达锁定，无反制手段",

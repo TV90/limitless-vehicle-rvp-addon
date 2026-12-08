@@ -60,6 +60,20 @@ public final class RVP_NamedVehicleObbs {
         return boxes.stream().filter(box -> box.key().equals(key)).findFirst().orElse(null);
     }
 
+    /** 在已经结算的命中骨上定位到具体 OBB，保证后续粒子跟随原受击盒。 */
+    @Nullable
+    public static Key hitKey(AbstractVehicle vehicle, @Nullable String bone, Vec3 start, Vec3 end) {
+        List<Box> boxes;
+        if (bone == null) {
+            boxes = collect(vehicle);
+        } else {
+            BedrockModel model = model(vehicle);
+            boxes = model == null ? List.of() : resolveBone(vehicle, model, bone);
+        }
+        Hit hit = raycast(boxes, start, end);
+        return hit == null ? null : hit.box().key();
+    }
+
     @Nullable
     private static BedrockModel model(AbstractVehicle vehicle) {
         // 调用已同步的载具扩展配置和本体结构模型入口，不依赖显示模型或骨名白名单。
