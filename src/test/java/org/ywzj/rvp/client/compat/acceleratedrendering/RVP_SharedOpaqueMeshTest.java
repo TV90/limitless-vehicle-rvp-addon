@@ -71,6 +71,27 @@ class RVP_SharedOpaqueMeshTest {
     }
 
     @Test
+    void thermalDirectPoseUsesTheSameLocalLightAndKeepsUnsafePosesOnTheExistingPath() {
+        for (float scale : new float[]{0.125F, 1, 2, -1}) {
+            Matrix4f pose = new Matrix4f().translate(12, -3, 8).rotateXYZ(0.35F, 1.2F, -0.8F).scale(scale);
+            Matrix3f normal = pose.normal(new Matrix3f());
+            assertTrue(RVP_SharedOpaqueMesh.canUseThermalPoseDirectly(pose, normal));
+            var previous = RVP_SharedOpaqueMesh.panelTransform(pose, normal);
+            assertNotNull(previous);
+            Vector3f light = new Vector3f(0.2F, 1, -0.7F);
+            Vector3f expected = new Matrix3f(previous.meshPose()).invert().transform(new Vector3f(light)).normalize();
+            Vector3f direct = new Matrix3f(pose).invert().transform(new Vector3f(light)).normalize();
+            assertTrue(expected.equals(direct, 0.00001F));
+        }
+        Matrix4f mirror = new Matrix4f().rotateY(0.75F).scale(37, 37, -37);
+        Matrix3f normal = new Matrix3f().rotateY(0.75F);
+        assertFalse(RVP_SharedOpaqueMesh.canUseThermalPoseDirectly(mirror, normal));
+        assertNotNull(RVP_SharedOpaqueMesh.panelTransform(mirror, normal));
+        assertFalse(RVP_SharedOpaqueMesh.canUseThermalPoseDirectly(new Matrix4f(), new Matrix3f().scale(1, 2, 1)));
+        assertFalse(RVP_SharedOpaqueMesh.canUseThermalPoseDirectly(new Matrix4f().scale(0), new Matrix3f()));
+    }
+
+    @Test
     void capturePreservesTriangleOrderNormalsUvsAndUsesInstanceLighting() {
         float[] positions = {1, 2, 3, 4, 5, 6, -3, -2, -1};
         float[] normals = {0, 0, 1, 0, 1, 0, 1, 0, 0};

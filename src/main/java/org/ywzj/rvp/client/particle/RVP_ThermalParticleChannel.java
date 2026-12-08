@@ -147,6 +147,12 @@ public final class RVP_ThermalParticleChannel {
         return target != null && target.frameBufferId == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
     }
 
+    /** 查本帧实际生效的热像链，兼容调色资源加载失败后继续使用本体链的情况。 */
+    public static boolean composesThermalScope() {
+        return ThermalHandler.isActive() && !reflectionBroken
+                && RVP_ThermalImagerPass.composesScope(resolveThermalChain());
+    }
+
     private static RenderTarget thermalBuffer() {
         if (!ThermalHandler.isActive() || reflectionBroken) return null;
         // 读取本体当前实例，热成像开关和窗口缩放后无需缓存失效通知。

@@ -60,6 +60,13 @@ public final class RVP_ThermalImagerPass extends PostPass {
         }
     }
 
+    /** 只有当前链的合成着色器已安装，才能接管炮镜畸变。 */
+    public static boolean composesScope(PostChain chain) {
+        if (!(chain instanceof PostPassesGetter getter)) return false;
+        List<PostPass> passes = getter.getPasses();
+        return passes.size() == 2 && passes.get(0) instanceof RVP_ThermalImagerPass;
+    }
+
     private static boolean install(PostChain chain, List<PostPass> passes, RenderTarget heat) {
         PostPass composite = passes.get(0);
         PostPass output = passes.get(1);

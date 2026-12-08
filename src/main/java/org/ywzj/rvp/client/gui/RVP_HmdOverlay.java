@@ -337,6 +337,30 @@ public class RVP_HmdOverlay {
         renderAirIr(guiGraphics, mc, state);
     }
 
+    /** 机轴红外弹沿用对地四角框，捕获状态来自发射前红外跟踪器。 */
+    static void renderBoresightGroundIr(GuiGraphics graphics, WeaponUnit station) {
+        RVP_ClientHmdState state = RVP_ClientHmdState.getInstance();
+        Entity locked = state.getIrArmedEntity();
+        boolean armed = locked != null && locked.isAlive();
+        // 调用与对地头瞄框相同的目标瞄准点，有锁时框跟目标走。
+        Vec3 point = armed
+                ? org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(locked)
+                : station.worldPivotPosition().add(station.worldVec().scale(256));
+        Vec3 screen = VectorUtil.worldToScreen(point);
+        if (screen == null || screen.z <= 0 || !Double.isFinite(screen.x) || !Double.isFinite(screen.y)) return;
+        int x = (int) screen.x;
+        int y = (int) screen.y;
+        int half = armed ? GROUND_BRACKET_LOCKED_SIDE / 2 : bracketHalf(state.getIrBracketScale());
+        drawCornerBox(graphics, x - half, x + half, y - half, y + half, COLOR_WHITE);
+        if (armed) {
+            int cross = Math.max(2, Math.round(CROSS_HALF * LOCKED_CROSS_SCALE));
+            graphics.fill(x - cross, y, x + cross + 1, y + 1, COLOR_WHITE);
+            graphics.fill(x, y - cross, x + 1, y + cross + 1, COLOR_WHITE);
+        } else if (state.getIrTrackingEntity() != null) {
+            drawAcquiringLabel(graphics, x, y + half);
+        }
+    }
+
     // ==================== 通用 ====================
 
     private static void drawCornerBox(GuiGraphics gg, int left, int right, int top, int bottom, int color) {

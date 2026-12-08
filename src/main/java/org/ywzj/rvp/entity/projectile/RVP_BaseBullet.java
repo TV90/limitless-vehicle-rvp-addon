@@ -36,6 +36,7 @@ import net.minecraftforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 import org.ywzj.rvp.all.RVP_TracerGhostOptions;
+import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.countermeasure.RVP_SmokeEntity;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
@@ -87,6 +88,7 @@ import org.ywzj.rvp.weapon.effects.RVP_DispenserPlacement;
 import org.ywzj.rvp.weapon.effects.RVP_HbmEffectBridge;
 import org.ywzj.rvp.weapon.effects.RVP_HitPotionEffectService;
 import org.ywzj.rvp.weapon.effects.RVP_IncendiaryFire;
+import org.ywzj.rvp.weapon.effects.RVP_NapalmAreas;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionDamageFactor;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionImmediatePath;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionVisualSuppression;
@@ -396,6 +398,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     private boolean terminalSeekerCaptured;
     /** 导引头关闭期截止 tick（被干扰失锁后 seekerShutOffTime 内不重新搜索）；MIN_VALUE = 未关闭。 */
     protected int seekerShutOffUntilTick = Integer.MIN_VALUE;
+    /** 红外弹受热焰弹干扰后等待重新捕获。此时 lastGuidancePos 保存脱锁时的固定瞄准点。 */
+    private boolean infraredFlareReacquiring;
     protected final Map<Long, Integer> radiationPulseTickMap = new HashMap<>();
     protected int antiRadiationNextScanTick;
     protected int antiRadiationMemoryLeftTick;
@@ -1698,6 +1702,41 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return seekerShutOffUntilTick != Integer.MIN_VALUE && tickCount < seekerShutOffUntilTick;
     }
 
+    /** 红外制导仅对配置了关闭时长的导弹启用热焰弹闭眼。 */
+    public boolean usesInfraredFlareShutdown() {
+        Integer ticks = configuredSeekerShutOffTime();
+        return getWeaponKind() == RVP_EnumWeaponKind.MISSILE && ticks != null && ticks > 0;
+    }
+
+    /** 首次干扰时冻结当前目标的瞄准点，再次干扰时沿用同一点。 */
+    public boolean beginInfraredFlareShutdown() {
+        if (!usesInfraredFlareShutdown()) return false;
+        if (!isSeekerShutOff()) {
+            if (!infraredFlareReacquiring && targetEntity != null) {
+                // 取飞行制导正在使用的红外瞄准点，旧存档中残留的诱饵不写入记忆。
+                lastGuidancePos = targetEntity instanceof RVP_Decoy ? null
+                        : org.ywzj.rvp.util.RVP_AimPointResolver.resolveIrLockPoint(targetEntity,
+                            org.ywzj.rvp.util.RVP_AimPointResolver.lockSeed(getId(), targetEntity));
+            }
+            // 清实体和速度估计，关闭期间只有固定坐标参与制导。
+            clearTarget();
+            terminalIrTargetAcquired = false;
+            infraredFlareReacquiring = true;
+            beginSeekerShutOffFromConfig();
+        }
+        return true;
+    }
+
+    /** 睁眼搜索未捕获时也保留闭眼前的瞄准点。 */
+    public boolean isInfraredFlareReacquiring() {
+        return infraredFlareReacquiring;
+    }
+
+    /** 通过红外捕获检查后结束热焰弹脱锁状态。 */
+    public void finishInfraredFlareReacquisition() {
+        infraredFlareReacquiring = false;
+    }
+
     /** 是否处于被干扰（诱饵欺骗）状态：当前锁定目标是干扰物实体，或导引头处于干扰失锁后的关闭期，
      * 或处于脱锁后未重锁的干扰保持期。干扰期间导弹应关闭近炸引信，避免追诱饵/滑行飞掠玩家附近时
      * 仍被近炸引爆命中玩家。主动ECM 干扰（{@code ecmActiveJamRemainTick}）同样纳入近炸抑制。 */
@@ -1738,14 +1777,22 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     private void beginSeekerShutOffFromConfig() {
-        if (rvpData == null || rvpData.getGuidanceData() == null
-                || rvpData.getGuidanceData().getInterferenceData() == null) {
-            return;
-        }
-        Integer ticks = rvpData.getGuidanceData().getInterferenceData().getSeekerShutOffTime();
+        Integer ticks = configuredSeekerShutOffTime();
         if (ticks != null && ticks > 0) {
             this.seekerShutOffUntilTick = tickCount + ticks;
+            // 进入关闭期即重置本发干扰计数，睁眼时按当前探测重新结算。
+            RVP_CountermeasureState.clearSeekerDecoyMemory(this);
         }
+    }
+
+    /** 读取弹种配置的关闭时长，未配置时返回 null。 */
+    @Nullable
+    private Integer configuredSeekerShutOffTime() {
+        if (rvpData == null || rvpData.getGuidanceData() == null
+                || rvpData.getGuidanceData().getInterferenceData() == null) {
+            return null;
+        }
+        return rvpData.getGuidanceData().getInterferenceData().getSeekerShutOffTime();
     }
 
     public void markLaunchTargetSnapshot() {
@@ -2776,6 +2823,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tag.putInt("bouncesConsumed", bouncesConsumed);
         tag.putInt("bounceFuseCountdown", bounceFuseCountdown);
         tag.putInt("seekerShutOffUntilTick", seekerShutOffUntilTick);
+        tag.putBoolean("infraredFlareReacquiring", infraredFlareReacquiring);
         tag.putInt("antiRadiationNextScanTick", antiRadiationNextScanTick);
         tag.putInt("antiRadiationMemoryLeftTick", antiRadiationMemoryLeftTick);
         tag.putInt("armPreselectExclusiveLeftTick", armPreselectExclusiveLeftTick);
@@ -2884,6 +2932,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         bouncesConsumed = tag.getInt("bouncesConsumed");
         bounceFuseCountdown = tag.getInt("bounceFuseCountdown");
         seekerShutOffUntilTick = tag.getInt("seekerShutOffUntilTick");
+        infraredFlareReacquiring = tag.getBoolean("infraredFlareReacquiring");
         antiRadiationNextScanTick = tag.getInt("antiRadiationNextScanTick");
         antiRadiationMemoryLeftTick = tag.getInt("antiRadiationMemoryLeftTick");
         armPreselectExclusiveLeftTick = tag.getInt("armPreselectExclusiveLeftTick");
@@ -5481,6 +5530,20 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     /** 一个弹体在首次实际爆炸时散布烟幕，避免穿透与引信入口叠加生成。 */
+    /** 读取当前引信的爆炸半径，水下配置存在时采用水下值。 */
+    private float resolveDetonationRadius(FuseDetonation kind, boolean inWater) {
+        if (inWater && explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion waterExplosion
+                && waterExplosion.getRadiusInWater() != null) {
+            return waterExplosion.getRadiusInWater();
+        }
+        if (rvpData == null) return explosion.radius;
+        return switch (kind) {
+            case AIRBURST -> rvpData.resolveAirburstExplosionRadius();
+            case PROXIMITY -> rvpData.resolveProximityFuseExplosionRadius();
+            default -> explosion.radius;
+        };
+    }
+
     private void spawnDetonationSmoke(@Nullable org.ywzj.rvp.weapon.data.RVP_DetonateData data, Vec3 position) {
         if (detonationSmokeSpawned || data == null || !(level() instanceof ServerLevel serverLevel)) {
             return;
@@ -5506,9 +5569,16 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void triggerExplosion(Vec3 pos, FuseDetonation kind, @Nullable Entity excludeEntity,
                                     @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
         org.ywzj.rvp.weapon.data.RVP_DetonateData detonateData = rvpData != null ? rvpData.getDetonateData() : null;
+        boolean hasExplosion = explosion != null && explosion.explode;
+        boolean inWater = hasExplosion && explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion
+                && isWaterAt(level(), pos);
+        // 先解析引信和水下覆盖，后续爆炸和火场使用同一个半径。
+        float radius = hasExplosion ? resolveDetonationRadius(kind, inWater) : 0f;
+        var napalm = detonateData == null ? null : detonateData.getNapalmData();
+        boolean napalmEnabled = napalm != null && napalm.isEnabled(radius);
         // 调用自动冲击波服务，按原始 explosion_data.radius >= 8 准备附加效果；
         // 必须早于 HBM 和普通爆炸破坏地形，且不使用引信覆盖或 destroy_radius 作为门槛。
-        RVP_VisualEffectEvent automaticShockwave = explosion != null && explosion.explode
+        RVP_VisualEffectEvent automaticShockwave = hasExplosion && !napalmEnabled
                 && level() instanceof ServerLevel shockwaveLevel
                 ? RVP_AutomaticShockwaveService.prepare(shockwaveLevel, pos, explosion.radius) : null;
         // HBM 特效实际生效标记（由 hbm_effect_data 在数据层推导，经桥接层 Result.anyApplied 判定）。
@@ -5516,7 +5586,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 半径门槛自动追加的三种冲击前沿独立保留。
         // 避免画面出现双重特效（任务1）。anyApplied 已包含 visualApplied，故不依赖 suppress_native_explosion_effect 开关。
         boolean hbmApplied = false;
-        if (detonateData != null && detonateData.hasHbmEffect() && level() instanceof ServerLevel serverLevel) {
+        if (!napalmEnabled && detonateData != null && detonateData.hasHbmEffect() && level() instanceof ServerLevel serverLevel) {
             RVP_HbmEffectBridge.Result hbmResult =
                     RVP_HbmEffectBridge.apply(serverLevel, pos, detonateData.getHbmEffectData(), getOwner());
             if (hbmResult.realExplosionApplied()) {
@@ -5529,8 +5599,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
             hbmApplied = hbmResult.anyApplied();
         }
-        publishMissileAirTargetImpactFragments(pos, impactTarget, impactVelocity);
-        if (explosion == null || !explosion.explode) {
+        if (!napalmEnabled) publishMissileAirTargetImpactFragments(pos, impactTarget, impactVelocity);
+        if (!hasExplosion) {
             RVP_ProjectileLifecycleDebug.noteEvent(this,
                     RVP_ProjectileLifecycleDebug.Event.EXPLOSION,
                     () -> "kind=" + kind + " skipped=no_explosion_config position="
@@ -5538,7 +5608,6 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             return;
         }
         float damage = explosion.damage;
-        float radius = explosion.radius;
         if (rvpData != null) {
             damage = switch (kind) {
                 case AIRBURST -> rvpData.resolveAirburstExplosionDamage();
@@ -5550,25 +5619,15 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 // 距离衰减分量，不再乘 incidenceDecayFactor（原 impactDecayFactor = 距离×角度）。
                 damage *= distanceDecayFactor();
             }
-            radius = switch (kind) {
-                case AIRBURST -> rvpData.resolveAirburstExplosionRadius();
-                case PROXIMITY -> rvpData.resolveProximityFuseExplosionRadius();
-                default -> explosion.radius;
-            };
         }
         // [RVP] 水下爆炸独立威力（2026-10-02，rvp:torpedo，MCHeli ExplosionInWater 语义对齐）：
         // 爆心处于水中时使用 explosion_data.damage_in_water / radius_in_water（null=复用
         // damage/radius）。只改参数选择，不触碰 RVP 自维护的爆炸链路；直击/近炸/寿终
         // 自爆全部经本解析点，一处生效。
-        if (explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion rvpExplosionWater
-                && isWaterAt(level(), pos)) {
+        if (inWater && explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion rvpExplosionWater) {
             Float damageInWater = rvpExplosionWater.getDamageInWater();
-            Float radiusInWater = rvpExplosionWater.getRadiusInWater();
             if (damageInWater != null) {
                 damage = damageInWater;
-            }
-            if (radiusInWater != null) {
-                radius = radiusInWater;
             }
         }
         float resolvedDamage = damage;
@@ -5592,7 +5651,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && !disableTerrain && destroyRadiusCfg != radius;
         RVP_VisualPublishResult visualResult = RVP_VisualPublishResult.NONE;
         // HBM 特效生效时跳过视觉工厂发布（任务1）：视觉工厂与 HBM 同属特效类参数，双发会造成双重特效。
-        if (!hbmApplied && detonateData != null && level() instanceof ServerLevel serverLevel) {
+        if (!napalmEnabled && !hbmApplied && detonateData != null && level() instanceof ServerLevel serverLevel) {
             Entity owner = getOwner();
             RVP_DetonationVisualContext visualContext = new RVP_DetonationVisualContext(
                     serverLevel,
@@ -5619,7 +5678,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 默认路径（无视觉工厂/无屏蔽标记）：广播 RVP 内置 MCHR 爆炸视觉（数值按最终半径自动算）
         // + 同一事件在客户端按武器类型、半径和听者距离播放近音或远音。
         // HBM 特效生效时同样跳过 MCHR 默认烟雾（任务1），避免与 HBM 视觉叠加。
-        boolean suppressRvpDefault = hbmApplied
+        boolean suppressRvpDefault = napalmEnabled || hbmApplied
                 || visualResult.publishedCount() > 0
                 || (detonateData != null && detonateData.getVisualEffectData() != null
                 && detonateData.getVisualEffectData().stream()
@@ -5637,7 +5696,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     cannonSound);
             defaultVisualSpawned = true;
         }
-        boolean resolvedSuppressNative = hbmApplied
+        boolean resolvedSuppressNative = napalmEnabled || hbmApplied
                 || visualResult.shouldSuppressNativeExplosionEffect()
                 || defaultVisualSpawned;
         RVP_ProjectileLifecycleDebug.noteEvent(this,
@@ -5762,6 +5821,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
         // 调用烟幕生成入口，等爆炸伤害完成后再把遮挡实体加入世界。
         spawnDetonationSmoke(detonateData, pos);
+        if (napalmEnabled && level() instanceof ServerLevel serverLevel) {
+            // 爆炸只创建一次火场，使用已结算的实际半径及地面。
+            RVP_NapalmAreas.spawn(serverLevel, pos, resolvedRadius, napalm, explosionDamageFactor,
+                    getOwner(), detonateData.getExplosionData().getExplosionSound());
+        }
         // 爆炸药水效果（2026-09-22）：explosion_data.potion_effects，对杀伤半径内全体
         // LivingEntity（含载具乘员——乘员作为独立实体按各自离爆心距离判定）施加，
         // 时长线性衰减：爆心满时长 → 半径边缘 0。只随杀伤爆炸施加一次（地形爆炸 A 的

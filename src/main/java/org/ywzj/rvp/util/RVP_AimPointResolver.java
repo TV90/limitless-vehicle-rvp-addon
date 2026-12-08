@@ -319,6 +319,11 @@ public final class RVP_AimPointResolver {
         return centerOf(candidates.get(pickIndex(seed, candidates.size())));
     }
 
+    /** 飞行制导和热焰弹脱锁快照共用的红外瞄准点。 */
+    public static Vec3 resolveIrLockPoint(Entity target, long seed) {
+        return resolveIrLockPoint(target, seed, resolveLargestObbCenter(target));
+    }
+
     /**
      * 锁点种子：(弹实体 ID, 目标 UUID) 的 64 位混合值。
      *

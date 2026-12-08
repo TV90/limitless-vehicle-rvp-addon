@@ -56,19 +56,8 @@ public final class RVP_IncendiaryFire {
     public static void tryIgnite(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
                                  RVP_DamageFactor damageFactor, @Nullable HitboxDamageResult hitbox,
                                  @Nullable Vec3 segmentStart, @Nullable Vec3 segmentEnd) {
-        if (!(target.level() instanceof ServerLevel level) || cannotBurn(target)
-                || config.getDurationTicks() < DAMAGE_INTERVAL || config.getTotalDamage() <= 0f
-                || level.getRandom().nextFloat() >= config.getIgniteChance()) {
-            return;
-        }
-        int pulses = config.getDurationTicks() / DAMAGE_INTERVAL;
-        float pulseDamage = RVP_DamageApplier.applyScaled(config.getTotalDamage(), target, damageFactor) / pulses;
-        if (!Float.isFinite(pulseDamage) || pulseDamage <= 0f) {
-            return;
-        }
-        Map<UUID, Burning> fires = ACTIVE.computeIfAbsent(level, key -> new HashMap<>());
-        Burning fire = fires.computeIfAbsent(target.getUUID(), key ->
-                new Burning(level.getGameTime(), config.getDurationTicks(), pulseDamage, shooter));
+        Burning fire = beginBurn(target, shooter, config, damageFactor);
+        if (fire == null) return;
         if (target instanceof AbstractVehicle vehicle && segmentStart != null && segmentEnd != null) {
             String bone = hitbox == null ? null : hitbox.hitBoneName();
             RVP_NamedVehicleObbs.Key key = RVP_NamedVehicleObbs.hitKey(vehicle, bone, segmentStart, segmentEnd);
@@ -79,6 +68,38 @@ public final class RVP_IncendiaryFire {
         } else {
             fire.bodyFlames = Math.min(fire.bodyFlames + 1, MAX_LAYERS_PER_SPOT);
         }
+    }
+
+    /** 地面接触共用已有燃烧进度，只在新一轮开始时增加车底或生物火焰。 */
+    public static boolean tryIgniteFromGround(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
+                                              @Nullable RVP_DamageFactor damageFactor) {
+        if (isBurning(target)) return true;
+        Burning fire = beginBurn(target, shooter, config, damageFactor);
+        if (fire == null) return false;
+        if (target instanceof AbstractVehicle) {
+            fire.groundFlames = true;
+        } else {
+            fire.bodyFlames = 1;
+        }
+        return true;
+    }
+
+    @Nullable
+    private static Burning beginBurn(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
+                                      @Nullable RVP_DamageFactor damageFactor) {
+        if (!(target.level() instanceof ServerLevel level) || cannotBurn(target)
+                || config.getDurationTicks() < DAMAGE_INTERVAL || config.getTotalDamage() <= 0f
+                || level.getRandom().nextFloat() >= config.getIgniteChance()) {
+            return null;
+        }
+        int pulses = config.getDurationTicks() / DAMAGE_INTERVAL;
+        float pulseDamage = RVP_DamageApplier.applyScaled(config.getTotalDamage(), target, damageFactor) / pulses;
+        if (!Float.isFinite(pulseDamage) || pulseDamage <= 0f) {
+            return null;
+        }
+        Map<UUID, Burning> fires = ACTIVE.computeIfAbsent(level, key -> new HashMap<>());
+        return fires.computeIfAbsent(target.getUUID(), key ->
+                new Burning(level.getGameTime(), config.getDurationTicks(), pulseDamage, shooter));
     }
 
     /** 服务端维修流程用此状态降低当下的工作速度。 */
@@ -173,6 +194,11 @@ public final class RVP_IncendiaryFire {
         }
         RandomSource random = level.getRandom();
         if (target instanceof AbstractVehicle vehicle) {
+            if (fire.groundFlames) {
+                // 车底火焰随主碰撞盒转动，无穿透命中时无需挑选损伤部件。
+                OBB hull = vehicle.getMainCubeOBB().obb();
+                for (int i = 0; i < 3; i++) sendFlame(level, viewers, surfacePoint(hull, random, 1, -1));
+            }
             for (var spot : fire.vehicleFlames.entrySet()) {
                 var box = RVP_NamedVehicleObbs.resolve(vehicle, spot.getKey());
                 OBB obb = spot.getKey() == null ? vehicle.getMainCubeOBB().obb() : box == null ? null : box.obb();
@@ -195,13 +221,15 @@ public final class RVP_IncendiaryFire {
     }
 
     private static Vec3 surfacePoint(OBB obb, RandomSource random) {
+        return surfacePoint(obb, random, random.nextInt(3), random.nextBoolean() ? 1f : -1f);
+    }
+
+    private static Vec3 surfacePoint(OBB obb, RandomSource random, int axis, float side) {
         Vector3f extents = obb.extents();
         Vector3f point = new Vector3f(
                 (random.nextFloat() * 2f - 1f) * extents.x,
                 (random.nextFloat() * 2f - 1f) * extents.y,
                 (random.nextFloat() * 2f - 1f) * extents.z);
-        int axis = random.nextInt(3);
-        float side = random.nextBoolean() ? 1f : -1f;
         point.setComponent(axis, side * (extents.get(axis) + 0.02f));
         obb.rotation().transform(point);
         return new Vec3(point.add(obb.center()));
@@ -225,6 +253,8 @@ public final class RVP_IncendiaryFire {
         final Map<RVP_NamedVehicleObbs.Key, Integer> vehicleFlames = new HashMap<>();
         final Map<String, ModuleHit> moduleHits = new HashMap<>();
         int bodyFlames;
+        /** 地面接触产生的车底火焰。 */
+        boolean groundFlames;
 
         Burning(long startTick, int duration, float pulseDamage, @Nullable Entity shooter) {
             this.startTick = startTick;

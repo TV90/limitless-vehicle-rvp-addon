@@ -81,6 +81,12 @@ public final class RVP_NamedVehicleObbs {
         return id == null ? null : CommonAssetsManager.structureModelManager().getStructureModel(id).orElse(null);
     }
 
+    /** 调用已解析的结构模型，按当前部件姿态返回指定骨的受击盒。 */
+    public static List<Box> resolveBone(AbstractVehicle vehicle, String name) {
+        BedrockModel model = model(vehicle);
+        return model == null ? List.of() : resolveBone(vehicle, model, name);
+    }
+
     private static List<Box> resolveBone(AbstractVehicle vehicle, BedrockModel model, String name) {
         BedrockBone bone = model.getBoneMap().get(name);
         if (bone == null || name.equals("main_structure")) return List.of();

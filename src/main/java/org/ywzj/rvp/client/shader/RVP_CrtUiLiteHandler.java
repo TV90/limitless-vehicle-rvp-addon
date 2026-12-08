@@ -15,7 +15,9 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.vehicle.client.render.util.PostPassesGetter;
+import org.ywzj.vehicle.client.shader.CrtHandler;
 import org.ywzj.vehicle.client.shader.ThermalHandler;
 
 @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -27,6 +29,8 @@ public class RVP_CrtUiLiteHandler implements ResourceManagerReloadListener {
     private static int lastWidth;
     private static int lastHeight;
     private static boolean active;
+    /** 仅在当前 AFTER_LEVEL 合成期间暂存本体 CRT 的原开关状态。 */
+    private static boolean restoreNativeCrt;
 
     public static void setActive(boolean active) {
         if (RVP_CrtUiLiteHandler.active != active) {
@@ -48,10 +52,27 @@ public class RVP_CrtUiLiteHandler implements ResourceManagerReloadListener {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onThermalRenderLevel(RenderLevelStageEvent event) {
-        // 本体在 NORMAL 阶段合成热像，按已畸变的场景坐标读取热缓冲。
-        // 先输出 CRT 场景，让热源与地形经历同样的一次畸变。
-        if (active && ThermalHandler.isActive()) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || !ThermalHandler.isActive()) {
+            return;
+        }
+        // 查本帧实际使用的链。RVP 热像会统一变形，期间让原始场景保持未畸变。
+        if (RVP_ThermalParticleChannel.composesThermalScope()) {
+            if (CrtHandler.isActive()) {
+                restoreNativeCrt = true;
+                CrtHandler.setActive(false);
+            }
+        } else if (active) {
+            // 本体热像仍从 CRT 处理过的场景取样，沿用它的原有顺序。
             renderCrt(event);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void afterThermalRenderLevel(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL && restoreNativeCrt) {
+            restoreNativeCrt = false;
+            // 还原本体炮镜模式，让退出热像的下一帧可以直接使用普通 CRT。
+            CrtHandler.setActive(true);
         }
     }
 
