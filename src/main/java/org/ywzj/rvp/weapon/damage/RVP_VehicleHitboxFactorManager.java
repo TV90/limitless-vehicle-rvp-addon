@@ -1770,6 +1770,11 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (bone == null) {
             return List.of();
         }
+        // 调用与爆炸判定同源的具名盒，炮管下的独立骨保持当前炮塔、炮管姿态。
+        var named = org.ywzj.rvp.util.RVP_NamedVehicleObbs.resolveBone(vehicle, boneName);
+        if (!named.isEmpty()) {
+            return named.stream().map(box -> new ResolvedObb(box.obb(), "bone_follow")).toList();
+        }
         List<ResolvedObb> resolved = new ArrayList<>();
         for (OBB.CubeOBB cubeObb : OBB.getOBBsFromBone(bone, vehicle, namedBones)) {
             resolved.add(new ResolvedObb(cubeObb.obb(), "bone_fallback"));

@@ -103,8 +103,9 @@ public final class RVP_GuidanceRuntimeGeometry {
                 && !contains(config.altitudeRange(), altitudeAgl(projectile, center, target))) {
             return false;
         }
+        // 候选捕获可指定独立的搜索半角；持续跟踪由另一套包线判定。
         return withinAngle(projectile.getLookAngle(), center.subtract(projectile.position()),
-                config.maxLockHalfAngle());
+                config.resolveSeekerSearchHalfAngle());
     }
 
     /** 截获距离单独配置；持续跟踪仍直接读取 active.targetDistanceRange，不受搜索缩窄影响。 */

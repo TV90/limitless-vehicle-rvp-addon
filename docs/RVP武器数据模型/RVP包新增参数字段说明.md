@@ -849,6 +849,34 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 }
 ```
 
+#### `detonate_data.napalm_data` 地面火场
+
+炸弹实际爆炸时生成一次火场。范围是以爆心为中心的水平圆盘，半径优先读取 `area_radius`，缺省使用本次爆炸实际结算半径。只采样已加载区块中爆心高度以下 16 格内的第一层碰撞面，水及其它流体不承载火场。
+
+| 字段 | 说明 |
+|---|---|
+| `area_radius` | 地面火场和接触点燃的半径，单位格，取值大于 0 至 64。缺省继承本次爆炸实际半径，超出范围关闭火场。爆炸伤害和方块破坏仍由 `explosion_data` 单独配置。 |
+| `area_duration_ticks` | 火场时长，缺省为 0，表示关闭。上限为 12000 tick。 |
+| `burn` | 复用 `collision_data.incendiary_data` 的 `ignite_chance`、`total_damage` 和 `duration_ticks`。每 20 tick 结算一次燃烧，复用爆炸配置中的目标类别倍率，水中熄灭。 |
+
+生物脚底或载具底部实际接触地表才可点燃。燃烧期间重复接触不会增加一次燃烧的持续时间或伤害次数。火场仍在时，上一轮燃烧结束后可重新点燃。配置点燃概率时，每次连续停留只对失败的结果掷一次，离开后重新进入可再掷。地面火附着在车底，无穿透命中部位时只扣整车血量。
+
+火场视觉使用爆心火星和持续地表火焰，取代默认 MCHR、HBM 和爆炸冲击波。服务端向最多距火场边缘 1024 格的玩家发送地表快照，客户端按距离降低密度并逐步放大火焰。
+
+```json
+{
+  "detonate_data": {
+    "explosion_data": { "explode": true, "radius": 12, "damage": 0, "destroy_block": false },
+    "napalm_data": {
+      "area_duration_ticks": 160,
+      "burn": { "ignite_chance": 1.0, "total_damage": 30, "duration_ticks": 60 }
+    }
+  }
+}
+```
+
+此例的地面火场持续 8 秒。点燃一次后每秒造成 10 点基础燃烧伤害，持续 3 秒。
+
 #### `detonate_data.hbm_effect_data` 大威力爆炸特效
 
 | 字段 | 说明 | 默认值 |
@@ -2479,6 +2507,8 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 ---
 
 ### 2.15 观瞄 CRT 语法糖与射弹原点分离
+
+`rvp_scope_reticle` CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。
 
 **`optical_sight_type` CRT 语法糖（2026-10-14/20，解析期归一）**：武器条目 `optical_sight_type` 支持两个非枚举糖值——
 `crt_ui`：关闭 CRT 屏幕后处理、保留 CRT 观瞄 HUD（不改写会因本体枚举无此值静默退化为 1x1 小点）；

@@ -1,0 +1,165 @@
+package org.ywzj.rvp.client.gui;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/** CRT 观瞄的线段轮廓，原点为现有火控提供的屏幕瞄点。 */
+enum RVP_ScopeReticle {
+    CHINA("china_scope", new float[]{
+            0, -14, 0, -5,
+            -14, -1.5f, -5, -1.5f,
+            5, -1.5f, 14, -1.5f,
+            -6, 9, 0, 0,
+            0, 0, 6, 9,
+            0, 0, 0, 13,
+            -15, 13, 15, 13
+    }),
+    RUSSIA("russia_scope", join(
+            new float[]{-23.5f, 0, 23.5f, 0, 0, -14, 0, 14,
+                    0, -23, 0, -18.5f, 0, 18.5f, 0, 23},
+            mirrorX(28, 0, 40, 0)
+    )),
+    SOVIET("soviet_scope", join(
+            polyline(-2.5f, 6.1f, 0, 0, 2.5f, 6.1f),
+            new float[]{0, 4.7f, 0, 35},
+            ladder(-25.2f, 5.6f)
+    ), sovietHorizon()),
+    USA("usa_scope", join(
+            new float[]{-.28f, 0, .28f, 0, 0, -15.1f, 0, -11.5f, 0, 11.5f, 0, 15.1f},
+            mirrorX(3.9f, 0, 11.6f, 0, 11.8f, -4.6f, 23.2f, -4.6f,
+                    11.8f, 4.6f, 23.2f, 4.6f, 34.8f, 0, 46.6f, 0)
+    ), arc(0, 0, 3.55f, 0, 360, 32)),
+    GERMANY("germany_scope", join(
+            new float[]{-.22f, 0, .22f, 0, 0, -2.9f, 0, -1.7f, 0, 1.7f, 0, 2.9f,
+                    0, -6.4f, 0, -4.1f, 0, 4.1f, 0, 6.4f},
+            polyline(-1.7f, -1.7f, 1.7f, -1.7f, 1.7f, 1.7f, -1.7f, 1.7f, -1.7f, -1.7f),
+            mirrorX(1.7f, 0, 6.3f, 0, 8.8f, -2.4f, 15.9f, -2.4f,
+                    8.8f, 2.4f, 15.9f, 2.4f, 22.8f, 0, 30, 0)
+    )),
+    FRANCE("france_scope", join(
+            new float[]{-2.45f, 0, 2.45f, 0, 0, -2.45f, 0, 2.45f},
+            mirrorX(2.6f, -.53f, 7.2f, -.53f, 2.6f, .53f, 7.2f, .53f,
+                    .53f, -2.6f, .53f, -7.2f, .53f, 2.6f, .53f, 7.2f,
+                    43.5f, -.78f, 47.5f, 0, 47.5f, 0, 43.5f, .78f,
+                    68, -.78f, 72, 0, 72, 0, 68, .78f),
+            ladder(-18.75f, 5.6f)
+    ), franceDots());
+
+    /** 载具包字段 rvp_scope_reticle 使用的标识。 */
+    final String id;
+    /** 每四项是一段的起点与终点，绘制时只读。 */
+    final float[] segments;
+    /** 需要单独使用较细笔画的辅助线。 */
+    final float[] fineSegments;
+    /** 中心轴上最低的端点，用于给炮镜下方的距离读数留出空间。 */
+    final float centerBottom;
+    /** 按包配置名称选样式，避免每帧遍历枚举。 */
+    private static final Map<String, RVP_ScopeReticle> BY_ID = new HashMap<>();
+
+    static {
+        for (RVP_ScopeReticle reticle : values()) BY_ID.put(reticle.id, reticle);
+    }
+
+    RVP_ScopeReticle(String id, float[] segments) {
+        this(id, segments, new float[0]);
+    }
+
+    RVP_ScopeReticle(String id, float[] segments, float[] fineSegments) {
+        this.id = id;
+        this.segments = segments;
+        this.fineSegments = fineSegments;
+        float bottom = 0;
+        for (int i = 0; i < segments.length; i += 2) {
+            if (segments[i] == 0) bottom = Math.max(bottom, segments[i + 1]);
+        }
+        this.centerBottom = bottom;
+    }
+
+    static RVP_ScopeReticle find(String id) {
+        return BY_ID.get(id);
+    }
+
+    /** 苏联式的两侧刻线以小箭尖分组，组内交替使用长短标记。 */
+    private static float[] sovietHorizon() {
+        float spacing = 1.18f;
+        float[] ticks = new float[28 * 4];
+        float[] chevrons = new float[4 * 8];
+        int tick = 0;
+        int chevron = 0;
+        for (int i = 1; i <= 32; i++) {
+            float x = spacing * i;
+            if (i % 8 == 0) {
+                float[] points = polyline(x - .78f, 2.5f, x, 0, x + .78f, 2.5f);
+                System.arraycopy(points, 0, chevrons, chevron, points.length);
+                chevron += points.length;
+            } else {
+                ticks[tick++] = x;
+                ticks[tick++] = 0;
+                ticks[tick++] = x;
+                ticks[tick++] = i % 4 == 0 ? 1.9f : .92f;
+            }
+        }
+        return mirrorX(join(ticks, chevrons));
+    }
+
+    /** 炮镜左侧只绘制交替长短的标线。实际距离继续由 RVP 的 HUD 读数显示。 */
+    private static float[] ladder(float x, float spacing) {
+        float[] lines = new float[6 * 4];
+        for (int i = 0; i < lines.length; i += 4) {
+            int step = i / 4 + 1;
+            float y = step * spacing;
+            float halfLength = step % 2 == 0 ? 1.2f : .65f;
+            lines[i] = x - halfLength;
+            lines[i + 1] = y;
+            lines[i + 2] = x + halfLength;
+            lines[i + 3] = y;
+        }
+        return lines;
+    }
+
+    /** 法国式每侧先出现一枚空心点，隔一格后再出现一组紧凑的五枚。 */
+    private static float[] franceDots() {
+        float[][] dots = new float[6][];
+        dots[0] = arc(9.6f, 0, .52f, 0, 360, 12);
+        for (int i = 1; i < dots.length; i++) {
+            dots[i] = arc(14.2f + (i - 1) * 2.34f, 0, .52f, 0, 360, 12);
+        }
+        return mirrorX(join(dots));
+    }
+
+    /** 把一侧成对的线段复制到镜像侧。 */
+    private static float[] mirrorX(float... right) {
+        float[] left = right.clone();
+        for (int i = 0; i < left.length; i += 2) left[i] = -left[i];
+        return join(right, left);
+    }
+
+    /** 弧线只在初次加载时离散为线段。 */
+    private static float[] arc(float x, float y, float radius, int from, int to, int count) {
+        float[] points = new float[(count + 1) * 2];
+        for (int i = 0; i <= count; i++) {
+            double angle = Math.toRadians(from + (to - from) * (double) i / count);
+            points[i * 2] = x + radius * (float) Math.cos(angle);
+            points[i * 2 + 1] = y + radius * (float) Math.sin(angle);
+        }
+        return polyline(points);
+    }
+
+    private static float[] polyline(float... points) {
+        float[] lines = new float[(points.length / 2 - 1) * 4];
+        for (int i = 0; i < lines.length / 4; i++) System.arraycopy(points, i * 2, lines, i * 4, 4);
+        return lines;
+    }
+
+    private static float[] join(float[]... groups) {
+        int length = 0;
+        for (float[] group : groups) length += group.length;
+        float[] lines = new float[length];
+        int cursor = 0;
+        for (float[] group : groups) {
+            System.arraycopy(group, 0, lines, cursor, group.length);
+            cursor += group.length;
+        }
+        return lines;
+    }
+}

@@ -47,6 +47,8 @@ public final class RVP_RuntimeTerminalSeekerHandoff {
         if (target == null) return RVP_GuidanceIntent.failed(type);
         projectile.setTargetEntity(target);
         if (type == RVP_EnumGuidanceType.IR) {
+            // 真实捕获成功，结束热焰弹脱锁后的固定点制导。
+            projectile.finishInfraredFlareReacquisition();
             projectile.markTerminalIrTargetAcquired();
             projectile.resetIrSeekerGrace();
         } else {
