@@ -115,7 +115,16 @@ final class RVP_RuntimeSeekerSupport {
             projectile.discard();
             return null;
         }
+        if (type == RVP_EnumGuidanceType.IR && target instanceof RVP_Decoy decoy
+                && decoy.rvp$decoyType() == RVP_EnumCountermeasureType.FLARE
+                && projectile.usesInfraredFlareShutdown()) {
+            // 自由搜索命中热焰弹时只触发关闭，诱饵不成为实体目标。
+            if (!config.ignoreFlares()) projectile.beginInfraredFlareShutdown();
+            return null;
+        }
         if (result.decoyed()) {
+            // 红外闭眼弹在干扰成立这一刻冻结原瞄准点，不进入旧的诱饵追踪与保持期。
+            if (type == RVP_EnumGuidanceType.IR && projectile.beginInfraredFlareShutdown()) return null;
             // 按制导类型在导引头视场锥内找对应干扰物（IR/AIR→热焰弹，SARH/ARH→箔条），转锁最近诱饵
             Entity decoy = RVP_CountermeasureState.findDecoyInSeekerCone(
                     projectile, target, RVP_CountermeasureState.decoyTypeFor(type), config).orElse(null);
@@ -137,7 +146,8 @@ final class RVP_RuntimeSeekerSupport {
         }
         if (result.isDenied()) {
             // 未捕获时只是本次搜索被挡，不能提前写成“已跟踪后永久烟雾脱锁”。
-            if (acquire && projectile.isTerminalSeekerHandoffPending()) return null;
+            if (acquire && (projectile.isTerminalSeekerHandoffPending()
+                    || projectile.isInfraredFlareReacquiring())) return null;
             // 光学被挡/入烟等锁定阻断：捕获具体烟雾实体，记录脱锁瞬间算定的固定惯导落点，
             // 并标记烟雾脱锁（永久阻止复锁，与诱饵转锁分隔），进入干扰保持期
             RVP_SmokeEntity smoke = RVP_CountermeasureState.findSmokeContaining(target);
@@ -280,7 +290,8 @@ final class RVP_RuntimeSeekerSupport {
             Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
                     .resolveLargestObbCenter(entity).subtract(pos);
             double angle = RVP_GuidanceTargetUtil.angleBetween(look, toTarget);
-            double score = angle / Math.max(config.maxLockHalfAngle(), 1.0)
+            // 按实际搜索半角归一化评分，各候选与捕获门使用同一视场。
+            double score = angle / Math.max(config.resolveSeekerSearchHalfAngle(), 1.0)
                     + entity.distanceTo(projectile) / Math.max(range, 1.0);
             if (score < bestScore) {
                 bestScore = score;

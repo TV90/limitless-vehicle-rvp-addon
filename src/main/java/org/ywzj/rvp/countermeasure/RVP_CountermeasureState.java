@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
+import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
@@ -44,20 +45,28 @@ public final class RVP_CountermeasureState {
     /** 干扰检测日志节流间隔（tick）：检测每 tick 跑，只在有干扰物计数或触发脱锁时按该间隔输出，避免刷屏。 */
     private static final int JAM_LOG_INTERVAL_TICKS = 20;
 
-    /** 导引头视场内干扰物 2 秒记忆：seekerId → (decoyId → 最近一次进入视场的 tick)。 */
+    /** 导引头的干扰物计数记忆：seekerId → (decoyId → 最近一次探测到的 tick)。 */
     private static final Map<Integer, Map<Integer, Integer>> SEEK_DECOY_MEMORY = new ConcurrentHashMap<>();
-    private static final int DECOY_MEMORY_TICKS = 40; // 2 秒
+    /** 热焰弹与箔条最后一次被探测后可计入的时长，单位 tick。 */
+    private static final int DECOY_MEMORY_TICKS = 20;
 
     /** 干扰物扫描距离上限（格）：封顶走廊长度，避免按 guidanceTargetDistanceRange（可达上千格）
      * 做超大 getEntities 箱子扫描导致 TPS 掉刻；干扰物/导弹交战集中在末段，256 格足够覆盖。 */
     private static final double DECOY_SCAN_MAX_DIST = 256.0;
 
-    /** 以目标（机体）为中心的检测球半径（格）：与导引头锥形检测取并集——干扰物由目标抛撒、
+    /** 以目标（机体）为中心的检测球基础半径（格）：与导引头锥形检测取并集——干扰物由目标抛撒、
      * 拖在机体附近，快速/机动目标抛撒的干扰物会偏离导引头窄锥（预测制导的弹头指向目标前方），
      * 但仍在机体周围，靠该球兜住，避免快速目标几乎无法干扰。 */
-    private static final double TARGET_DECOY_RADIUS = 55.0;
+    private static final double TARGET_DECOY_RADIUS = 30.0;
 
     private RVP_CountermeasureState() {}
+
+    /** 导引头关闭时只清理该弹的干扰物计数，下一次搜索重新累积。 */
+    public static void clearSeekerDecoyMemory(Entity seeker) {
+        if (!seeker.level().isClientSide()) {
+            SEEK_DECOY_MEMORY.remove(seeker.getId());
+        }
+    }
 
     public static Result query(
             Entity seeker,
@@ -132,7 +141,7 @@ public final class RVP_CountermeasureState {
     /**
      * 返回弹体导引头检测区域内指定类型最近的干扰物实体（供脱锁后转锁诱饵）。
      * 检测区域 = 导引头锥（锥轴=弹体→目标指向，半角 = maxLockAngle * seekerFovShrinkFactor / 2）
-     * ∪ 目标中心 TARGET_DECOY_RADIUS 圆；距离上限 = guidanceTargetDistanceRange（封顶 DECOY_SCAN_MAX_DIST）。
+     * ∪ 目标中心检测球（半径同样乘缩圈倍率）；锥形距离上限 = guidanceTargetDistanceRange。
      */
     public static Optional<Entity> findDecoyInSeekerCone(
             Entity seeker, Entity target, RVP_EnumCountermeasureType decoyType, RVP_GuidanceActiveConfig config) {
@@ -141,12 +150,13 @@ public final class RVP_CountermeasureState {
         }
         double halfAngle = decoyConeHalfAngle(config);
         double maxDist = decoyScanMaxDist(config);
+        double targetRadius = targetDecoyRadius(config);
         Vec3 seekerPos = seeker.position();
         Vec3 unitAxis = resolveConeAxis(seeker, target);
         if (unitAxis.lengthSqr() <= 1.0E-6) {
             return Optional.empty();
         }
-        // 检测区域 = 导引头锥 ∪ 目标中心 40 格圆：O(实体) 遍历已加载实体，替代走廊/目标箱子
+        // 检测区域 = 导引头锥 ∪ 目标中心球：O(实体) 遍历已加载实体，替代走廊/目标箱子
         // getEntities 的 O(箱子截面) 扫描（干扰判定只在服务端跑）
         Vec3 targetCenter = target.getBoundingBox().getCenter();
         // 追"记忆力最久"的干扰物：取记忆里最近一次进入检测区域时间最早的干扰物（最先抛撒、
@@ -160,7 +170,7 @@ public final class RVP_CountermeasureState {
             if (entity instanceof RVP_Decoy decoy
                     && decoy.rvp$decoyType() == decoyType && entity.isAlive()
                     && !isFriendlyDecoy(seeker, entity)
-                    && inDecoyRegion(seekerPos, unitAxis, halfAngle, maxDist, targetCenter, entity)) {
+                    && inDecoyRegion(seekerPos, unitAxis, halfAngle, maxDist, targetCenter, targetRadius, entity)) {
                 candidates.add(entity);
             }
         }
@@ -179,12 +189,14 @@ public final class RVP_CountermeasureState {
     /**
      * 导引头视场（锥）内对应干扰物数量是否超过 seekerJamLimit。
      * 检测区域 = 导引头锥（锥轴=弹体→目标指向，半角 = maxLockAngle * seekerFovShrinkFactor / 2）
-     * ∪ 目标中心 TARGET_DECOY_RADIUS 圆：快速/机动目标拖在机体附近的干扰物即使偏离窄锥也被圆兜住；
+     * ∪ 目标中心检测球：快速/机动目标拖在机体附近的干扰物即使偏离窄锥也被球兜住；
      * 距离上限 = guidanceTargetDistanceRange（封顶 DECOY_SCAN_MAX_DIST）。
      */
     private static boolean hasJamInSeekerCone(
             Entity seeker, Entity target, RVP_EnumCountermeasureType decoyType, RVP_GuidanceActiveConfig config) {
-        if (seeker == null || target == null || seeker.level().isClientSide()) {
+        // 关闭期不采样干扰物，避免其他制导入口重新填入已经清空的计数。
+        if (seeker == null || target == null || seeker.level().isClientSide()
+                || (seeker instanceof RVP_BaseBullet projectile && projectile.isSeekerShutOff())) {
             return false;
         }
         if (seeker.isRemoved() || !seeker.isAlive()) {
@@ -200,19 +212,19 @@ public final class RVP_CountermeasureState {
         }
         double halfAngle = decoyConeHalfAngle(config);
         double maxDist = decoyScanMaxDist(config);
+        double targetRadius = targetDecoyRadius(config);
         Vec3 seekerPos = seeker.position();
         Vec3 axis = resolveConeAxis(seeker, target);
         if (axis.lengthSqr() <= 1.0E-6) {
             return false;
         }
         int now = seeker.tickCount;
-        // 检测区域 = 导引头锥 ∪ 目标中心 40 格圆：O(实体) 遍历已加载实体，替代走廊/目标箱子
-        // getEntities 的 O(箱子截面) 扫描（干扰判定只在服务端跑）；每 tick 全量扫描（配合
-        // 40 tick 视场记忆持续累计），避免节流导致快速通过干扰物区域的导弹漏判、干扰时灵时不灵
+        // 检测区域 = 导引头锥 ∪ 目标中心球：O(实体) 遍历已加载实体，替代走廊/目标箱子
+        // getEntities 的 O(箱子截面) 扫描（干扰判定只在服务端跑）。每次查询更新计数，
+        // 配合 20 tick 的记忆累计，避免快速穿过探测区的干扰物被漏判。
         Vec3 targetCenter = target.getBoundingBox().getCenter();
         // 记忆累计：目标机速过快时干扰物会快速离开视场锥，单帧锥内数量不足以触发干扰。
-        // 记录每枚干扰物最近一次进入检测区域的时间，2 秒（40 tick）内被"看到过"的干扰物持续计入，
-        // 即使下一时刻已脱离检测区域，也会在记忆窗口内累计干扰物数量。
+        // 记录每枚干扰物最近一次被探测的时间，离开检测区后在 20 tick 窗口内继续计数。
         Map<Integer, Integer> memory = SEEK_DECOY_MEMORY.computeIfAbsent(seeker.getId(), k -> new ConcurrentHashMap<>());
         int coneCount = 0;
         int nearCount = 0;
@@ -222,7 +234,7 @@ public final class RVP_CountermeasureState {
                 continue;
             }
             if (isFriendlyDecoy(seeker, entity)
-                    || !inDecoyRegion(seekerPos, axis, halfAngle, maxDist, targetCenter, entity)) {
+                    || !inDecoyRegion(seekerPos, axis, halfAngle, maxDist, targetCenter, targetRadius, entity)) {
                 continue;
             }
             memory.put(entity.getId(), now);
@@ -241,7 +253,7 @@ public final class RVP_CountermeasureState {
         if (RVP_DebugFlags.JAM.isEnabled() && (now % JAM_LOG_INTERVAL_TICKS == 0 || jam)) {
             LOGGER.info("[RVP-Jam] seeker={} target={} type={} 锥内={} 机体{}格内={} 记忆累计={} 阈值={} 脱锁={}",
                     seeker.getId(), target.getId(), decoyType, coneCount,
-                    (int) TARGET_DECOY_RADIUS, nearCount, count,
+                    targetRadius, nearCount, count,
                     config.seekerJamLimit(), jam);
         }
         if (jam) {
@@ -272,7 +284,7 @@ public final class RVP_CountermeasureState {
 
     /** 导引头视场锥半角（度）：原始检测 fov = maxLockAngle * seekerFovShrinkFactor / 2（全角折半）。
      * 提前量预测（PIP/比例引导）导弹飞行方向偏目标前方，探测锥放大 1.5 倍，兜住拖后的干扰物。
-     * 干扰物检测区域 = 该锥形 ∪ 目标中心 TARGET_DECOY_RADIUS 球（见 {@link #inDecoyRegion}）。 */
+     * 干扰物检测区域 = 该锥形 ∪ 目标中心球（见 {@link #inDecoyRegion}）。 */
     private static double decoyConeHalfAngle(RVP_GuidanceActiveConfig config) {
         double halfAngle = config.maxLockAngle() * config.seekerFovShrinkFactor() * 0.5;
         if (config.predictTargetPos()) {
@@ -281,15 +293,18 @@ public final class RVP_CountermeasureState {
         return halfAngle;
     }
 
-    /** 干扰物是否落入检测区域：导引头锥内，或距目标中心 ≤ TARGET_DECOY_RADIUS。
+    private static double targetDecoyRadius(RVP_GuidanceActiveConfig config) {
+        return TARGET_DECOY_RADIUS * config.seekerFovShrinkFactor();
+    }
+
+    /** 干扰物是否落入检测区域：导引头锥内，或距目标中心不超过缩放后的球半径。
      * 后者兜住快速/机动目标拖在机体附近的干扰物，避免窄锥漏检。 */
     private static boolean inDecoyRegion(Vec3 seekerPos, Vec3 axis, double halfAngle, double maxDist,
-                                         Vec3 targetCenter, Entity entity) {
+                                         Vec3 targetCenter, double targetRadius, Entity entity) {
         if (inSeekerCone(seekerPos, axis, halfAngle, maxDist, entity)) {
             return true;
         }
-        Vec3 toTarget = entity.getBoundingBox().getCenter().subtract(targetCenter);
-        return toTarget.lengthSqr() <= TARGET_DECOY_RADIUS * TARGET_DECOY_RADIUS;
+        return entity.getBoundingBox().getCenter().distanceToSqr(targetCenter) <= targetRadius * targetRadius;
     }
 
     /** 干扰物扫描距离上限：guidanceTargetDistanceRange 上界；未配置用大默认。 */
@@ -324,13 +339,15 @@ public final class RVP_CountermeasureState {
         try {
             double halfAngle = decoyConeHalfAngle(config);
             double maxDist = decoyScanMaxDist(config);
+            double targetRadius = targetDecoyRadius(config);
             Vec3 seekerPos = seeker.position();
             Vec3 axis = resolveConeAxis(seeker, target);
             Map<Integer, Integer> mem = SEEK_DECOY_MEMORY.get(seeker.getId());
             // 找最近存活干扰物
             StringBuilder sb = new StringBuilder();
             sb.append("coneHalfAngle=").append(String.format("%.1f", halfAngle))
-              .append(" maxDist=").append(String.format("%.0f", maxDist));
+              .append(" maxDist=").append(String.format("%.0f", maxDist))
+              .append(" targetRadius=").append(String.format("%.2f", targetRadius));
             sb.append(" memory={");
             if (mem != null) {
                 for (Map.Entry<Integer, Integer> e : mem.entrySet()) {
@@ -352,7 +369,8 @@ public final class RVP_CountermeasureState {
                 Vec3 toDecoy = entity.getBoundingBox().getCenter().subtract(seekerPos);
                 double angle = axis.lengthSqr() < 1.0E-6 ? -1 : Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, axis.dot(toDecoy.normalize())))));
                 boolean inCone = toDecoy.length() <= maxDist && angle <= halfAngle;
-                boolean inSphere = target != null && entity.getBoundingBox().getCenter().distanceTo(target.getBoundingBox().getCenter()) <= TARGET_DECOY_RADIUS;
+                boolean inSphere = target != null && entity.getBoundingBox().getCenter()
+                        .distanceToSqr(target.getBoundingBox().getCenter()) <= targetRadius * targetRadius;
                 sb.append(String.format("{id=%d dist=%.0f angle=%.1f cone=%s sphere=%s},",
                         entity.getId(), d, angle, inCone, inSphere));
                 shown++;

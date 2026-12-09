@@ -82,6 +82,7 @@ class RVP_GuidanceModelResolverTest {
         assertTrue(main.tickRange().contains(100));
         assertTrue(main.targetDistanceRange().contains(500f));
         assertEquals(4f, main.maxLockHalfAngle());
+        assertEquals(4f, main.resolveSeekerSearchHalfAngle());
         assertEquals(0f, main.gpsSpreadRadius());
         assertFalse(main.predictTargetPos());
 
@@ -94,6 +95,7 @@ class RVP_GuidanceModelResolverTest {
         assertNull(terminal.tickRange());
         assertTrue(terminal.targetDistanceRange().contains(100f));
         assertEquals(10f, terminal.maxLockHalfAngle());
+        assertEquals(10f, terminal.resolveSeekerSearchHalfAngle());
         assertEquals(70, terminal.maxGuidanceAngle());
         assertEquals(3, terminal.scanIntervalTick());
         assertTrue(terminal.predictTargetPos());
@@ -113,7 +115,9 @@ class RVP_GuidanceModelResolverTest {
                   "terminal_guidance":{
                     "guidance_type":"AIR",
                     "guidance_start_dist":80,
-                    "max_lock_angle":40,
+                    "max_lock_angle":270,
+                    "seeker_search_half_angle":30,
+                    "max_guidance_angle":135,
                     "scan_interval_tick":3,
                     "enable_inertial_guidance":true
                   }
@@ -130,7 +134,9 @@ class RVP_GuidanceModelResolverTest {
         assertTrue(state.update(guidance.getTerminalGuidance(), new RVP_GuidanceTransitionContext(20, 80, 50)));
         RVP_GuidanceActiveConfig active = RVP_GuidanceModelResolver.resolveActive(guidance, state.phase());
         assertEquals(RVP_EnumGuidanceType.IR, active.guidanceType());
-        assertEquals(20f, active.maxLockHalfAngle());
+        assertEquals(30f, active.resolveSeekerSearchHalfAngle());
+        assertEquals(135f, active.maxLockHalfAngle());
+        assertEquals(135, active.maxGuidanceAngle());
         assertEquals(3, active.scanIntervalTick());
         assertTrue(active.enableInertialGuidance());
         // 调用实际注册表验证落入通用 IR 源，炸弹末段不会再被 AIR 的导弹实体限定挡住。

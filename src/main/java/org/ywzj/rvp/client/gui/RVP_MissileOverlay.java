@@ -59,7 +59,14 @@ public class RVP_MissileOverlay implements IGuiOverlay {
         }
         // AIR 保留武器站的 RF 导引头圈，避免与本红外渲染层叠画。
         if (!RVP_IrLockHelper.isIrLaunchWeapon(data)) return;
-        if (RVP_IrHudProfile.resolve(RVP_IrLockHelper.getLaunchAltitudeRange(data)) == RVP_IrHudProfile.GROUND) return;
+        if (RVP_IrHudProfile.resolve(RVP_IrLockHelper.getLaunchAltitudeRange(data)) == RVP_IrHudProfile.GROUND) {
+            if (!data.isEnableIrHmd() && weaponUnit.isSeekerOn()) {
+                // 调用同款对地框绘制，扫描轴采用武器配置所指定的参考站。
+                WeaponUnit station = RVP_IrLockHelper.resolveLaunchSeekerDirectionStation(weaponUnit, data);
+                RVP_HmdOverlay.renderBoresightGroundIr(guiGraphics, station == null ? weaponUnit : station);
+            }
+            return;
+        }
 
         float fov = data.resolveLaunchOffAxisLockAngle();
         if (fov < 5f) return;

@@ -61,7 +61,10 @@ public final class RVP_ReplayPose {
                 ((org.ywzj.rvp.mixin.accessor.SwitchableUnitAccessor) toggle).setOnField(state.toggle() == 1);
             }
         }
-        proxy.updateOBBs();
+        // 回放代理可能没有结构主盒（缺结构模型或数据未就绪）；此时跳过 OBB 更新，避免命中展板整帧异常。
+        if (proxy.getMainCubeOBB() != null) {
+            proxy.updateOBBs();
+        }
     }
 
     /** 使用命中表面的结构块坐标存标记，炮塔旋转时不会滑到别的装甲上。 */

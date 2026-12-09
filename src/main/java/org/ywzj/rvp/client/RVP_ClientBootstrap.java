@@ -61,6 +61,9 @@ public final class RVP_ClientBootstrap {
             org.ywzj.rvp.client.tuning.RVP_TuningClient.initialize();
             // 客户端初始化时安装通用视觉消费端，避免公共网络消息直接加载客户端渲染类。
             RVP_VisualEffectEndpoint.install(RVP_ClientVisualEffectDispatcher::accept);
+            // 向公共网络入口绑定客户端的地表火星生成器。
+            org.ywzj.rvp.network.visual.S2CNapalmArea.install(
+                    org.ywzj.rvp.client.visual.RVP_ClientNapalmAreas::accept);
             // 安装导弹空中目标命中碎片消费端，把 S2C 快照转换为本地纯视觉粒子。
             RVP_MissileAirTargetImpactFragmentEndpoint.install(
                     RVP_MissileAirTargetImpactFragmentEffects::accept);

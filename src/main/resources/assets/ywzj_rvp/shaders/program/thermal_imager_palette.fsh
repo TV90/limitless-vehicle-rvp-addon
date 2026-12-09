@@ -37,11 +37,7 @@ float celestialGlare(vec2 heatUV) {
     vec2 sampleUV = 0.5 + 0.5 * projected;
     if (texture(SceneDepth, sampleUV).r < 0.999999) return 0.0;
 
-    // 把天体中心换回 CRT 画面坐标，采样已经呈现在镜中的光盘。
-    vec2 projectedScene = projected / (1.0 + 0.05 * dot(projected, projected));
-    projectedScene = projected / (1.0 + 0.05 * dot(projectedScene, projectedScene));
-    vec2 sceneUV = 0.5 + 0.5 * projectedScene;
-    vec3 core = texture(DiffuseSampler, sceneUV).rgb;
+    vec3 core = texture(DiffuseSampler, sampleUV).rgb;
     float neutral = 1.0 - smoothstep(0.05, 0.24, core.b - core.r);
     float strength = sun ? smoothstep(0.76, 0.98, luma(core)) : smoothstep(0.30, 0.62, luma(core));
     float center = exp2(-radiusSq / (sun ? 0.0038 : 0.0016));
@@ -66,15 +62,19 @@ float lightSignal(vec3 color, float lightness, vec2 heatUV, bool sky) {
         return max(celestial, SkyLight.w * skyColor * max(sun, moon * 0.72));
     }
 
+    // 邻域只可能削弱颜色通道的富余。达不到阈值的像素无需读取四个邻居。
+    vec3 excess = colorExcess(color);
+    if (peak(excess) <= 0.15) return celestial;
+
     vec2 radius = vec2(OutSize.y / OutSize.x, 1.0) * 0.045;
-    vec3 east = texture(DiffuseSampler, texCoord + vec2(radius.x, 0)).rgb;
-    vec3 west = texture(DiffuseSampler, texCoord - vec2(radius.x, 0)).rgb;
-    vec3 north = texture(DiffuseSampler, texCoord + vec2(0, radius.y)).rgb;
-    vec3 south = texture(DiffuseSampler, texCoord - vec2(0, radius.y)).rgb;
+    vec3 east = texture(DiffuseSampler, heatUV + vec2(radius.x, 0)).rgb;
+    vec3 west = texture(DiffuseSampler, heatUV - vec2(radius.x, 0)).rgb;
+    vec3 north = texture(DiffuseSampler, heatUV + vec2(0, radius.y)).rgb;
+    vec3 south = texture(DiffuseSampler, heatUV - vec2(0, radius.y)).rgb;
     // 沙面等浅色地形的明暗对比只参与冷背景。彩色光源按通道差和邻域识别。
     vec3 neighborColor = max(max(colorExcess(east), colorExcess(west)),
                              max(colorExcess(north), colorExcess(south)));
-    float colorSource = smoothstep(0.15, 0.30, peak(colorExcess(color) - neighborColor))
+    float colorSource = smoothstep(0.15, 0.30, peak(excess - neighborColor))
                       * smoothstep(0.32, 0.68, brightest);
     return max(celestial, pow(colorSource, 0.78));
 }
@@ -82,7 +82,8 @@ float lightSignal(vec3 color, float lightness, vec2 heatUV, bool sky) {
 // 热亮度沿用本体白热曲线。把原始场景亮度和局部眩光单独写入同一中间纹理，
 // 让微光看清地形，也让最终调色阶段读取眩光时不用增加整屏拷贝。
 vec4 composeThermal(vec2 heatUV, vec2 p) {
-    vec3 sceneColor = texture(DiffuseSampler, texCoord).rgb;
+    // 场景、热源、深度使用同一个像素坐标；镜面的畸变只在这一道应用。
+    vec3 sceneColor = texture(DiffuseSampler, heatUV).rgb;
     vec4 heat = texture(ThermalSampler, heatUV);
     bool sky = texture(SceneDepth, heatUV).r >= 0.999999;
     float scene = luma(sceneColor);

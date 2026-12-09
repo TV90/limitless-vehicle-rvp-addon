@@ -10,7 +10,6 @@ import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.Bone
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
@@ -25,6 +24,7 @@ import org.ywzj.rvp.config.RVP_ClientConfig;
 import org.ywzj.vehicle.client.render.ModRenderTypes;
 import org.ywzj.vehicle.client.resource.vehicle.SpecialBoneEffect;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
+import org.ywzj.vehicle.client.shader.ThermalHandler;
 
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -81,9 +81,9 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
     @Override
     public void renderToBuffer(BakedModelInstance instance, PoseStack poseStack,
                                MultiBufferSource source, ResourceLocation texture, int packedLight) {
-        // 热成像经实体分发器绘制，AR 可能在本体热缓冲的顶点源外加一层透明代理。
+        // 热缓冲由实际渲染目标识别；本体会压暗残骸和脱落部件，亮度不能用来判断绘制阶段。
         if (panelMeshPass != null && texture != null && largestMeshVertexCount > 0
-                && packedLight == LightTexture.FULL_BRIGHT
+                && ThermalHandler.isActive()
                 && RVP_SharedOpaqueMesh.canDrawThermal()) {
             MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
             if ((source == buffers || RVP_AcceleratedMeshCompat.isPanelSource(source, buffers))

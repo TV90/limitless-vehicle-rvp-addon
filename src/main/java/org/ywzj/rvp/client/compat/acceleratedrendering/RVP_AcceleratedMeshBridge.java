@@ -88,11 +88,12 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
 
     @Override
     public VertexConsumer wrap(VertexConsumer consumer, int minVertices) {
-        return wrap(consumer, minVertices, minVertices);
+        return wrap(consumer, minVertices, minVertices, false);
     }
 
     @Override
-    public VertexConsumer wrap(VertexConsumer consumer, int minVertices, int sharedMinVertices) {
+    public VertexConsumer wrap(VertexConsumer consumer, int minVertices, int sharedMinVertices,
+                               boolean mainTargetDuringThermal) {
         // 必须与 SBM 的 canRender 保持一致；否则其 CPU 回退会被转入 raw AR builder，
         // 在命中展板中生成混合的逐顶点/mesh 批次，引发 SSBO 对齐错误和多余缓冲扩容。
         if (!accelerationAllowed.getAsBoolean()) {
@@ -110,7 +111,8 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
             builder = holder.getAccelerated();
         }
         // 不拆解普通 AR 包装链：decal、outline、UV 修饰和多路消费仍由原通道处理。
-        return builder == null ? consumer : new DenseConsumer(builder, minVertices, sharedMinVertices, denseViews);
+        return builder == null ? consumer
+                : new DenseConsumer(builder, minVertices, sharedMinVertices, denseViews, mainTargetDuringThermal);
     }
 
     /** 复用 AR 公开阶段/配置查询，和 SBM 2.6 的 AcceleratedRenderer 使用同一准入条件。 */
@@ -149,16 +151,20 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
         private final int sharedMinVertices;
         /** 共享提交视图，避免每帧为相同 mesh 重建描述。 */
         private final DenseViews denseViews;
+        /** 本次提交已核对属于普通主画面，即使玩家正在使用热成像。 */
+        private final boolean mainTargetDuringThermal;
 
         DenseConsumer(VertexConsumer delegate, int minVertices, DenseViews denseViews) {
-            this(delegate, minVertices, minVertices, denseViews);
+            this(delegate, minVertices, minVertices, denseViews, false);
         }
 
-        DenseConsumer(VertexConsumer delegate, int minVertices, int sharedMinVertices, DenseViews denseViews) {
+        DenseConsumer(VertexConsumer delegate, int minVertices, int sharedMinVertices, DenseViews denseViews,
+                      boolean mainTargetDuringThermal) {
             this.delegate = delegate;
             this.minVertices = minVertices;
             this.sharedMinVertices = sharedMinVertices;
             this.denseViews = denseViews;
+            this.mainTargetDuringThermal = mainTargetDuringThermal;
         }
 
         @Override
@@ -178,7 +184,7 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
             // 只在世界实体阶段使用刚性 mesh；GUI、手持物与特殊材质保持原有提交边界。
             if (context instanceof BakedGeometryChunk chunk && CoreFeature.isRenderingLevel()
                     && RVP_SharedOpaqueMesh.tryDraw(chunk, getRenderType(), transform, normal,
-                    light, overlay, color, sharedMinVertices)) {
+                    light, overlay, color, sharedMinVertices, mainTargetDuringThermal)) {
                 return;
             }
             // 调用 AR 原回调，保留不支持姿势、着色或小块 mesh 的 dense/sparse 与缓存语义。

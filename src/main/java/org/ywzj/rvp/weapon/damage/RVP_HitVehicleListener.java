@@ -1,7 +1,9 @@
 package org.ywzj.rvp.weapon.damage;
 
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -9,9 +11,11 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.server.ServerLifecycleHooks;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CRvpHitIndicator;
+import org.ywzj.rvp.replay.RVP_HitReplayRecorder;
 import org.ywzj.vehicle.api.event.HitVehicleEvent;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -49,6 +53,23 @@ public final class RVP_HitVehicleListener {
 
     public static boolean inRvpDamage() {
         return RVP_DAMAGE_DEPTH.get() > 0;
+    }
+
+    /** 把已经结算的燃烧扣血发送给点燃者，沿用载具命中展板开关。 */
+    public static void sendBurnDamage(AbstractVehicle vehicle, @Nullable Entity owner, float damage) {
+        if (!(owner instanceof ServerPlayer source) || !(vehicle.level() instanceof ServerLevel level)
+                || !Float.isFinite(damage) || damage <= 0
+                || !RVP_VehicleHitboxFactorManager.INSTANCE.isHitIndicatorRvpEnabled(vehicle)) {
+            return;
+        }
+        ServerPlayer shooter = level.getServer().getPlayerList().getPlayer(source.getUUID());
+        if (shooter == null || shooter.level() != level) return;
+        var displayId = vehicle.getDisplayId();
+        // 调用命中快照出口，让未加载到射手视距内的载具也能在展板显示。
+        var message = S2CRvpHitIndicator.createBurning(vehicle.getId(), vehicle.position(), damage,
+                displayId == null ? "" : displayId.toString());
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> shooter),
+                RVP_HitReplayRecorder.attach(message, shooter, vehicle, null));
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)

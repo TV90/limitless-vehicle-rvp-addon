@@ -222,6 +222,9 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             renderOpticalStatus(weaponUnit, guiGraphics, color);
             RVP_LaserRangefinderClient.Readout laser = RVP_LaserRangefinderClient.usesMode(weaponUnit)
                     ? RVP_LaserRangefinderClient.readout(weaponUnit) : null;
+            RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
+            float reticleScale = configuredScopeScale(guiGraphics, reticle, vehicle);
+            int rangeY = Mth.ceil(rangeReadoutY(40, reticleScale, reticle));
             // 调用统一准星投影：先在世界坐标补出本帧落点，再由本帧相机投影，避免透视深度变化抖动。
             Vec3 screenPosition = crosshairScreenPosition(weaponUnit, partialTick);
             PoseStack poseStack = guiGraphics.pose();
@@ -232,8 +235,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                         screenPosition.y,
                         0);
                 if (weaponUnit.getOpticalSightType() == WeaponUnitData.OpticalSightType.CRT) {
-                    if (usesChinaScope(weaponUnit)) {
-                        drawCrtReticle(guiGraphics, CHINA_SCOPE_SEGMENTS, chinaScopeScale(guiGraphics), false);
+                    if (reticle != null) {
+                        drawCrtReticle(guiGraphics, reticle, reticleScale, false);
                     } else {
                         poseStack.pushPose();
                         {
@@ -261,7 +264,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                                 RVP_ClientFcsState.isDestroyed(weaponUnit) ? "-- m"
                                         : (LocalVehiclePlayer.instance.outOfRangeFinding ? ">" : "")
                                             + (int) LocalVehiclePlayer.instance.aimLocationDistance + " m",
-                                0, 40, color);
+                                0, rangeY, color);
                     }
                     guiGraphics.drawString(Minecraft.getInstance().font, "x" + String.format("%.1f", weaponUnit.getZoom()), 25, 16, color);
                     guiGraphics.drawString(Minecraft.getInstance().font,
@@ -293,8 +296,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                 }
                 if (laser != null) {
                     var font = Minecraft.getInstance().font;
-                    guiGraphics.drawCenteredString(font, laser.range(), 0, 40, color);
-                    guiGraphics.drawCenteredString(font, laser.elevation(), 0, 51, color);
+                    guiGraphics.drawCenteredString(font, laser.range(), 0, rangeY, color);
+                    guiGraphics.drawCenteredString(font, laser.elevation(), 0, rangeY + 11, color);
                 }
                 // 装填进度
                 weaponUnit.getCurrentWeapon().ifPresent(weapon -> VehicleAimAtOverlay.renderReloadProgress(guiGraphics, weapon, 7f, 1.2f, partialTick));
@@ -333,22 +336,23 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
         // 调用同一状态提示，无 UI 预设的本体 CRT 也能说明真实吊舱限制。
         renderOpticalStatus(weaponUnit, graphics, 0x55ff55);
-        if (usesChinaScope(weaponUnit)) {
-            renderChinaScope(graphics, partialTick, weaponUnit);
+        RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
+        if (reticle != null) {
+            renderConfiguredScope(graphics, partialTick, weaponUnit, reticle);
             return;
         }
         if (RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
             var laser = RVP_LaserRangefinderClient.readout(weaponUnit);
             Vec3 center = crosshairScreenPosition(weaponUnit, partialTick);
             if (weaponUnit.getOpticalSightType() == WeaponUnitData.OpticalSightType.CRT) {
-                renderBaseCrtCrosshair(graphics, center, weaponUnit, laser.range(), laser.elevation());
+                renderBaseCrtCrosshair(graphics, center, weaponUnit, laser.range(), laser.elevation(), null);
             } else {
                 overlay.renderCrosshair(graphics, partialTick, vehicle);
                 PoseStack pose = graphics.pose();
                 pose.pushPose();
                 try {
                     pose.translate(center.x, center.y, 0);
-                    drawBaseRangeReadout(graphics, laser.range(), laser.elevation());
+                    drawBaseRangeReadout(graphics, laser.range(), laser.elevation(), null, 1f);
                 } finally {
                     pose.popPose();
                 }
@@ -362,7 +366,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                 var window = Minecraft.getInstance().getWindow();
                 renderBaseCrtCrosshair(graphics,
                         new Vec3(window.getGuiScaledWidth() / 2.0, window.getGuiScaledHeight() / 2.0, 1.0),
-                        weaponUnit, "-- m", null);
+                        weaponUnit, "-- m", null, null);
             } else {
                 overlay.renderCrosshair(graphics, partialTick, vehicle);
             }
@@ -393,29 +397,32 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         }
     }
 
-    /** 箭尖位于瞄准原点，中央竖线向下接到底标。 */
-    private static final float[] CHINA_SCOPE_SEGMENTS = {
-            0, -14, 0, -5,
-            -14, -1.5f, -5, -1.5f,
-            5, -1.5f, 14, -1.5f,
-            -6, 9, 0, 0,
-            0, 0, 6, 9,
-            0, 0, 0, 13,
-            -15, 13, 15, 13
-    };
-
-    private static boolean usesChinaScope(@Nullable WeaponUnit weaponUnit) {
-        return weaponUnit != null && weaponUnit.getOpticalSightType() == WeaponUnitData.OpticalSightType.CRT
-                && weaponUnit.getData() instanceof WeaponUnitDataExt ext
-                && "china_scope".equals(ext.ywzj_rvp$getScopeReticle());
+    @Nullable
+    private static RVP_ScopeReticle configuredReticle(@Nullable WeaponUnit weaponUnit) {
+        if (weaponUnit == null || weaponUnit.getOpticalSightType() != WeaponUnitData.OpticalSightType.CRT
+                || !(weaponUnit.getData() instanceof WeaponUnitDataExt ext)) {
+            return null;
+        }
+        return RVP_ScopeReticle.find(ext.ywzj_rvp$getScopeReticle());
     }
 
-    /** 线框以视口短边为参考，观瞄内使用 1.5 倍尺寸。 */
-    private static float chinaScopeScale(GuiGraphics graphics) {
-        return 1.5f * Math.min(graphics.guiWidth(), graphics.guiHeight()) / VehicleHudLayout.HEIGHT;
+    /** 按视口短边缩放。俄式准星的横线宽度与速度读数的间距对齐。 */
+    private static float configuredScopeScale(GuiGraphics graphics, @Nullable RVP_ScopeReticle reticle,
+                                              AbstractVehicle vehicle) {
+        float viewportScale = Math.min(graphics.guiWidth(), graphics.guiHeight()) / VehicleHudLayout.HEIGHT;
+        if (reticle == RVP_ScopeReticle.RUSSIA) {
+            float hudScale = graphics.guiHeight() / VehicleHudLayout.HEIGHT;
+            float center = graphics.guiWidth() * .5f / hudScale;
+            // 调用速度 HUD 的实际文字边界，倒车负号和多位数也能留出五个参考坐标单位。
+            float room = center - RVP_CountermeasureHudOverlay.speedTextRight(center, vehicle) - 5f;
+            return Math.max(1.5f * viewportScale, room * hudScale / reticle.halfWidth);
+        }
+        float size = reticle == null || reticle == RVP_ScopeReticle.CHINA ? 1.5f : 2.25f;
+        return size * viewportScale;
     }
 
-    private static void renderChinaScope(GuiGraphics graphics, float partialTick, WeaponUnit weaponUnit) {
+    private static void renderConfiguredScope(GuiGraphics graphics, float partialTick, WeaponUnit weaponUnit,
+                                              RVP_ScopeReticle reticle) {
         // 调用现有落点投影和测距读数。装表时准星居中，自动弹道模式继续跟随预测落点。
         Vec3 position = crosshairScreenPosition(weaponUnit, partialTick);
         if (!RVP_FocusLockAim.isFinite(position) || position.z < 0) {
@@ -423,13 +430,13 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         }
         if (RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
             var laser = RVP_LaserRangefinderClient.readout(weaponUnit);
-            renderBaseCrtCrosshair(graphics, position, weaponUnit, laser.range(), laser.elevation());
+            renderBaseCrtCrosshair(graphics, position, weaponUnit, laser.range(), laser.elevation(), reticle);
             return;
         }
         var local = LocalVehiclePlayer.instance;
         String range = RVP_ClientFcsState.isDestroyed(weaponUnit) ? "-- m"
                 : (local.outOfRangeFinding ? ">" : "") + (int) local.aimLocationDistance + " m";
-        renderBaseCrtCrosshair(graphics, position, weaponUnit, range, null);
+        renderBaseCrtCrosshair(graphics, position, weaponUnit, range, null, reticle);
     }
 
     /** 与本体 {@code VehicleScopeOverlay.CRT_RETICLE_SEGMENTS} 一致的线段数据（FCS 失效时保持原样式）。 */
@@ -449,20 +456,19 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
 
     /** 共用 CRT 线段绘制和观瞄读数。 */
     private static void renderBaseCrtCrosshair(GuiGraphics graphics, Vec3 screenPosition, WeaponUnit weaponUnit,
-                                               String range, @Nullable String elevation) {
+                                               String range, @Nullable String elevation, @Nullable RVP_ScopeReticle reticle) {
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
         try {
             poseStack.translate(screenPosition.x, screenPosition.y, 0);
             boolean focusLocked = weaponUnit.withFocusLocker() && weaponUnit.getFocusLockPos() != null;
-            boolean chinaScope = usesChinaScope(weaponUnit);
             float sightScale = graphics.guiHeight() / VehicleHudLayout.HEIGHT;
-            drawCrtReticle(graphics, chinaScope ? CHINA_SCOPE_SEGMENTS : BASE_CRT_RETICLE_SEGMENTS,
-                    chinaScope ? chinaScopeScale(graphics) : sightScale, focusLocked);
-            drawBaseRangeReadout(graphics, range, elevation);
+            float reticleScale = reticle == null ? sightScale : configuredScopeScale(graphics, reticle, weaponUnit.getVehicle());
+            drawCrtReticle(graphics, reticle, reticleScale, focusLocked);
+            drawBaseRangeReadout(graphics, range, elevation, reticle, reticleScale);
             drawBaseSightText(graphics, "x" + String.format("%.1f", weaponUnit.getZoom()),
                     44 * sightScale, 14 * sightScale, false);
-            if (chinaScope && elevation == null && weaponUnit.withStabilizer() && !weaponUnit.isDestroyed()
+            if (reticle != null && elevation == null && weaponUnit.withStabilizer() && !weaponUnit.isDestroyed()
                     && (!weaponUnit.needPower || weaponUnit.getVehicle().hasPower())
                     && !RVP_ClientFcsState.isDestroyed(weaponUnit)) {
                 drawBaseSightText(graphics, Component.translatable("ui.stabilizer_on").getString(),
@@ -477,27 +483,58 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         }
     }
 
-    private static void drawCrtReticle(GuiGraphics graphics, float[] segments, float scale, boolean focusLocked) {
-        float halfWidth = Math.max(0.5f, 0.75f / (scale * (float) Minecraft.getInstance().getWindow().getGuiScale()));
+    private static void drawCrtReticle(GuiGraphics graphics, @Nullable RVP_ScopeReticle reticle,
+                                       float scale, boolean focusLocked) {
+        float guiScale = (float) Minecraft.getInstance().getWindow().getGuiScale();
+        float pixelsPerUnit = scale * guiScale;
+        float originalHalfWidth = Math.max(0.5f, 0.75f / pixelsPerUnit);
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
         try {
             poseStack.scale(scale, scale, 1);
-            drawBaseCrtSegments(graphics, segments, halfWidth);
+            if (reticle == null) {
+                drawBaseCrtSegments(graphics, BASE_CRT_RETICLE_SEGMENTS, originalHalfWidth);
+            } else {
+                float halfWidth = switch (reticle) {
+                    case CHINA -> originalHalfWidth;
+                    // 俄式准星延长横线时，线宽仍按 HUD 的参考高度计算。
+                    case RUSSIA -> Math.max(.7f, .55f * graphics.guiHeight() * guiScale / VehicleHudLayout.HEIGHT)
+                            / pixelsPerUnit;
+                    default -> Math.max(0.31f, 0.6f / pixelsPerUnit);
+                };
+                drawBaseCrtSegments(graphics, reticle.segments, halfWidth);
+                drawBaseCrtSegments(graphics, reticle.fineSegments, Math.max(0.2f, 0.53f / pixelsPerUnit));
+            }
             if (focusLocked) {
-                drawBaseCrtSegments(graphics, BASE_CRT_FOCUS_LOCK_SEGMENTS, halfWidth);
+                drawBaseCrtSegments(graphics, BASE_CRT_FOCUS_LOCK_SEGMENTS, originalHalfWidth);
             }
             graphics.flush();
+            if (reticle != null) {
+                for (var circle : reticle.circles) {
+                    // 给小圆留足物理像素。圆形着色器用归一化半宽控制内外边缘。
+                    float radius = Math.max(circle.radius(), (circle.filled() ? .75f : 1.85f) / pixelsPerUnit);
+                    float thickness = circle.filled() ? 0 : Math.min(.27f, Math.max(.2f, .55f / pixelsPerUnit) / radius);
+                    // 复用本体意图圈的片元着色器，在同一屏幕坐标下绘制完整的圆。
+                    GuiHelper.drawCircle(poseStack, circle.x(), circle.y(), radius, color, thickness, 0, 0);
+                }
+            }
         } finally {
             poseStack.popPose();
         }
     }
 
-    private static void drawBaseRangeReadout(GuiGraphics graphics, String range, @Nullable String elevation) {
+    /** 下方标线较长的准星需要把读数留在竖线之外。 */
+    private static float rangeReadoutY(float defaultY, float reticleScale, @Nullable RVP_ScopeReticle reticle) {
+        return reticle == null ? defaultY : Math.max(defaultY, (reticle.centerBottom + 4) * reticleScale);
+    }
+
+    private static void drawBaseRangeReadout(GuiGraphics graphics, String range, @Nullable String elevation,
+                                            @Nullable RVP_ScopeReticle reticle, float reticleScale) {
         float sightScale = graphics.guiHeight() / VehicleHudLayout.HEIGHT;
-        drawBaseSightText(graphics, range, 0, 33 * sightScale, true);
+        float rangeY = rangeReadoutY(33 * sightScale, reticleScale, reticle);
+        drawBaseSightText(graphics, range, 0, rangeY, true);
         if (elevation != null) {
-            drawBaseSightText(graphics, elevation, 0, 43 * sightScale, true);
+            drawBaseSightText(graphics, elevation, 0, rangeY + 10 * sightScale, true);
         }
     }
 

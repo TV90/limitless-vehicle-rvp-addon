@@ -27,6 +27,14 @@ public class RVP_TerminalGuidanceData {
     @SerializedName("seeker_search_distance_range")
     private RVP_Range<Float> seekerSearchDistanceRange;
 
+    /**
+     * IR（含末段 AIR）与 ARH 末段自主搜索锥的单侧角度，单位度。用于候选扫描、首次捕获和重新捕获。
+     * 默认 null，沿用 max_lock_angle 的一半；非有限值同样回退，有限值限制在 0～180。
+     * 捕获后持续跟踪继续采用 max_guidance_angle，干扰物检测继续采用 max_lock_angle。
+     */
+    @SerializedName("seeker_search_half_angle")
+    private Float seekerSearchHalfAngle;
+
     public boolean isRetainMainGuidanceUntilCapture() {
         return retainMainGuidanceUntilCapture;
     }
@@ -35,11 +43,17 @@ public class RVP_TerminalGuidanceData {
         return seekerSearchDistanceRange;
     }
 
+    /** 返回截获半角，无有效独立配置时返回 null 供运行阶段回退。 */
+    public Float getSeekerSearchHalfAngle() {
+        if (seekerSearchHalfAngle == null || !Float.isFinite(seekerSearchHalfAngle)) return null;
+        return Math.max(0f, Math.min(seekerSearchHalfAngle, 180f));
+    }
+
     /** 末段主动导引头的开机距离，单位格，默认 256，负值按 0；相应主动开机与捕获路径读取，不能替代末段跟踪距离范围。 */
     @SerializedName("active_radar_activation_range")
     private int activeRadarActivationRange = 256;
 
-    /** 末段导引头搜索的完整视场角，单位度，默认 5，负值按 0；搜索锥角按本值的一半计算，仅末段搜索时生效。 */
+    /** 末段导引头的基础完整视场角，单位度，默认 5，负值按 0；用于干扰物检测与缺省的自主搜索锥。 */
     @SerializedName("max_lock_angle")
     private int maxLockAngle = 5;
 

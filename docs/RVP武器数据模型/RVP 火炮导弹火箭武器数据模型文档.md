@@ -46,7 +46,7 @@ IR 的连续跟踪驻留、追踪期宽限和锁定后保活是三个不同阶�
 
 ## RVP_TerminalGuidanceData
 
-末段类型、搜索包线、切入条件与主段保留开关见[末段字段表](RVP包新增参数字段说明.md#terminal_guidancervp_terminalguidancedata)。同一目标的持续跟踪距离与首次捕获搜索距离分别配置，不能互相替代。
+末段自主搜索可分别配置搜索距离和半角，捕获后使用持续跟踪距离和跟踪半角。末段类型、切入条件和主段保留开关见[末段字段表](RVP包新增参数字段说明.md#terminal_guidancervp_terminalguidancedata)。
 
 # RVP_FireData
 

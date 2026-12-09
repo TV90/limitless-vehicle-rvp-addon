@@ -67,6 +67,8 @@ public final class RVP_ClientHitIndicatorState {
         public final String vehicleDisplayId;
         /** 爆炸半径（方块）：>0 时客户端渲染"随爆炸范围扩大的扩散圈"；0 = 无爆炸信息 */
         public final float explosionRadius;
+        /** 只作为燃烧展板的目标锚点，不参与投射物动画。 */
+        public final boolean burning;
         /** 命中事件产生时间戳（毫秒）：驱动飞行/爆点/红线三段动画 */
         public final long hitTime;
 
@@ -86,6 +88,7 @@ public final class RVP_ClientHitIndicatorState {
             this.entityPosAtHit = msg.entityPosAtHit != null ? msg.entityPosAtHit : msg.hitPosition;
             this.vehicleDisplayId = msg.vehicleDisplayId == null ? "" : msg.vehicleDisplayId;
             this.explosionRadius = msg.explosionRadius;
+            this.burning = msg.burning;
             this.hitTime = System.currentTimeMillis();
         }
     }
@@ -99,6 +102,10 @@ public final class RVP_ClientHitIndicatorState {
      * 只要持续命中就持续增长，停止命中超过 3 秒才清零，不间断扫射 10 秒即显示 10 秒累计。
      */
     private static float accumulatedDamage;
+    /** 同一轮展示内实际结算的燃烧扣血，独立于动画事件保留量。 */
+    private static float accumulatedBurnDamage;
+    /** 最近一笔已入账的伤害是否为燃烧，决定这一帧的标题及主读数。 */
+    private static boolean latestBurning;
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private RVP_ClientHitIndicatorState() {}
@@ -109,15 +116,35 @@ public final class RVP_ClientHitIndicatorState {
             LOGGER.info("[RVP-HitUI] push: entityId={} bone={} dmg={} radius={}",
                     msg.entityId, msg.boneDisplayName, msg.damage, msg.explosionRadius);
         }
-        // 在清理通知列表前先更新共享历史；换 UUID 即使复用了数字 ID 也必须重置。
-        if (msg.replay != null && (msg.replay.reset() || !RVP_ClientHitReplay.matches(msg.replay))) clear();
-        RVP_ClientHitReplay.accept(msg.replay);
+        // 连续燃烧可刷新本目标；后台火场的其他目标不会抢走当前展板。
+        boolean active = isActive();
+        if (msg.burning && active && getEntityId() != msg.entityId) return;
+        boolean burnOnly = active && events.get(0).burning;
+        // 换 UUID 即使复用了数字 ID 也必须重置；燃烧后同一辆车的首发可接续累计。
+        if (!active || getEntityId() != msg.entityId || msg.replay != null
+                && (!RVP_ClientHitReplay.matches(msg.replay) || msg.replay.reset() && !burnOnly)) {
+            clear();
+            burnOnly = false;
+        }
+        if (msg.replay != null || !msg.burning || events.isEmpty()) RVP_ClientHitReplay.accept(msg.replay);
         lastHitTime = System.currentTimeMillis();
-        // 换载具清空；同一载具的多次命中累积展示“命中过程”
-        if (!events.isEmpty() && events.get(0).entityId != msg.entityId) {
-            events.clear();
-            accumulatedDamage = 0;
-        } else if (!events.isEmpty()) {
+        latestBurning = msg.burning;
+        if (msg.burning) {
+            accumulatedBurnDamage += msg.damage;
+            // 只用一条燃烧记录提供模型锚点，给弹体动画保留全部事件空间。
+            if (burnOnly) events.set(0, new HitEvent(msg));
+            else if (events.isEmpty()) events.add(new HitEvent(msg));
+        } else {
+            if (burnOnly) events.clear();
+            addProjectileHit(msg);
+        }
+        accumulatedDamage += msg.damage;
+        // 与本体的命中提示二选一：收到 RVP 命中事件即清空本体事件源，避免两套 UI 同时显示。
+        org.ywzj.vehicle.client.gui.VehicleHitIndicatorOverlay.events.clear();
+    }
+
+    private static void addProjectileHit(S2CRvpHitIndicator msg) {
+        if (!events.isEmpty()) {
             // 视角稳定性：新命中与当前视角基准（第一条事件）的来袭方向夹角 ≥ 阈值时才重置视角基准。
             // 保留第一发确定的观察角度（防频繁射击导致射角多次跳变），转攻大角度时才切换视角；
             // 重置只清事件（第一条成为新基准），伤害累计 accumulatedDamage 不重置，持续累计。
@@ -137,15 +164,14 @@ public final class RVP_ClientHitIndicatorState {
         if (events.size() > MAX_EVENTS) {
             events.remove(0);
         }
-        accumulatedDamage += msg.damage;
-        // 与本体的命中提示二选一：收到 RVP 命中事件即清空本体事件源，避免两套 UI 同时显示
-        org.ywzj.vehicle.client.gui.VehicleHitIndicatorOverlay.events.clear();
     }
 
     /** 世界切换和显示超时统一清空，避免带着旧命中跨维度。 */
     public static void clear() {
         events.clear();
         accumulatedDamage = 0;
+        accumulatedBurnDamage = 0;
+        latestBurning = false;
     }
 
     public static void clientTick() {
@@ -161,8 +187,7 @@ public final class RVP_ClientHitIndicatorState {
         // 保证爆反燃烧动画（在命中圈动画之后播放）不会因 3 秒超时被中途清空。
         long keepMs = hasPendingEraBurn() ? HIT_ANIM_END_MS + ERA_ANIM_MS : KEEP_MS;
         if (System.currentTimeMillis() - lastHitTime > keepMs) {
-            events.clear();
-            accumulatedDamage = 0;
+            clear();
         }
         return !events.isEmpty();
     }
@@ -197,6 +222,14 @@ public final class RVP_ClientHitIndicatorState {
     /** 命中总伤害：独立累加器，持续命中持续累加（不受事件列表上限影响），静默 3 秒才清零 */
     public static float getDamage() {
         return accumulatedDamage;
+    }
+
+    public static float getBurnDamage() {
+        return accumulatedBurnDamage;
+    }
+
+    public static boolean isLatestBurning() {
+        return latestBurning;
     }
 
     /**
@@ -256,7 +289,7 @@ public final class RVP_ClientHitIndicatorState {
     public static float getExplosionDamageTotal() {
         float sum = 0f;
         for (HitEvent e : events) {
-            if (e.boneDisplayName.isEmpty()) {
+            if (!e.burning && e.boneDisplayName.isEmpty()) {
                 sum += e.damage;
             }
         }

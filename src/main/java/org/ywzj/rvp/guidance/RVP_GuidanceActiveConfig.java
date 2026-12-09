@@ -14,6 +14,8 @@ public record RVP_GuidanceActiveConfig(
         RVP_Range<Float> targetDistanceRange,
         RVP_Range<Float> altitudeRange,
         int maxLockAngle,
+        /** 末段自主搜索半角，单位度；null 时使用基础锁定半角。 */
+        Float seekerSearchHalfAngle,
         int maxGuidanceAngle,
         Integer scanIntervalTick,
         boolean predictTargetPos,
@@ -103,6 +105,11 @@ public record RVP_GuidanceActiveConfig(
 
     public float maxLockHalfAngle() {
         return maxLockAngle * 0.5f;
+    }
+
+    /** 提供红外与雷达候选捕获的锥角，保持持续跟踪与干扰物检测的既有角度来源。 */
+    public float resolveSeekerSearchHalfAngle() {
+        return seekerSearchHalfAngle == null ? maxLockHalfAngle() : seekerSearchHalfAngle;
     }
 
     /** 飞行期本阶段的扫描间隔，单位为 tick。缺省时沿用 2 tick，配置读数仍可为空。 */

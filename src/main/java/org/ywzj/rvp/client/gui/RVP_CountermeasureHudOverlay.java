@@ -289,6 +289,17 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
 
     /** 地面载具速度行：前进正 / 倒车负（水平速度在本体前向上的投影，格/tick × 72 = km/h）。 */
     private static void drawSpeedRow(GuiGraphics guiGraphics, AbstractVehicle vehicle, float x, float y) {
+        drawRow(guiGraphics, Component.translatable("gui.ywzj_rvp.hud.label_speed"),
+                Component.literal(speedValue(vehicle)), null, x, y, Color.GREEN);
+    }
+
+    /** 速度数值及其阴影的右边界，使用 {@link VehicleHudLayout} 的参考坐标。 */
+    static float speedTextRight(float centerX, AbstractVehicle vehicle) {
+        return VehicleHudLayout.telemetryX(centerX) + VALUE_COLUMN + VehicleHudText.width(speedValue(vehicle)) + 1;
+    }
+
+    /** 让速度读数和准星的间距计算使用同一段文字。 */
+    private static String speedValue(AbstractVehicle vehicle) {
         var velocity = vehicle.getDeltaMovement();
         double horizontalSq = velocity.x * velocity.x + velocity.z * velocity.z;
         int kph = 0;
@@ -306,8 +317,7 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
             // 格/tick → km/h：×20 tick/s × 3.6 km/h per m/s（1 格 = 1 米）
             kph = (int) Math.floor(proj * 20.0 * 3.6 + (proj >= 0 ? 1.0E-3 : -1.0E-3));
         }
-        drawRow(guiGraphics, Component.translatable("gui.ywzj_rvp.hud.label_speed"),
-                Component.literal(kph + " KPH"), null, x, y, Color.GREEN);
+        return kph + " KPH";
     }
 
     /** 主动 ECM 行（反制中 / 冷却 / 就绪 + 键位）。 */

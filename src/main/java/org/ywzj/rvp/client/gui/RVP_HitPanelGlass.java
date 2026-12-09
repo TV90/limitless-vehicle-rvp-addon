@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.*;
 import com.sighs.apricityui.layout.Position;
 import com.sighs.apricityui.parser.Color;
 import com.sighs.apricityui.render.FontDrawer;
+import com.sighs.apricityui.render.ImageDrawer;
 import com.sighs.apricityui.style.Text;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -145,6 +146,8 @@ final class RVP_HitPanelGlass {
             FontDrawer.drawFont(gg.pose(), text, new Position(x, y + glow));
             text.color = new Color(color);
             FontDrawer.drawFont(gg.pose(), text, new Position(x, y));
+            // 命中展板独立于晴雪页面，须在当前文字裁剪区内提交字形纹理。
+            ImageDrawer.flushBatch();
         } finally {
             FontDrawer.popDocumentPixelScale();
             gg.disableScissor();

@@ -11,6 +11,7 @@ import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
 import org.ywzj.rvp.vehicle.RVP_BoneCumulativeDamageTable;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
+import org.ywzj.rvp.weapon.effects.RVP_IncendiaryFire;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.util.HashMap;
@@ -104,7 +105,8 @@ public final class RVP_MaintenanceRuntimeManager {
         if (state.cooldown > 0) {
             --state.cooldown;
         }
-        if (state.useRemain > 0) {
+        // 燃烧时每两 tick 消耗一份维修进度和回血量，火灭后恢复原速。
+        if (state.useRemain > 0 && ((vehicle.tickCount & 1) == 0 || !RVP_IncendiaryFire.isBurning(vehicle))) {
             --state.useRemain;
             float heal = vehicle.getMaxHealth() * config.healPerTickPercent() / 100f;
             vehicle.heal(heal);

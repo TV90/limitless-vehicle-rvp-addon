@@ -494,8 +494,7 @@ public final class RVP_GuidanceRuntimeMath {
         }
         if (sourceType == RVP_EnumGuidanceType.IR || sourceType == RVP_EnumGuidanceType.AIR) {
             return org.ywzj.rvp.util.RVP_AimPointResolver.resolveIrLockPoint(entity,
-                    org.ywzj.rvp.util.RVP_AimPointResolver.lockSeed(projectile.getId(), entity),
-                    org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(entity));
+                    org.ywzj.rvp.util.RVP_AimPointResolver.lockSeed(projectile.getId(), entity));
         }
         return org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(entity);
     }

@@ -58,6 +58,23 @@ class RVP_HitReplayTest {
             S2CRvpHitIndicator.encode(message, buffer);
             var copy = S2CRvpHitIndicator.decode(buffer);
             assertEquals(message.replay, copy.replay);
+            assertFalse(copy.burning);
+            assertFalse(buffer.isReadable());
+        } finally { buffer.release(); }
+    }
+
+    @Test void burningPacketUsesActualDamageAndNoProjectile() {
+        var message = S2CRvpHitIndicator.createBurning(31, new Vec3(4, 5, 6), 3.2f, "rvp:tank");
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            S2CRvpHitIndicator.encode(message, buffer);
+            var copy = S2CRvpHitIndicator.decode(buffer);
+            assertTrue(copy.burning);
+            assertEquals(3.2f, copy.damage);
+            assertEquals(31, copy.entityId);
+            assertEquals("rvp:tank", copy.vehicleDisplayId);
+            assertEquals(Vec3.ZERO, copy.hitVector);
+            assertEquals(0f, copy.explosionRadius);
             assertFalse(buffer.isReadable());
         } finally { buffer.release(); }
     }

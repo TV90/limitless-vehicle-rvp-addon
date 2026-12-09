@@ -164,10 +164,22 @@ public class RVP_FriendlyCountermeasureGameTests {
                 var retargeted = RVP_CountermeasureState.findDecoyInSeekerCone(shot, opponent, type, config);
                 helper.assertTrue(retargeted.filter(entity -> entity == enemy1 || entity == enemy2).isPresent(),
                         type + " 未转锁到刚抛撒的敌方诱饵 " + retargeted.map(Entity::getId));
-                // 已进入两秒记忆的诱饵，改为友方后应立即失效。
+                // 已计入记忆的诱饵，改为友方后应立即失效。
                 scoreboard.addPlayerToTeam(opponent.getDriver().getScoreboardName(), friendly);
                 helper.assertTrue(!RVP_CountermeasureState.query(shot, opponent, guidance, config).isDenied(),
                         type + " 改为友方后仍在导引头记忆中生效");
+                // 恢复敌方后在真实服务端重新采样，再用同一弹的时钟验证失去接触后的边界。
+                scoreboard.addPlayerToTeam(opponent.getDriver().getScoreboardName(), hostile);
+                helper.assertTrue(RVP_CountermeasureState.query(shot, opponent, guidance, config).decoyed(),
+                        type + " 未重新计入敌方诱饵");
+                enemy1.discard();
+                enemy2.discard();
+                shot.tickCount += 19;
+                helper.assertTrue(RVP_CountermeasureState.query(shot, opponent, guidance, config).decoyed(),
+                        type + " 干扰物记忆提前过期");
+                shot.tickCount++;
+                helper.assertTrue(!RVP_CountermeasureState.query(shot, opponent, guidance, config).decoyed(),
+                        type + " 离开视场达到 20 tick 后仍计入干扰");
             } finally {
                 enemy1.discard();
                 enemy2.discard();

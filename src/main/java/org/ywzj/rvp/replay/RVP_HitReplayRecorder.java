@@ -4,6 +4,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.level.LevelEvent;
@@ -72,6 +73,16 @@ public final class RVP_HitReplayRecorder {
                                           Entity target, Projectile projectile) {
         if (!(target instanceof AbstractVehicle vehicle) || vehicle.getVehicleId() == null) return message;
         long tick = vehicle.level().getGameTime();
+        if (message.burning) {
+            // 燃烧只携带当前受损姿态，保留射手正常弹着回放的发送游标。
+            if (vehicle.getDisplayId() != null) {
+                var frame = RVP_ReplayPose.capture(vehicle, tick);
+                message.replay = new RVP_HitReplay.Clip(vehicle.getUUID(), EntityType.getKey(vehicle.getType()),
+                        vehicle.getVehicleId(), vehicle.getDisplayId(), tick, false, List.of(frame), List.of(),
+                        RVP_ReplayPose.anchor(vehicle, message.hitPosition, new Vec3(0, 0, -1), ""));
+            }
+            return message;
+        }
         var history = VEHICLES.computeIfAbsent(vehicle, key -> new RVP_HitReplay.Window<>());
         history.put(tick, RVP_ReplayPose.capture(vehicle, tick));
         Cursor last = SENT.get(shooter);

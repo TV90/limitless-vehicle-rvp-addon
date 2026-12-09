@@ -23,6 +23,10 @@ public class RVP_DetonateData {
     @SerializedName("smoke_screen_data")
     private SmokeScreenData smokeScreenData;
 
+    /** 选配的持续地面燃烧，仅在实际爆炸结算时创建一次。 */
+    @SerializedName("napalm_data")
+    private RVP_NapalmData napalmData;
+
     /** 方块点火参数对象，无单位，默认 null；非空且点火概率为正、命中类型开关允许时执行，不配置则不点火。 */
     @SerializedName("fire_data")
     private FireEffectData fireData;
@@ -77,6 +81,10 @@ public class RVP_DetonateData {
 
     public SmokeScreenData getSmokeScreenData() {
         return smokeScreenData;
+    }
+
+    public RVP_NapalmData getNapalmData() {
+        return napalmData;
     }
 
     /** 是否配置了任意自定义落点效果（不含爆炸）。 */

@@ -37,11 +37,17 @@ public final class RVP_SharedOpaqueMesh {
 
     /** 返回 true 表示 SBM 已接管本次提交，包括正在按预算上传的 PENDING 状态。 */
     static boolean tryDraw(BakedGeometryChunk chunk, RenderType material, Matrix4fc transform,
-                           Matrix3fc normal, int light, int overlay, int color, int minVertices) {
-        // 调用现有客户端开关和光影查询；光影包及热成像继续沿用 AR/Oculus 原管线。
+                           Matrix3fc normal, int light, int overlay, int color, int minVertices,
+                           boolean mainTargetDuringThermal) {
+        // 热成像时只有已确认属于主画面的普通提交走这条路径。热缓冲仍单独批处理。
+        boolean shared = mainTargetDuringThermal ? canDrawThermal() : isEnabled();
         // EODAS 的本机几何必须经过带深度裁剪的批次。
-        if (RVP_EodasRenderer.submittingOwnship() || !isEnabled() || color != -1 || chunk.hasQuads() || !chunk.hasVertices()
-                || chunk.vertices().vertexCount() < minVertices || !supportsTransform(transform, normal)) {
+        if (RVP_EodasRenderer.submittingOwnship() || !shared || color != -1 || chunk.hasQuads() || !chunk.hasVertices()
+                || chunk.vertices().vertexCount() < minVertices) {
+            return false;
+        }
+        // 本体把主画面深度拷给热缓冲。热重绘若要拆分矩阵，主画面保留 AR 的延迟提交，避免模型遮住自己。
+        if (mainTargetDuringThermal ? !canUseThermalPoseDirectly(transform, normal) : !supportsTransform(transform, normal)) {
             return false;
         }
         PoseStack pose = new PoseStack();
@@ -71,7 +77,7 @@ public final class RVP_SharedOpaqueMesh {
             view.last().pose().mul(split.viewSuffix());
             RenderSystem.applyModelViewMatrix();
             // 调用相同 OWNER、chunk、材质缓存，展板和世界不再各复制一份高面数顶点。
-            return tryDraw(chunk, material, split.meshPose(), pose.last().normal(), light, overlay, -1, minVertices);
+            return tryDraw(chunk, material, split.meshPose(), pose.last().normal(), light, overlay, -1, minVertices, false);
         } finally {
             view.popPose();
             RenderSystem.applyModelViewMatrix();
@@ -95,6 +101,10 @@ public final class RVP_SharedOpaqueMesh {
     public static boolean submitThermal(StaticMeshBufferSource batch, BakedGeometryChunk chunk, RenderType material,
                                         PoseStack pose, int light) {
         if (!chunk.hasVertices()) return false;
+        // 对同向均匀缩放的骨直接复用原姿态，避免每个刚性块往返更新两次全局视图矩阵。
+        if (canUseThermalPoseDirectly(pose.last().pose(), pose.last().normal())) {
+            return submitThermalPose(batch, chunk, material, pose, light);
+        }
         // 调用共用矩阵拆分，保留原始顶点变换与法线，热缓冲继续使用正在绑定的深度。
         PanelTransform split = panelTransform(pose.last().pose(), pose.last().normal());
         if (split == null) return false;
@@ -105,17 +115,31 @@ public final class RVP_SharedOpaqueMesh {
         try {
             view.last().pose().mul(split.viewSuffix());
             RenderSystem.applyModelViewMatrix();
-            if (batch != null) {
-                // SBM 在提交时存下矩阵，绘制时按材质重用绑定；待上传仍走原顶点流。
-                return batch.submit(new GeometryKey(chunk, material), geometry(chunk, material),
-                        local, light, OverlayTexture.NO_OVERLAY).hasMesh();
-            }
-            // SBM 调试模式下维持即时绘制，同样保留尚未上传几何的原始轮廓。
-            return drawCached(chunk, material, local, light, OverlayTexture.NO_OVERLAY) == MeshDrawResult.DRAWN;
+            return submitThermalPose(batch, chunk, material, local, light);
         } finally {
             view.popPose();
             RenderSystem.applyModelViewMatrix();
         }
+    }
+
+    static boolean canUseThermalPoseDirectly(Matrix4fc pose, Matrix3fc normal) {
+        if (!supportsTransform(pose, normal)) return false;
+        float x2 = lengthSquared(pose.m00(), pose.m01(), pose.m02());
+        float normalX2 = lengthSquared(normal.m00(), normal.m01(), normal.m02());
+        float scale = (float) Math.sqrt(normalX2 / x2);
+        // SBM 对光向做归一化。只有两个线性矩阵相差同一正倍数，才等价于原法线变换。
+        return new Matrix3f(pose).scale(scale).equals(normal, TRANSFORM_EPSILON * (float) Math.sqrt(normalX2));
+    }
+
+    private static boolean submitThermalPose(StaticMeshBufferSource batch, BakedGeometryChunk chunk,
+                                             RenderType material, PoseStack pose, int light) {
+        if (batch != null) {
+            // SBM 在提交时保存矩阵。待上传的几何仍走原顶点流。
+            return batch.submit(new GeometryKey(chunk, material), geometry(chunk, material),
+                    pose, light, OverlayTexture.NO_OVERLAY).hasMesh();
+        }
+        // SBM 调试模式下维持即时绘制，同样保留尚未上传几何的原始轮廓。
+        return drawCached(chunk, material, pose, light, OverlayTexture.NO_OVERLAY) == MeshDrawResult.DRAWN;
     }
 
     private static MeshDrawResult drawCached(BakedGeometryChunk chunk, RenderType material, PoseStack pose,
