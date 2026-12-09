@@ -10,6 +10,7 @@
 | Gunner `data/<namespace>/gunner/` | `schema_version: 2`，顶层和行为配置接受的键由编译器校验 | [Gunner 配置指南](../Gunner与无人载具/Gunner_JSON配置指南.md)、[编译器](../../../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java) |
 | 炮火支援 `data/<namespace>/fire_support_profiles/` | `schema_version: 3`，未知字段与非法引用使该批发布失败，保留上一份可用快照 | [现行配置指南](../../配置/炮火支援.md)、[解析器](../../../src/main/java/org/ywzj/rvp/firesupport/config/RVP_FireSupportProfileParser.java)、[Schema](../../schemas/fire_support/fire_support_profile.schema.json) |
 | 载具与骨骼模块 | 顶层扩展、`parts[]` 和 `bone_modules` 各按实际加载方；模块倍率统一顶层映射 | [雷达引擎与模块](../载具与部件/雷达引擎与骨骼模块.md)、[字段手册](../../RVP武器数据模型/RVP包新增参数字段说明.md) |
+| 载具观瞄热像 | `thermal_imager_type` 与 `with_thermal_imager` 同层。可填单个类型或按切换顺序填写数组，省略时使用 `white_hot`。`low_res_green_low_light` 保留绿色微光背景和黄色热源，采样网格最多 240 行。 | [热像类型](../../../src/main/java/org/ywzj/rvp/config/RVP_ThermalImagerType.java) |
 | 武器 display | 名称按武器 JSON 的 `name`／`name_CN`；外观、声音在对应 display 维护 | [声音说明](../渲染与声音/声音距离与播放列表.md) |
 
 当前公开注册的 8 个武器类型为 `rvp:missile`、`rvp:rocket`、`rvp:machinegun`、`rvp:bomb`、`rvp:torpedo`、`rvp:laser`、`rvp:dispenser`、`rvp:targetingpod`。专用数据分别查询现行[火炮导弹火箭](<../../RVP武器数据模型/RVP 火炮导弹火箭武器数据模型文档.md>)、[鱼雷](<../../RVP武器数据模型/RVP 鱼雷武器数据模型文档.md>)、[激光](<../../RVP武器数据模型/RVP 激光武器数据模型文档.md>)、[目标指示吊舱](<../../RVP武器数据模型/RVP 目标指示吊舱数据模型文档.md>)文档。

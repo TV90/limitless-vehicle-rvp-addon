@@ -641,6 +641,8 @@
   "gui.ywzj_rvp.hit_panel.title_explode": "BLAST -%s%%",
   "gui.ywzj_rvp.hit_panel.part_hit": "Hit %s",
   "gui.ywzj_rvp.hit_panel.part_explode": "Explosion",
+  "gui.ywzj_rvp.hit_panel.part_burn": "Burning",
+  "gui.ywzj_rvp.hit_panel.burn_damage": "Burn %s",
   "gui.ywzj_rvp.hit_panel.title_hit": "HIT %s -%s%%",
   "gui.ywzj_rvp.tactical_map.trajectory_high": "HI ARC",
   "gui.ywzj_rvp.tactical_map.trajectory_low": "LO ARC",

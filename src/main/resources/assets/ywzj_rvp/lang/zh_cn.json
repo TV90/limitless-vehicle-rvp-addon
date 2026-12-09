@@ -641,6 +641,8 @@
   "gui.ywzj_rvp.hit_panel.title_explode": "爆炸 -%s%%",
   "gui.ywzj_rvp.hit_panel.part_hit": "命中 %s",
   "gui.ywzj_rvp.hit_panel.part_explode": "爆炸",
+  "gui.ywzj_rvp.hit_panel.part_burn": "燃烧",
+  "gui.ywzj_rvp.hit_panel.burn_damage": "燃烧 %s",
   "gui.ywzj_rvp.hit_panel.title_hit": "命中%s -%s%%",
   "gui.ywzj_rvp.tactical_map.trajectory_high": "高弹道",
   "gui.ywzj_rvp.tactical_map.trajectory_low": "低弹道",

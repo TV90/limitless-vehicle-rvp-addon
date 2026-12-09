@@ -80,6 +80,8 @@ record RVP_WorkshopStation(WeaponUnit unit, VehicleMultiWeapons group, int slot,
         }
         for (var part : vehicle.getPartUnits()) {
             if (!(part instanceof WeaponUnit unit) || unit.weapons.isEmpty() || apsLaunchers.contains(unit.getId())) continue;
+            // 唯一槽已展示为多弹种组时，挂架的默认弹无需再生成一条同名栏。
+            if (unit.weapons.size() == 1 && groupedUnits.contains(unit.getId())) continue;
             // 配置挂架也允许浏览单个挂点。本体可改站保留顶层选择，避免把多弹种的承载槽重复列出。
             if (!pylons.contains(unit.getId()) && !(unit.isInteractive() && unit.weapons.size() > 1
                     && !groupedUnits.contains(unit.getId()))) continue;

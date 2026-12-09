@@ -42,6 +42,14 @@ public class S2CRvpHitIndicator {
      * 渲染"随爆炸范围扩大的扩散圈"（至多 5 倍基础圈，radius=20 时封顶）；0 = 无爆炸信息。
      */
     public float explosionRadius;
+    /** 持续燃烧扣血，客户端将其计入燃烧栏。 */
+    public boolean burning;
+
+    public static S2CRvpHitIndicator createBurning(int entityId, Vec3 position, float damage, String displayId) {
+        S2CRvpHitIndicator message = create(entityId, position, Vec3.ZERO, damage, "", "", "", position, displayId, 0);
+        message.burning = true;
+        return message;
+    }
 
     public static S2CRvpHitIndicator create(int entityId, Vec3 hitPosition, Vec3 hitVector,
                                             float damage, String boneDisplayName, String ammoNameKey,
@@ -84,6 +92,7 @@ public class S2CRvpHitIndicator {
         buf.writeUtf(msg.vehicleDisplayId, 128);
         buf.writeFloat(msg.explosionRadius);
         org.ywzj.rvp.replay.RVP_HitReplay.write(buf, msg.replay);
+        buf.writeBoolean(msg.burning);
     }
 
     public static S2CRvpHitIndicator decode(FriendlyByteBuf buf) {
@@ -100,6 +109,7 @@ public class S2CRvpHitIndicator {
         msg.vehicleDisplayId = buf.readUtf(128);
         msg.explosionRadius = buf.readFloat();
         msg.replay = org.ywzj.rvp.replay.RVP_HitReplay.read(buf);
+        msg.burning = buf.readBoolean();
         return msg;
     }
 
