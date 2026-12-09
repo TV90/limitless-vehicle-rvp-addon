@@ -29,13 +29,14 @@ enum RVP_ScopeReticle {
             mirrorX(3.9f, 0, 11.6f, 0, 11.8f, -4.6f, 23.2f, -4.6f,
                     11.8f, 4.6f, 23.2f, 4.6f, 34.8f, 0, 46.6f, 0)
     ), new Circle(0, 0, 3.55f, false), new Circle(0, 0, .44f, true)),
+    // 德式按 1.55 倍整体放大，横向翼展 46.5 与美式 46.6 基本一致。
     GERMANY("germany_scope", join(
-            new float[]{0, -2.9f, 0, -1.7f, 0, 1.7f, 0, 2.9f,
-                    0, -6.4f, 0, -4.1f, 0, 4.1f, 0, 6.4f},
-            polyline(-1.7f, -1.7f, 1.7f, -1.7f, 1.7f, 1.7f, -1.7f, 1.7f, -1.7f, -1.7f),
-            mirrorX(1.7f, 0, 6.3f, 0, 8.8f, -2.4f, 15.9f, -2.4f,
-                    8.8f, 2.4f, 15.9f, 2.4f, 22.8f, 0, 30, 0)
-    ), new Circle(0, 0, .4f, true)),
+            new float[]{0, -4.5f, 0, -2.64f, 0, 2.64f, 0, 4.5f,
+                    0, -9.92f, 0, -6.36f, 0, 6.36f, 0, 9.92f},
+            polyline(-2.64f, -2.64f, 2.64f, -2.64f, 2.64f, 2.64f, -2.64f, 2.64f, -2.64f, -2.64f),
+            mirrorX(2.64f, 0, 9.77f, 0, 13.64f, -3.72f, 24.65f, -3.72f,
+                    13.64f, 3.72f, 24.65f, 3.72f, 35.34f, 0, 46.5f, 0)
+    ), new Circle(0, 0, .62f, true)),
     FRANCE("france_scope", join(
             new float[]{-2.45f, 0, 2.45f, 0, 0, -2.45f, 0, 2.45f},
             mirrorX(2.6f, -.53f, 7.2f, -.53f, 2.6f, .53f, 7.2f, .53f,

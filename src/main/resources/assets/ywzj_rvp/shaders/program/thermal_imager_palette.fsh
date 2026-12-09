@@ -184,6 +184,8 @@ void main() {
         const vec3 brick = vec3(0.63, 0.294, 0.30);
         color = mix(vec3(0.22, 0.095, 0.12), brick, clamp(g / 0.25, 0.0, 1.0));
         color = mix(color, vec3(0.965, 0.51, 0.495), clamp((g - 0.25) / 0.70, 0.0, 1.0));
+        // 实体按覆盖率单独提亮，环境背景色保持不变。
+        color = mix(color, pow(color, vec3(0.70)) * 1.05, clamp(sensor.a, 0.0, 1.0));
         haloTint = vec3(1.0, 0.51, 0.48);
     } else if (Palette == 4) {
         // 适度增强冷背景中的地形层次，热源沿用原黑热灰阶。

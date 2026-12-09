@@ -87,7 +87,7 @@ public final class RVP_LaserBeamRenderer {
             renderBeam(poseStack, cameraPos, resolved, beam, entry.getKey(), owner, worldTime, partialTick);
         }
 
-        BEAM_BUFFERS.endBatch();
+        flushBeams();
         poseStack.popPose();
     }
 
@@ -116,13 +116,25 @@ public final class RVP_LaserBeamRenderer {
         // 沿用屏幕灯光的炮口光和命中光，真实落点独立于光芯表面留缝。
         RVP_LaserBeamLights.updateLaser(beamKey, owner, start, beam.impactPoint(), r, g, b, a);
 
-        Vec3 axis = beam.beamDirection();
+        // 保留载具包明确指定的光束模型，默认光芯不再复用曳光弹模型。
+        RVP_LaserDisplayHelper.ResolvedDisplay display = RVP_LaserDisplayHelper.resolve(ctx.data().getWeaponId());
+        drawStyledBeam(poseStack, camera, start, end, width, r, g, b, a, display);
+    }
+
+    /** 绘制与激光一致的光束几何：可选的命中模型、面向相机的光晕和八边光芯。 */
+    static void drawStyledBeam(PoseStack poseStack, Vec3 camera, Vec3 start, Vec3 end, float width,
+                               float r, float g, float b, float a,
+                               RVP_LaserDisplayHelper.ResolvedDisplay display) {
+        Vec3 delta = end.subtract(start);
+        double length = delta.length();
+        if (length < 1.0E-4 || a <= 0.01f) {
+            return;
+        }
+        Vec3 axis = delta.scale(1.0 / length);
         Vec3 reference = Math.abs(axis.y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
         Vec3 side = reference.cross(axis).normalize();
         Vec3 across = axis.cross(side);
 
-        // 保留载具包明确指定的光束模型，默认光芯不再复用曳光弹模型。
-        RVP_LaserDisplayHelper.ResolvedDisplay display = RVP_LaserDisplayHelper.resolve(ctx.data().getWeaponId());
         if (display != null) {
             BedrockModel model = display.model();
             ResourceLocation texture = display.texture();
@@ -156,6 +168,11 @@ public final class RVP_LaserBeamRenderer {
                         Mth.lerp(0.65f, r, 1f), Mth.lerp(0.65f, g, 1f), Mth.lerp(0.65f, b, 1f), a, a);
             }
         }
+    }
+
+    /** 提交本轮光束；激光与 DIRCM 共用同一缓冲，各自绘制结束后调用。 */
+    static void flushBeams() {
+        BEAM_BUFFERS.endBatch();
     }
 
     /** 用信标的顶点格式提交一段光带，两个边缘各自带透明度。 */
