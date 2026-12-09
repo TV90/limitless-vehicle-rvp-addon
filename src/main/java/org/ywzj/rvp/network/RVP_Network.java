@@ -52,6 +52,7 @@ public class RVP_Network {
     /** 协议 58：同步运行期图像识别公式，保证实际锁定和 HUD 采用同一个表达式。 */
     /** 协议 59：普通远程弹体 NBT 增加显示飞行进度和一级燃尽刻，客户端与服务端须同版。 */
     /** 协议 62：移除独立观瞄站消息；客户端和服务端须同时更新。 */
+    /** 协议 62：追加凝固汽油弹火场快照。 */
     private static final String PROTOCOL = "62";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
@@ -561,5 +562,9 @@ public class RVP_Network {
                 .encoder(S2CRadarTargetHeights::encode)
                 .decoder(S2CRadarTargetHeights::decode)
                 .consumerMainThread(S2CRadarTargetHeights::handle).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.network.visual.S2CNapalmArea.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(org.ywzj.rvp.network.visual.S2CNapalmArea::encode)
+                .decoder(org.ywzj.rvp.network.visual.S2CNapalmArea::decode)
+                .consumerMainThread(org.ywzj.rvp.network.visual.S2CNapalmArea::handle).add();
     }
 }

@@ -106,6 +106,8 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `cold_launch_exempt` | RVP 弹体是否跳过武器站冷发射。`true` 跳过，`false` 使用武器站设置；缺省或 `null` 时火箭弹、炸弹豁免，其他类型使用武器站设置。 |
 | `launch_speed_range` | 发射平台三维速率范围（格/Tick）；RVP 弹体在耗弹前检查，`null` 不限制。 |
 
+`rvp_bolt_indices` 是武器顶层的可选整数数组。填写武器站 `bolts` 中以 0 开始的发射点索引，写入顺序即选点顺序。省略时使用武器站的原有发射点。多枪口或各弹箱分别使用自己的发射点时，由服务端结合当前弹量选点。
+
 #### `ccip_marker_data` 落点标记外观
 
 客户端在地面载具火箭弹或空中载具航弹使用 CCIP 时读取。颜色写 AARRGGBB 十六进制串，允许 `0x`、`#` 前缀。六位 RGB 补不透明 alpha，非法值回退默认。
@@ -424,6 +426,17 @@ fixedWind = normalize(sin(angle), 0, -cos(angle))
 
 出管运动仍配置 `projectile_data`；水下爆炸参数见[爆炸字段](#detonate_dataexplosion_data)，入水与水中尾迹参数见[特效字段](#18-effects_data-特效)。
 
+鱼雷的水中控制字段均位于 `projectile_data.torpedo_data`。完整入水流程见[鱼雷运行与配置](../现状/弹体与制导/鱼雷运行与配置.md)。
+
+| 字段 | 默认值 | 生效条件与单位 |
+| --- | --- | --- |
+| `water_speed` | `1.5` | 水中巡航速度，格/tick。非正值回退默认值。 |
+| `water_entry_lerp_tick` | `10` | 实际入水速度过渡到水中巡航速度的时间，tick。小于等于 0 时立即使用巡航速度。 |
+| `depth_damping` | `0.8` | 水中每 tick 的竖直速度保留比例，范围 0～1。 |
+| `water_entry_min_depth` | `0.5` | 入水检查点位于弹体中心上方的距离，格。检查点在水中才进入水中状态。负值回退默认值。 |
+| `require_aim_water` | `false` | 开启后服务器要求瞄准射线命中流体方块才允许发射。 |
+| `require_aim_water_range` | `150` | 启用瞄水门时的射线距离上限，格。非正值回退默认值。 |
+
 ### 1.6 `fuse_data` 引信
 
 | 字段 | 说明 |
@@ -492,6 +505,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | --- | --- |
 | `direct_damage` | **直接命中伤害**；未写时使用武器顶层 `damage`。 |
 | `direct_damage_factor` | 按目标类别缩放直击、激光与近炸直伤；见 [RVP伤害倍率与爆炸.md](../现状/弹体与制导/伤害倍率与爆炸.md)。 |
+| `incendiary_data` | 可选的直击燃烧配置。对生物直击和造成有效直伤的装甲击穿生效。 |
 | `damage_decay` | 伤害衰减规则数组（见下表）；`domain=distance` 相乘，`domain=angle` 分段互斥，再相乘。 |
 | `living_penetration` | 可穿透的 **生物**（`LivingEntity`）数量：每穿过一只仍造成一次伤害；`0` 表示命中生物后立即引信/消失。`N` 表示除首次命中外还可再穿透 `N` 只生物（共可伤害 `N+1` 只）。 |
 | `wall_penetration` | 飞行途中可 **摧毁并穿过** 的实心方块最大数量（参考本体航空炸弹逐格破块；装饰性方块如树叶/玻璃可穿过且不扣次数）；`0` 表示命中实心方块后立即结算。不可破坏方块（如基岩）会阻挡穿透。 |
@@ -504,6 +518,18 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | `bounce_on_vehicle` | 击中载具（`AbstractVehicle`）时是否跳弹；默认 `false`（仅对方块等地形跳弹）。 |
 | `bounce_min_block_hardness` | 方块跳弹硬度下限：仅当方块 `getDestroySpeed` **严格大于** 该值时才跳弹；默认 `2.1`（如石头约 1.5 不跳、铁块约 5 可跳）。不影响载具跳弹。 |
 | `hit_potion_effects` | 直击命中药水效果数组（2026-09-22，MCH `AddPotionEffect` 移植）：命中载具→对**全体乘员**满时长施加；命中普通生物→对其本体满时长施加。见下 `hit_potion_effects` 条目字段。 |
+
+#### `incendiary_data` 子字段
+
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `ignite_chance` | 有效直击触发燃烧的概率，范围 0～1。 | 0 |
+| `total_damage` | 完整燃烧的基础总伤害，单位为伤害点。应用目标的直击类别倍率后，每满 20 tick 结算一份。 | 0 |
+| `duration_ticks` | 持续 tick 数，至少配置 20 才会点燃。 | 0 |
+
+重复点燃增加火焰位置和粒子，沿用首次燃烧的剩余时间和结算次数。燃烧中的载具快修以半速推进，入水熄灭。
+
+例如，25% 概率点燃并每秒造成 30 点基础伤害，持续 3 秒，配置为 `"incendiary_data": { "ignite_chance": 0.25, "total_damage": 90, "duration_ticks": 60 }`。20、40、60 tick 各结算一次。
 
 #### `direct_damage_factor` 子字段
 
@@ -849,6 +875,43 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 }
 ```
 
+#### `detonate_data.smoke_screen_data` 爆心烟幕
+
+对象省略时关闭。配置后在实际爆炸结算时于爆心生成一次 RVP 烟幕，沿用烟幕的红外遮蔽逻辑。
+
+| 字段 | 默认值 | 生效条件与单位 |
+| --- | --- | --- |
+| `size` | `5` | 云团各轴的完整边长，单位格。必须为有限正数。 |
+| `lifetime_tick` | `80` | 自爆炸起算的存续时间，单位 tick。非正值关闭。 |
+
+#### `detonate_data.napalm_data` 地面火场
+
+炸弹实际爆炸时生成一次火场。范围是以爆心为中心的水平圆盘，半径优先读取 `area_radius`，缺省使用本次爆炸实际结算半径。只采样已加载区块中爆心高度以下 16 格内的第一层碰撞面，水及其它流体不承载火场。
+
+| 字段 | 说明 |
+|---|---|
+| `area_radius` | 地面火场和接触点燃的半径，单位格，取值大于 0 至 64。缺省继承本次爆炸实际半径，超出范围关闭火场。爆炸伤害和方块破坏仍由 `explosion_data` 单独配置。 |
+| `area_duration_ticks` | 火场时长，缺省为 0，表示关闭。上限为 12000 tick。 |
+| `burn` | 复用 `collision_data.incendiary_data` 的 `ignite_chance`、`total_damage` 和 `duration_ticks`。每 20 tick 结算一次燃烧，复用爆炸配置中的目标类别倍率，水中熄灭。 |
+
+生物脚底或载具底部实际接触地表才可点燃。燃烧期间重复接触不会增加一次燃烧的持续时间或伤害次数。火场仍在时，上一轮燃烧结束后可重新点燃。配置点燃概率时，每次连续停留只对失败的结果掷一次，离开后重新进入可再掷。地面火附着在车底，无穿透命中部位时只扣整车血量。
+
+火场视觉使用爆心火星和持续地表火焰，取代默认 MCHR、HBM 和爆炸冲击波。服务端向最多距火场边缘 1024 格的玩家发送地表快照，客户端按距离降低密度并逐步放大火焰。
+
+```json
+{
+  "detonate_data": {
+    "explosion_data": { "explode": true, "radius": 12, "damage": 0, "destroy_block": false },
+    "napalm_data": {
+      "area_duration_ticks": 160,
+      "burn": { "ignite_chance": 1.0, "total_damage": 30, "duration_ticks": 60 }
+    }
+  }
+}
+```
+
+此例的地面火场持续 8 秒。点燃一次后每秒造成 10 点基础燃烧伤害，持续 3 秒。
+
 #### `detonate_data.hbm_effect_data` 大威力爆炸特效
 
 | 字段 | 说明 | 默认值 |
@@ -1122,6 +1185,8 @@ RVP 武器（机枪/火箭/导弹/炸弹）爆炸的**默认视觉**，不需要
 #### `releases[]` 单条释放方案
 
 `releases[]` 条目还支持 `spawn_forward_offset`（2026-10-03）：子体生成点相对"触发点"沿父弹弹道方向的**前推距离**（格），默认 `0`；仅当触发点提供了锚点时生效。
+
+`on_entity_hit` 在母弹命中结算后立即生成子弹体。子弹体从自己的第一个实体 tick 开始扫掠和结算伤害。以此实现两段伤害的穿甲弹，第二段还要经过子弹体的实际碰撞。`delay_tick` 是 `in_flight` 首波的等待时间。
 
 | 字段 | 说明                                                                        |
 | --- |---------------------------------------------------------------------------|
@@ -1512,6 +1577,7 @@ velocity = worldDown × cos(theta) × launch_speed
 - 当前 HUD 判定依然保留“低空/地面目标”与“空中目标”的区分习惯：
   - 类似 `[[30,inf]]` 的范围可视为空对空导引头逻辑。
   - 类似 `[[inf,10]]` 或低空区间可视为空对地/近地导引头逻辑。
+- 对地 IR 头瞄在开镜且尚未锁定时，按武器站当前轴线与 `max_lock_angle / 2` 的扫描半角绘制范围框。确认锁定后收起范围框，四角框和十字随目标移动。
 
 
 #### `guidance_type` 公开值
@@ -1614,6 +1680,8 @@ IR 锁定需要同一目标连续处于包线内；追踪中的短时越界与�
 
 无头瞄时，驻留包线按 `max_lock_angle / 2` 围绕武器站当前瞄准轴；有头瞄时，按 `max_off_axis_lock_angle` 围绕中立安装轴，可由 `off_axis_stacks_with_station_rotation` 叠加武器站旋转。两种都须满足锁定距离、离地高度与视线条件。
 
+`guidance_data.launch_seeker_direction_part` 接收本站载具的武器站 ID。配置有效时，IR 发射前的搜索、保锁和离轴判定使用该站当前朝向。发射点和出筒方向由实际发射站决定。省略时使用当前发射站的导引头基准。
+
 #### `terminal_guidance`（`RVP_TerminalGuidanceData`）
 
 末端制导数据写在 `guidance_data.terminal_guidance` 中。
@@ -1623,8 +1691,9 @@ IR 锁定需要同一目标连续处于包线内；追踪中的短时越界与�
 | `guidance_type` | 末端制导类型。只允许 `NONE/ATV/AIR/ARH/ARM/IR`。 | `RVP_EnumGuidanceType` | `NONE` |
 | `retain_main_guidance_until_capture` | IR（含 AIR）、ARH、ARM 末段搜索时是否保留主制导完整参数和干扰规则；真实捕获后单向交接，脱锁不退回主段。`false` 为进入末段即接管。 | `boolean` | `true` |
 | `seeker_search_distance_range` | IR（含 AIR）、ARH、ARM 末段首次捕获、重捕获和候选扫描距离区间（格）；`null` 沿用末段 `guidance_target_distance_range`，不改变持续跟踪包线。 | `RVP_Range<Float>` | `null` |
+| `seeker_search_half_angle` | IR（含末段 AIR）和 ARH 的自主搜索半角，单位度，以弹头朝向为轴，用于候选扫描、首次捕获和重新捕获。有限值限制在 `0`～`180`，`0` 仅允许轴向捕获。缺省、`null` 或非有限值使用 `max_lock_angle / 2`。捕获后持续跟踪使用 `max_guidance_angle`，干扰物检测使用 `max_lock_angle`。 | `Float` | `null` |
 | `active_radar_activation_range` | 末端主动类导引头开机距离。 | `int` | `256` |
-| `max_lock_angle` | 末端导引头搜索视场角（完整 FOV）。 | `int` | `5` |
+| `max_lock_angle` | 末端导引头的基础完整视场角，单位度，用于干扰物检测及缺省搜索视场。 | `int` | `5` |
 | `guidance_target_distance_range` | 末端制导目标距离范围。 | `RVP_Range<Float>` | `null` |
 | `guidance_start_tick` | 多少 tick 后切入末端制导。 | `Integer` | `null` |
 | `guidance_start_dist` | 距目标多少格后切入末端制导。 | `Float` | `null` |
@@ -1638,15 +1707,31 @@ IR 锁定需要同一目标连续处于包线内；追踪中的短时越界与�
 | `angle_gate_lock_out_tick` | 末端超角度门后延迟脱锁 tick。 | `int` | `20` |
 | `enable_inertial_guidance` | 末端是否允许惯性制导。 | `boolean` | `false` |
 
+霹雳-10 和 AIM-9X 的 `guidance_data` 配置片段如下。自主搜索为 45° 半角（90° 全角），捕获后为 135° 跟踪半角（270° 全角）。干扰物探测球半径为 30 × 0.5 = 15 格。
+
+```json
+{
+  "interference_data": {
+    "seeker_fov_shrink_factor": 0.5
+  },
+  "terminal_guidance": {
+    "guidance_type": "IR",
+    "max_lock_angle": 270,
+    "seeker_search_half_angle": 45,
+    "max_guidance_angle": 135
+  }
+}
+```
+
 #### `interference_data`（`RVP_InterferenceData`，仅对 IR/AIR/SARH/ARH 生效）
 
 干扰物干扰数据写在 `guidance_data.interference_data` 中。
 
 | 字段 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
-| `seeker_jam_limit` | 导引头视场内极限干扰物数量，超过后导弹脱锁并飞向最近干扰物。 | `int` | `8` |
-| `seeker_fov_shrink_factor` | 跟踪时导引头 fov 倍率，检测 fov = `max_lock_angle × 此值`（完整 FOV）。 | `float` | `1.0` |
-| `seeker_shut_off_time` | 失去制导后导引头关闭时长（tick），关闭结束后重启主动搜索复锁；`null` 表示失锁后立即恢复搜索。 | `Integer` | `null` |
+| `seeker_jam_limit` | 导引头允许的干扰物数量。热焰弹或箔条从最后一次探测起计入 20 tick，数量超过该阈值则触发脱锁。配置闭眼时长的 IR 导弹触发闭眼，其余制导按各自的转锁规则处理。 | `int` | `8` |
+| `seeker_fov_shrink_factor` | 干扰物探测锥的视场倍率，也乘到目标中心探测球的基础半径 30 格。 | `float` | `1.0` |
+| `seeker_shut_off_time` | 导引头关闭时长，单位 tick。进入关闭期即清空本发弹的干扰物计数，睁眼后重新累积。IR 导弹受热焰弹有效干扰时保存正在跟踪的瞄准点，飞向该固定坐标。关闭结束后按扫描间隔复捕，真实目标通过捕获检查后才恢复实时跟踪。再次受干扰时重计时并沿用固定坐标。未设置时无额外关闭期。 | `Integer` | `null` |
 | `chaff_resistance` | 导引头对箔条目标的锁定抗性（0~1）：ARH/AIR 开启导引头后可锁箔条，但按此值施加评分罚分（越大优先级越低，非完全不可锁）。默认 `0.5`，具备相当的抗箔条能力。 | `float` | `0.5` |
 
 #### PRESET 弹道导弹弹道（弹道导弹巡航）
@@ -1758,17 +1843,25 @@ SACLOS 反坦克导弹（半自动修正）：
 
 激光是瞬时射线武器，不生成弹体。`laser_data` 的射程、致盲参数、默认值与有效边界统一见[激光专篇](<RVP 激光武器数据模型文档.md#rvp_laserdata>)；通用字段在激光上的适用范围、伤害和射击门控也在该专篇维护。
 
+致盲字段是 `blind_hit_count`、`blind_hit_window_tick` 和 `blind_duration_tick`。
+
 #### `laser_data.visual_data` 激光光束（客户端）
 
 客户端光束完整字段表见[激光光束外观](<RVP 激光武器数据模型文档.md#rvp_laservisualdata字段laser_datavisual_data>)。光束终点由射线检测决定，不穿墙；观察者视角通过深度测试遮挡。
+
+光束外观字段包括 `color`、`width`、`duration_tick`、`pulsate`、`render_start_distance`、`segment_length`。
 
 ### 1.15 `targeting_pod_data`（`rvp:targetingpod`）
 
 目标指示吊舱执行实体或方块标记，可将方块标记写入 GPS 目标点。`targeting_pod_data` 的完整字段、默认值、标记流程和联动边界统一见[吊舱专篇](<RVP 目标指示吊舱数据模型文档.md#rvp_targetingpoddata>)。
 
+`targeting_pod_data.team_share` 默认 `true`，将标记共享给当前维度内同队的玩家。
+
 #### `rvp_fire_support` 内联火力支援（2026-10-13 吊舱×火力支援整合）
 
 内联条目写在 `targeting_pod_data.rvp_fire_support[]`，为空时不提供内联打击。条目字段及运行时隐藏 profile 的边界统一见[内联火力支援](<RVP 目标指示吊舱数据模型文档.md#内联火力支援rvp_fire_support>)；此处保留组合配置示例。
+
+内联配置支持 `display_CN`、`call_duration_ticks`、`max_target_distance_m`、`max_rounds`、`rounds_per_call`、`interval_ticks`、`scatter_radius_m`、`inbound_heading_degrees` 和 `delivery`。
 
 #### `rvp:targetingpod` 示例
 
@@ -1879,6 +1972,8 @@ Gunner 索敌的用途约定见[待核对的实现偏差](../README.md#待核对
 | `vehicle_max_heat_count` | 该武器槽位的过热上限；`> 0` 时启用该槽位过热，热量达到上限后禁止继续开火，直到冷却到上限以下。 | `0` |
 | `vehicle_heat_count` | 初始热量值。 | `0` |
 | `vehicle_overheat_extra_heat` | 过热惩罚热量：开火后达到或超过上限时额外追加，模拟过热锁死后需要更久冷却。 | `30` |
+| `vehicle_heat_decay_accel` | 停火超过 20 tick 后，空闲时间每多一秒增加的冷却速率，单位为热量点/tick。基础速率为 1，最终速率最多 20。负值按 0 读取。 | `0.0` |
+| `vehicle_heat_label` / `vehicle_heat_label_CN` | 槽位热量提示名称，中文界面优先读 `_CN`。空串使用 HUD 的默认文案。 | 空串 |
 
 载具 `parts[]` 部件对象片段（合并到对应武器站内）：
 
@@ -1907,12 +2002,16 @@ Gunner 索敌的用途约定见[待核对的实现偏差](../README.md#待核对
 | `hitbox_damage_factor_default` | 未命中任何已配置骨骼时的默认受击倍率。**仅作用于弹体直击伤害**（爆炸伤害不走此参数）。 | `1.0` |
 | `hitbox_damage_factor` | 对象：`骨骼名 → 倍率`。直击命中该骨骼时使用对应倍率。 | 空对象 |
 | `explosion_damage_factor_default` | **（武器侧）**爆炸伤害对载具的倍率（2026-09-20 拆分新增）：作用于本体核心距离衰减之后的爆炸伤害（面板 300 → 命中偏差衰减 270 → ×2 = 540），仅载具目标乘算（生物不乘）；与受击载具侧 `vehicle_explosion_damage_factor` 独立相乘。 | `1.0` |
-| `vehicle_explosion_damage_factor_default` | **（载具侧，受击方）**爆炸伤害默认倍率（2026-09-20 拆分新增）。**仅作用于爆炸伤害**（本体武器与 RVP 弹体的爆炸，对载具目标）；未配置时爆炸不缩放。 | `1.0` |
+| `vehicle_vehicle_explosion_damage_factor_default` | 受击载具的默认爆炸伤害倍率。当前解析器使用带两个 `vehicle_` 的键，仅在爆炸路径上使用。 | `1.0` |
 | `vehicle_explosion_damage_factor` | **（载具侧，受击方）**对象：`骨骼名 → 倍率`（2026-09-20 拆分新增）。爆炸伤害按「爆心 → 载具中心」线段命中的最近骨骼取对应倍率（天然命中面向爆心的装甲面）。**与直击倍率完全独立**，未配置不缩放。 | 空对象 |
 | `hitbox_era` | **已废弃（0.5.24+ 删除，写了无效）**：迁移到 `bone_modules.<骨>` 条目（`modules: ["era"]` + `min_damage` + `explosion`），倍率统一写顶层 `hitbox_damage_factor`。见下文现代写法。 | — |
 | `hitbox_display_name` | 对象：`骨骼名 → 显示名`。命中展板标题（"命中主炮 -x%"）、辅助设备面板行别名、维修队列行共用；未配置骨回退载具名翻译 key（`entity.<ns>.<path>`）。 | 空对象 |
 | `hitbox_display_name_CN` | 可选对象：`骨骼名 → 中文名`（2026-09-28 数据文件双语名）。客户端语言 `zh_*` 时上述所有消费点优先显示本表别名，未配置的骨回退英文表。 | 空对象 |
 | `core_distance_scale_multiplier` | 核心距离缩放倍率。 | `1.0` |
+| `armor_min_damage` | 直击装甲扣减值，单位伤害点。命中箱减伤在扣减前应用，命中箱增伤在扣减后应用。启用 RVP 装甲时，本体的 `damage_threshold` 退出常规装甲结算。 | `0`（未配置） |
+| `armor_max_damage` | 常规直击经过装甲和命中箱倍率后的单次伤害上限，单位伤害点。RVP 装甲保留 0.1 点擦伤。 | `0`（无上限） |
+| `hitbox_max_incidence_angle_default` | 缺少骨级专用设置时使用的直击入射角上限，单位度。范围 0～90，90 表示采用实际入射角。 | `90` |
+| `hit_indicator_rvp` | 是否用 RVP 展板和部件通知反馈本载具的受击结果。关闭时由本体命中提示接管。 | `true` |
 
 #### ERA 现代写法（`bone_modules` 条目，2026-09-27 倍率统合后）
 
@@ -1920,7 +2019,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 | 字段（`bone_modules.<骨>` 条目） | 说明 | 默认值 |
 | --- | --- | --- |
-| `modules` | 模块类型数组（大小写不敏感）：`era` / `radar` / `engine` / `barrel` / `aps` / `jammer` / `dircm` / `countermeasure` / `ecm_passive` / `ecm_active` / `maintenance`。`ENGINE_DAMAGED` 为运行时标记，**不在配置中写**。 | 缺省 `[era]` |
+| `modules` | 模块类型数组，按具体设备选择 `era`、`radar`、`engine`、`barrel`、`aps`、`jammer`、`dircm`、`countermeasure`、`ecm_passive`、`ecm_active`、`maintenance`、`turret_traverse`、`eodas` 或 `irst`。 | 缺省 `[era]` |
 | `min_damage` | **累计失效阈值**（2026-09-28 全模块累计化，原"单发直击门槛"废除）：命中该骨的**实际到骨伤害**累计达到本值即该骨模块失效——小口径蹭伤可攒、大口径一发照旧超阈。未配置（∞）＝该模块不可被直击打坏。 | `inf` |
 | `explosion` | ERA 触发特效规模系数。 | `0` |
 | `smoke` | 失效冒烟开关（§2.18）。 | `true` |
@@ -2125,6 +2224,20 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 > 联动规则：若槽位 A 为 `modding_only_multi` 且槽位 B（A 的下一个索引）为 `merge_into_previous_slot`，则 A、B 构成“分组槽位”（共享武器循环）；仅 A 为 modding 而 B 未合并时，A 在运行时武器循环中被跳过。
 
+#### `wing_sweep` 可变后掠翼
+
+写在载具顶层。载具具备 `wing_sweep_manual` 与 `wing_sweep_form` 两个控制部件时，由 RVP 驱动后掠。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `lift_to_drag_k_factor` | `1` | 后掠状态下的升阻参数倍率。 |
+| `drag_k_factor` | `1` | 后掠状态下的阻力参数倍率。 |
+| `agility_factor` | `1` | 后掠状态下按速度计算的转向能力倍率。 |
+| `auto_speed_threshold` | `2.5` | 自动后掠的收拢速度阈值，单位格/tick。 |
+| `auto_speed_threshold_hysteresis` | `0.9` | 展开速度阈值占收拢阈值的比例，取值大于 0 且小于 1。两阈值之间保持当前状态。 |
+
+`rvp_obb_top_ignore_incidence` 是载具顶层布尔开关，默认 `true`。命中 OBB 顶面时允许按直击路径豁免入射角衰减。
+
 ### 2.9 自定义挂架（`rvp_custom_mounts`）
 
 客户端渲染自定义挂架/导弹模型，数组形式，见源码 `RVP_CustomMountConfig`：
@@ -2163,6 +2276,8 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `replace_weapon_display` | 是否替换原武器显示模型。默认 `true`。 |
 | `ammo_slot` | 弹药槽位索引。默认 `0`。 |
 | `offset` / `rotation_deg` / `scale` | 位置偏移 / 旋转（度）/ 缩放，均为 3 元数组。 |
+
+`round_robin_ammo_hide` 写在 `rvp_custom_mounts` 的挂架配置对象内，默认 `false`。开启时，按挂点轮射顺序交替隐藏挂载弹体。每条目恰有一根出弹骨时生效，其余配置按原有顺序隐藏。
 
 ### 2.10 发射器部署（`rvp_launcher_deploy`）
 
@@ -2220,6 +2335,27 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `state_hidden_bones` | 状态机隐藏骨骼规则数组（见下）。 | `[]` |
 | `distance_hidden_bones` | 距离 LOD 隐藏骨骼规则数组（见下）。 | `[]` |
 | `lod_models` | 整模型 LOD 规则数组：距离/离地达到阈值时用低面数模型整体替换渲染（见下）。 | `[]` |
+
+#### `radar_scan_gates` 履带载具雷达展开动画
+
+写在履带载具的显示配置。对象以扫描动画引用名为键，基座展开到允许位置后才播放对应扫描动画。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `switchable` | 省略 | 同一动画控制器中基座收拢动画的引用名，应与扫描动画引用名不同。 |
+| `max_progress_s` | `0` | 允许扫描的最大基座收拢进度，单位秒。0 表示基座完全展开。 |
+| `sweep_return_s` | `0` | 扫描首尾同姿态时的最远归位时间，单位秒。0 使用动画原回放速度。 |
+
+#### 武器开火声音 `fire_sound`
+
+写在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 顶层，近、远音轨使用同一文件的 `sounds.fire` 与 `sounds.fire_far`。有效配置需包含近音轨，范围、音量与音调都必须为有限正数。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `max_distance` | `0` | 开火声音最远通知距离，单位格。0 使用原生播放。 |
+| `far_distance` | `0` | 启用远音轨时的切换距离，单位格，须大于 0 且小于 `max_distance`。 |
+| `volume` | `1` | 播放音量倍率。样本距离衰减由 `sounds.json` 配置。 |
+| `pitch` | `1` | 播放音调倍率。 |
 
 #### `state_hidden_bones[]`（`RVP_StateHiddenBone`）
 
@@ -2480,6 +2616,8 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 2.15 观瞄 CRT 语法糖与射弹原点分离
 
+`rvp_scope_reticle` CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。
+
 **`optical_sight_type` CRT 语法糖（2026-10-14/20，解析期归一）**：武器条目 `optical_sight_type` 支持两个非枚举糖值——
 `crt_ui`：关闭 CRT 屏幕后处理、保留 CRT 观瞄 HUD（不改写会因本体枚举无此值静默退化为 1x1 小点）；
 `crt_ui_operator`：在 `crt_ui` 基础上自动补 `rvp_optical_sight_follow_pitch: true`，让开镜相机挂点走炮口骨（xTurnGroup）跟随炮管俯仰（对齐本体 operator 的位置行为）。两者解析期均落成合法值 `"crt"`。
@@ -2498,6 +2636,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `rvp_sight_fire_disguise.disguise_ticks` | 伪装持续 tick：真实弹出生后渲染平移到"炮口出发平行弹道"的时长。 | `1` |
 | `rvp_sight_fire_disguise.blend_ticks` | 合流 tick：伪装位置向真实弹道 smoothstep 过渡时长（0 钳为 1）。 | `3` |
 | `rvp_sight_fire_disguise.max_distance` | 服务端防滥用距离帽：观瞄射出点距载具原点超过该值（格）的覆盖请求被拒绝。 | `32.0` |
+| `rvp_sight_fire_disguise.camera_depression_compensation_deg` | 观瞄期间增加的俯角上限，单位度。正值增加下压范围，0 或负值关闭。 | `0` |
 
 载具 `parts[]` 武器站对象片段（合并到对应武器站内）：
 
@@ -2611,17 +2750,54 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 **当前配置**以根权威包 `rvp_part_hidden_bones` 为准；静态隐藏、动态快照、挂架补画与同步入口见[残件隐藏渲染骨现状](../现状/载具与部件/残件隐藏渲染骨.md)。
 
+### 2.20 EODAS 与 IRST 被动红外搜索
+
+在载具顶层的 `bone_modules.<受击骨>` 中，把 `eodas` 或 `irst` 加入 `modules`，同时设置 `infrared_search`。设备接入模块损伤与维修，骨上的 `min_damage` 控制累计失效阈值。扫描范围使用机体坐标，俯仰负值向上，正值向下。EODAS 额外提供座舱穿透滤镜，标记功能也适用于第三人称。
+
+| `infrared_search` 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `range` | `0` | 探测半径，单位格。须为有限正数，实际扫描还受客户端原生视距和已加载区块限制。 |
+| `yaw_half_angle` | `180` | 机鼻两侧的水平半角，单位度，取值大于 0 且不超过 180。 |
+| `min_pitch` | `-90` | 俯仰下界，单位度，须不小于 -90。 |
+| `max_pitch` | `90` | 俯仰上界，单位度，须不大于 90 且大于 `min_pitch`。 |
+
+三个角度取默认值时为全向。识别阈值固定为严格超过 50%。载具采用可见度 30%、参考画幅投影尺寸 30%、热量 40%，导弹采用可见度 30%、距离 30%、热量 40%。这组权重由代码提供，车包可配置扫描距离、角度与受击骨。
+
+### 2.21 炮塔方向机
+
+在 `bone_modules.<受击骨>.modules` 声明 `turret_traverse`，并为同一条目填写以下 `turret_traverse` 对象。阈值使用累计到骨伤害点。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `part_id` | 必填 | 本车武器站的 `parts[].id`。 |
+| `threshold_light` | `200` | 一级受损阈值，须为有限正数。 |
+| `threshold_heavy` | `600` | 二级损坏阈值，正值须大于一级阈值。填写 0 仅启用一级。 |
+
 ## 3 部件 JSON 扩展
 
 ### 3.1 武器站部件扩展
 
 **飞机观瞄站**：权威包沿用本体 `ywzj_vehicle:weapon`，不需要额外开关或站名单。固定翼站具有非空且非 `NONE` 的观瞄类型、启用 `with_focus_locker`，且扣除部件固定俯仰角后的范围越过 ±90° 时，默认进入 RVP 会话及双端单次机构推进；限位、转速、供电和损伤仍约束实际角。`crt_ui` 只指定 CRT 的显示配置，不是接管开关。完整条件与验收入口见 [飞机观瞄吊舱与视角控制](../现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md)。
+武器站观瞄字段可以写在载具 `parts[]` 对应的武器站对象内。
+
+| 字段 | 默认值 | 生效条件 |
+| --- | --- | --- |
+| `rvp_scope_reticle` | 省略 | CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。 |
+| `with_night_vision` | `false` | 提供夜视模式，与同层的 `with_thermal_imager` 分别配置。 |
+| `thermal_imager_type` | `white_hot` | 已启用热像时，可填单个类型或按切换顺序排列的数组。可填 `white_hot`、`low_res_white_hot`、`very_low_res_white_hot`、`black_hot`、`green_low_light`、`low_res_green_low_light`、`blue_low_light`、`yellow_purple`、`low_res_red_hot`。 |
+| `rvp_focus_lock_snap_radius` | `0` | 焦点锁定时吸附到附近载具的半径，单位格。0 关闭吸附。 |
+| `rvp_rear_depression_block` | 省略 | 炮塔对准车尾时限制俯角。对象内的 `half_angle_deg` 默认 28°，核心区的下压上限为 0°。`blend_deg` 默认 8°，在核心区外逐步恢复原限位，0 表示直接切换。 |
+
+**可越过竖直方向的飞机观瞄站**：部件 `type` 使用 `ywzj_rvp:optical_weapon`。
+它继承本体武器站，使用统一光学运动、实际视线和独立 C2S/S2C 快照；鼠标灵敏度与机械加速度有专用配置。机械仍受本车转速和范围约束。当前根权威包没有该部件类型实例，不能据代码已注册认定现有飞机已经切换。
+普通武器站继续使用原类型。详情见 [飞机观瞄吊舱与视角控制](../现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md)。
 
 以下字段写在武器站**部件 JSON**内（`parts` 数组某部件的同级字段，由 `WeaponUnitPojoMixin` 注入）：
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
 | `rvp_fire_control_mode` | 火控模式标记：空（默认，不覆盖本体默认）；`rvp_rf` 要求当前传感器为RF，为RVP机炮启用弹道预瞄，为RVP导弹启用雷达硬锁目标三态跟踪，其他武器保留原软火控；`rvp_ballistic_lead` 为RVP机炮启用与传感器解耦的通用弹道提前量火控，可复用本体IR/EO/RF实体锁定链。 | `""` |
+| `rvp_laser_rangefinder` | 开启时，选择 `MACHINEGUN` 弹种，在第一人称观瞄内可用本体导引头键测距。第三人称和座舱视角使用常规自动火控。观瞄准星居中，意图圈按武器站的目标角投影。射线仅在视距及已加载地形内判定。载具取命中的 OBB 中心，敌对载具收到激光告警。结果延迟 10 个游戏刻显示，距离固定为按键时的读数，空白距离显示 `---`，抬炮角显示为正角。炮管随准星保留本次装表，遇到机械限位时限制实际补偿。切换弹种或测距落空时归零，离开观瞄清除本次测距。FCS 损坏期间测距卡显示受损，再按测距键可手动归零。 | `false` |
 | `rvp_fire_control_modes` | 预瞄圈火控三态**开放子集**（字符串数组，6 键循环只在此子集内轮转）：合法值仅 `auto`（自动锁预瞄圈）、`semi`（半自动叠加鼠标偏置）、`manual`（手动）三个，大小写不敏感、重复项自动去重，其余值一律视为非法。未配置或全非法值 = 三种全有（存量载具零变化）；子集不含半自动时，初始模式取数组首个合法项。写法对齐 `guidance_data.hitl_video_modes`。 | 未配置（三种全有） |
 | `rvp_rf_off_axis_deg` | `rvp_rf` 火控离轴限制（度）。机炮获得有效提前量解时按历史规则使用该值的 `0.1` 倍；RVP导弹的 `SEMI_AUTO` 双轴锁存及其他非机炮软修正使用原值。 | `10.0` |
 | `rvp_fire_control_off_axis_deg` | `rvp_ballistic_lead` 通用弹道提前量火控离轴限制（度），仅当前武器为RVP `machinegun` 且IR/EO/RF锁定链有效时生效；执行器按配置原值使用。 | `10.0` |
@@ -2672,7 +2848,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `scan_line_when_locked` | 锁定时是否显示扫描线。 | `false` |
 | `contact_hold_tick` | 脱锁后目标保持显示的 tick。 | `0` |
 | `enable_hms` | 头盔瞄准具（HMS）开关：`false` / `true` / `onlyACM`（仅格斗模式）。未写时视为 `FULL`（启用）。 | 未写 |
-| `scan_min_height` | 扫描最小高度（格）。 | `25` |
+| `scan_min_height` | 目标包围盒中心相对于地表的最小扫描高度，单位格。相控阵用实际已加载的地形和服务端雷达高度样本判定远距载具目标，包括无人载具。 | `25` |
 | `scan_max_height` | 扫描最大高度（格）。 | `10000` |
 | `chaff_resistance` | 雷达对箔条目标的锁定抗性（0~1）：箔条可作为雷达锁定目标，但按此值对箔条施加锁定候选评分罚分（越大优先级越低，非完全不可锁）。默认 `0.5`，具备相当的抗箔条能力。 | `0.5` |
 | `scan_vehicle_only` | 仅扫描/跟踪载具：`true` 时扫描与锁定只保留载具目标，排除弹药、箔条等非载具实体（扫描与接触保活均过滤）。适合“对地补盲雷达”（如长弓桅顶雷达）。 | `false` |
@@ -2734,8 +2910,6 @@ UI 预设决定载具 HUD 布局。加载来源（`UIPresetManager`）：
 | `vehicle_bones` | 骨骼俯视图位置。 |
 | `scope_envelope` | 瞄准镜包络位置。 |
 | `radars` | 多雷达独立位置：对象，key 为雷达部件 id（如 `scan_radar`），value 为位置对象。 |
-| `aps_hud` | APS（主动防护系统）状态 HUD 位置，类型为下方 `UIPosition`。 |
-| `dircm_hud` | DIRCM（定向红外对抗）通道 HUD 位置，类型为下方 `UIPosition`。 |
 
 ### 位置对象（`UIPosition`）
 
@@ -2826,12 +3000,37 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | --- | --- | --- |
 | `explosion.craterDepthRules` | 爆炸坑深度规则：每个条目格式 `"maxRadius:maxDepth"`（maxRadius = 爆炸半径阈值格数，maxDepth = 爆炸中心 Y 以下最多破坏层数，`0` = 仅地表）。加载时按 maxRadius 自动升序排序，半径超过最后一条时沿用最后一条深度。**空列表 = 无限制（原版行为）**。 | `["5:0","15:1","35:2","65:3","100:4","9999:5"]` |
 | `explosion.forceImmediateExplosionDestruction` | RVP 弹体爆炸使用即时地形破坏路径。设为 `false` 时按本体半径阈值选择破坏路径。 | `true` |
+| `explosion.guidance.hitlTvBreakLockTargetSpeedKph` | HITL 电视导弹的实体目标超过该速度时脱锁，并冻结最后跟踪坐标。单位 km/h，范围 0～10000，0 关闭。 | `72.0` |
+| `remoteVehicleRendering.allowBeyondViewDistance` | 多人服是否允许离地 25 格及以下的载具显示在实视距外。开启后仍受客户端显示偏好限制。 | `false` |
 
 ### 7.2 `ywzj_rvp-common.toml`（通用）
 
 | 配置项 | 说明 | 默认值 |
 | --- | --- | --- |
 | `spawning.spawnVehicleWithCreativeAmmo` | 用生成物品放置载具时，是否自动往载具库存塞一组创造弹药以便立即使用；同时**在载具生成的瞬间一次性补满所有武器的所有弹药**（跳过装填时间，避免换弹时间长的载具放置后还要等待）。该补满是仅生成时刻的一次性操作，不随后续消耗弹药重复触发。 | `false` |
+| `opticalSight.accelerationSeconds` | 观瞄鼠标输入加速时长，单位秒，范围 0.01～2。 | `0.1` |
+| `vehicleLifecycle.wreckLifetimeSeconds` | 服务端残骸保留时间，单位秒。 | `20` |
+
+超视距载具字段属于 `[remoteVehicleRendering]`。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 启用远距载具视觉同步。 |
+| `removeTerrainFog` | `DH_ENABLED` | 普通空气地形雾策略。可选 `NEVER`、`DH_ENABLED`、`ALWAYS`。 |
+| `scopeZoomPreferModelRendering` | `true` | 缩放观瞄中优先用普通 LOD 或高模绘制远距载具。仅影响本机。 |
+| `aggressiveLodBillboard` | `true` | 无有效 LOD 模型时改用 Billboard。 |
+| `forceAllVehicleBillboard` | `false` | 强制所有远距载具使用 Billboard，覆盖 `aggressiveLodBillboard`。 |
+| `billboardSource` | `DYNAMIC_SNAPSHOT` | Billboard 选择动态载具快照或 `SLOT_TEXTURE` 贴图。 |
+| `dynamicSnapshotWarmupMode` | `HIDE` | 动态快照准备期间可选隐藏、`SLOT_TEXTURE` 或 `MODEL`。 |
+| `visibilityMode` | `VEHICLE_OCCUPANTS` | 远距视觉授权。其他值为 `OFF`、`RADAR_DETECTED`、`ALL_PLAYERS`。 |
+| `maxDistance` | `4096` | 同步最大水平距离，格，范围 512～65536。 |
+| `minHeightAboveGroundWithoutDH` | `25` | 无 DH 地形渲染时的远距载具离地高度下限，格。-1 关闭限制。 |
+| `syncIntervalTicks` | `5` | 发送完整远距载具快照的周期，tick，范围 1～200。 |
+| `maxTargetsPerPlayer` | `32` | 每玩家快照的载具上限，范围 0～1024。 |
+| `chunkLoadingMode` | `VISIBLE_TARGETS` | 区块租约模式。也可选 `OFF` 或 `AI_UAV_ONLY`。 |
+| `maxChunkLoadedVehiclesPerDimension` | `32` | 每维度允许维持区块租约的远距载具数，范围 0～1024。 |
+| `chunkLookAheadTicks` | `5` | 按速度规划区块前探的时间，tick，范围 0～200。 |
+| `visibilityByObserverVehicleType` | 各观察者均允许四类载具 | 子表键为 `aircraft`、`helicopter`、`ground_vehicles`、`ships`、`walking_players`。列表接受前四种载具类型，可填空列表。 |
 
 ### 7.3 `ywzj_rvp-client.toml`（客户端）
 
@@ -2840,6 +3039,60 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | `lod.lodZoomEnabled` | 缩放中（载具镜/RVP 武器缩放/原版望远镜）启用 LOD 增强：视场内载具少、渲染压力低，可将 LOD 距离阈值放大、更晚替换低模。 | `true` |
 | `lod.lodZoomFovRatio` | “缩放中”判定阈值：当前渲染 FOV 低于基础 FOV 的该比例时视为缩放中。范围 `0.1–0.99`。 | `0.75` |
 | `lod.lodZoomDistanceMultiplier` | 缩放中 LOD 距离阈值倍率（`1.0` = 不变，`>1` = 缩放中 LOD 更晚生效）。范围 `1.0–10.0`。 | `1.5` |
+| `opticalSight.sensitivity` | 观瞄鼠标灵敏度倍率，范围 0.05～10。 | `1.0` |
+| `mesh.acceleratedDenseMesh` | 可用时为高密度模型启用 Accelerated Rendering 网格路径。 | `true` |
+| `mesh.acceleratedDenseMinVertices` | 进入高密度模型路径的最小顶点数，范围 1024～1000000。 | `8192` |
+| `mesh.sharedOpaqueMesh` | 允许满足条件的不透明网格共用上传和绘制路径。 | `true` |
+| `thermobaric.thermobaricQuality` | 温压粒子质量，可选 `LOW`、`MEDIUM`、`HIGH`，分别保留 50%、75%、100% 的配置密度。 | `HIGH` |
+| `thermobaric.thermobaricSoundVolume` | 温压音量倍率，范围 0～1。 | `1.0` |
+| `thermobaric.thermobaricFlashIntensity` | 温压闪光强度倍率，范围 0～1。 | `1.0` |
+| `thermobaric.thermobaricShakeIntensity` | 温压专用镜头震动强度倍率，范围 0～1。 | `1.0` |
+| `thermobaric.explosionShakeIntensity` | 本体与 RVP 常规爆炸镜头震动强度倍率，范围 0～1。 | `1.0` |
+| `rocketTrail.newVolumeTrail` | 启用体积火箭尾烟。 | `false` |
+| `remoteVehicleRendering.allowBeyondViewDistance` | 本机是否显示超出原生视距的载具代理，还受多人服的显示许可限制。 | `true` |
+| `remoteVehicleRendering.maxRenderedVehicles` | 本机绘制的远距载具数上限，范围 0～1024。 | `32` |
+| `remoteVehicleRendering.maxFallbackHighModels` | 本机高模回退预算，范围 0～1024。 | `8` |
+| `remoteVehicleRendering.maxExtrapolationTicks` | 两份同步状态间的位姿外推上限，单位 tick，范围 0～5。 | `5` |
+| `distantHorizons.compatMode` | DH 合成策略，可选 `OFF`、`RVP_FIRST`、`AUTO`、`DEPTH_AWARE`。 | `AUTO` |
+| `distantHorizons.fallbackMode` | 深度合成不可用时的回退，支持 `CURRENT_PASS`、`SILHOUETTE`、`ALWAYS_VISIBLE`、`HIDE`。 | `CURRENT_PASS` |
+| `distantHorizons.occlusionBiasBlocks` | DH 地形遮挡深度偏差，单位格，范围 0～8。 | `2` |
+| `distantHorizons.maxOcclusionBiasBlocks` | DH 遮挡深度偏差上限，单位格，范围 0～8。 | `8` |
+| `distantHorizons.protectTrackedVehicles` | 启用 DH 合成时保护原生追踪载具。 | `true` |
+| `distantHorizons.trackedOcclusionBiasBlocks` | 原生追踪载具保护的深度偏差，单位格，范围 0～2。 | `0.5` |
+| `distantHorizons.maxProtectedTrackedVehicles` | 同帧受保护的原生追踪载具数上限，范围 1～256。 | `64` |
+| `distantHorizons.allowExperimentalShaderPipeline` | 允许尝试实验性的 DH 着色器管线。 | `false` |
+| `distantHorizons.diagnosticLayerColors` | 使用诊断颜色区分 DH 合成图层。 | `false` |
+
+### 7.4 `ywzj_rvp-hitl-remote.toml`（远程视野）
+
+文件按 common 类型加载，预算用于服务端 HITL 远程会话。武器仍需在 `guidance_data.hitl_remote_view` 显式启用远程视野。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `max_sessions` | `1` | 全服并发远程视野会话上限，范围 1～16。 |
+| `max_radius_chunks` | `32` | 单会话区块半径上限，范围 2～32。 |
+| `max_control_distance_blocks` | `4096` | 远程控制距离上限，单位格，范围 16～16384。 |
+| `new_chunk_tickets_per_tick` | `24` | 全服每 tick 新增票据中心数，范围 1～32。 |
+| `chunk_packets_per_tick` | `32` | 全服每 tick 首次发送的完整区块包数，范围 1～32。 |
+| `max_pending_chunks` | `64` | 尚未就绪的票据中心上限，范围 4～256。 |
+| `max_entities_per_session` | `256` | 单会话额外同步实体数上限，范围 16～1024。 |
+
+### 7.5 `ywzj_rvp-lighting-client.toml`（客户端光照）
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `screenLight` | `false` | 屏幕空间环境受光、核心及光晕的总开关。 |
+| `explosionLight`、`muzzleLight`、`engineLight` | `false` | 爆炸、炮口和发动机向周围环境投光的分项开关。 |
+| `explosionCore`、`explosionHalo`、`missileHalo` | `false` | 爆炸白热核心、爆炸广域光晕及发动机外圈光晕的分项开关。 |
+| `skyScatter`、`smokeLight`、`volumetric` | `false` | 天空染色、烟雾贴图受光及预设的球形空气散射。 |
+| `plume` | `true` | 定向程序喷焰。关闭时回退粒子尾焰。 |
+| `bloom` | `true` | 半分辨率光晕合成开关。 |
+| `eoJammerGlow` | `true` | 夜间或暗处的光电干扰机玻片发光，骨骼通过显示配置 `eo_jammer_glow` 绑定。 |
+| `maxLights` | `8` | 每帧光源上限，范围 0～8，0 关闭。 |
+| `maxDistance` | `256` | 光源最远观察距离，单位格，范围 16～32768。 |
+| `intensity` | `1.0` | 屏幕光强度倍率，范围 0～2。 |
+| `airBurstClearance` | `100` | 创建空爆光源的离地高度门槛，单位格，范围 0～32768，0 关闭高度门。 |
+| `sourceVehicleOccludesOwnLight` | `false` | 发光载具的结构盒是否遮挡自身的持续光。 |
 
 ---
 

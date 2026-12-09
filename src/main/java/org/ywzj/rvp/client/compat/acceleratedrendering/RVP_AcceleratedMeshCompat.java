@@ -1,14 +1,18 @@
 package org.ywzj.rvp.client.compat.acceleratedrendering;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.fml.ModList;
+import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.ywzj.rvp.client.render.RVP_RenderTypes;
 import org.ywzj.rvp.config.RVP_ClientConfig;
+import org.ywzj.vehicle.client.shader.ThermalHandler;
 
 /** 可选 AR 的客户端入口；本类不在常量池中引用任何 AR 类型。 */
 public final class RVP_AcceleratedMeshCompat {
@@ -27,7 +31,8 @@ public final class RVP_AcceleratedMeshCompat {
         /** 保留原消费者的绘制语义，只调整达到阈值的 mesh 提交策略。 */
         VertexConsumer wrap(VertexConsumer consumer, int minVertices);
         /** dense 仍按原阈值，共享几何可单独放开到更小的 mesh（弹药 display）。 */
-        default VertexConsumer wrap(VertexConsumer consumer, int minVertices, int sharedMinVertices) {
+        default VertexConsumer wrap(VertexConsumer consumer, int minVertices, int sharedMinVertices,
+                                    boolean mainTargetDuringThermal) {
             return wrap(consumer, minVertices);
         }
         /** 只认可不增加材质/顶点语义的 AR GUI 包装，未知包装一律不旁路。 */
@@ -66,11 +71,21 @@ public final class RVP_AcceleratedMeshCompat {
             return source;
         }
         int sharedMinVertices = unconditionalShared ? 0 : minVertices;
+        // 每次模型提交只核对一次目标。主画面不必因热缓冲的额外重绘失去自己的网格缓存。
+        boolean mainTargetDuringThermal = false;
+        if (ThermalHandler.isActive() && RVP_SharedOpaqueMesh.canDrawThermal()) {
+            Minecraft minecraft = Minecraft.getInstance();
+            MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
+            mainTargetDuringThermal = (source == buffers || active.isPanelSource(source, buffers))
+                    && minecraft.getMainRenderTarget().frameBufferId
+                    == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        }
+        final boolean shareMainTarget = mainTargetDuringThermal;
         // 调用现有 RenderType 获取同一材质实例，不包装透明、双面、热成像或特殊骨通道。
         RenderType cutoutMesh = RVP_RenderTypes.polyMeshCutout(texture);
         return type -> {
             VertexConsumer original = source.getBuffer(type);
-            return type == cutoutMesh ? active.wrap(original, minVertices, sharedMinVertices) : original;
+            return type == cutoutMesh ? active.wrap(original, minVertices, sharedMinVertices, shareMainTarget) : original;
         };
     }
 

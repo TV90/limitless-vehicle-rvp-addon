@@ -9,15 +9,15 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class RVP_InterferenceData {
 
-    /** 导引头视场内的干扰物数量阈值，无单位，默认 8，读取时至少为 1；相应干扰判定中超过本数量会使导弹脱锁并转向干扰物。 */
+    /** 干扰物数量阈值，无单位，默认 8，读取时至少为 1。最近 20 tick 内探测到的干扰物数量超过本值时触发脱锁。 */
     @SerializedName("seeker_jam_limit")
     private int seekerJamLimit = 8;
 
-    /** 干扰物检测视场相对 max_lock_angle 的倍率，无单位，默认 1；有限值读取时至少为 0.1，非有限值回退 1，仅导引头干扰扫描使用。 */
+    /** 干扰物检测锥角及目标中心检测球半径的倍率，无单位，默认 1；有限值读取时至少为 0.1，非有限值回退 1。 */
     @SerializedName("seeker_fov_shrink_factor")
     private float seekerFovShrinkFactor = 1.0F;
 
-    /** 被干扰失锁后的导引头关闭时间，单位 Tick，默认 null（不增加关闭期），显式负值按 0；关闭期结束后才允许相应自主重锁搜索。 */
+    /** 被干扰失锁后的导引头关闭时间，单位 tick，默认 null（不增加关闭期），显式负值按 0。进入关闭期时清空干扰计数，红外导弹沿脱锁时的固定瞄准点飞行。 */
     @SerializedName("seeker_shut_off_time")
     private Integer seekerShutOffTime;
 

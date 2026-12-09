@@ -336,8 +336,12 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
         // 最大生命：载具用 ContainerCraft 自带的 getMaxHealth（非 LivingEntity），生物用 LivingEntity 的
         float maxHealth = entity instanceof AbstractVehicle vehicle ? vehicle.getMaxHealth()
                 : entity instanceof LivingEntity living ? living.getMaxHealth() : 0f;
+        boolean showBurn = RVP_ClientHitIndicatorState.isLatestBurning();
+        float burnDamage = RVP_ClientHitIndicatorState.getBurnDamage();
+        float damage = showBurn ? burnDamage : RVP_ClientHitIndicatorState.getDamage();
+        boolean showBurnDetail = !showBurn && burnDamage > 0f && maxHealth > 0f;
         float damagePercent = maxHealth > 0
-                ? RVP_ClientHitIndicatorState.getDamage() / maxHealth * 100f : 0f;
+                ? damage / maxHealth * 100f : 0f;
         int damageColor = damagePercent >= 50f ? COLOR_DAMAGE_CRITICAL
                 : damagePercent >= 25f ? COLOR_DAMAGE_HURT : COLOR_DAMAGE_HIT;
         // [RVP] 标题占比仲裁（2026-09-30 用户定版）：服务端直击包先发、triggerExplosion 结算后的
@@ -348,7 +352,7 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
                 >= RVP_ClientHitIndicatorState.getExplosionDamageTotal();
         String bone = RVP_ClientHitIndicatorState.getLatestDirectBoneDisplayName();
         // 无直击事件（纯波及/近炸直伤，bone 为空）或爆炸占比更大：显示”爆炸”
-        boolean showHit = !bone.isEmpty() && directDominant;
+        boolean showHit = !showBurn && !bone.isEmpty() && directDominant;
         // 服务端对未配置命中箱骨块（倍率骨骼）的载具下发的是载具名翻译 key（entity.<ns>.<path>），
         // 这里翻译成可读载具名（如 “T-90M 突破3”）；骨骼显示别名等普通文本原样显示。
         // [RVP] CN 别名重查（2026-09-28）：包内服务端解析串恒为服务端语言，中文环境凭
@@ -369,8 +373,8 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
                         : bone;
             }
         }
-        // 原伤害累计和标题仲裁不变，只将部位与百分比分别锚定到左右两端。
-        String title = showHit
+        // 最近一次是燃烧时，标题和主读数都使用本轮燃烧伤害。
+        String title = showBurn ? I18n.get("gui.ywzj_rvp.hit_panel.part_burn") : showHit
                 ? I18n.get("gui.ywzj_rvp.hit_panel.part_hit", boneText)
                 : I18n.get("gui.ywzj_rvp.hit_panel.part_explode");
         double unit = panelH / 330.0;
@@ -389,10 +393,17 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
         if (titleWidth > titleAvailable) heading.fontSize *= titleAvailable / titleWidth;
         RVP_HitPanelGlass.label(gg, heading, x0 + 20 * unit, y0 + 31 * unit, titleAvailable);
         RVP_HitPanelGlass.label(gg, percent, x1 - 20 * unit - percentWidth, y0 + 27 * unit, percentWidth);
+        if (showBurnDetail) {
+            String amount = String.format(java.util.Locale.ROOT, "−%.1f%%", burnDamage / maxHealth * 100f);
+            var burn = RVP_HitPanelGlass.text(I18n.get("gui.ywzj_rvp.hit_panel.burn_damage", amount),
+                    17 * unit, COLOR_DAMAGE_HURT, false);
+            double burnWidth = RVP_HitPanelGlass.width(burn);
+            RVP_HitPanelGlass.label(gg, burn, x1 - 20 * unit - burnWidth, y0 + 50 * unit, burnWidth);
+        }
         gg.flush();
 
         // 标题、模型、通知分别占独立区域；通知变多时缩小模型区，避免叠字。
-        int modelTop = y0 + (int) Math.ceil(58 * unit);
+        int modelTop = y0 + (int) Math.ceil((showBurnDetail ? 67 : 58) * unit);
         int modelAreaW = Math.max(8, panelW - (int) Math.ceil(40 * unit));
         int footer = Math.max(1, notificationRows(panelW, unit).size());
         int modelAreaH = Math.max(8, y1 - modelTop - (int) Math.ceil((24 * footer + 22) * unit));
@@ -571,6 +582,7 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
         }
         int flyingProjectiles = 0;
         for (RVP_ClientHitIndicatorState.HitEvent event : events) {
+            if (event.burning) continue;
             long elapsed = RVP_ClientHitReplay.elapsed(event);
             if (elapsed < 0) {
                 continue;

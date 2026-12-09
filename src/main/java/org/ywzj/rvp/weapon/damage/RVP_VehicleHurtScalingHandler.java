@@ -416,10 +416,7 @@ public final class RVP_VehicleHurtScalingHandler {
         if (vehicle == null || !RVP_VehicleHitboxFactorManager.INSTANCE.isArmorConfigured(vehicle)) {
             return dmg * mult;
         }
-        if (mult <= 1f) {
-            dmg *= mult;                                    // 减伤先乘：装甲更容易吃干净
-        }
-        dmg -= RVP_VehicleHitboxFactorManager.INSTANCE.resolveArmorMinDamage(vehicle);
+        dmg = damagePastArmor(vehicle, dmg, mult);
         if (dmg < DAMAGE_FLOOR) {
             dmg = DAMAGE_FLOOR;                             // 不做完全免疫，保底擦伤
         }
@@ -434,6 +431,35 @@ public final class RVP_VehicleHurtScalingHandler {
             dmg = DAMAGE_FLOOR;                             // 封顶后仍不低于下限
         }
         return dmg;
+    }
+
+    private static float damagePastArmor(AbstractVehicle vehicle, float damage, float hitboxMult) {
+        // 减伤系数在扣装甲前生效，增伤系数在扣装甲后生效。
+        return damage * Math.min(hitboxMult, 1f)
+                - RVP_VehicleHitboxFactorManager.INSTANCE.resolveArmorMinDamage(vehicle);
+    }
+
+    /** 判断是否超过装甲阈值，且未抬到擦伤保底时也会带来有效直伤。 */
+    public static boolean penetratesArmor(AbstractVehicle vehicle, float damage, float hitboxMult) {
+        float mult = Float.isFinite(hitboxMult) ? hitboxMult : 1f;
+        if (!RVP_VehicleHitboxFactorManager.INSTANCE.isArmorConfigured(vehicle)) {
+            return damage * mult > Math.max(DAMAGE_FLOOR, effectiveThreshold(vehicle));
+        }
+        return damagePastArmor(vehicle, damage, mult) * Math.max(1f, mult) > DAMAGE_FLOOR;
+    }
+
+    /** 持续伤害走原有载具受伤与击毁流程，绕过直击命中箱、装甲与本体无命中点的 0.2 倍系数。 */
+    public static void hurtFromIncendiaryFire(AbstractVehicle vehicle, DamageSource source, float damage) {
+        float amount = damage / 0.2f;
+        if (!Float.isFinite(amount) || amount < DAMAGE_FLOOR) {
+            return;
+        }
+        pushSkip(vehicle);
+        try {
+            hurtWithShieldedThreshold(vehicle, source, amount);
+        } finally {
+            popSkip(vehicle);
+        }
     }
 
     /**

@@ -3,6 +3,7 @@ package org.ywzj.rvp.mixin;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -53,6 +54,8 @@ public class WeaponUnitGroupedSlotMixin {
     @ModifyVariable(method = "deserializeNBT", at = @At("HEAD"), argsOnly = true, remap = false)
     private CompoundTag ywzj_rvp$restoreAmmoFromSingleWeapon(CompoundTag tag) {
         WeaponUnit unit = (WeaponUnit) (Object) this;
+        tag = ywzj_rvp$flattenSavedWvrLoadout(unit, tag);
+        tag = RVP_GroupedWeaponSlotAssembler.migrateIncendiaryDefaults(unit, tag);
         CompoundTag savedWeapons = tag.getCompound("WeaponTag");
         for (var weapon : unit.weapons) {
             if (!(weapon instanceof VehicleMultiWeapons multi) || multi.getSubWeapons().isEmpty()) {
@@ -75,5 +78,34 @@ public class WeaponUnitGroupedSlotMixin {
             }
         }
         return tag;
+    }
+
+    /** 将旧格斗弹组的选中项和弹量交给本体现有的顶层挂架反序列化。 */
+    @Unique
+    private static CompoundTag ywzj_rvp$flattenSavedWvrLoadout(WeaponUnit unit, CompoundTag tag) {
+        CompoundTag savedWeapons = tag.getCompound("WeaponTag");
+        CompoundTag group = savedWeapons.getCompound("wvr_loadout");
+        if (!group.contains("SelectedIndex", Tag.TAG_INT) || unit.weapons.size() < 2) {
+            return tag;
+        }
+        // 只恢复已经改成独立挂架的槽；遇到现有顶层存档时沿用本体的存档优先级。
+        for (var weapon : unit.weapons) {
+            if (weapon instanceof VehicleMultiWeapons || weapon.getSerializeId() == null
+                    || savedWeapons.contains(weapon.getSerializeId(), Tag.TAG_COMPOUND)) {
+                return tag;
+            }
+        }
+        CompoundTag updated = tag.copy();
+        CompoundTag mounts = updated.getCompound("WeaponTag");
+        for (var weapon : unit.weapons) {
+            // 本体为原子弹种生成的存档键由组名和武器资源 ID 组成。
+            String key = "wvr_loadout_" + weapon.getData().getWeaponId().toString().replace(':', '_');
+            if (group.contains(key, Tag.TAG_COMPOUND)) {
+                mounts.put(weapon.getSerializeId(), group.getCompound(key).copy());
+            }
+        }
+        int index = group.getInt("SelectedIndex");
+        updated.putInt("CurrentWeaponIndex", index >= 0 && index < unit.weapons.size() ? index : 0);
+        return updated;
     }
 }

@@ -47,7 +47,7 @@ public final class RVP_GuidanceRuntimeController {
                 guidance,
                 projectile.getGuidancePhaseState().phase()
         );
-        // 末段搜索只做捕获验证；未捕获继续使用主段完整制导快照，不把末段惯导点当作捕获。
+        // 一般的末段搜索失败后沿用主段快照；红外闭眼后由末段飞向冻结点。
         RVP_GuidanceIntent captured = null;
         if (projectile.isTerminalSeekerHandoffPending()) {
             var previousEntity = projectile.getTargetEntity();
@@ -60,7 +60,7 @@ public final class RVP_GuidanceRuntimeController {
             if (projectile.isRemoved()) return false;
             if (captured.success()) {
                 projectile.markTerminalSeekerCaptured();
-            } else {
+            } else if (!projectile.isInfraredFlareReacquiring()) {
                 // 失败的末段试探不能清掉主段目标；反制计时本身仍保留在导引头状态里。
                 projectile.setTargetEntity(previousEntity);
                 projectile.setGuidanceTargetPos(previousPoint);

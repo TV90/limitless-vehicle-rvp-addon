@@ -1,8 +1,11 @@
 package org.ywzj.rvp.vehicle;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -23,6 +26,61 @@ import java.util.Map;
 public final class RVP_GroupedWeaponSlotAssembler {
 
     private RVP_GroupedWeaponSlotAssembler() {}
+
+    /** 旧存档还没有新增的默认穿燃弹时，用原弹种存档键校验并迁移选中索引。 */
+    public static CompoundTag migrateIncendiaryDefaults(WeaponUnit unit, CompoundTag saved) {
+        CompoundTag updated = saved;
+        for (var weapon : unit.getIndexedWeapons()) {
+            if (!(weapon instanceof VehicleMultiWeapons multi) || multi.getSerializeId() == null) {
+                continue;
+            }
+            String slot = multi.getSerializeId();
+            CompoundTag group = saved.getCompound("WeaponTag").getCompound(slot);
+            CompoundTag migrated = migrateAmmoGroup(multi, group);
+            if (migrated == group) {
+                continue;
+            }
+            if (updated == saved) {
+                updated = saved.copy();
+            }
+            updated.getCompound("WeaponTag").put(slot, migrated);
+        }
+        return updated;
+    }
+
+    private static CompoundTag migrateAmmoGroup(VehicleMultiWeapons multi, CompoundTag saved) {
+        if (!saved.contains("SelectedIndex", Tag.TAG_INT) || multi.getSubWeapons().isEmpty()) {
+            return saved;
+        }
+        CompoundTag updated = saved;
+        var subWeapons = multi.getSubWeapons();
+        var first = subWeapons.get(0);
+        int selected = saved.getInt("SelectedIndex");
+        if (!(first instanceof VehicleMultiWeapons) && first.getData() instanceof RVP_WeaponData data
+                && data.getCollisionData().getIncendiaryData() != null
+                && selected >= 0 && selected < subWeapons.size() - 1
+                && !saved.contains(first.getSerializeId(), Tag.TAG_COMPOUND)
+                && saved.contains(subWeapons.get(selected + 1).getSerializeId(), Tag.TAG_COMPOUND)) {
+            updated = saved.copy();
+            updated.putInt("SelectedIndex", selected + 1);
+        }
+        // 主炮的穿甲和榴弹组可以包在同一个外层武器槽中。
+        for (var sub : subWeapons) {
+            if (!(sub instanceof VehicleMultiWeapons nested) || sub.getSerializeId() == null) {
+                continue;
+            }
+            String key = sub.getSerializeId();
+            CompoundTag group = saved.getCompound(key);
+            CompoundTag migrated = migrateAmmoGroup(nested, group);
+            if (migrated != group) {
+                if (updated == saved) {
+                    updated = saved.copy();
+                }
+                updated.put(key, migrated);
+            }
+        }
+        return updated;
+    }
 
     public static boolean shouldHandle(WeaponUnit weaponUnit) {
         if (weaponUnit == null || weaponUnit.getData() == null) {
