@@ -637,7 +637,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | `num_particles_flak` | MCH `NumParticlesFlak`：白烟数量，默认 3。 |
 | `flak_particles_diff` | MCH `FlakParticlesDiff`：破碎粒子速度散布（步枪约 0.1，反坦克约 0.6），默认 0.3。 |
 | `caliber` | 弹体口径（毫米），默认 `7.62`；RVP 炮口烟按此字段以 `45 mm` 分为灰色即时烟/白色延迟烟，殉燃炮口喷火也要求 `>=45 mm`。开启 `vehicle_impact_sparks` 后还控制命中火星的尺寸、数量与飞溅速度（视觉口径限制 1～200 mm）。不用于曳光宽度。 |
-| `vehicle_impact_sparks` | 布尔值，默认 `false`。穿甲弹填 `true`，HE 等高爆弹保持 `false`；只在弹体直接命中载具表面时产生飞溅火星，无额外命中闪光，跳弹及未造成伤害的接触也触发。用命中装甲碰撞盒的表面朝向和跳弹前来弹方向采样：以反射方向为中心，正面命中散射半角 60°，擦板命中逐渐收窄到 12°，朝板内的采样方向折回板外；使用真实几何入射角，不受伤害角度上限影响。近炸、爆炸波及、地面和生物命中不触发。与 `impact_particle` 独立，不推测武器名称、ID 或爆炸能力。服务端广播到命中点 192 格内，客户端每 tick 最多新增 160 颗火星；协议 29 要求双端更新。 |
+| `vehicle_impact_sparks` | 布尔值，默认 `false`。穿甲弹填 `true`，HE 等高爆弹保持 `false`；只在弹体直接命中载具表面时产生飞溅火星，无额外命中闪光，跳弹及未造成伤害的接触也触发。用命中装甲碰撞盒的表面朝向和跳弹前来弹方向采样：以反射方向为中心，正面命中散射半角 60°，擦板命中逐渐收窄到 12°，朝板内的采样方向折回板外；使用真实几何入射角，不受伤害角度上限影响。近炸、爆炸波及、地面和生物命中不触发。与 `impact_particle` 独立，不推测武器名称、ID 或爆炸能力。服务端广播到命中点 192 格内，客户端每 tick 最多新增 160 颗火星；联机时客户端和服务端须使用同版 RVP 模组。 |
 | `tracer_caliber` | 曳光/弹体视觉口径（毫米），默认回退 `caliber`，再回退 `7.62`；仅 RVP 弹体 Renderer 的曳光宽度消费。 |
 | `tracer_r` / `tracer_g` / `tracer_b` | **仅机枪**：曳光 `energySwirl` RGB，0–1。默认 `1` / `0.85` / `0.2`。 |
 | `tracer_length_scale` | 机枪曳光长度倍率，默认 `1.0`，有效范围 `0..8`；`0` 关闭曳光长度，非法值回退 `1.0`。 |
@@ -2615,9 +2615,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 3.1 武器站部件扩展
 
-**可越过竖直方向的飞机观瞄站**：部件 `type` 使用 `ywzj_rvp:optical_weapon`。
-它继承本体武器站，使用统一光学运动、实际视线和独立 C2S/S2C 快照；鼠标灵敏度与机械加速度有专用配置。机械仍受本车转速和范围约束。当前根权威包没有该部件类型实例，不能据代码已注册认定现有飞机已经切换。
-普通武器站继续使用原类型。详情见 [飞机观瞄吊舱与视角控制](../现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md)。
+**飞机观瞄站**：权威包沿用本体 `ywzj_vehicle:weapon`，不需要额外开关或站名单。固定翼站具有非空且非 `NONE` 的观瞄类型、启用 `with_focus_locker`，且扣除部件固定俯仰角后的范围越过 ±90° 时，默认进入 RVP 会话及双端单次机构推进；限位、转速、供电和损伤仍约束实际角。`crt_ui` 只指定 CRT 的显示配置，不是接管开关。完整条件与验收入口见 [飞机观瞄吊舱与视角控制](../现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md)。
 
 以下字段写在武器站**部件 JSON**内（`parts` 数组某部件的同级字段，由 `WeaponUnitPojoMixin` 注入）：
 
@@ -2627,7 +2625,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `rvp_fire_control_modes` | 预瞄圈火控三态**开放子集**（字符串数组，6 键循环只在此子集内轮转）：合法值仅 `auto`（自动锁预瞄圈）、`semi`（半自动叠加鼠标偏置）、`manual`（手动）三个，大小写不敏感、重复项自动去重，其余值一律视为非法。未配置或全非法值 = 三种全有（存量载具零变化）；子集不含半自动时，初始模式取数组首个合法项。写法对齐 `guidance_data.hitl_video_modes`。 | 未配置（三种全有） |
 | `rvp_rf_off_axis_deg` | `rvp_rf` 火控离轴限制（度）。机炮获得有效提前量解时按历史规则使用该值的 `0.1` 倍；RVP导弹的 `SEMI_AUTO` 双轴锁存及其他非机炮软修正使用原值。 | `10.0` |
 | `rvp_fire_control_off_axis_deg` | `rvp_ballistic_lead` 通用弹道提前量火控离轴限制（度），仅当前武器为RVP `machinegun` 且IR/EO/RF锁定链有效时生效；执行器按配置原值使用。 | `10.0` |
-| `rvp_disable_crt_effect` | 是否禁用 CRT 显示器特效。 | `false` |
+| `rvp_disable_crt_effect` | CRT 开镜时以 RVP CRT UI Lite 替换本体后处理，不关闭 CRT HUD；`crt_ui` 和 `crt_ui_operator` 在未显式设置时补 `true`。 | `false` |
 | `rvp_follow_parent_only_part_unit_ids` | 仅跟随父级部件旋转的部件 id 列表。 | `[]` |
 | `rvp_structure_bolt_bones` | 多挂点武器的**挂点骨骼名列表**。本体 `initStructureModel` 只为 `xTurnBone`（`structure_bone + "_barrel"`）构建**一个** Bolt，左右两侧挂架（如 `variable_agm_1_barrel` / `variable_agm_2_barrel`）只有第一个挂点有 Bolt，导致挂架渲染偏移到单侧。列出全部挂点骨骼后，`WeaponUnitDataMixin` 会自动跳过本体已处理的 `xTurnBone`，为其余骨骼计算偏移并**补充 Bolt**。 | `[]` |
 | `rvp_optical_sight_pivot` | 观瞄基准枢轴（`[x, y, z]`，**渲染模型骨块 pivot 像素值**，内部 `/16` 转方块单位）。默认观瞄位置 = `结构骨枢轴 + opticalSightOffset`；配置本字段后改为 `渲染骨枢轴/16 + opticalSightOffset`，用于“观瞄点相对某个渲染骨骼（如机枪观瞄镜）而非武器站结构骨枢轴”的场景（T84BM 机枪观瞄即以 `guanmiao` 骨骼为基准）。未配置时为 `null`（不生效）。 | `null` |
