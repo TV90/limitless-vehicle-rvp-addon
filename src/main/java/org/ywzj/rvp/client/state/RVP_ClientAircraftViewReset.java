@@ -13,6 +13,7 @@ import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.vehicle.control.InputHandler;
 
 /** 飞机离开观瞄时恢复座位默认前方，不沿用吊舱当前瞄准点。 */
 public final class RVP_ClientAircraftViewReset {
@@ -66,13 +67,15 @@ public final class RVP_ClientAircraftViewReset {
         local.playerLerpXRot = defaults.pitch();
         local.playerLerpYRot = defaults.yaw();
         local.playerLerpSteps = 0;
+        // 同步本体自由视角松键的回正目标，防止退出后重新拉回旧吊舱方向。
+        InputHandler.playerXRotO = defaults.pitch();
+        InputHandler.playerYRotO = defaults.yaw();
         local.playerLocalXRot = LocalVehiclePlayer.CAMERA_UPWARD_ANGLE;
         local.playerLocalYRot = seatYaw;
         local.mouseTurnedAfterScope = false;
         FirstPersonHandler.zRot = defaults.roll();
         // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
         RVP_ClientFocusLock.clear();
-        RVP_ClientOpticalSight.clearView();
         // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
         org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
                 toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());

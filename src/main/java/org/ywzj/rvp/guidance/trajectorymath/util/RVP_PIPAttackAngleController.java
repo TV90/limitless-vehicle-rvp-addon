@@ -90,6 +90,14 @@ public final class RVP_PIPAttackAngleController {
      */
     public static Result solveVelocityRequest(Vec3 velocity, RVP_AttackAngleState state, Vec3 request,
             RVP_AeroSteeringLimits limits, RVP_PropulsionMath.MotorState motor, double mass) {
+        // 调用共同反解，PIP、点制导和独立轨迹试算沿用完整单刻补偿。
+        return solveVelocityRequest(velocity, state, request, limits, motor, mass, 1.0);
+    }
+
+    /** @param pipResponseWeight 单刻惯量补偿的混合权重，范围 0～1，纯 PPN 为 0。 */
+    public static Result solveVelocityRequest(Vec3 velocity, RVP_AttackAngleState state, Vec3 request,
+            RVP_AeroSteeringLimits limits, RVP_PropulsionMath.MotorState motor, double mass,
+            double pipResponseWeight) {
         // 调用本项目输入判据；非攻角分支不应使用此控制器，坏输入按原求解器安全退化。
         if (!validDirection(velocity) || !validDirection(request)
                 || limits == null || !limits.attackAngleEnabled()) {
@@ -116,19 +124,28 @@ public final class RVP_PIPAttackAngleController {
                 double alpha = (low + high) * 0.5;
                 // 调用本类方向构造和前向试算，只读取现有模型；不写实体、载荷或发动机状态。
                 Vec3 candidate = directionAt(axis, tangent, alpha);
-                Vec3 predicted = predictSettledBody(velocity, candidate, limits, motor);
+                // 调用指定姿态的气动求解，候选不重复积分机头惯量。
+                var settled = RVP_AttackAngleModel.evaluateBody(velocity,
+                        RVP_AttackAngleState.fromDirection(candidate, 0), limits);
+                // 调用原始沿轴推力与共用预算，先识别合计饱和，避免追逐侧推折减后的角度差。
+                Vec3 powered = RVP_PropulsionMath.applyThrust(settled.velocity(), settled.bodyDirection(), motor, 1.0);
+                double forward = powered.dot(axis);
+                double lateral = powered.subtract(axis.scale(forward)).length();
+                boolean saturated = lateral > settled.lateralLimit(forward) + EPSILON;
+                // 调用正式推进公式，侧推仍在合计限幅之后按原 0.6 比例保留。
+                Vec3 predicted = RVP_PropulsionMath.applyAttackAngleThrust(settled.velocity(), settled, motor);
                 double turn = Math.atan2(predicted.dot(tangent), predicted.dot(axis));
-                if (turn < requestedTurn) low = alpha;
+                if (turn < requestedTurn && !saturated) low = alpha;
                 else high = alpha;
             }
         }
-        // 调用本类方向构造，取得达到请求所需的机头姿态；能力不足时自然饱和到攻角锥。
+        // 调用本类方向构造，不可达请求停在合计预算首次饱和处，不能继续顶向满攻角。
         Vec3 desiredBody = directionAt(axis, tangent, (low + high) * 0.5);
         Vec3 command;
         if (RVP_AttackAngleModel.INERTIA_ENABLED) {
-            // 调用共用增益和角度转换反解保留的双轴执行器，扣除上一 Tick 尚未消散的角速度。
+            // 调用现有惯量响应，按 PIP 权重逐步撤去单刻到位的补偿。
             double response = RVP_AttackAngleInertiaModel.response(speed, limits);
-            double gain = RVP_AttackAngleInertiaModel.rateResponse(mass);
+            double gain = Mth.lerp(1.0 - pipResponseWeight, RVP_AttackAngleInertiaModel.rateResponse(mass), 1.0);
             // 调用正式机头转角上限；逆解只能请求本刻舵面可提供的角速度，不能靠放大指令穿透限幅。
             double maxTurn = RVP_AttackAngleInertiaModel.maxTurnDeg(speed, limits);
             // 调用与前向执行器相同的等价角选择，保证跨极点时逆解与正式推进方向一致。
@@ -156,30 +173,24 @@ public final class RVP_PIPAttackAngleController {
         }
         // 调用真实攻角模型，以当前机头执行一次实际响应；与上面假定已达姿态的试算区分。
         var steering = RVP_AttackAngleModel.solve(velocity, state, command, limits, mass);
-        // 逆解超出可达域时，欧拉角外推可能跨越半球；补试同转弯平面的锥边指令，
-        // 仅选择更接近目标姿态的结果。两个试算都读取原始状态，绝不累计积分。
-        Vec3 saturatedCommand = directionAt(axis, tangent, Math.toRadians(limits.attackAngleLimitDeg()));
-        var saturated = RVP_AttackAngleModel.solve(velocity, state, saturatedCommand, limits, mass);
-        if (RVP_BallisticTrajectoryMath.angleBetween(saturated.bodyDirection(), desiredBody)
-                < RVP_BallisticTrajectoryMath.angleBetween(steering.bodyDirection(), desiredBody)) {
-            command = saturatedCommand;
-            steering = saturated;
+        if (pipResponseWeight > 0.0) {
+            // 调用锥边试算补足 PIP 的单刻响应，随接管收回指令，避免绕开 PPN 的惯量过渡。
+            Vec3 saturatedCommand = directionAt(axis, tangent, Math.toRadians(limits.attackAngleLimitDeg()));
+            if (pipResponseWeight < 1.0) {
+                saturatedCommand = RVP_BallisticTrajectoryMath.slerpDirection(command, saturatedCommand, pipResponseWeight);
+            }
+            var saturated = RVP_AttackAngleModel.solve(velocity, state, saturatedCommand, limits, mass);
+            if (RVP_BallisticTrajectoryMath.angleBetween(saturated.bodyDirection(), desiredBody)
+                    < RVP_BallisticTrajectoryMath.angleBetween(steering.bodyDirection(), desiredBody)) {
+                command = saturatedCommand;
+                steering = saturated;
+            }
         }
         // 调用实际姿态误差判据标记不可达请求，不能把理想反解当作已实现的转弯。
         boolean limited = RVP_BallisticTrajectoryMath.angleBetween(steering.bodyDirection(), desiredBody) > 1.0E-4;
-        // 调用本项目推力工具预估运动阶段额外转向；返回值只用于诊断，不提前施加推力。
-        Vec3 predicted = RVP_PropulsionMath.applyThrust(steering.velocity(), steering.bodyDirection(), motor, 1.0);
+        // 调用本项目共用推进工具，预测限幅后的实际速度，不提前向实体施加推力。
+        Vec3 predicted = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
         return new Result(steering, command, requestedVelocity, predicted, requestedTurn, limited);
-    }
-
-    /** 试算指定机头已可达时的气动力与沿机头推力，复用实际执行器以防公式漂移。 */
-    private static Vec3 predictSettledBody(Vec3 velocity, Vec3 body, RVP_AeroSteeringLimits limits,
-                                           RVP_PropulsionMath.MotorState motor) {
-        // 调用本项目攻角模型；起始和目标机头相同，单独隔离升力响应供攻角反解。
-        var steering = RVP_AttackAngleModel.evaluateBody(velocity,
-                RVP_AttackAngleState.fromDirection(body, 0), limits);
-        // 调用本项目推进公式，计入推力法向分量，避免动力段重复给足气动修正。
-        return RVP_PropulsionMath.applyThrust(steering.velocity(), steering.bodyDirection(), motor, 1.0);
     }
 
     /** 构造单位轴向与单位切向平面中的方向，支持有界外推而非只做内插。 */

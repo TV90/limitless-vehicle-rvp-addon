@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 修改文档、归档或切换引用 | [文档治理](规范/文档治理.md) | 文档职责、状态区分、迁移与检查方式 |
 | 添加或运行自动测试 | [RVP 测试分层规范](规范/测试分层.md) | L1 JUnit、L2 Forge GameTest 的适用范围、运行命令与通过条件 |
+| 接入或维护载具包资产 | [资产仓库与 Windows Junction 指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md) | 私有资产仓库权限、LFS、旧目录归档、目录联接与双仓库提交 |
 | 新增或修改配置字段 | [数据字段说明规范](规范/数据字段说明规范.md)、[参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 核对实际键名、单位、有效默认值、生效条件和调用方 |
 | 新增武器、改弹道或制导 | [火炮导弹火箭数据模型](<RVP武器数据模型/RVP 火炮导弹火箭武器数据模型文档.md>)、[武器类型注册](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java) | 当前注册 8 个公开类型；旧类型和旧键不作为新配置入口 |
 | 配置鱼雷、激光或目标指示吊舱 | [鱼雷](<RVP武器数据模型/RVP 鱼雷武器数据模型文档.md>)、[激光](<RVP武器数据模型/RVP 激光武器数据模型文档.md>)、[吊舱](<RVP武器数据模型/RVP 目标指示吊舱数据模型文档.md>) | 专用字段完整表按专题维护，使用实际 JSON 键；通用武器字段查参数手册 |
@@ -19,9 +20,11 @@
 
 ## 配置与验证依据
 
-- 载具包唯一权威副本为项目根 `limitless_vehicle/`，武器位于 `rvp/data/rvp/weapons/`，Gunner 位于 `rvp/data/rvp/gunner/`，炮火支援位于 `rvp/data/rvp/fire_support_profiles/`。`run/**` 下的载具包副本只作冒烟沙盒，不能提供部署现状或配置是否过期的判断依据。
+- 载具包唯一权威来源为私有仓库 [rvp-asset](https://github.com/fishking0721/rvp-asset) 的 `pack/`。主项目根 `limitless_vehicle/` 是指向该目录的 Windows Junction，构建与工具仍按原路径读取同一份文件，整个入口不由主项目 Git 跟踪。武器位于 `rvp/data/rvp/weapons/`，Gunner 位于 `rvp/data/rvp/gunner/`，炮火支援位于 `rvp/data/rvp/fire_support_profiles/`；资产改动在实际资产仓库根提交。
+- 下文“根权威包”均指上述联接目标。旧配置快照和自动验收仅适用于原资产基线，不能因目录接入而认定在新基线上重新通过。旧目录归档、`run/**` 沙盒及游戏安装副本都不能代替权威资产提供开发依据。
 - 当前配置按对应数据类、手动解析器和权威包核对；文档与已确认规则不一致时按规则修正文档，实现与规则不一致时登记下表核验。
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
+- 联机时客户端与服务端须使用同版 RVP 模组。当前 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `62`，不接受协议 `61` 的端点。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。
 
 构建入口在项目根执行，Java 17 要求见 [build.gradle](../build.gradle) 的工具链配置。以下为 Windows 本机环境示例，JDK 安装路径和短临时目录按实际环境调整：
@@ -44,8 +47,9 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 导弹制导职责与验收 | 第 0～4 批实现及自动验收已完成，代码提交 `9d6f2099`；联机 HUD、玩家声画和启用 SBW 的验证仍待实测 | [制导运行时](现状/弹体与制导/导弹制导运行时.md)、[实机待验清单](plan/2026-12-02/导弹制导实机待验清单.md) |
 | Gunner 配置 | [加载器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/GunnerProfileManager.java)读取 `gunner/`；[编译器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)只接受 schema v2；根包当前 11 个 Profile、18 种注册行为 | [分类索引](现状/Gunner与无人载具/README.md)、[配置指南](现状/Gunner与无人载具/Gunner_JSON配置指南.md) |
 | 公共固定翼飞控 | 公共实现和接入存在；[Gunner 开关](../src/main/java/org/ywzj/rvp/entity/gunner/flight/RVP_GunnerFlightOptions.java)与 [UAV 开关](../src/main/java/org/ywzj/rvp/uav/RVP_UavFlightOptions.java)默认关闭新分支 | [公共飞控与执行器](现状/Gunner与无人载具/公共固定翼飞控与执行器.md) |
+| 飞机观瞄吊舱 | 符合条件的固定翼普通站默认接入 RVP 会话与双端机构单次推进；本体保留座位、骨骼和目标角同步。双座、子武器联动及远端显示待实机联机验收 | [飞机观瞄吊舱与视角控制](现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md) |
 | 损伤与骨骼模块 | 模块定义及运行态见 [BoneModuleType](../src/main/java/org/ywzj/rvp/vehicle/BoneModuleType.java)和 [RVP_BoneModuleStateTable](../src/main/java/org/ywzj/rvp/vehicle/RVP_BoneModuleStateTable.java)；累计、分档与维修分别处理 | [伤害倍率与爆炸](现状/弹体与制导/伤害倍率与爆炸.md)、[雷达引擎与模块](现状/载具与部件/雷达引擎与骨骼模块.md)、[快速维修](现状/载具与部件/快速维修.md) |
-| 远距载具渲染 | 当前可见性规则见 [RVP_RemoteVehicleVisibilityPolicy](../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)及[回归测试](../src/test/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicyTest.java)；协议 59，A～E 及尾迹后续全部验收于 2026-12-02 经用户确认通过 | [远距渲染与调参](现状/渲染与声音/载具超远距离渲染与调参.md)、[已验收计划归档](归档/plan/2026-12-02/超视距载具与普通弹体渲染最小修复计划.md) |
+| 远距载具渲染 | 当前可见性规则见 [RVP_RemoteVehicleVisibilityPolicy](../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)及[回归测试](../src/test/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicyTest.java)；A～E 及尾迹后续全部验收于 2026-12-02 经用户确认通过 | [远距渲染与调参](现状/渲染与声音/载具超远距离渲染与调参.md)、[已验收计划归档](归档/plan/2026-12-02/超视距载具与普通弹体渲染最小修复计划.md) |
 | 特效调参 | F8、`/rvptune` 与调参页面有生产入口，见 [RVP_TuningClient](../src/main/java/org/ywzj/rvp/client/tuning/RVP_TuningClient.java)；程序大爆炸预览不能据此认定已接真实车辆爆炸 | [游戏内调参工具](现状/渲染与声音/游戏内调参工具.md) |
 | 武器发射声 | 当前 display 参数读取 `sounds.fire`、`sounds.fire_far` 和 `fire_sound`，见 [RVP_DisplayFireSound](../src/main/java/org/ywzj/rvp/config/RVP_DisplayFireSound.java)；[默认声策略](../src/main/java/org/ywzj/rvp/client/RVP_WeaponFireSoundPolicy.java)关闭按类型自动接管 | [声音距离与播放列表](现状/渲染与声音/声音距离与播放列表.md)、[HBM 资产清单](现状/渲染与声音/HBM资产来源与清单.md) |
 
@@ -65,10 +69,12 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 吊舱方块标记命中条件 | 吊舱现行说明约定命中方块后记录标记 | [RVP_TargetingPodWeapon](../src/main/java/org/ywzj/rvp/weapon/core/RVP_TargetingPodWeapon.java)的 `performBlockMark` 在射线 MISS 时取射线终点，随后仍调用 `markBlock`。待确认是否允许未命中时标记终点；当前保留命中约定，不据此放宽规则 |
 | 空中投送阶段约定 | 历史技术指南约定 `air_strike` 主阶段 `base_multiplier: 1.0` | 当前解析、请求校验与通用调度未见对单阶段和倍率 `1.0` 的专用强制校验。需确认历史约定是否继续作为强制规则，再决定修正实现或说明；配置作者的现行说明见[炮火支援指南](配置/炮火支援.md) |
 | GPS 雷达上行首次调度 | 已启用且归属匹配的 GPS 上行应按间隔更新实体和虚拟目标 | [上行管理器](../src/main/java/org/ywzj/rvp/weapon/gps/RVP_GPSRadarUplinkManager.java)两条路径对未记录时间取 `Long.MIN_VALUE` 后直接相减，正常非负 gameTime 首次计算会溢出为负并被间隔门跳过。待修复调度并补边界验证；文档不据存在更新方法就声称上行已可用 |
+| 光学 TV／ATV 的虚拟中段准入 | [虚拟中段现状说明](现状/弹体与制导/导弹虚拟中段弹道.md#1-运行链)记载支持全部正式导弹制导类型 | [导弹实体](../src/main/java/org/ywzj/rvp/entity/projectile/RVP_MissileEntity.java#L138)的 `tryEnterVirtualMidcourse()` 会提前跳过光学 TV 和 ATV。待确认光学弹的准入规则，再核对显式开启虚拟中段后的实际行为 |
 | 维修高度限制 | `require_max_altitude` 的既有用途为离地高度上限 | [维修触发](../src/main/java/org/ywzj/rvp/maintenance/server/RVP_MaintenanceRuntimeManager.java)实际比较载具 Y 减世界最小建造高度，没有读取地表。待确认并修复高度参照；负值关闭限制不受该分歧影响 |
-| 飞机连续光学武器站列装 | 代码能力、权威包已配置与实机验证须分别说明 | 连续光学武器站和独立视线网络已有生产代码，但当前根包没有 `ywzj_rvp:optical_weapon` 条目；j10c/fa18f 仍使用原站类型。是否切换现有观瞄站需单独确认，见[现状说明](现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md) |
+| 末段搜索移交测试的目标一致性 | 末段捕获后的实际目标实体及目标点应与测试输入一致 | `terminalSearchHandsOffOnce` 在[早期验证批次](实施记录/2026-12-07/普通吊舱动态基座与有限轴修复验证.md#l2)已因“实体目标或目标点错误”失败，在[固定翼机构单次推进的 59 条批次](现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md#6-代码与验证状态)仍为唯一失败。待单独隔离世界输入和实际目标状态后确认原因，不能将全量 L2 记为通过 |
 | HITL 转速原始值与类型 | 配置值须能由实际字段类型表达，不能把原始 JSON 当作生效结果 | 根包三种 HITL_CLOS_TV 配置 `hitl_max_turn_deg_per_tick: 2.5`，当前 [HITL 数据模型](../src/main/java/org/ywzj/rvp/weapon/data/RVP_GuidanceDataHITL.java)和活动配置使用整数。待确认应取整数参数还是支持浮点；未改代码或权威配置 |
 | PIP／PPN 批量对照构建接线 | 文档复现命令必须有实际构建读取方 | [build.gradle](../build.gradle)未注册旧 `guidanceManeuverComparison`，也未读取 `projectileGuidance`。矩阵、评分器与基线脚本存在，不能声称旧命令可复现当前矩阵，见[现状对照说明](现状/弹体与制导/PIP与PPN连续机动对照.md) |
+| PPN 专项回放的输入与接管覆盖 | [PPN 专项回放](../src/test/resources/projectile-ppn-simulation/README.md)读取根目录权威包。ARH/AIR 在自主捕获后才进入 PPN | 两条 AIM-120D 场景引用 `rvp:f16_aim120d`，当前权威包缺对应文件，整目录导出触发 `NoSuchFileException`。[回放目标脚本](../src/test/java/org/ywzj/rvp/entity/projectile/RVP_ProjectileEntitySimulation.java#L162)提供实体意图，原样运行的 ARH/AIR 场景缺少捕获事件，预测段仍走 PIP。待确认替代武器 ID 和捕获输入的复现方式 |
 | 发射声采样文件 | 声音事件与实际采样须同时存在 | 当前权威包 `rvp:missile_start_med` 登记的三条采样文件缺失，见[声音资源核查](现状/渲染与声音/声音距离与播放列表.md)。待确认补文件或调整登记，不以事件存在替代可播放结论 |
 | 干扰物轮间隔 | `launch_interval_tick` 约定相邻发射轮的 Tick 间隔 | [状态机](../src/main/java/org/ywzj/rvp/countermeasure/RVP_CountermeasureStateMachine.java)每 Tick 先递减并返回，回零后的下一 Tick 才发射，因此配置 4 时相邻轮实际间隔 5 Tick。待确认并修复计时边界；保留字段间隔约定 |
 | 弹体场景自动验收入口 | 构建执行、测试入口存在与场景断言实际执行必须分别说明 | [RVP_ProjectileInertiaSimulationTest](../src/test/java/org/ywzj/rvp/projectile/simulation/RVP_ProjectileInertiaSimulationTest.java)的动态测试工厂整段被注释，原 14 个场景与 4 个捕获补充用例不被当前默认 test/build 发现，私有断言仍保留。待确认是否恢复入口；回放导出不代替这些断言 |

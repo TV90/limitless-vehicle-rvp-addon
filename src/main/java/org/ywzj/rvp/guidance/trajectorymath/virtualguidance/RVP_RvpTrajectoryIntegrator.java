@@ -163,9 +163,9 @@ public final class RVP_RvpTrajectoryIntegrator implements RVP_VirtualTrajectoryI
         if (parameters.propulsion()) {
             if (tick >= parameters.ignitionTick()) {
                 boolean burning = tick - parameters.ignitionTick() <= parameters.motorBurnTime();
-                // 调用本项目推进和二次阻力公式；推力沿独立机头轴，重力零值保持零。
-                velocity = RVP_PropulsionMath.applyThrust(velocity, steering.bodyDirection(),
-                        new RVP_PropulsionMath.MotorState(burning, parameters.thrust(), parameters.mass()), 1.0);
+                // 调用本项目攻角推进和二次阻力公式，让独立试算的推进与其 PIP 预测使用同一合计上限。
+                velocity = RVP_PropulsionMath.applyAttackAngleThrust(velocity, steering,
+                        new RVP_PropulsionMath.MotorState(burning, parameters.thrust(), parameters.mass()));
                 velocity = RVP_QuadraticAirDrag.apply(velocity, parameters.dragCoefficient(),
                         parameters.mass(), parameters.altitudeDragFactor());
                 velocity = velocity.add(0.0, parameters.gravity(), 0.0);

@@ -25,6 +25,7 @@ import org.ywzj.rvp.config.VehicleUIPresetCache;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.client.state.RVP_ClientFcsState;
+import org.ywzj.rvp.client.state.RVP_ClientFocusLock;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_FocusLockAim;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
@@ -218,8 +219,6 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
 
     public void renderCrosshair(GuiGraphics guiGraphics, float partialTick, AbstractVehicle vehicle) {
         if (vehicle.getOwnOperatorUnit(LocalVehiclePlayer.instance.getPlayer()) instanceof WeaponUnit weaponUnit) {
-            // 调用屏幕固定位置的吊舱状态提示，不随枪炮弹着点移出画面。
-            renderOpticalStatus(weaponUnit, guiGraphics, color);
             RVP_LaserRangefinderClient.Readout laser = RVP_LaserRangefinderClient.usesMode(weaponUnit)
                     ? RVP_LaserRangefinderClient.readout(weaponUnit) : null;
             RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
@@ -274,7 +273,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                             25, 28, color);
                     // 焦点锁定
                     if (weaponUnit.withFocusLocker()) {
-                        Vec3 focusLockPos = weaponUnit.getFocusLockPos();
+                        Vec3 focusLockPos = RVP_ClientFocusLock.focusTarget(weaponUnit);
                         if (focusLockPos != null) {
                             poseStack.pushPose();
                             {
@@ -334,8 +333,6 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                                               float partialTick, AbstractVehicle vehicle) {
         // 调用本体当前武器站解析，修正只作用于本地观瞄焦点。
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
-        // 调用同一状态提示，无 UI 预设的本体 CRT 也能说明真实吊舱限制。
-        renderOpticalStatus(weaponUnit, graphics, 0x55ff55);
         RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
         if (reticle != null) {
             renderConfiguredScope(graphics, partialTick, weaponUnit, reticle);
@@ -372,7 +369,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             }
             return;
         }
-        if (weaponUnit == null || weaponUnit.getFocusLockPos() == null
+        if (weaponUnit == null || RVP_ClientFocusLock.focusTarget(weaponUnit) == null
                 || weaponUnit.getOpticalSightType() != WeaponUnitData.OpticalSightType.CRT) {
             // 调用本体原绘制；光学瞄具遮罩始终留在屏幕中心，不受 CRT 落点修正影响。
             overlay.renderCrosshair(graphics, partialTick, vehicle);
@@ -580,22 +577,6 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         } finally {
             poseStack.popPose();
         }
-    }
-
-    /** 吊舱提示固定在屏幕中心旁；只改新版吊舱，普通站不显示新文字。 */
-    private static void renderOpticalStatus(WeaponUnit unit, GuiGraphics graphics, int color) {
-        if (!(unit instanceof org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit optical)) return;
-        // 调用实际执行阶段，焦点存在不等于机械已经到位。
-        String text = switch (optical.motionPhase()) {
-            case LIMITED -> "已到限位";
-            case FROZEN -> "吊舱无法转动";
-            case REORIENTING -> "吊舱调整转轴";
-            case TRACKING -> "吊舱转动中";
-            default -> "";
-        };
-        var mc = Minecraft.getInstance();
-        if (!text.isEmpty()) graphics.drawString(mc.font, text,
-                mc.getWindow().getGuiScaledWidth() / 2 + 25, mc.getWindow().getGuiScaledHeight() / 2 + 52, color);
     }
 
     /**

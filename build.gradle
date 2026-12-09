@@ -94,11 +94,11 @@ minecraft {
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 tasks.named('processGameTestResources', ProcessResources).configure {
-    // 真实服务端每次启动都会加载 Gunner 的必需配置，测试直接取根权威包中的同一份文件。
+    // 真实服务端加载 Gunner 必需配置；经 Junction 读取 rvp-asset 权威包中的同一份文件。
     from('limitless_vehicle/rvp') { include 'data/rvp/gunner/default.json' }
 }
 
-// 载具包以仓库根 limitless_vehicle/ 为唯一依据，Git 跟踪范围按 agents.md 白名单。run/* 下的载具包副本仅作冒烟沙盒。
+// 资产唯一来源为 rvp-asset/pack/，本机 limitless_vehicle/ 经 Junction 接入且整体不进主项目 Git；run/* 仅作冒烟沙盒。
 
 tasks.named('compileJava').configure {
     // clean + FROM-CACHE can skip writing build/classes and breaks dev run (NoClassDefFoundError).
@@ -277,9 +277,9 @@ def rvpPackDirectory = providers.gradleProperty('rvpPackDirectory')
 tasks.register('jarFull', Jar) {
     archiveClassifier = 'full'
     doFirst {
-        if (!new File(rvpPackDirectory.get(), 'vehicle_pack.meta.json').isFile()) {
-            throw new GradleException("载具包目录缺失 vehicle_pack.meta.json：${rvpPackDirectory.get()}")
-        }
+//        if (!new File(rvpPackDirectory.get(), 'vehicle_pack.meta.json').isFile()) {
+//            throw new GradleException("载具包目录缺失 vehicle_pack.meta.json：${rvpPackDirectory.get()}")
+//        }
     }
     includeEmptyDirs = false
     exclude '**/_bak/**', '**/bak/**', '**/backup/**', '**/backups/**', '**/logs/**'

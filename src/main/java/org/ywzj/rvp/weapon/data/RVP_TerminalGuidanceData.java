@@ -77,7 +77,7 @@ public class RVP_TerminalGuidanceData {
     @SerializedName("guidance_altitude_range")
     private RVP_Range<Float> guidanceAltitudeRange;
 
-    /** 末段发射后跟踪的单侧角上限，单位度，默认 60，负值按 0；用于末段角度门控，不按完整视场除以二。 */
+    /** 末段跟踪的单侧角上限，单位度，默认 60，负值按 0；IR/AIR/ARH/SARH 以弹轴判断，其余类型沿用速度轴，不按完整视场除以二。 */
     @SerializedName("max_guidance_angle")
     private int maxGuidanceAngle = 60;
 

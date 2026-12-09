@@ -6,6 +6,9 @@ import org.ywzj.rvp.weapon.data.RVP_ProjectileData;
 /** RVP 推进弹体的燃烧阶段、推力、质量与速度增量共享计算。 */
 public final class RVP_PropulsionMath {
 
+    /** 气动与推力合计限幅后，发动机侧向速度增量的保留比例。 */
+    private static final double LATERAL_THRUST_RETENTION = 0.6D;
+
     /** 工具类不允许实例化。 */
     private RVP_PropulsionMath() {
     }
@@ -93,5 +96,38 @@ public final class RVP_PropulsionMath {
         }
         return velocity.add(thrustDirection.normalize().scale(
                 accelerationPerTick(state.thrust(), state.mass()) * tickFraction));
+    }
+
+    /**
+     * 合并气动与推力的侧向变化，限幅后折减有效侧推，再把推力增量写入实际运动速度。
+     *
+     * @param velocity 运动阶段实际速度，可能已包含风漂等外部变化
+     * @param steering 本 Tick 提交的攻角结果及转向预算
+     * @param motor 本 Tick 用于实际推进或试算的发动机快照
+     * @return 追加受限推力后的速度，燃尽时保持原输入
+     */
+    public static Vec3 applyAttackAngleThrust(Vec3 velocity, RVP_AttackAngleSolution steering, MotorState motor) {
+        Vec3 steered = steering.velocity();
+        // 调用既有推力入口，沿用点火、质量、有限值和推力方向校验。
+        Vec3 powered = applyThrust(steered, steering.bodyDirection(), motor, 1.0);
+        if (powered == steered) return velocity;
+
+        if (Double.isFinite(steering.maxLateralStep())) {
+            Vec3 incoming = steering.incomingVelocity();
+            Vec3 axis = incoming.scale(1.0 / incoming.length());
+            double forwardSpeed = powered.dot(axis);
+            Vec3 forward = axis.scale(forwardSpeed);
+            Vec3 lateral = powered.subtract(forward);
+            // 调用共用合计预算，使 PIP 反解在与实际推进相同的位置识别饱和。
+            double lateralLimit = steering.lateralLimit(forwardSpeed);
+            double lateralSpeed = lateral.length();
+            if (lateralSpeed > lateralLimit) {
+                powered = forward.add(lateral.scale(lateralLimit / lateralSpeed));
+            }
+            // 以只追加前向推力的速度为基准，保留气动转向与前向推力。
+            Vec3 forwardOnly = steered.add(axis.scale(forwardSpeed - steered.dot(axis)));
+            powered = forwardOnly.lerp(powered, LATERAL_THRUST_RETENTION);
+        }
+        return velocity == steered ? powered : velocity.add(powered.subtract(steered));
     }
 }

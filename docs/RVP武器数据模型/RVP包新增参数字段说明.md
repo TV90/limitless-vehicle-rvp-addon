@@ -29,7 +29,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 
 运行时路径约定：
 
-- 开发与诊断的唯一权威载具包：项目根 `limitless_vehicle/rvp/`；`run/**` 只作冒烟沙盒。
+- 开发与诊断的唯一权威来源：`rvp-asset/pack/`；主包通过项目根 `limitless_vehicle/rvp/` Junction 入口读取，资产改动在资产仓库提交。`run/**` 只作冒烟沙盒，接入方法见[Windows 联接指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)。
 - 运行时载具包目录：`.minecraft/limitless_vehicle/rvp/`
 - 武器 JSON：`data/rvp/weapons/<id>.json`（资源 ID 为 `rvp:<id>`）
 - 显示配置：`assets/rvp/display/weapon/<id>.json`
@@ -663,7 +663,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | `num_particles_flak` | MCH `NumParticlesFlak`：白烟数量，默认 3。 |
 | `flak_particles_diff` | MCH `FlakParticlesDiff`：破碎粒子速度散布（步枪约 0.1，反坦克约 0.6），默认 0.3。 |
 | `caliber` | 弹体口径（毫米），默认 `7.62`；RVP 炮口烟按此字段以 `45 mm` 分为灰色即时烟/白色延迟烟，殉燃炮口喷火也要求 `>=45 mm`。开启 `vehicle_impact_sparks` 后还控制命中火星的尺寸、数量与飞溅速度（视觉口径限制 1～200 mm）。不用于曳光宽度。 |
-| `vehicle_impact_sparks` | 布尔值，默认 `false`。穿甲弹填 `true`，HE 等高爆弹保持 `false`；只在弹体直接命中载具表面时产生飞溅火星，无额外命中闪光，跳弹及未造成伤害的接触也触发。用命中装甲碰撞盒的表面朝向和跳弹前来弹方向采样：以反射方向为中心，正面命中散射半角 60°，擦板命中逐渐收窄到 12°，朝板内的采样方向折回板外；使用真实几何入射角，不受伤害角度上限影响。近炸、爆炸波及、地面和生物命中不触发。与 `impact_particle` 独立，不推测武器名称、ID 或爆炸能力。服务端广播到命中点 192 格内，客户端每 tick 最多新增 160 颗火星；协议 29 要求双端更新。 |
+| `vehicle_impact_sparks` | 布尔值，默认 `false`。穿甲弹填 `true`，HE 等高爆弹保持 `false`；只在弹体直接命中载具表面时产生飞溅火星，无额外命中闪光，跳弹及未造成伤害的接触也触发。用命中装甲碰撞盒的表面朝向和跳弹前来弹方向采样：以反射方向为中心，正面命中散射半角 60°，擦板命中逐渐收窄到 12°，朝板内的采样方向折回板外；使用真实几何入射角，不受伤害角度上限影响。近炸、爆炸波及、地面和生物命中不触发。与 `impact_particle` 独立，不推测武器名称、ID 或爆炸能力。服务端广播到命中点 192 格内，客户端每 tick 最多新增 160 颗火星；联机时客户端和服务端须使用同版 RVP 模组。 |
 | `tracer_caliber` | 曳光/弹体视觉口径（毫米），默认回退 `caliber`，再回退 `7.62`；仅 RVP 弹体 Renderer 的曳光宽度消费。 |
 | `tracer_r` / `tracer_g` / `tracer_b` | **仅机枪**：曳光 `energySwirl` RGB，0–1。默认 `1` / `0.85` / `0.2`。 |
 | `tracer_length_scale` | 机枪曳光长度倍率，默认 `1.0`，有效范围 `0..8`；`0` 关闭曳光长度，非法值回退 `1.0`。 |
@@ -1532,7 +1532,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `lock_target_distance_range` | 载具火控锁定时，与制导目标点/记忆点的距离范围（格）。 | `RVP_Range<Float>` | `null` |
 | `lock_altitude_range` | 载具火控锁定时，与制导目标点/记忆点的离地高度范围（格）。支持并集区间。 | `RVP_Range<Float>` | `null` |
 | `enable_ir_hmd` | 是否启用红外弹头瞄。当前仅红外系弹药使用。 | `boolean` | `true` |
-| `max_guidance_angle` | 发射后导引头最大跟踪角（单侧角度，度）。**HITL 人手直控弹（2026-09-10 起）**：指令超出此锥角时不再整 tick 拒绝转向，而是把指令钳制到锥角边缘贴边尽量转（绕大圈回打不再被"掰走"）；自动制导弹保持原拒绝规则。 | `int` | `60` |
+| `max_guidance_angle` | 发射后最大跟踪角（单侧角度，度）。IR/AIR/ARH/SARH 的持续跟踪和执行前检查以弹头方向为轴；GPS、电视、SACLOS、驾束及人工操控沿用速度轴。HITL 人手直控指令超角时钳制到锥边，自动制导超角仍拒绝。此角不提高气动 G 或攻角上限。 | `int` | `60` |
 | `scan_interval_tick` | 消费该字段的主段导引头使用的扫描间隔（Tick）。显式值最小为 1，缺省的有效值为 2；各导引头的开机及捕获条件分别判断。 | `Integer` | `null` |
 | `max_lock_angle` | 导引头搜索视场角（完整 FOV，度）。用于“开机但未锁定”的扫描阶段。 | `int` | `5` |
 | `max_off_axis_lock_angle` | 锁定后允许保持的最大离轴角（单侧角度，度）；未配置时发射包线回退为 `max_guidance_angle`。 | `Integer` | `null`（有效回退通常为 `60`） |
@@ -1540,7 +1540,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `predict_target_pos` | 是否启用比例制导/预测拦截。 | `boolean` | `false` |
 | `predict_target_pos_gain` | 比例制导增益系数（收敛速度）。 | `float` | `3.0` |
 | `predict_target_pos_start_tick` | 预测制导生效的起始 tick（发射后多久才开始预测）。 | `int` | `10` |
-| `ppn_lead_feedforward_ticks` | 实体 PPN 前置前馈的退坡时间窗（Tick）。相遇解剩余时间大于本值时前馈保持全额，降到 1/3 时归零；`0` 关闭前馈、退回纯 PPN。仅 IR/AIR/ARH/SARH 的实体 PPN 分支生效，不提高 G/攻角/机头转速预算。 | `float` | `10` |
+| `ppn_lead_feedforward_ticks` | 有效实体寻的由 PIP 接管至 PPN 的持续时间（飞行 Tick）。IR/SARH 从首次有效寻的计时，ARH/AIR 从实际自主捕获后的首次有效寻的计时。PIP 权重从 1 平滑降至 0，普通高抛弹在捕获后的同一窗口内收回 PIP 辅助瞄点的高度。窗口结束后持续 PPN。`0` 表示立即接管。 | `float` | `10` |
 | `max_lateral_accel` | 最大横向加速度的配置占位，默认 `0`。当前仅进入活动制导配置，运动链未读取该值。 | `float` | `0` |
 | `top_attack_height` | 攻顶最大高度；`null` 为不启用，可填负数（如潜射武器）。 | `Float` | `null` |
 | `loft_height_above_target` | 空空高抛（loft）高度 = **目标高度 + 本值**（格）；`> 0` 启用，默认 `0` 禁用。瞄准点垂直塑形叠加在现有比例引导（预测拦截）之上：远距满偏置爬向目标上方并跟随目标升降（动对动），水平距离进入退坡区间后按 smoothstep 平滑归零、末端原生比例引导无缝接管。与 `top_attack_height` 互斥建议同时只配一个，同配时 loft 优先（恢复预测拦截可用性）。ARH/AIR 截获后（自主导引头接管）不施加。适用所有制导类型（SARH/ARH/AIR/GPS/IR），现役弹未配零变化。 | `float` | `0` |
@@ -2616,6 +2616,8 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 2.15 观瞄 CRT 语法糖与射弹原点分离
 
+`rvp_scope_reticle` CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。
+
 **`optical_sight_type` CRT 语法糖（2026-10-14/20，解析期归一）**：武器条目 `optical_sight_type` 支持两个非枚举糖值——
 `crt_ui`：关闭 CRT 屏幕后处理、保留 CRT 观瞄 HUD（不改写会因本体枚举无此值静默退化为 1x1 小点）；
 `crt_ui_operator`：在 `crt_ui` 基础上自动补 `rvp_optical_sight_follow_pitch: true`，让开镜相机挂点走炮口骨（xTurnGroup）跟随炮管俯仰（对齐本体 operator 的位置行为）。两者解析期均落成合法值 `"crt"`。
@@ -2775,6 +2777,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 3.1 武器站部件扩展
 
+**飞机观瞄站**：权威包沿用本体 `ywzj_vehicle:weapon`，不需要额外开关或站名单。固定翼站具有非空且非 `NONE` 的观瞄类型、启用 `with_focus_locker`，且扣除部件固定俯仰角后的范围越过 ±90° 时，默认进入 RVP 会话及双端单次机构推进；限位、转速、供电和损伤仍约束实际角。`crt_ui` 只指定 CRT 的显示配置，不是接管开关。完整条件与验收入口见 [飞机观瞄吊舱与视角控制](../现状/Gunner与无人载具/飞机观瞄吊舱与视角控制.md)。
 武器站观瞄字段可以写在载具 `parts[]` 对应的武器站对象内。
 
 | 字段 | 默认值 | 生效条件 |
@@ -2798,7 +2801,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `rvp_fire_control_modes` | 预瞄圈火控三态**开放子集**（字符串数组，6 键循环只在此子集内轮转）：合法值仅 `auto`（自动锁预瞄圈）、`semi`（半自动叠加鼠标偏置）、`manual`（手动）三个，大小写不敏感、重复项自动去重，其余值一律视为非法。未配置或全非法值 = 三种全有（存量载具零变化）；子集不含半自动时，初始模式取数组首个合法项。写法对齐 `guidance_data.hitl_video_modes`。 | 未配置（三种全有） |
 | `rvp_rf_off_axis_deg` | `rvp_rf` 火控离轴限制（度）。机炮获得有效提前量解时按历史规则使用该值的 `0.1` 倍；RVP导弹的 `SEMI_AUTO` 双轴锁存及其他非机炮软修正使用原值。 | `10.0` |
 | `rvp_fire_control_off_axis_deg` | `rvp_ballistic_lead` 通用弹道提前量火控离轴限制（度），仅当前武器为RVP `machinegun` 且IR/EO/RF锁定链有效时生效；执行器按配置原值使用。 | `10.0` |
-| `rvp_disable_crt_effect` | 是否禁用 CRT 显示器特效。 | `false` |
+| `rvp_disable_crt_effect` | CRT 开镜时以 RVP CRT UI Lite 替换本体后处理，不关闭 CRT HUD；`crt_ui` 和 `crt_ui_operator` 在未显式设置时补 `true`。 | `false` |
 | `rvp_follow_parent_only_part_unit_ids` | 仅跟随父级部件旋转的部件 id 列表。 | `[]` |
 | `rvp_structure_bolt_bones` | 多挂点武器的**挂点骨骼名列表**。本体 `initStructureModel` 只为 `xTurnBone`（`structure_bone + "_barrel"`）构建**一个** Bolt，左右两侧挂架（如 `variable_agm_1_barrel` / `variable_agm_2_barrel`）只有第一个挂点有 Bolt，导致挂架渲染偏移到单侧。列出全部挂点骨骼后，`WeaponUnitDataMixin` 会自动跳过本体已处理的 `xTurnBone`，为其余骨骼计算偏移并**补充 Bolt**。 | `[]` |
 | `rvp_optical_sight_pivot` | 观瞄基准枢轴（`[x, y, z]`，**渲染模型骨块 pivot 像素值**，内部 `/16` 转方块单位）。默认观瞄位置 = `结构骨枢轴 + opticalSightOffset`；配置本字段后改为 `渲染骨枢轴/16 + opticalSightOffset`，用于“观瞄点相对某个渲染骨骼（如机枪观瞄镜）而非武器站结构骨枢轴”的场景（T84BM 机枪观瞄即以 `guanmiao` 骨骼为基准）。未配置时为 `null`（不生效）。 | `null` |

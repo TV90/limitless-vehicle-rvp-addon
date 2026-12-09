@@ -5,6 +5,8 @@ import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -21,6 +23,14 @@ public class RVP_GuidanceData {
     /** 允许操作手观察弹载画面，无单位，默认 false；仅 TV/ATV 光学导弹使用，观察不授予手动操控权。 */
     @SerializedName("allow_missile_view")
     private boolean allowMissileView;
+
+    /** 弹头观察的可选画面模式，无单位，默认 null（读取为空列表，沿用原画面配置）；仅允许观察的 TV/ATV 使用，首项作为默认模式。 */
+    @SerializedName("missile_view_video_modes")
+    private List<String> missileViewVideoModes;
+
+    /** 弹头观察的固定倍率，单位倍，默认 0；非有限值或负值按 0，0 允许原范围滚轮缩放，正值仅在光学弹头观察时固定倍率。 */
+    @SerializedName("missile_view_fixed_zoom")
+    private float missileViewFixedZoom;
 
     /** TV/ATV 图像锁定的最低置信度，无单位，默认 0.65；读取限制为 0.05～1，非有限值回退 0.65，仅光学识别锁定生效。 */
     @SerializedName("recognition_lock_threshold")
@@ -48,6 +58,14 @@ public class RVP_GuidanceData {
     }
 
     public boolean allowsMissileView() { return allowMissileView; }
+
+    public List<String> getMissileViewVideoModes() {
+        return missileViewVideoModes == null ? List.of() : Collections.unmodifiableList(missileViewVideoModes);
+    }
+
+    public float getMissileViewFixedZoom() {
+        return Float.isFinite(missileViewFixedZoom) ? Math.max(0f, missileViewFixedZoom) : 0f;
+    }
 
     public float getRecognitionLockThreshold() {
         return Float.isFinite(recognitionLockThreshold) ? Math.max(0.05f, Math.min(1f, recognitionLockThreshold)) : 0.65f;
@@ -83,7 +101,7 @@ public class RVP_GuidanceData {
     @SerializedName("enable_ir_hmd")
     private boolean enableIrHmd = true;
 
-    /** 发射后导引头跟踪的单侧角上限，单位度，默认 60，负值按 0；用于主段角度门控及相应手控指令钳制，不按完整视场除以二。 */
+    /** 发射后跟踪的单侧角上限，单位度，默认 60，负值按 0；IR/AIR/ARH/SARH 以弹轴判断，GPS/人工指令沿用速度轴；不按完整视场除以二。 */
     @SerializedName("max_guidance_angle")
     private int maxGuidanceAngle = 60;
 
@@ -117,7 +135,7 @@ public class RVP_GuidanceData {
     /**
      * 自动实体拦截开关，无单位，默认 false；IR/AIR/ARH/SARH 导弹在有效实体观测下使用 PPN。
      * 高抛段按原退坡权重保留 PIP 路线并交给 PPN；其他原有 PIP 路径保持预测点语义。
-     * 仍受起始 Tick、诱饵、二脉冲等待、距离和角度门控限制，不改变目标捕获能力。
+     * 仍受起始 Tick、诱饵、距离和角度门控限制；ARH/AIR 自主捕获前使用中段 PIP。
      */
     @SerializedName("predict_target_pos")
     private boolean predictTargetPos = false;
@@ -145,9 +163,10 @@ public class RVP_GuidanceData {
     private int predictTargetPosStartTick = 10;
 
     /**
-     * 实体 PPN 前置前馈的退坡时间窗，单位 Tick，默认 10，非有限值或负值按 0。
-     * 仅有效实体观测下的 IR/AIR/ARH/SARH PPN 分支生效，末段继承主段；剩余相遇时间大于本值时全额前馈，降到本值的 1/3 时归零。
-     * 0 关闭前馈，不提高 G、攻角或机头转速预算。
+     * 实体寻的从 PIP 平滑接管至 PPN 的持续时间，单位飞行 Tick，默认 10，非有限值或负值按 0。
+     * 仅有效 IR/AIR/ARH/SARH 实体寻的生效，末段继承主段；ARH/AIR 实际自主捕获后才开始计时。
+     * 窗口内 PIP 权重从 1 平滑降至 0，此后持续 PPN；0 表示立即接管，不提高 G、攻角或机头转速预算。
+     * 普通高抛弹捕获后，PIP 辅助瞄点高度在同一窗口内降到真实目标高度。
      */
     @SerializedName("ppn_lead_feedforward_ticks")
     private float ppnLeadFeedforwardTicks = 10f;
@@ -351,7 +370,7 @@ public class RVP_GuidanceData {
         return Math.max(predictTargetPosStartTick, 0);
     }
 
-    /** @return 实体 PPN 前置前馈退坡时间窗，单位 Tick；0 表示关闭前馈、退回纯 PPN。 */
+    /** @return PIP 前馈与捕获后高抛辅助高度的退坡时间，单位飞行 Tick，0 表示立即接管。 */
     public float getPpnLeadFeedforwardTicks() {
         return Float.isFinite(ppnLeadFeedforwardTicks) ? Math.max(ppnLeadFeedforwardTicks, 0f) : 0f;
     }

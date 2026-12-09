@@ -24,32 +24,6 @@ import net.minecraft.client.particle.Particle;
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
     @Override
-    public boolean isLocalOpticalOperator(org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit station) {
-        // 调用本地乘员解析，只有自己的站允许忽略远端目标广播并预测。
-        var player = Minecraft.getInstance().player;
-        return player != null && station.getOwner() == player && LocalVehiclePlayer.instance.vehicle == station.getVehicle();
-    }
-
-    @Override
-    public void acceptOpticalSightState(org.ywzj.rvp.network.S2COpticalSightState message) {
-        // 调用客户端控制器处理确认与轨迹，公共消息不加载客户端类型。
-        org.ywzj.rvp.client.state.RVP_ClientOpticalSight.receive(message);
-    }
-
-    @Override
-    public void prepareOpticalSelection(org.ywzj.vehicle.vehicle.part.WeaponUnit station) {
-        // 调用新版吊舱逻辑相机适配，资格门确保普通站保持原行为。
-        org.ywzj.rvp.client.state.RVP_ClientOpticalSight.prepareSelection(station);
-    }
-
-    @Override
-    public net.minecraft.world.phys.Vec3 opticalDirectionFocus(org.ywzj.vehicle.vehicle.part.WeaponUnit station,
-                                                              net.minecraft.world.phys.Vec3 origin) {
-        // 调用只读焦点状态，未知距离时返回保存的世界方向。
-        return RVP_ClientFocusLock.directionOnlyFocus(station, origin);
-    }
-
-    @Override
     public net.minecraft.world.entity.Entity findInfraredTarget(
             org.ywzj.vehicle.vehicle.part.WeaponUnit station, float halfAngle) {
         // 调用含真实实体与远距代理的统一红外搜索。
@@ -106,7 +80,7 @@ public final class RVP_ClientActions implements RVP_IClientActions {
         org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.beforeViewChange(toScope, toOperator);
     }
 
-    /** 按优先级转交弹上、焦点、新版吊舱和普通观瞄输入。 */
+    /** 按优先级转交弹上、焦点和普通观瞄输入。 */
     @Override
     public boolean handleVehiclePlayerTurn(double yawInput, double pitchInput) {
         // 调用普通观瞄转发标记，累计位移直接由本体处理一次。
@@ -120,12 +94,7 @@ public final class RVP_ClientActions implements RVP_IClientActions {
             // 调用焦点输入服务；未建立焦点时继续本体及已有半自动火控输入。
             boolean handled = RVP_ClientFocusLock.tryHandleTurn(yawInput, pitchInput);
             String route = handled ? "focus_handled" : "base_pending";
-            if (!handled && org.ywzj.rvp.client.state.RVP_ClientOpticalSight.tryHandleTurn(yawInput, pitchInput)) {
-                // 调用普通吊舱屏幕轴输入，过竖直方向后不再直接把鼠标横移加到机械偏航。
-                handled = true;
-                route = "optical_view_handled";
-            }
-            // 调用普通观瞄的接管累计，已接管后的输入仍直接交还本体。
+            // 调用普通观瞄入口，处理首次接管累计和过极点站的画面轴输入。
             if (!handled && RVP_ClientScopeTransition.tryHandleTurn(yawInput, pitchInput)) {
                 handled = true;
                 route = "scope_takeover_handled";

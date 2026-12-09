@@ -39,6 +39,25 @@ public final class RVP_OpticalSightMath {
         return new Vec3(direction.x, direction.y, direction.z);
     }
 
+    /** 由机械俯仰和偏航（度）计算基座坐标系中的单位视线，避免本体查表的小角度量化。 */
+    public static Vec3 direction(double pitch, double yaw) {
+        double pitchRadians = Math.toRadians(pitch), yawRadians = Math.toRadians(yaw);
+        return new Vec3(-Math.sin(yawRadians) * Math.cos(pitchRadians), -Math.sin(pitchRadians),
+                Math.cos(yawRadians) * Math.cos(pitchRadians));
+    }
+
+    /** 用基座的四元数把局部方向变换到世界坐标，保留双精度。 */
+    public static Vec3 transform(Quaterniondc base, Vec3 direction) {
+        Vector3d transformed = new Quaterniond(base).transform(new Vector3d(direction.x, direction.y, direction.z));
+        return new Vec3(transformed.x, transformed.y, transformed.z);
+    }
+
+    /** 将世界方向转换回当前基座的局部方向；基座四元数为单位旋转。 */
+    public static Vec3 inverse(Quaterniondc base, Vec3 direction) {
+        // 调用双精度方向变换，使用单位基座的共轭旋转。
+        return transform(new Quaterniond(base).conjugate(), direction);
+    }
+
     /** 将相机的俯仰/左右/横滚（度）还原为完整画面姿态。 */
     public static Quaterniond rotation(double pitch, double yaw, double roll) {
         return new Quaterniond().rotateY(Math.toRadians(-yaw)).rotateX(Math.toRadians(pitch))

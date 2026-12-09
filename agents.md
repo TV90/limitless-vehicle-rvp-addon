@@ -45,17 +45,9 @@
 - Mixin 及任何共享/公共代码中**禁止直接引用 `@OnlyIn(CLIENT)` 类型**；必须经 `org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess` 桥接（服务端 NOOP、客户端真实现），新增桥接方法见 `RVP_IClientActions`。
 - 公共数组 Mixin 的目标类必须是双端安全的；纯客户端行为放 `client` 数组。
 
-**Git 提交策略（2026-11-06 订立）**：只提交**代码**（`src/` 下 Java 源码及必要的构建配置）；**载具包**（`limitless_vehicle/` 资产，仅
-limitless_vehicle/rvp/assets/rvp/sounds.json
-limitless_vehicle/rvp/assets/rvp/sounds
-limitless_vehicle/rvp/assets/rvp/display/weapon
-limitless_vehicle/rvp/data/rvp/vehicles
-limitless_vehicle/rvp/data/rvp/gunner
-limitless_vehicle/rvp/data/rvp/fire_support_profiles
-limitless_vehicle/rvp/data/rvp/weapons
-纳入git管理）其他的一律不纳入git管理。提交前核对 `git status` 暂存清单，禁止 `git add .` 误带载具包其他资产。
+**Git 提交策略（2026-12-06）**：主项目只跟踪代码、构建配置、工具和文档。**载具包全部由私有仓库 [rvp-asset](https://github.com/fishking0721/rvp-asset) 管理**，包括武器、车辆、Gunner、炮火支援、显示配置和声音；主项目的 `/limitless_vehicle/` 整体忽略，不再保留资产白名单，也不提交 Junction 节点。资产改动必须在资产仓库根执行 Git 提交和推送，不能在主项目重复提交。提交前核对暂存范围，禁止 `git add .` 混入其他任务的改动。
 
-**载具包权威副本铁律（2026-09-29 订立，run 目录误诊事故后；2026-10-08 迁移修订；2026-10-12 再修订：权威包/同步包合并）**：载具包**唯一权威副本 = 项目根 `limitless_vehicle/`**（**开发/修改/新增载具与武器配置一律在此进行**；Git 跟踪范围按上文“Git 提交策略”所列白名单，其余载具包资产不进 Git；用户游戏目录由用户自行同步、保持最新）。原 `limitless_vehicle_authoritative/` **自 2026-10-12 起废止**——不再是权威副本、内容停更，其磁盘目录的处置（删除/归档）由用户决定，排查与开发一律不再参考它。`run/**`（run/server、run/client_1 等）下的副本是**冒烟测试沙盒**，全是陈年旧包——**排查、对比、诊断、修复一律只看项目根 `limitless_vehicle/`**，禁止把 run 目录当部署现状、禁止从它取载具数据下结论、也不需要"同步 run 目录"。"数据过期"类结论必须先核对权威副本本身。
+**载具包权威来源（2026-12-06）**：**唯一权威来源 = `rvp-asset/pack/`**。Windows 开发工作区把主项目根 `limitless_vehicle/` 建成指向该目录的 **Junction**；经此入口修改的是同一份文件，构建、测试和工具继续使用原路径。开始资产任务前核对联接目标，并阅读资产仓库的 `AGENTS.md`。Git 命令始终在实际资产仓库根执行，不在 Junction 入口执行。接入与迁移步骤见 [Windows 目录联接指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md)。旧本地目录只作归档，禁止反向覆盖新权威包；`run/**`、游戏安装目录和已废止的 `limitless_vehicle_authoritative/` 都不是开发依据。文档中的“根权威包”指通过该联接读取的资产仓库内容。切换到仍跟踪旧资产的主项目版本前，先按指南断开联接，防止 Git 恢复旧文件时改写权威资产。
 
 **新增武器清单（2026-10-14 订立）**：加一把机载武器 = **2~3 个文件** ——① `limitless_vehicle/rvp/data/rvp/weapons/<id>.json`（本体数据；子母弹**再加**一发子弹药 JSON，母弹 `submunition_data.releases[].payloads[].weapon_id` 指向它）；② `limitless_vehicle/rvp/assets/rvp/display/weapon/<id>.json`（`type: ywzj_rvp:weapon` + `bedrock_backend: rvp` + `model`/`texture` + `sounds.fire`/`sounds.reload`；同类武器可直接照抄）；③ 挂到载具上：挂架车走 `rvp_custom_mounts` 条目（配 `model`/`texture`/`ammo_slot`），炮塔/机炮车走站 `weapons` 数组。⚠️ **武器显示名走 JSON 内 `name`/`name_CN`，不需要写 lang**。⚠️ **子弹药不需要 display 文件**（`<id>_sub` / `_m73` 这类挂 `rvp_weapon` 的子体只被母弹引用）。
 

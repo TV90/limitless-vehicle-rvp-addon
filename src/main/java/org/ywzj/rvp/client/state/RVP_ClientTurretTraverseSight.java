@@ -66,6 +66,8 @@ public final class RVP_ClientTurretTraverseSight {
         if (unit == null) return;
         // 在本体 PlayerTick 观瞄更新和本项目炮塔限速之后，以实际炮口更新瞄准射线。
         RVP_TurretTraverseHandler.constrain(unit);
+        // 普通过极点站由连续相机服务同步逻辑角，不能在同一刻末尾再写回本体拆角。
+        if (org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight.supports(unit)) return;
         var local = LocalVehiclePlayer.instance;
         local.cameraAimWith(unit);
         local.cameraAimRotXO = local.cameraAimRotX - Mth.wrapDegrees(local.cameraAimRotX - local.cameraAimRotXO);
@@ -77,9 +79,8 @@ public final class RVP_ClientTurretTraverseSight {
     public static void onCamera(ViewportEvent.ComputeCameraAngles event) {
         WeaponUnit unit = constrainedSight();
         if (unit == null) return;
-        // 连续吊舱由独立相机事件读取同一实际姿态，不能再用极点不稳定的拆角覆盖它。
-        if (unit instanceof org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit) return;
         float partial = (float) event.getPartialTick();
+        // 调用受损方向机的实际姿态；普通过极点观瞄随后由普通相机修正拆角。
         Quaternionf rotation = RVP_TurretTraverseHandler.sightRotation(unit, partial);
         Vector3f euler = rotation.getEulerAnglesYXZ(new Vector3f());
         event.setYaw((float) Math.toDegrees(-euler.y));

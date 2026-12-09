@@ -1,0 +1,75 @@
+package org.ywzj.rvp.projectile.simulation;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileEntitySimulation;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileMotion;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringModel;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PredictiveInterceptMath;
+import org.ywzj.vehicle.vehicle.PhysicsEngine;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 使用根权威包和真实实体运动，冻结 SACLOS PIP 在动力段及离架解锁处的姿态连续性。 */
+class RVP_SACLOSPIPAttitudeTest {
+    /** 原正常场景的机头单刻变化小于 12°，留出姿态瞬态余量但拒绝已复现的 25°～35° 回摆。 */
+    private static final double MAX_BODY_STEP_DEG = 15.0;
+    /** 速度投影和角度比较容差；实体姿态会经过 float 存储和 Minecraft 角度换算。 */
+    private static final double EPSILON = 1.0E-5;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rvp:ps1_95ya6m", "rvp:ps1_tkb1055"})
+    void poweredPIPDoesNotSaturateBodyForStationaryOrCrossingTargets(String id) throws IOException {
+        // 调用权威武器读取器，不复制或修改实际的 G、推力、侧推和离架配置。
+        var weapon = RVP_ProjectileSimulationWeapon.read(Path.of("limitless_vehicle/rvp/data/rvp/weapons"), id);
+        for (double altitude : new double[]{164, 304}) {
+            for (double targetSpeed : new double[]{0, 40}) {
+                var scene = new RVP_ProjectileSimulationScenario();
+                scene.id = "saclos_pip_attitude";
+                scene.name = id;
+                scene.weapon = id;
+                scene.ticks = 40;
+                scene.position = new double[]{0, altitude, 0};
+                scene.target = new double[]{targetSpeed == 0 ? 80 : 0, altitude, 500};
+                scene.targetVelocity = new double[]{targetSpeed, 0, 0};
+                // 调用真实实体构造与逐刻入口；场景只提供稳定模式取得的实体观测。
+                var flight = new RVP_ProjectileEntitySimulation(weapon.data(), weapon.kind(), scene);
+                for (int tick = 1; tick <= scene.ticks; tick++) {
+                    var projectile = flight.entity();
+                    Vec3 beforeBody = projectile.getAttackAngleState().direction();
+                    Vec3 beforeVelocity = projectile.getDeltaMovement();
+                    var after = flight.step();
+                    // 调用实体实际姿态和公共角度工具，直接检查模型所消费的机头变化。
+                    double bodyStep = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(
+                            beforeBody, projectile.getAttackAngleState().direction()));
+                    String sample = id + " 高度=" + altitude + " 目标速度=" + targetSpeed + " Tick=" + tick;
+                    assertTrue(bodyStep <= MAX_BODY_STEP_DEG, sample + " 机头单刻突变=" + bodyStep);
+                    if (tick >= 11) assertTrue(flight.guidanceAppliedLastTick(), sample + " 未实际执行 PIP");
+                    // 调用实体预算，核对离架 16 刻与后续配置限角均未放宽。
+                    var limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, weapon.data(), 0.1f);
+                    double expectedCap = tick <= 16 ? 1.5 : weapon.data().getProjectileData().getRvpTurnRateLimit();
+                    assertEquals(expectedCap, limits.turnRateLimitDegPerTick(), EPSILON);
+                    double trackStep = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(beforeVelocity, after.velocity()));
+                    assertTrue(trackStep <= expectedCap + 0.01, sample + " 航迹超出限角=" + trackStep);
+                    Vec3 axis = beforeVelocity.normalize();
+                    double lateralStep = after.velocity().subtract(axis.scale(after.velocity().dot(axis))).length();
+                    // 调用共同动压预算，法向速度不计前向加速，仍须遵守实际总 G。
+                    double availableG = RVP_AeroSteeringModel.availableGs(beforeVelocity.length(), limits);
+                    assertTrue(lateralStep <= availableG * PhysicsEngine.G + EPSILON, sample + " 总 G 超限");
+                }
+                // 调用正式 PIP 几何解，确保平滑不是靠停止制导或放弃目标实现。
+                var after = flight.snapshot();
+                var target = scene.targetAt(scene.ticks);
+                Vec3 targetVelocity = new Vec3(target.velocity()[0], target.velocity()[1], target.velocity()[2]).scale(0.05);
+                var intercept = RVP_PredictiveInterceptMath.solve(after.position(), after.velocity(), flight.targetPosition(), targetVelocity);
+                assertTrue(intercept.usable(), id + " 场景应有可用的交会解");
+                assertTrue(Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(after.velocity(),
+                        intercept.point().subtract(after.position()))) < 1.0, id + " 未收敛到交会航向");
+            }
+        }
+    }
+}

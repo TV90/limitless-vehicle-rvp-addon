@@ -59,11 +59,30 @@ class RVP_PIPAttackAngleControllerTest {
             var motor = new RVP_PropulsionMath.MotorState(thrust > 0, thrust, 1.0);
             // 调用控制器和真实推进工具，验证含推力的最终方向而非只验证气动半步。
             var result = RVP_PIPAttackAngleController.solve(velocity, velocity, desired, limits(0.5), motor);
-            Vec3 actual = RVP_PropulsionMath.applyThrust(
-                    result.steering().velocity(), result.steering().bodyDirection(), motor, 1.0);
+            Vec3 actual = RVP_PropulsionMath.applyAttackAngleThrust(
+                    result.steering().velocity(), result.steering(), motor);
             assertFalse(result.responseLimited());
             assertTrue(RVP_BallisticTrajectoryMath.angleBetween(result.requestedVelocity(), actual) < 1.0E-3);
             assertEquals(SPEED, result.steering().velocity().length(), EPSILON);
+        }
+    }
+
+    /** 限幅后仍保留 0.6 侧推时，请求不足不能继续把机头顶到满攻角。 */
+    @Test
+    void poweredTurnCapStopsInverseAtFirstCombinedSaturation() {
+        Vec3 velocity = new Vec3(0, 0, SPEED);
+        var motor = new RVP_PropulsionMath.MotorState(true, 32.0, 100.0);
+        for (double cap : new double[]{1.5, 2.0, 2.5}) {
+            var limits = new RVP_AeroSteeringLimits(32.0, 0.1f, 0, 1, 0, cap, true, 60);
+            // 调用正式反解，以大离轴请求覆盖离架限角及两种防空弹的后续限角。
+            var result = RVP_PIPAttackAngleController.solve(velocity,
+                    new RVP_AttackAngleState(0, 0, 0, 0), new Vec3(1, 0, 1), limits, motor, motor.mass());
+            assertEquals(Math.toRadians(cap), result.requestedTurnRadians(), EPSILON);
+            assertTrue(result.steering().attackAngleRadians() < Math.toRadians(15), "不可达请求不应建立满攻角");
+            assertFalse(result.responseLimited(), "本场景首次合计饱和姿态应能在本刻到达");
+            // 调用公共角度工具，实际推进仍须保留限幅和侧推损耗产生的航迹差。
+            double actualTurn = RVP_BallisticTrajectoryMath.angleBetween(velocity, result.predictedVelocity());
+            assertTrue(actualTurn > 0 && actualTurn < result.requestedTurnRadians());
         }
     }
 
@@ -85,6 +104,27 @@ class RVP_PIPAttackAngleControllerTest {
             assertEquals(density == 1.0 ? 11 : 23,
                     RVP_BallisticTrajectoryMath.resolvePresetResponseTicks(SPEED, limits));
         }
+    }
+
+    /** 请求回到当前航向时，PPN 让残余机头转速自然消退，PIP 仍可在一刻内到位。 */
+    @Test
+    void ppnHandoverLetsExistingInertiaBrakeBothBodyAxes() {
+        Vec3 velocity = new Vec3(0, 0, SPEED);
+        var attitude = new RVP_AttackAngleState(0, 0, -0.7, 1.0);
+        double mass = 280;
+        var limits = limits(1.0);
+        // 调用共同反解，固定航迹请求并依次验证 PIP、接管中点与纯 PPN。
+        var pip = RVP_PIPAttackAngleController.solveVelocityRequest(velocity, attitude, velocity, limits, null, mass);
+        var mixed = RVP_PIPAttackAngleController.solveVelocityRequest(velocity, attitude, velocity, limits, null, mass, 0.5);
+        var ppn = RVP_PIPAttackAngleController.solveVelocityRequest(velocity, attitude, velocity, limits, null, mass, 0.0);
+        // 调用现有模型的质量响应，纯 PPN 的衰减应与惯量执行器一致。
+        double retained = 1.0 - RVP_AttackAngleInertiaModel.rateResponse(mass);
+        assertEquals(0.0, pip.steering().state().yawRateDeg(), EPSILON);
+        assertEquals(0.0, pip.steering().state().pitchRateDeg(), EPSILON);
+        assertTrue(mixed.steering().state().yawRateDeg() > 0.0 && mixed.steering().state().yawRateDeg() < retained);
+        assertEquals(retained * attitude.yawRateDeg(), ppn.steering().state().yawRateDeg(), EPSILON);
+        assertEquals(retained * attitude.pitchRateDeg(), ppn.steering().state().pitchRateDeg(), EPSILON);
+        assertEquals(pip.requestedVelocity(), ppn.requestedVelocity());
     }
 
     /** 竖直点火首 Tick 的水平分量必须沿目标侧脱离，不能先落入载具前向的固定偏航平面。 */
@@ -173,10 +213,9 @@ class RVP_PIPAttackAngleControllerTest {
                         assertTrue(steering.velocity().subtract(velocity).length()
                                 <= RVP_AeroSteeringModel.availableGs(velocity.length(), limits) * 0.0245 + EPSILON);
                         assertTrue(steering.attackAngleRadians() <= Math.toRadians(60) + EPSILON);
-                        body = steering.bodyDirection();
                         attitude = steering.state();
                         // 调用真实推进、速率钳制和诱导阻力公式，每 Tick 仅结算一次。
-                        velocity = RVP_PropulsionMath.applyThrust(steering.velocity(), body, motor, 1.0);
+                        velocity = RVP_PropulsionMath.applyAttackAngleThrust(steering.velocity(), steering, motor);
                         velocity = RVP_BallisticTrajectoryMath.clampSpeed(velocity, 0, (float) SPEED);
                         double loss = RVP_AeroSteeringModel.inducedDragLoss(limits.inducedDrag(), steering.loadFactor(), velocity.length());
                         velocity = velocity.normalize().scale(Math.max(velocity.length() - loss, 0.01));
@@ -215,7 +254,7 @@ class RVP_PIPAttackAngleControllerTest {
                             new Vec3(1, 1, 1), limits, motor, 112);
                     var actual = RVP_AttackAngleModel.solve(velocity, state, prediction.bodyCommand(), limits, 112);
                     assertEquals(actual, prediction.steering());
-                    assertEquals(RVP_PropulsionMath.applyThrust(actual.velocity(), actual.bodyDirection(), motor, 1),
+                    assertEquals(RVP_PropulsionMath.applyAttackAngleThrust(actual.velocity(), actual, motor),
                             prediction.predictedVelocity());
                     double turn = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(state.direction(), actual.bodyDirection()));
                     assertTrue(turn <= 90.0 * (double) 0.14f * Math.max(0.05, density * Math.pow(speed / 5.5, 2)) + EPSILON);

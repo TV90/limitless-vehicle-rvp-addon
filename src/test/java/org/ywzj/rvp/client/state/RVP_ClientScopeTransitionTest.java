@@ -8,15 +8,19 @@ import org.joml.Quaternionf;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.environment;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.initialize;
+import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.write;
 
 class RVP_ClientScopeTransitionTest {
     @BeforeAll
@@ -88,6 +92,32 @@ class RVP_ClientScopeTransitionTest {
         assertEquals(new RVP_ClientScopeTransition.MouseDelta(0.50, 0), mouse.add(0.25, 0));
     }
 
+    @Test
+    void ordinaryTurnStartsAtActualAnglesAndOnlyUpdatesTheRequest() {
+        TestStation station = environment(TestStation.class);
+        // 仅补齐跳过构造器后的武器列表与载具身份，微调资格继续走真实生产判断。
+        write(WeaponUnit.class, station, "weapons", new java.util.ArrayList<>());
+        write(PartUnit.class, station, "vehicle", environment(WheeledVehicle.class));
+        station.xRotMin = -10; station.xRotMax = 120;
+        station.yRotMin = -120; station.yRotMax = 120;
+        station.setXRotSpeed(7); station.setYRotSpeed(7);
+        station.setXRot(100); station.setYRot(0);
+        station.setXAimRot(40); station.setYAimRot(40);
+        var local = new TestLocal();
+        local.cameraAimRotX = 100;
+        // 调用实际输入落地入口，首次累计接管不能继续沿旧预瞄目标或直接移动机构。
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, station, 3, 0, 1));
+        assertTrue(local.mouseTurnedAfterScope);
+        assertTrue(station.getYAimRot() < 0, "正下方之后横移应反算机械偏航");
+        assertEquals(100, station.getXRot());
+        assertEquals(0, station.getYRot());
+        float target = station.getYAimRot();
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, station, Double.NaN, 1, 1));
+        assertEquals(target, station.getYAimRot());
+        station.xRotMax = 90;
+        assertFalse(RVP_ClientScopeTransition.turnOrdinary(local, station, 1, 0, 1));
+    }
+
     /** 只替换玩家来源，让本体实际执行观瞄的相机与玩家角度更新。 */
     private static final class TestLocal extends LocalVehiclePlayer {
         /** 无窗口测试乘员，角度沿用原版 Player/Entity 保存。 */
@@ -107,5 +137,6 @@ class RVP_ClientScopeTransitionTest {
     private static final class TestStation extends WeaponUnit {
         private TestStation() { super(0, null, null); }
         @Override public Quaternionf baseRot() { return new Quaternionf(); }
+        @Override public boolean withFocusLocker() { return true; }
     }
 }

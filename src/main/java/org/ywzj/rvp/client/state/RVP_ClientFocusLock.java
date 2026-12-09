@@ -9,9 +9,10 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaterniond;
 import org.joml.Quaternionf;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
-import org.ywzj.rvp.vehicle.RVP_OpticalWeaponUnit;
+import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DistantHorizonsCompatBootstrap;
@@ -49,7 +50,7 @@ public final class RVP_ClientFocusLock {
     private static float renderedYaw;
     /** 上一帧独立观瞄的俯仰角，单位为度。 */
     private static float renderedPitch;
-    /** 连续吊舱上一帧横滚，单位为度；焦点解锁时与左右/俯仰一同回交。 */
+    /** 普通过极点观瞄上一帧横滚，单位为度；焦点解锁时与方位、俯仰一同回交。 */
     private static float renderedRoll;
     /** 是否已经显示过当前焦点镜头；仅输入过但尚未渲染时不进行解锁过渡。 */
     private static boolean renderedFocus;
@@ -57,7 +58,7 @@ public final class RVP_ClientFocusLock {
     private static double handoffYaw;
     /** 解锁回交时相对于本体镜头的剩余俯仰偏移，单位为度。 */
     private static double handoffPitch;
-    /** 连续吊舱解锁时剩余横滚偏移，单位为度。 */
+    /** 普通过极点观瞄解锁时剩余横滚偏移，单位为度。 */
     private static double handoffRoll;
     /** 上次相机计算的单调时间，单位为纳秒；暂停/换上下文时清零。 */
     private static long lastCameraNanos;
@@ -86,11 +87,6 @@ public final class RVP_ClientFocusLock {
         }
         if (changedStation.getFocusLockPos() == null) {
             LOCKS.remove(changedStation);
-            if (changedStation instanceof RVP_OpticalWeaponUnit optical) {
-                // 调用真实姿态作为解锁请求，连续制动，不再交回另一台相机。
-                optical.request(RVP_OpticalSightMath.direction(optical.viewRotation(1)), null);
-                RVP_ClientOpticalSight.resetInput(optical);
-            }
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -98,8 +94,10 @@ public final class RVP_ClientFocusLock {
         if (scopeStation(minecraft) != changedStation) {
             return;
         }
-        Vec3 origin = minecraft.gameRenderer.getMainCamera().getPosition();
-        Vec3 direction = new Vec3(minecraft.gameRenderer.getMainCamera().getLookVector());
+        // 调用飞机吊舱显示射线，首次锁点以震屏前实际显示的光轴取点。
+        var view = RVP_ClientOpticalPod.displayRay(changedStation, 1);
+        Vec3 origin = view == null ? minecraft.gameRenderer.getMainCamera().getPosition() : view.origin();
+        Vec3 direction = view == null ? new Vec3(minecraft.gameRenderer.getMainCamera().getLookVector()) : view.direction();
         // 调用有限性检查，客户端首帧未就绪时不替换本体状态。
         if (!RVP_FocusLockAim.isFinite(origin) || !RVP_FocusLockAim.isFinite(direction)) {
             return;
@@ -107,22 +105,27 @@ public final class RVP_ClientFocusLock {
         RVP_FocusLockAim newAim = new RVP_FocusLockAim();
         // 调用统一射线，首次按 R 与后续拖动使用相同距离与真实命中判定。
         newAim.acceptRay(origin, direction, RVP_FocusLockRaycast.loadedSurface(changedStation, origin, direction));
-        if (RVP_ClientOpticalSight.usesContinuousInput(changedStation)) {
+        // 调用普通站资格判断；只有可过极点的站需要保留画面横轴。
+        if (RVP_OrdinaryOpticalSight.supports(changedStation)) {
             // 调用完整画面姿态初始化，按 R 前后保持同一横轴，不从世界方位重新猜测横滚。
-            newAim.viewRotation(origin, RVP_ClientOpticalSight.currentRotation(changedStation));
+            newAim.viewRotation(origin, currentViewRotation(minecraft, changedStation));
         }
         LOCKS.put(changedStation, newAim);
         // 调用本体写入接口保留焦点开关；未知距离的位置仅供原有火控对准方向。
         changedStation.setFocusLockPos(newAim.target());
-        if (changedStation instanceof RVP_OpticalWeaponUnit optical) {
-            // 调用统一请求，真实点和未知距离方向仍保留各自语义。
-            optical.request(newAim.direction(origin), newAim.isDirectionLocked() ? null : newAim.target());
-            RVP_ClientOpticalSight.resetInput(optical);
-        }
         // 调用会话同步，后台远景选点由后续客户端 Tick 发起，不阻塞 R 键响应。
         synchronize(changedStation, origin);
         // 焦点落在载具轮廓内时直接升级为 EO 实体锁，退出焦点链。
         RVP_FocusLockSnap.trySnap(changedStation, origin);
+    }
+
+    /** HUD 等读取当前焦点；外部设置、解除或升级成实体锁时接受武器站通知的目标。 */
+    @Nullable
+    public static Vec3 focusTarget(WeaponUnit unit) {
+        // 调用本体兼容槽确认当前焦点，只有该槽仍匹配时才使用 RVP 会话的请求。
+        Vec3 hostTarget = unit.getFocusLockPos();
+        RVP_FocusLockAim stored = LOCKS.get(unit);
+        return stored != null && Objects.equals(stored.target(), hostTarget) ? stored.target() : hostTarget;
     }
 
     /** 让 GPS 等选点共享当前焦点方向，未知距离时不得从旧的位置代理反算近距离视差。 */
@@ -161,10 +164,10 @@ public final class RVP_ClientFocusLock {
             LOCKS.remove(currentStation);
             return true;
         }
-        if (currentStation instanceof RVP_OpticalWeaponUnit && RVP_ClientOpticalSight.inputSuppressed(currentStation)) return true;
-        if (currentStation instanceof RVP_OpticalWeaponUnit && yawInput == 0 && pitchInput == 0) return true;
-        // 调用本体观瞄位置入口作首帧回退，已渲染后始终使用真实画面原点。
-        Vec3 origin = station == currentStation && renderedOrigin != null ? renderedOrigin
+        // 调用飞机吊舱画面采样；其余站仍使用原焦点原点和本体首帧回退。
+        var view = RVP_ClientOpticalPod.displayRay(currentStation, 1);
+        Vec3 origin = view != null ? view.origin()
+                : station == currentStation && renderedOrigin != null ? renderedOrigin
                 : LocalVehiclePlayer.instance.cameraPosition(currentStation, minecraft.getFrameTime());
         // 调用有限性检查，世界/相机初始化未完成时不进行无效碰撞检测。
         if (!RVP_FocusLockAim.isFinite(origin)) {
@@ -178,29 +181,11 @@ public final class RVP_ClientFocusLock {
         // 调用视野比例解析，跟随本体已经平滑过的最终显示倍率，不再叠加倍率滤波。
         double scale = RVP_FocusLockAim.sensitivityScale(VectorUtil.fov,
                 minecraft.options.fov().get(), currentStation.getZoom());
-        // 调用独立瞄准状态累加输入；同一游戏刻内多次调用不会被炮口旧角度覆盖。
-        Vec3 requestedTarget;
-        if (currentStation instanceof RVP_OpticalWeaponUnit optical) {
-            if (optical.motionPhase() == org.ywzj.rvp.vehicle.RVP_OpticalSightMotion.Phase.LIMITED
-                    || optical.motionPhase() == org.ywzj.rvp.vehicle.RVP_OpticalSightMotion.Phase.FROZEN) {
-                // 到止挡后再次手动微调，以当前可达画面起步，不先消耗不可见的越界锁点。
-                Vec3 visible = RVP_OpticalSightMath.direction(RVP_ClientOpticalSight.currentRotation(optical));
-                aim.acceptRay(origin, visible, RVP_FocusLockRaycast.loadedSurface(optical, origin, visible));
-            }
-            optical.request(aim.direction(origin), aim.isDirectionLocked() ? null : aim.target());
-            double gain = RVP_ClientOpticalSight.inputScale(optical);
-            // 调用普通/焦点共用的手动规则和灵敏度；目标限位后再射线取点。
-            var turned = RVP_ClientOpticalSight.turn(optical, RVP_ClientOpticalSight.inputRotation(optical),
-                    yawInput * gain, pitchInput * gain);
-            Vec3 direction = RVP_OpticalSightMath.direction(turned);
-            aim.acceptRay(origin, direction, RVP_FocusLockRaycast.loadedSurface(optical, origin, direction));
-            requestedTarget = aim.target();
-        } else {
-            requestedTarget = RVP_ClientOpticalSight.usesContinuousInput(currentStation)
-                    ? aim.turnInView(origin, RVP_ClientOpticalSight.currentRotation(currentStation),
+        // 调用普通站资格判断和独立瞄准状态累加输入；过极点时按实际画面轴转向，其余站保留原双轴控制。
+        Vec3 requestedTarget = RVP_OrdinaryOpticalSight.supports(currentStation)
+                ? aim.turnInView(origin, currentViewRotation(minecraft, currentStation),
                         yawInput * INPUT_DEGREES * scale, pitchInput * INPUT_DEGREES * scale)
-                    : aim.turn(origin, yawInput * INPUT_DEGREES * scale, pitchInput * INPUT_DEGREES * scale);
-        }
+                : aim.turn(origin, yawInput * INPUT_DEGREES * scale, pitchInput * INPUT_DEGREES * scale);
         // 调用默认关闭的只读诊断，记录本次焦点输入实际使用的原点、比例和射线前请求点。
         org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.focusRequest(currentStation, origin, scale, requestedTarget);
         if (requestedTarget == null || (yawInput == 0.0D && pitchInput == 0.0D)) {
@@ -208,16 +193,9 @@ public final class RVP_ClientFocusLock {
         }
         Vec3 direction = aim.direction(origin);
         // 调用统一射线与类型化状态，拖出地形后改锁方向，不继承旧墙面/视距末端的假距离。
-        if (!(currentStation instanceof RVP_OpticalWeaponUnit)) {
-            // 原站保留原射线处理；新版已在统一手动请求之后完成一次取点。
-            aim.acceptRay(origin, direction, RVP_FocusLockRaycast.loadedSurface(currentStation, origin, direction));
-        }
+        aim.acceptRay(origin, direction, RVP_FocusLockRaycast.loadedSurface(currentStation, origin, direction));
         // 调用本体公开写入接口，下一游戏刻仍按原有方向机限速追踪并同步服务端。
         currentStation.setFocusLockPos(aim.target());
-        if (currentStation instanceof RVP_OpticalWeaponUnit optical) {
-            // 真实点沿相机原点补偿视差，未知距离只提交方向。
-            optical.request(aim.direction(origin), aim.isDirectionLocked() ? null : aim.target());
-        }
         LocalVehiclePlayer.instance.mouseTurnedAfterScope = true;
         LocalVehiclePlayer.instance.playerLerpSteps = 0.0F;
         return true;
@@ -227,6 +205,20 @@ public final class RVP_ClientFocusLock {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // 调用普通站基础相机；菜单与 FCS 只停用焦点服务，不能恢复极点处不稳定的本体拆角。
+        RVP_ClientScopeTransition.applyOrdinaryCamera(event);
+        // 调用原焦点和解锁回交，最后在低优先级震屏之前记录同一帧。
+        applyFocusCamera(event, minecraft);
+        if (minecraft.player != null && minecraft.gameRenderer != null && event.getCamera().getEntity() == minecraft.player
+                && event.getCamera() == minecraft.gameRenderer.getMainCamera()) {
+            // 调用飞机吊舱会话提交，不接受第三方摄像机事件覆盖本地画面。
+            RVP_ClientOpticalPod.capture(LocalVehiclePlayer.instance.getWeaponUnit(), event.getCamera().getPosition(),
+                    event.getPitch(), event.getYaw(), event.getRoll());
+        }
+    }
+
+    /** 更新焦点及解锁过渡；最终画面由事件入口提交。 */
+    private static void applyFocusCamera(ViewportEvent.ComputeCameraAngles event, Minecraft minecraft) {
         // 调用上下文解析，只在本地操作者自己的第一人称观瞄中接管镜头。
         WeaponUnit currentStation = scopeStation(minecraft);
         if (currentStation != null && RVP_ClientFcsState.isDestroyed(currentStation)) {
@@ -237,11 +229,6 @@ public final class RVP_ClientFocusLock {
         }
         if (currentStation == null || event.getCamera().getEntity() != minecraft.player) {
             clear();
-            return;
-        }
-        if (currentStation instanceof RVP_OpticalWeaponUnit) {
-            // 新版相机完全由实际轨迹提供；此服务只记住本帧原点供焦点取点，不再覆盖角度。
-            renderedOrigin = event.getCamera().getPosition();
             return;
         }
         if (currentStation.getFocusLockPos() == null) {
@@ -269,7 +256,8 @@ public final class RVP_ClientFocusLock {
         renderedPitch = (float) -Math.toDegrees(Math.atan2(direction.y,
                 Math.hypot(direction.x, direction.z)));
         renderedRoll = event.getRoll();
-        if (RVP_ClientOpticalSight.usesContinuousInput(currentStation)) {
+        // 调用普通过极点资格判断，范围内普通站不接管横滚。
+        if (RVP_OrdinaryOpticalSight.supports(currentStation)) {
             // 调用与鼠标完全相同的画面姿态，焦点经过正下方时不再用钳到九十度的世界角重建。
             var rotation = aim.viewRotation(origin,
                     RVP_OpticalSightMath.rotation(event.getPitch(), event.getYaw(), event.getRoll()));
@@ -279,8 +267,6 @@ public final class RVP_ClientFocusLock {
             renderedRoll = angles.roll();
             event.setRoll(renderedRoll);
             FirstPersonHandler.zRot = renderedRoll;
-            // 调用普通镜头姿态交接，解锁后从刚刚显示过的横轴继续，不跟随机械偏航突然翻滚。
-            RVP_ClientOpticalSight.acceptFocusRotation(currentStation, rotation, angles);
         }
         renderedFocus = true;
         handoffYaw = handoffPitch = handoffRoll = 0.0D;
@@ -331,6 +317,16 @@ public final class RVP_ClientFocusLock {
         renderedYaw = renderedPitch = renderedRoll = 0.0F;
         handoffYaw = handoffPitch = handoffRoll = 0.0D;
         lastCameraNanos = 0L;
+    }
+
+    /** 重建已经显示的普通观瞄姿态，焦点输入沿当前画面而非仍在追赶的炮口。 */
+    private static Quaterniond currentViewRotation(Minecraft minecraft, WeaponUnit unit) {
+        // 调用飞机吊舱会话横轴，不把本体拆角或震屏方向重新送回焦点输入。
+        var rotation = RVP_ClientOpticalPod.displayRotation(unit, 1);
+        if (rotation != null) return rotation;
+        var camera = minecraft.gameRenderer.getMainCamera();
+        // 调用完整姿态换算；相机对象不包含事件横滚，从本体公开的横滚值补齐。
+        return RVP_OpticalSightMath.rotation(camera.getXRot(), camera.getYRot(), FirstPersonHandler.zRot);
     }
 
     /** 读取有效观瞄武器站；焦点为空时也允许同一站执行解锁回交。 */
@@ -391,10 +387,6 @@ public final class RVP_ClientFocusLock {
         if (RVP_FocusLockSnap.trySnap(currentStation, origin)) {
             return;
         }
-        if (currentStation instanceof RVP_OpticalWeaponUnit optical) {
-            // 在实体 Tick 前更新两类焦点请求，渲染阶段只读实际轨迹。
-            optical.request(aim.direction(origin), aim.isDirectionLocked() ? null : aim.target());
-        }
         if (!aim.isDirectionLocked()) {
             return;
         }
@@ -452,13 +444,24 @@ public final class RVP_ClientFocusLock {
             clear();
             return;
         }
+        // 调用普通站资格判断，同一次回交沿用相同的横滚与角度分支规则。
+        boolean overPole = RVP_OrdinaryOpticalSight.supports(currentStation);
+        if (overPole) {
+            // 调用连续相机解角，等价姿态须先统一分支，避免三轴分别插值时绕出额外摆动。
+            var base = RVP_OpticalSightMath.cameraAngles(new Quaternionf(RVP_OpticalSightMath.rotation(
+                    event.getPitch(), event.getYaw(), event.getRoll())),
+                    new RVP_OpticalSightMath.Angles(renderedPitch, renderedYaw, renderedRoll));
+            event.setPitch(base.pitch());
+            event.setYaw(base.yaw());
+            event.setRoll(base.roll());
+            FirstPersonHandler.zRot = base.roll();
+        }
         long now = System.nanoTime();
         if (renderedFocus) {
             // 调用角度环绕，跨正负 180 度解锁时选择最短回交方向。
             handoffYaw = RVP_FocusLockAim.wrapDegrees(renderedYaw - event.getYaw());
             handoffPitch = renderedPitch - event.getPitch();
-            handoffRoll = RVP_ClientOpticalSight.usesContinuousInput(currentStation)
-                    ? RVP_FocusLockAim.wrapDegrees(renderedRoll - event.getRoll()) : 0.0D;
+            handoffRoll = overPole ? RVP_FocusLockAim.wrapDegrees(renderedRoll - event.getRoll()) : 0.0D;
             renderedFocus = false;
             renderedOrigin = null;
             aim = null;
@@ -476,7 +479,7 @@ public final class RVP_ClientFocusLock {
         }
         event.setYaw((float) (event.getYaw() + handoffYaw));
         event.setPitch((float) (event.getPitch() + handoffPitch));
-        if (RVP_ClientOpticalSight.usesContinuousInput(currentStation)) {
+        if (overPole) {
             event.setRoll((float) (event.getRoll() + handoffRoll));
             FirstPersonHandler.zRot = event.getRoll();
         }

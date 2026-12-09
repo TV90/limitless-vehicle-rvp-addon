@@ -1,8 +1,0 @@
-{
-  "type": "ywzj_rvp:weapon",
-  "bedrock_backend": "rvp",
-  "sounds": {
-    "fire": "rvp:hmg_127_snd",
-    "reload": "ywzj_vehicle:gun_reload"
-  }
-}

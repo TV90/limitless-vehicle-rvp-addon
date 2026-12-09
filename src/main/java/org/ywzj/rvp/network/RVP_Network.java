@@ -45,14 +45,13 @@ public class RVP_Network {
     /** 协议 45：新增每玩家客户端视距上报，导弹与载具近远交接随各自客户端设置动态变化。 */
     /** 协议 46：合并虚拟弹/动态视距消息与权威电视锁定状态，双端须一同更新。 */
     /** 协议 47：视距上报附带客户端扩展请求，载具快照下发服务端实际视距与许可。 */
-    /** 协议 48：新版吊舱绝对请求、实际轨迹与预测确认；双端须一同更新。 */
     /** 协议 49：新增 S2CRotaryFlightModeSync（直升机三态同步，动作条状态图标）；双端须一同更新。 */
     /** 协议 50：新增 RVP 弹药实体克隆快照，脱离本体 ServerBroadcastEntities；双端须一同更新。 */
     /** 协议 52：合并维修顺序请求与残件挂架快照；客户端和专用服务端同时更新。 */
     /** 协议 53：追加当前 TV 操作者的高精度镜头姿态，客户端和专用服务端同时更新。 */
     /** 协议 58：同步运行期图像识别公式，保证实际锁定和 HUD 采用同一个表达式。 */
     /** 协议 59：普通远程弹体 NBT 增加显示飞行进度和一级燃尽刻，客户端与服务端须同版。 */
-    /** 协议 62：追加凝固汽油弹火场快照。 */
+    /** 协议 62：移除独立观瞄站消息、追加凝固汽油弹火场快照；客户端和服务端须同时更新。 */
     /** 协议 63：命中展板区分持续燃烧伤害。 */
     private static final String PROTOCOL = "63";
 
@@ -69,13 +68,8 @@ public class RVP_Network {
             return;
         }
         initialized = true;
-        int id = 0;
-        CHANNEL.messageBuilder(C2SOpticalSightCommand.class, id++, NetworkDirection.PLAY_TO_SERVER)
-                .encoder(C2SOpticalSightCommand::encode).decoder(C2SOpticalSightCommand::decode)
-                .consumerMainThread(C2SOpticalSightCommand::handle).add();
-        CHANNEL.messageBuilder(S2COpticalSightState.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(S2COpticalSightState::encode).decoder(S2COpticalSightState::decode)
-                .consumerMainThread(S2COpticalSightState::handle).add();
+        // 消息编号 0、1 不再分配，其余消息沿用原编号。
+        int id = 2;
         // 服务端权威的 HITL 观察会话；消息处理均在主线程并明确传输方向。
         CHANNEL.messageBuilder(org.ywzj.rvp.network.hitl.S2CHitlRemoteView.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(org.ywzj.rvp.network.hitl.S2CHitlRemoteView::encode)

@@ -84,7 +84,7 @@ public final class RVP_SACLOSStablePIPAssist {
         if (!eligible) {
             return null;
         }
-        // 调用共享PIP门控，保留诱饵干扰和二脉冲等待期的原SACLOS回退行为。
+        // 调用共享 PIP 门控，保留诱饵干扰回退；二脉冲等待不阻断辅助制导。
         if (!RVP_GuidanceRuntimeMath.canUsePredictiveIntercept(context)) {
             return null;
         }

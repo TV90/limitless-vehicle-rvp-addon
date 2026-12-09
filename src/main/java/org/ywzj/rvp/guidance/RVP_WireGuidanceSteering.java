@@ -6,6 +6,7 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileMotion;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringLimits;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringSolution;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
@@ -81,15 +82,13 @@ public final class RVP_WireGuidanceSteering {
                 : projectile.getRvpData().getProjectileData().getRvpMaxG();
         RVP_AeroSteeringLimits aeroLimits = null;
         if (projectile.getRvpData() != null) {
-            // 调用本项目弹体数据解析器，为 HITL/线导冻结与自动制导相同的气动限制。
-            aeroLimits = projectile.getRvpData().getProjectileData().resolveAeroSteeringLimits(
-                    projectile.getRvpData().getProjectileVelocity(), projectile.getY(),
-                    (float) turningFactor, projectile.getFlightTickCount());
+            // 调用本项目实体气动预算，为 HITL/线导冻结与自动制导相同的离架限制。
+            aeroLimits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
+                    projectile, projectile.getRvpData(), (float) turningFactor);
         }
         if (projectile.isMissile() && aeroLimits != null && aeroLimits.attackAngleEnabled()) {
             // 调用本项目攻角适配器；提前返回，避免下方直控代码再次用速度覆盖独立姿态。
-            velocity = org.ywzj.rvp.entity.projectile.RVP_ProjectileMotion.applyAttackAngleSteering(
-                    projectile, current, desired, aeroLimits);
+            velocity = RVP_ProjectileMotion.applyAttackAngleSteering(projectile, current, desired, aeroLimits);
             projectile.setDeltaMovement(velocity);
             projectile.rvp$markGuidanceWireDirectApplied();
             return;
