@@ -333,8 +333,6 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                                               float partialTick, AbstractVehicle vehicle) {
         // 调用本体当前武器站解析，修正只作用于本地观瞄焦点。
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
-        // 调用同一状态提示，无 UI 预设的本体 CRT 也能说明真实吊舱限制。
-        renderOpticalStatus(weaponUnit, graphics, 0x55ff55);
         RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
         if (reticle != null) {
             renderConfiguredScope(graphics, partialTick, weaponUnit, reticle);
