@@ -19,6 +19,7 @@ import org.ywzj.rvp.vehicle.BoneInfraredSearchConfig;
 import org.ywzj.rvp.vehicle.BoneJammerConfig;
 import org.ywzj.rvp.vehicle.BoneModuleType;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
+import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.joml.Quaternionf;
@@ -131,8 +132,14 @@ public final class RVP_CoverageDebug {
                 }
                 BoneApsConfig cfg = entry.getValue();
                 Vec3 facing = RVP_JammingRuntime.resolveHorizontalFacing(vehicle, cfg.facingPart(), cfg.facingYawDeg());
-                Vec3 sensorOrigin = apsSensorOrigin(vehicle, entry.getKey(), origin);
-                drawCone(level, player, sensorOrigin, facing, cfg.halfAngleDeg(), cfg.detectRadius(), ParticleTypes.SOUL_FIRE_FLAME);
+                Vec3 sensorOrigin = RVP_ApsRuntimeManager.moduleOrigin(vehicle, entry.getKey());
+                if (cfg.angularCoverage() != null) {
+                    drawAngularCoverage(player, sensorOrigin, cfg.coverageRotation(facing), cfg.angularCoverage(),
+                            ParticleTypes.SOUL_FIRE_FLAME);
+                } else {
+                    drawCone(level, player, sensorOrigin, facing, cfg.halfAngleDeg(), cfg.detectRadius(),
+                            ParticleTypes.SOUL_FIRE_FLAME);
+                }
             }
         }
 
@@ -152,73 +159,59 @@ public final class RVP_CoverageDebug {
         // 读取和实际扫描同源的骨、视场与距离；停止绘制损坏的设备。
         for (var mount : RVP_VehicleHitboxFactorManager.INSTANCE.resolveInfraredSearchDevices(vehicle)) {
             if (RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), mount.bone(), mount.type())) {
-                drawInfraredCoverage(player, mount.origin(vehicle), vehicle.rotYXZ(), mount.config());
+                drawAngularCoverage(player, mount.origin(vehicle), vehicle.rotYXZ(), mount.config(), INFRARED_DUST);
             }
         }
     }
 
     /** 全向设备绘制三条大圆，定向设备绘制球面扇区的四条边以及顶点连线。 */
-    private static void drawInfraredCoverage(ServerPlayer player, Vec3 origin, Quaternionf rotation,
-                                             BoneInfraredSearchConfig cfg) {
+    private static void drawAngularCoverage(ServerPlayer player, Vec3 origin, Quaternionf rotation,
+                                             BoneInfraredSearchConfig cfg, ParticleOptions particle) {
         double radius = cfg.range();
         if (cfg.isOmnidirectional()) {
             for (int i = 0; i < 72; i++) {
                 double angle = i * 5;
-                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, angle, 0), radius);
-                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, 0, angle), radius);
-                spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, 90, angle), radius);
+                spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, angle, 0), radius, particle);
+                spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, 0, angle), radius, particle);
+                spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, 90, angle), radius, particle);
             }
             for (int yaw = 0; yaw < 360; yaw += 90) {
-                drawInfraredRay(player, origin, rotation, yaw, 0, radius);
+                drawAngularRay(player, origin, rotation, yaw, 0, radius, particle);
             }
-            drawInfraredRay(player, origin, rotation, 0, -90, radius);
-            drawInfraredRay(player, origin, rotation, 0, 90, radius);
+            drawAngularRay(player, origin, rotation, 0, -90, radius, particle);
+            drawAngularRay(player, origin, rotation, 0, 90, radius, particle);
             return;
         }
 
         double halfYaw = cfg.yawHalfAngle();
         for (int i = 0; i <= 32; i++) {
             double yaw = -halfYaw + (2.0 * halfYaw * i / 32.0);
-            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.minPitch()), radius);
-            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.maxPitch()), radius);
+            spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.minPitch()), radius, particle);
+            spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, yaw, cfg.maxPitch()), radius, particle);
         }
         for (int i = 1; i < 24; i++) {
             double pitch = cfg.minPitch() + ((cfg.maxPitch() - cfg.minPitch()) * i / 24.0);
-            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, -halfYaw, pitch), radius);
-            spawnInfrared(player, origin, BoneInfraredSearchConfig.direction(rotation, halfYaw, pitch), radius);
+            spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, -halfYaw, pitch), radius, particle);
+            spawnAngular(player, origin, BoneInfraredSearchConfig.direction(rotation, halfYaw, pitch), radius, particle);
         }
-        drawInfraredRay(player, origin, rotation, -halfYaw, cfg.minPitch(), radius);
-        drawInfraredRay(player, origin, rotation, -halfYaw, cfg.maxPitch(), radius);
-        drawInfraredRay(player, origin, rotation, halfYaw, cfg.minPitch(), radius);
-        drawInfraredRay(player, origin, rotation, halfYaw, cfg.maxPitch(), radius);
+        drawAngularRay(player, origin, rotation, -halfYaw, cfg.minPitch(), radius, particle);
+        drawAngularRay(player, origin, rotation, -halfYaw, cfg.maxPitch(), radius, particle);
+        drawAngularRay(player, origin, rotation, halfYaw, cfg.minPitch(), radius, particle);
+        drawAngularRay(player, origin, rotation, halfYaw, cfg.maxPitch(), radius, particle);
     }
 
-    private static void drawInfraredRay(ServerPlayer player, Vec3 origin, Quaternionf rotation,
-                                        double yaw, double pitch, double radius) {
+    private static void drawAngularRay(ServerPlayer player, Vec3 origin, Quaternionf rotation,
+                                        double yaw, double pitch, double radius, ParticleOptions particle) {
         Vec3 direction = BoneInfraredSearchConfig.direction(rotation, yaw, pitch);
         // 二次间距使近机边界也可见，同时限制长程调试的粒子数量。
         for (int i = 1; i < 32; i++) {
             double fraction = i / 32.0;
-            spawnInfrared(player, origin, direction, radius * fraction * fraction);
+            spawnAngular(player, origin, direction, radius * fraction * fraction, particle);
         }
     }
 
-    private static void spawnInfrared(ServerPlayer player, Vec3 origin, Vec3 direction, double radius) {
-        spawnParticle(player, INFRARED_DUST, origin.add(direction.scale(radius)));
-    }
-
-    /** APS 锥顶点与运行时判定同源：传感器骨最大 cube 的实时 OBB 中心，缺失时回退车体中心。 */
-    private static Vec3 apsSensorOrigin(AbstractVehicle vehicle, String boneName, Vec3 fallback) {
-        var partUnit = vehicle.getPartUnit(boneName).orElse(null);
-        if (partUnit != null) {
-            var cube = partUnit.getLargestCube();
-            if (cube != null) {
-                var center = cube.obb().center();
-                return new Vec3(center.x, center.y, center.z);
-            }
-            return partUnit.worldPivotPosition();
-        }
-        return fallback;
+    private static void spawnAngular(ServerPlayer player, Vec3 origin, Vec3 direction, double radius, ParticleOptions particle) {
+        spawnParticle(player, particle, origin.add(direction.scale(radius)));
     }
 
     /**

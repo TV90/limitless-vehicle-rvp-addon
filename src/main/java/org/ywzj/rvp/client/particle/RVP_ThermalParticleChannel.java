@@ -33,6 +33,7 @@ import org.lwjgl.opengl.GL30;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.vehicle.client.particle.SmokeCloudParticle;
 import org.ywzj.vehicle.client.shader.ThermalHandler;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -145,6 +146,18 @@ public final class RVP_ThermalParticleChannel {
     public static boolean isWritingThermalBuffer() {
         RenderTarget target = thermalBuffer();
         return target != null && target.frameBufferId == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+    }
+
+    /** 把本体以 xo/yo/zo 起算的热重绘位置对齐到主画面的 xOld/yOld/zOld 插值。 */
+    public static Vec3 alignVehicleRenderOffset(AbstractVehicle vehicle, float partialTick, Vec3 offset) {
+        double dx = vehicle.xOld - vehicle.xo;
+        double dy = vehicle.yOld - vehicle.yo;
+        double dz = vehicle.zOld - vehicle.zo;
+        if (partialTick == 1.0F || (dx == 0.0 && dy == 0.0 && dz == 0.0) || !isWritingThermalBuffer()) {
+            return offset;
+        }
+        double previousWeight = 1.0 - partialTick;
+        return offset.add(dx * previousWeight, dy * previousWeight, dz * previousWeight);
     }
 
     /** 查本帧实际生效的热像链，兼容调色资源加载失败后继续使用本体链的情况。 */

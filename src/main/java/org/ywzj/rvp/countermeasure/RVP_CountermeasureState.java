@@ -2,9 +2,11 @@ package org.ywzj.rvp.countermeasure;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.util.RandomSource;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 
 /**
  * Read-only view of target countermeasures for seeker and guidance decisions.
@@ -556,7 +559,9 @@ public final class RVP_CountermeasureState {
             if (clampEnd == null) {
                 return false;
             }
-            hit = level.clip(new ClipContext(seeker.position(), clampEnd,
+            var terrain = level instanceof ServerLevel server
+                    ? org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
+            hit = terrain.clip(new ClipContext(seeker.position(), clampEnd,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, seeker));
         }
         // 指向可见方块表面属于有效点锁；只有终点前的方块才构成遮挡（容差 1 厘米）。
@@ -566,34 +571,29 @@ public final class RVP_CountermeasureState {
     /** 把射线终点回退到最后一个已加载区块内；起点即未加载时返回 null（不做方块遮挡判定）。 */
     @Nullable
     private static Vec3 clampRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {
-        Vec3 dir = end.subtract(start);
-        double dist = dir.length();
-        if (dist <= 1.0E-4) {
+        if (level instanceof ServerLevel server) {
+            return clampRayToLoadedChunks(start, end, (x, z) -> server.getChunkSource().getChunkNow(x, z) != null);
+        }
+        return clampRayToLoadedChunks(start, end, level::hasChunk);
+    }
+
+    /** 以区块为网格找第一个缺块；末段始终保留真实端点。 */
+    static @Nullable Vec3 clampRayToLoadedChunks(Vec3 start, Vec3 end,
+            BiPredicate<Integer, Integer> hasChunk) {
+        if (start.distanceToSqr(end) <= 1.0E-8 || !hasChunk.test(Mth.floor(start.x) >> 4, Mth.floor(start.z) >> 4)) {
             return null;
         }
-        Vec3 unit = dir.scale(1.0D / dist);
-        int lastCx = Integer.MIN_VALUE;
-        int lastCz = Integer.MIN_VALUE;
-        double lastLoaded = -1.0D;
-        double d = 0.0D;
-        while (d <= dist) {
-            Vec3 p = start.add(unit.scale(d));
-            int cx = Mth.floor(p.x) >> 4;
-            int cz = Mth.floor(p.z) >> 4;
-            if (cx != lastCx || cz != lastCz) {
-                lastCx = cx;
-                lastCz = cz;
-                if (!level.isLoaded(BlockPos.containing(p))) {
-                    break;
-                }
-            }
-            lastLoaded = d;
-            d += 1.0D;
-        }
-        if (lastLoaded < 0.0D) {
-            return null;
-        }
-        return lastLoaded >= dist ? end : start.add(unit.scale(lastLoaded));
+        Vec3 from = start.multiply(1.0 / 16, 0, 1.0 / 16);
+        Vec3 to = end.multiply(1.0 / 16, 0, 1.0 / 16);
+        BlockPos missing = BlockGetter.traverseBlocks(from, to, hasChunk,
+                (probe, cell) -> probe.test(cell.getX(), cell.getZ()) ? null : cell.immutable(), probe -> null);
+        if (missing == null) return end;
+        double dx = to.x - from.x;
+        double dz = to.z - from.z;
+        double xEntry = dx == 0 ? 0 : ((dx > 0 ? missing.getX() : missing.getX() + 1) - from.x) / dx;
+        double zEntry = dz == 0 ? 0 : ((dz > 0 ? missing.getZ() : missing.getZ() + 1) - from.z) / dz;
+        double entryFraction = Math.max(xEntry, zEntry);
+        return start.lerp(end, Mth.clamp(entryFraction - 1.0E-3 / start.distanceTo(end), 0, 1));
     }
 
     private static boolean hasInterceptorNear(Entity seeker, double radius) {

@@ -3452,6 +3452,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (player.getVehicle() == vehicle) {
             return OWN_ICON_COLOR;
         }
+        if (RVP_ClientTacticalRevealState.isFriendly(player.level().dimension().location(), vehicle.getId())
+                || org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player, vehicle)) {
+            return FRIEND_ICON_COLOR;
+        }
         AbstractVehicle playerVehicle = player.getVehicle() instanceof AbstractVehicle v ? v : null;
         if (playerVehicle != null) {
             java.util.UUID relayUuid = RVP_ClientExternalRadarState.getRelayVehicleUuid(
@@ -3488,6 +3492,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         if (target == player) {
             return OWN_ICON_COLOR;
+        }
+        if (RVP_ClientTacticalRevealState.isFriendly(player.level().dimension().location(), target.getId())) {
+            return FRIEND_ICON_COLOR;
         }
         return isAlliedTeam(player, target.getTeam()) ? FRIEND_ICON_COLOR : HOSTILE_ICON_COLOR;
     }

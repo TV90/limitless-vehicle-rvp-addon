@@ -19,7 +19,7 @@ import org.ywzj.vehicle.entity.weapon.AmmoEntity;
  * 载具与载具之间的友好关系原语 {@link #areVehiclesFriendly}：</p>
  * <ul>
  *   <li>同一载具 → 友方；</li>
- *   <li>双方均 gunner 驾驶且同 faction（含 ENEMY-ENEMY，用户批示互不触发）→ 友方；</li>
+ *   <li>双方同为 FRIENDLY 或同为 ENEMY → 友方；TEAM 由实际记分板队伍决定；</li>
  *   <li>gunner 为 FRIENDLY 阵营 → 视为友方；</li>
  *   <li>gunner 放置者链 / 乘客关系 / Team 联盟 → 友方；</li>
  *   <li>其余 → 敌对。</li>
@@ -71,9 +71,8 @@ public final class RVP_EcmIff {
         Entity da = a.getDriver();
         Entity db = b.getDriver();
 
-        // 双方均 gunner 驾驶：同 faction 即友方（含 FRIENDLY-FRIENDLY 与 ENEMY-ENEMY 互不触发）
-        if (da instanceof GunnerEntity ga && db instanceof GunnerEntity gb
-                && ga.getProfileFaction() == gb.getProfileFaction()) {
+        // 固定阵营保留互认，TEAM 炮手继续核对 Minecraft 队伍。
+        if (da instanceof GunnerEntity ga && db instanceof GunnerEntity gb && sameFixedFaction(ga, gb)) {
             return true;
         }
         // FRIENDLY 阵营 gunner 对任何载具视为友方（不触发其 ECM）
@@ -113,6 +112,12 @@ public final class RVP_EcmIff {
         return a != null && b != null && (a.isAlliedTo(b) || b.isAlliedTo(a));
     }
 
+    /** 地图观察者与整车乘员互认，队友坐炮手席或乘员席时也可见。 */
+    public static boolean isFriendlyVehicleFor(Player viewer, AbstractVehicle vehicle) {
+        if (isFriendlyToCrew(vehicle, viewer)) return true;
+        return viewer.getVehicle() instanceof AbstractVehicle own && areCombatVehiclesFriendly(own, vehicle);
+    }
+
     /** 读取弹药发射载具，避免把弹药归到发射者之后登上的载具。 */
     @Nullable
     public static AbstractVehicle getProjectileLauncher(Projectile projectile) {
@@ -135,32 +140,103 @@ public final class RVP_EcmIff {
 
     /** 防护设备对弹药同时检查发射载具和发射者的阵营。 */
     public static boolean isFriendlyProjectile(AbstractVehicle vehicle, Projectile projectile) {
-        return isFriendlyFireSource(vehicle, getProjectileLauncher(projectile), projectile.getOwner());
+        return isFriendlyProjectile(vehicle, projectile, null);
+    }
+
+    /** AI 入口额外核对实际操作者，覆盖驾驶与乘客状态还未同步的时机。 */
+    public static boolean isFriendlyProjectile(AbstractVehicle vehicle, Projectile projectile,
+                                               @Nullable GunnerEntity controller) {
+        // 读取弹药原发射载具，Owner 暂时不可用时仍可判断。
+        AbstractVehicle launcher = getProjectileLauncher(projectile);
+        Entity owner = projectile.getOwner();
+        return isFriendlyFireSource(vehicle, launcher, owner)
+                || controller != null && (areOperatorsFriendly(controller, owner)
+                || launcher != null && (areOperatorsFriendly(controller, launcher.getDriver())
+                || areTeamsAllied(controller.getTeam(), launcher.getTeam())));
+    }
+
+    /** 比较实际操作手，友方 AI 与玩家双向互认。 */
+    private static boolean areOperatorsFriendly(@Nullable Entity a, @Nullable Entity b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a == b || areTeamsAllied(a.getTeam(), b.getTeam())) {
+            return true;
+        }
+        if (a instanceof GunnerEntity first && b instanceof GunnerEntity second) {
+            return sameFixedFaction(first, second);
+        }
+        return a instanceof GunnerEntity first && isFriendlyGunnerToPlayer(first, b)
+                || b instanceof GunnerEntity second && isFriendlyGunnerToPlayer(second, a);
+    }
+
+    /** 固定阵营沿用互认，TEAM 的关系由双方实际队伍判定。 */
+    private static boolean sameFixedFaction(GunnerEntity first, GunnerEntity second) {
+        RVP_EnumGunnerFaction faction = first.getProfileFaction();
+        return faction != RVP_EnumGunnerFaction.TEAM && faction == second.getProfileFaction();
+    }
+
+    private static boolean isFriendlyGunnerToPlayer(GunnerEntity gunner, Entity other) {
+        RVP_EnumGunnerFaction faction = gunner.getProfileFaction();
+        return other instanceof Player && (faction == RVP_EnumGunnerFaction.FRIENDLY
+                || faction != RVP_EnumGunnerFaction.ENEMY && gunner.isOwnedBy(other));
     }
 
     /** 发射载具、乘员或 Minecraft 队伍任一友方关系成立时，保护该来源的弹药。 */
     public static boolean isFriendlyFireSource(AbstractVehicle vehicle, @Nullable AbstractVehicle launcher,
                                               @Nullable Entity owner) {
-        // 保留被动 ECM 的全局豁免，防护和引信按交战双方的实际阵营处理。
-        if (areVehiclesFriendly(vehicle, launcher, false, false)) {
+        // 诱饵和弹药可能在其他平台发出，分别核对操作者和发射载具。
+        if (isFriendlyToCrew(vehicle, owner)) {
             return true;
         }
-        if (owner == null) {
+        return launcher != null && (vehicle.getUUID().equals(launcher.getUUID())
+                || isFriendlyToCrew(vehicle, launcher.getDriver()) || isCrewAlliedToTeam(vehicle, launcher.getTeam()));
+    }
+
+    /** 无法取得实际操作者的照射与告警，使用双方当前乘员。 */
+    public static boolean areCombatVehiclesFriendly(AbstractVehicle first, AbstractVehicle second) {
+        if (isFriendlyFireSource(first, second, null) || isFriendlyFireSource(second, first, null)) {
+            return true;
+        }
+        for (Entity passenger : second.getPassengers()) {
+            if (isFriendlyToCrew(first, passenger)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 驾驶员可能尚未进入乘客列表，两个入口都参与。 */
+    private static boolean isFriendlyToCrew(AbstractVehicle vehicle, @Nullable Entity other) {
+        if (other == null) {
             return false;
         }
-        if (owner == vehicle || vehicle.getPassengers().contains(owner)
-                || areTeamsAllied(vehicle.getTeam(), owner.getTeam())) {
+        if (other == vehicle || areOperatorsFriendly(vehicle.getDriver(), other)
+                || areTeamsAllied(vehicle.getTeam(), other.getTeam())) {
             return true;
         }
-        Entity driver = vehicle.getDriver();
-        if (owner instanceof GunnerEntity gunner) {
-            RVP_EnumGunnerFaction faction = gunner.getProfileFaction();
-            return faction == RVP_EnumGunnerFaction.FRIENDLY && !(driver instanceof GunnerEntity)
-                    || driver instanceof GunnerEntity defendingGunner && faction == defendingGunner.getProfileFaction()
-                    || driver instanceof Player player && faction != RVP_EnumGunnerFaction.ENEMY && gunner.isOwnedBy(player);
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (areOperatorsFriendly(passenger, other)) {
+                return true;
+            }
         }
-        return driver instanceof GunnerEntity gunner && gunner.getProfileFaction() != RVP_EnumGunnerFaction.ENEMY
-                && gunner.isOwnedBy(owner);
+        return false;
+    }
+
+    /** 载具本身的队伍通常来自驾驶位，其他乘员的队伍也计入。 */
+    private static boolean isCrewAlliedToTeam(AbstractVehicle vehicle, @Nullable Team team) {
+        if (team == null) {
+            return false;
+        }
+        if (areTeamsAllied(vehicle.getTeam(), team)) {
+            return true;
+        }
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (areTeamsAllied(passenger.getTeam(), team)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 照射判定：雷达载具非中立且与被照载体敌对时才触发被动电子战。 */

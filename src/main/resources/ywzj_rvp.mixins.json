@@ -43,6 +43,9 @@
     "CommonAssetsManagerAccessor"
   ],
   "client": [
+    "tacz.TaczLocalPlayerAimMixin",
+    "tacz.TaczCameraSetupEventMixin",
+    "tacz.TaczRenderCrosshairEventMixin",
     "HitlRemoteClientChunkCacheMixin",
     "HitlRemoteClientLevelMixin",
     "HitlRemoteClientPacketMixin",

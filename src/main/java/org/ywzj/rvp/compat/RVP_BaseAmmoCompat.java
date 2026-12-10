@@ -2,7 +2,6 @@ package org.ywzj.rvp.compat;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.scores.Team;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
@@ -70,24 +69,8 @@ public final class RVP_BaseAmmoCompat {
      * 供主动 ECM 兼容路径使用。
      */
     public static boolean isFriendly(AbstractVehicle vehicle, AmmoEntity ammo) {
-        if (vehicle == null || ammo == null) {
-            return false;
-        }
-        if (ammo.vehicle == vehicle || ammo.vehicle != null
-                && ammo.vehicle.getUUID().equals(vehicle.getUUID())) {
-            return true;
-        }
-        Entity owner = ammo.getOwner();
-        if (owner == vehicle || vehicle.getPassengers().contains(owner)) {
-            return true;
-        }
-        if (ammo.vehicle != null && RVP_EcmIff.areVehiclesFriendly(vehicle, ammo.vehicle)) {
-            return true;
-        }
-        Team vehicleTeam = vehicle.getTeam();
-        Team ownerTeam = owner != null ? owner.getTeam() : null;
-        return vehicleTeam != null && ownerTeam != null
-                && (ownerTeam.isAlliedTo(vehicleTeam) || vehicleTeam.isAlliedTo(ownerTeam));
+        // 调用 RVP 主动 ECM 与本体弹药共用的敌我识别。
+        return vehicle != null && ammo != null && RVP_EcmIff.isFriendlyProjectile(vehicle, ammo);
     }
 
     /**

@@ -3,7 +3,10 @@ package org.ywzj.rvp.vehicle;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.util.GsonHelper;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
+import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 
 /**
  * 骨块级主动防护（APS）传感器模块配置（{@code bone_modules} 骨块条目的 {@code aps} 子对象）。
@@ -32,6 +35,7 @@ import org.jetbrains.annotations.Nullable;
  * @param projectileSpeedMin  可拦截弹体速度下限（默认 1.0）
  * @param projectileSpeedMax  可拦截弹体速度上限（默认 80.0）
  * @param excludeOwnerProjectile 排除本车发射的弹体（默认 true）
+ * @param angularCoverage 可选的独立水平半角和俯仰上下界；缺省时使用 scan_fov 圆锥
  */
 public record BoneApsConfig(
         @Nullable String launcherPart,
@@ -47,11 +51,23 @@ public record BoneApsConfig(
         int scanIntervalTick,
         double projectileSpeedMin,
         double projectileSpeedMax,
-        boolean excludeOwnerProjectile
+        boolean excludeOwnerProjectile,
+        @Nullable BoneInfraredSearchConfig angularCoverage
 ) {
     /** 半角（度）。 */
     public double halfAngleDeg() {
         return Math.max(0.0, scanFovDeg) / 2.0;
+    }
+
+    /** APS 沿炮塔水平偏航取向，俯仰以世界水平线为零。 */
+    public Quaternionf coverageRotation(Vec3 facing) {
+        return new Quaternionf().rotateY((float) Math.atan2(facing.x, facing.z));
+    }
+
+    public boolean covers(Vec3 facing, Vec3 offset) {
+        if (offset.lengthSqr() <= 1.0E-8 || offset.lengthSqr() > detectRadius * detectRadius) return false;
+        return angularCoverage != null ? angularCoverage.contains(offset, coverageRotation(facing).invert())
+                : RVP_GuidanceRuntimeGeometry.withinAngle(facing, offset, halfAngleDeg());
     }
 
     /** 模块是否启用：发射器部件与弹药上限均须有效。 */
@@ -88,9 +104,15 @@ public record BoneApsConfig(
             speedMax = speedMin;
         }
         boolean excludeOwnerProjectile = GsonHelper.getAsBoolean(obj, "exclude_owner_projectile", true);
+        BoneInfraredSearchConfig angularCoverage = null;
+        if (obj.has("yaw_half_angle") || obj.has("min_pitch") || obj.has("max_pitch")) {
+            // 同 IRST 一样，省略的轴保持全覆盖。距离继续使用 APS 的 detect_radius。
+            angularCoverage = BoneInfraredSearchConfig.parseCoverage(obj, detectRadius);
+            if (angularCoverage == null) return null;
+        }
         return new BoneApsConfig(launcherPart, facingPart, facingYawDeg, Math.max(0.0, scanFovDeg),
                 Math.max(0.0, detectRadius), Math.max(0.1, interceptRadius), ammoMax,
                 reloadOneTick, cooldownTick, interceptDelayTick, scanIntervalTick,
-                speedMin, speedMax, excludeOwnerProjectile);
+                speedMin, speedMax, excludeOwnerProjectile, angularCoverage);
     }
 }

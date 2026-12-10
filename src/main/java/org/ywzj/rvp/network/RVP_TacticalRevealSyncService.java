@@ -13,6 +13,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.vehicle.api.event.VehicleFireEvent;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -79,26 +80,32 @@ public final class RVP_TacticalRevealSyncService {
         msg.markedEntries = RVP_MarkedTargetManager.getMarkedEntityEntries(player).stream()
                 .map(e -> new S2CTacticalRevealSnapshot.MarkedEntry(e.entityId(), e.iffType(), e.pos()))
                 .toList();
-        if (!(player.getVehicle() instanceof AbstractVehicle viewerVehicle)) {
-            return msg;
-        }
-        AABB rangeBox = viewerVehicle.getBoundingBox().inflate(FIRE_REVEAL_RANGE);
+        AbstractVehicle viewerVehicle = player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
+        Entity origin = viewerVehicle != null ? viewerVehicle : player;
+        AABB rangeBox = origin.getBoundingBox().inflate(FIRE_REVEAL_RANGE);
         List<Integer> fireRevealIds = new ArrayList<>();
+        List<Integer> friendlyEntityIds = new ArrayList<>();
+        for (ServerPlayer teammate : player.serverLevel().players()) {
+            if (teammate != player && !teammate.isSpectator()
+                    && RVP_EcmIff.areTeamsAllied(player.getTeam(), teammate.getTeam())) {
+                friendlyEntityIds.add(teammate.getId());
+            }
+        }
         for (AbstractVehicle vehicle : player.serverLevel().getEntitiesOfClass(AbstractVehicle.class, rangeBox,
-                vehicle -> vehicle != null && vehicle.isAlive() && isGroundVehicle(vehicle))) {
-            if (vehicle == viewerVehicle) {
+                AbstractVehicle::isAlive)) {
+            if (vehicle == viewerVehicle || origin.distanceToSqr(vehicle) > FIRE_REVEAL_RANGE_SQR) {
                 continue;
             }
+            if (RVP_EcmIff.isFriendlyVehicleFor(player, vehicle)) friendlyEntityIds.add(vehicle.getId());
+            if (viewerVehicle == null || !isGroundVehicle(vehicle)) continue;
             Long expireTick = FIRED_GROUND_VEHICLES.get(vehicle.getUUID());
             if (expireTick == null || expireTick <= player.serverLevel().getGameTime()) {
-                continue;
-            }
-            if (viewerVehicle.distanceToSqr(vehicle) > FIRE_REVEAL_RANGE_SQR) {
                 continue;
             }
             fireRevealIds.add(vehicle.getId());
         }
         msg.fireRevealIds = fireRevealIds;
+        msg.friendlyEntityIds = friendlyEntityIds;
         return msg;
     }
 

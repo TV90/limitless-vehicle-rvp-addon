@@ -4,6 +4,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
@@ -17,6 +19,13 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
 
     public RVP_VehicleRender(EntityRendererProvider.Context context) {
         super(context);
+    }
+
+    @Override
+    public Vec3 getRenderOffset(T vehicle, float partialTick) {
+        // 在实体原点修正，车体、炮塔与独立部件共享同一套位移。
+        return RVP_ThermalParticleChannel.alignVehicleRenderOffset(vehicle, partialTick,
+                super.getRenderOffset(vehicle, partialTick));
     }
 
     @Override

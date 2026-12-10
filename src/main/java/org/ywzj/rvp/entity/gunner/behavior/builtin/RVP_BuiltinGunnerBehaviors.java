@@ -13,6 +13,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureConfigManager;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureData;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.gunner.ai.GunnerExternalRadarController;
 import org.ywzj.rvp.entity.gunner.ai.GunnerTargeting;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerGroundPolicy;
@@ -951,14 +952,11 @@ public final class RVP_BuiltinGunnerBehaviors {
             boolean nearbyEnemyMissile) {}
 
     /** 单次遍历已加载实体，同时检测红外锁定威胁与近距敌方来袭导弹（两项任一命中即尽早退出）。
-     * O(实体) 遍历替代大箱体 getEntities（服务端 gunner 掉 TPS）；敌我判定复用 CIWS 的
-     * {@link GunnerTargeting#isFriendlyAmmoOwner}——按弹药 owner（发射者玩家/gunner）判友方。 */
+     * O(实体) 遍历替代大箱体 getEntities；敌我判定与 CIWS 共用弹药来源和乘员关系。 */
     private static MissileScanResult scanMissileThreats(
             GunnerEntity gunner, AbstractVehicle vehicle, RVP_GunnerObservationService observations) {
         AABB irBox = vehicle.getBoundingBox().inflate(INFRARED_THREAT_RADIUS);
         AABB nearbyBox = vehicle.getBoundingBox().inflate(NEARBY_MISSILE_RADIUS);
-        net.minecraft.world.scores.Team vehicleTeam = observations.team(vehicle);
-        net.minecraft.world.scores.Team gunnerTeam = observations.team(gunner);
         RVP_MissileEntity irThreat = null;
         boolean nearbyEnemyMissile = false;
         for (Entity entity : observations.candidates(INFRARED_THREAT_RADIUS,
@@ -972,6 +970,10 @@ public final class RVP_BuiltinGunnerBehaviors {
             if (!inIrRange && !inNearbyRange) {
                 continue;
             }
+            // 调用共用弹药敌我识别，同一枚友军弹同时从锁定威胁和近距威胁中排除。
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, missile, gunner)) {
+                continue;
+            }
             // 红外锁定威胁：正在跟踪本载具的 IR/AIR 导弹
             if (irThreat == null && inIrRange && missile.getTargetEntity() == vehicle) {
                 RVP_EnumGuidanceType type = missile.getActiveGuidanceType();
@@ -979,10 +981,8 @@ public final class RVP_BuiltinGunnerBehaviors {
                     irThreat = missile;
                 }
             }
-            // 近距敌方来袭导弹：排除本车发射与友方 owner，再做来袭角判定
-            if (!nearbyEnemyMissile && inNearbyRange && missile.getShooterVehicle() != vehicle
-                    && !GunnerTargeting.isFriendlyAmmoOwner(gunner, vehicle, vehicleTeam, gunnerTeam,
-                            missile.getOwner())) {
+            // 近距目标已经判定为敌方，再检查来袭方向。
+            if (!nearbyEnemyMissile && inNearbyRange) {
                 Vec3 toVehicle = vehicle.getBoundingBox().getCenter().subtract(missile.position());
                 Vec3 velocity = missile.getDeltaMovement();
                 // 速度过低（刚冷发射/加速段）暂不判来袭，等下一轮扫描再确认；
@@ -1005,7 +1005,6 @@ public final class RVP_BuiltinGunnerBehaviors {
     @Nullable
     private static net.minecraft.server.level.ServerPlayer findLasingEnemy(
             net.minecraft.server.level.ServerLevel serverLevel, AbstractVehicle vehicle) {
-        net.minecraft.world.scores.Team vehicleTeam = vehicle.getTeam();
         AABB spotBox = vehicle.getBoundingBox().inflate(LASER_SPOT_RADIUS);
         for (Map.Entry<java.util.UUID, Vec3> entry
                 : org.ywzj.rvp.guidance.saclos.RVP_SaclosOperatorSession.activeDesignations(LASER_FRESH_MS).entrySet()) {
@@ -1015,8 +1014,8 @@ public final class RVP_BuiltinGunnerBehaviors {
             if (player == null || !player.isAlive()) {
                 continue;
             }
-            // 友方玩家照射不算威胁
-            if (vehicleTeam != null && player.getTeam() != null && player.getTeam().isAlliedTo(vehicleTeam)) {
+            // 调用激光告警共用的关系判定，照射方与各个乘员比对。
+            if (RVP_EcmIff.isFriendlyFireSource(vehicle, null, player)) {
                 continue;
             }
             Vec3 spot = entry.getValue();
@@ -1401,7 +1400,7 @@ public final class RVP_BuiltinGunnerBehaviors {
             return;
         }
         RVP_EnumCountermeasureType type = resolveRvpCountermeasureThreat(
-                vehicle, context.profile(), context.observations());
+                context.gunner(), vehicle, context.profile(), context.observations());
         if (type == null) {
             return;
         }
@@ -1420,14 +1419,17 @@ public final class RVP_BuiltinGunnerBehaviors {
     /** 解析当前导弹/雷达威胁；优先导弹锁定，再检查雷达锁定。 */
     @Nullable
     private static RVP_EnumCountermeasureType resolveRvpCountermeasureThreat(
-            AbstractVehicle vehicle, GunnerProfile profile, RVP_GunnerObservationService observations) {
+            GunnerEntity gunner, AbstractVehicle vehicle, GunnerProfile profile,
+            RVP_GunnerObservationService observations) {
         if (!(vehicle.level() instanceof ServerLevel)) {
             return null;
         }
         for (Entity entity : observations.candidates(profile.getRvpMissileThreatRange(),
                 candidate -> candidate instanceof RVP_BaseBullet)) {
+            // 调用共用弹药敌我识别，友军导弹锁定本车时不消耗干扰弹。
             if (!(entity instanceof RVP_BaseBullet bullet)
-                    || bullet.getTargetEntity() != vehicle) {
+                    || bullet.getTargetEntity() != vehicle
+                    || RVP_EcmIff.isFriendlyProjectile(vehicle, bullet, gunner)) {
                 continue;
             }
             RVP_WeaponData data = bullet.getRvpData();
@@ -1445,8 +1447,10 @@ public final class RVP_BuiltinGunnerBehaviors {
         }
         for (Entity entity : observations.candidates(profile.getRvpMissileThreatRange(),
                 candidate -> candidate instanceof MissileEntity)) {
+            // 调用同一判定覆盖本体制导弹，武器类型仍由原来的数据入口解析。
             if (!(entity instanceof MissileEntity missile)
-                    || missile.targetEntity != vehicle) {
+                    || missile.targetEntity != vehicle
+                    || RVP_EcmIff.isFriendlyProjectile(vehicle, missile, gunner)) {
                 continue;
             }
             VehicleMissileWeaponData.HomingMode mode = resolveBaseHomingMode(missile);
@@ -1454,8 +1458,11 @@ public final class RVP_BuiltinGunnerBehaviors {
                     || mode == VehicleMissileWeaponData.HomingMode.ACTIVE_RADAR
                     ? RVP_EnumCountermeasureType.CHAFF : RVP_EnumCountermeasureType.FLARE;
         }
-        if (!observations.radarLockSources(profile.getRvpRadarLockThreatRange()).isEmpty()) {
-            return RVP_EnumCountermeasureType.CHAFF;
+        for (AbstractVehicle source : observations.radarLockSources(profile.getRvpRadarLockThreatRange())) {
+            // 调用照射告警共用的乘员判定，友方雷达照射不触发自动箔条。
+            if (!RVP_EcmIff.areCombatVehiclesFriendly(vehicle, source)) {
+                return RVP_EnumCountermeasureType.CHAFF;
+            }
         }
         return null;
     }
@@ -1580,15 +1587,13 @@ public final class RVP_BuiltinGunnerBehaviors {
                 triggerRadius = Math.max(triggerRadius, cfg.ammoJamRadius());
                 triggerRadius = Math.max(triggerRadius, cfg.vehicleJamRadius());
             }
-            // findAmmoThreat 内部用 isFriendlyAmmoOwner 判定敌我（RVP 导弹已纳入 isDangerousAmmo）
+            // findAmmoThreat 内部使用共用的弹药敌我识别。
             AmmoEntity threat = GunnerTargeting.findAmmoThreat(gunner, vehicle, triggerRadius,
                     triggerRadius, 600.0, context.observations());
             if (RVP_DebugFlags.ECM.isEnabled()) {
                 // 调试开关开启时才派生详细样本，正常服务端不为日志重复筛选候选。
                 int near = 0, hostileDanger = 0;
                 AmmoEntity sample = null;
-                Team vehicleTeam = context.observations().team(vehicle);
-                Team gunnerTeam = context.observations().team(gunner);
                 for (Entity e : context.observations().candidates(triggerRadius,
                         ent -> ent instanceof AmmoEntity ammo && ammo.vehicle != vehicle)) {
                     AmmoEntity ammo = (AmmoEntity) e;
@@ -1596,8 +1601,8 @@ public final class RVP_BuiltinGunnerBehaviors {
                         continue;
                     }
                     near++;
-                    if (!GunnerTargeting.isFriendlyAmmoOwner(
-                            gunner, vehicle, vehicleTeam, gunnerTeam, ammo.getOwner())
+                    // 调用与威胁扫描相同的敌我识别，使调试样本与实际触发条件一致。
+                    if (!RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)
                             && GunnerTargeting.isDangerousAmmo(ammo)) {
                         hostileDanger++;
                         if (sample == null) {
@@ -1608,8 +1613,7 @@ public final class RVP_BuiltinGunnerBehaviors {
                 rvpEcmDbg(vehicle, "扫描: tr=" + (int) triggerRadius + " 半径内弹药=" + near
                         + " 敌对危险=" + hostileDanger
                         + (sample != null ? " 样本#" + sample.getId()
-                            + " friendly=" + GunnerTargeting.isFriendlyAmmoOwner(
-                                    gunner, vehicle, vehicleTeam, gunnerTeam, sample.getOwner())
+                             + " friendly=" + RVP_EcmIff.isFriendlyProjectile(vehicle, sample, gunner)
                             + " danger=" + GunnerTargeting.isDangerousAmmo(sample) : "")
                         + " findAmmoThreat=" + (threat != null ? "有#" + threat.getId() : "null"));
             }

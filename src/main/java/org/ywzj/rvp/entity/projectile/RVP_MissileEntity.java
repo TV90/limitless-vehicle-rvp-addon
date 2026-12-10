@@ -1041,6 +1041,11 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         ywzj_rvp$refreshHitlLife();
     }
 
+    public void rvp$setHitlDesignatedRayEnd(Vec3 end) {
+        if (!canAcceptHitlDesignation()) return;
+        rvp$setHitlDesignatedTarget(org.ywzj.rvp.guidance.RVP_HitlTvTargeting.resolveRayPoint(this, end));
+    }
+
     public void rvp$clearHitlDesignation() {
         if (!canAcceptHitlDesignation()) return;
         // 显式清除也清惯性记忆，否则画面无框而导弹继续追旧点。

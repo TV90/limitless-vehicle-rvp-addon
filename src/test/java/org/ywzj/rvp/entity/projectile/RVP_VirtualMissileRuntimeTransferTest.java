@@ -188,6 +188,11 @@ class RVP_VirtualMissileRuntimeTransferTest {
             missile.rvp$setHitlDesignatedTarget(new Vec3(8, -4, 16));
             assertEquals(surface, missile.getTargetPos(), "遮挡后保留最后有效点");
             assertEquals(Status.OCCLUDED, missile.rvp$getHitlPointStatus());
+            Vec3 end = missile.position().lerp(surface, 1.2);
+            missile.rvp$setHitlDesignatedRayEnd(end);
+            assertTrue(missile.getTargetPos().distanceToSqr(surface) < 1.0E-6,
+                    "客户端缺少地形命中时应由服务端解析到地面表面");
+            assertEquals(Status.POINT, missile.rvp$getHitlPointStatus());
         }
     }
 

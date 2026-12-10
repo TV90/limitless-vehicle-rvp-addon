@@ -18,6 +18,7 @@ import org.ywzj.rvp.entity.projectile.RVP_RocketEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfile;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfileManager;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.behavior.runtime.RVP_GunnerObservationService;
 import org.ywzj.rvp.radar.RVP_AspectRcs;
@@ -288,14 +289,13 @@ public final class GunnerTargeting {
     public static AmmoEntity findAmmoThreat(GunnerEntity gunner, AbstractVehicle vehicle, double scanRadius,
                                             double closeRangeCap, double maxTimeToImpact,
                                             @Nullable RVP_GunnerObservationService observations) {
-        Team vehicleTeam = observations == null ? vehicle.getTeam() : observations.team(vehicle);
-        Team gunnerTeam = observations == null ? gunner.getTeam() : observations.team(gunner);
         // O(实体) 遍历已加载实体，替代 ±radius 立方体 getEntities
+        // 调用共用弹药敌我识别，Owner 缺失时检查已知的发射载具。
         List<Entity> entities = collectTargetEntities(observations, vehicle, scanRadius,
                 entity -> entity instanceof AmmoEntity ammo
                 && ammo.isAlive()
                 && ammo.vehicle != vehicle
-                && !isFriendlyAmmoOwner(gunner, vehicle, vehicleTeam, gunnerTeam, ammo.getOwner()));
+                && !RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner));
         Vec3 vehiclePos = vehicle.position();
         AmmoEntity best = null;
         double bestDistSqr = Double.MAX_VALUE;
@@ -480,7 +480,8 @@ public final class GunnerTargeting {
             if (ammo.vehicle == vehicle) {
                 return false;
             }
-            if (isFriendlyAmmoOwner(gunner, vehicle, vehicleTeam, gunnerTeam, ammo.getOwner())) {
+            // 调用共用敌我识别，友方弹药也从普通火控候选中排除。
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
                 return false;
             }
         }
@@ -557,35 +558,6 @@ public final class GunnerTargeting {
         }
         Team targetTeam = entity.getTeam();
         return alliedTeam != null && targetTeam != null && targetTeam.isAlliedTo(alliedTeam);
-    }
-
-    /**
-     * 统一判断弹药owner是否对当前gunner友方（不拦截）
-     * - owner == gunner：自己发射的弹药
-     * - owner是GunnerEntity：同faction视为友方（敌对gunner之间无team但同faction应互视为友方）
-     * - owner是Player或其他：走原有的载具乘客/放置者/team联盟判断
-     * 包内共享：CIWS 拦截判定与 GunnerBrain 烟雾规避的敌方导弹识别共用此语义。
-     */
-    public static boolean isFriendlyAmmoOwner(GunnerEntity gunner, AbstractVehicle vehicle,
-                                               @Nullable Team vehicleTeam, @Nullable Team gunnerTeam,
-                                               @Nullable Entity owner) {
-        if (owner == null) {
-            return false;
-        }
-        if (owner == gunner) {
-            return true;
-        }
-        if (owner instanceof GunnerEntity ownerGunner) {
-            return ownerGunner.getProfileFaction() == gunner.getProfileFaction();
-        }
-        if (vehicle.getPassengers().contains(owner)) {
-            return true;
-        }
-        // ENEMY faction 无差别攻击所有人，包括放置者自己
-        if (gunner.getProfileFaction() != RVP_EnumGunnerFaction.ENEMY && gunner.isOwnedBy(owner)) {
-            return true;
-        }
-        return isAllied(owner, vehicleTeam) || isAllied(owner, gunnerTeam);
     }
 
     private static TargetMatch matchProfileTarget(GunnerEntity gunner, AbstractVehicle vehicle, Entity entity, GunnerProfile profile) {
@@ -693,8 +665,6 @@ public final class GunnerTargeting {
                                             @Nullable RVP_GunnerObservationService observations) {
         final double ciwsRange = 1000.0;
         final double minAgl = GunnerBrain.hasLauncherDeployConfig(vehicle) ? 0.0 : 50.0;
-        Team vehicleTeam = observations == null ? vehicle.getTeam() : observations.team(vehicle);
-        Team gunnerTeam = observations == null ? gunner.getTeam() : observations.team(gunner);
         // O(实体) 遍历已加载实体，替代 ±1000 立方体 getEntities（2000³，服务端掉 TPS）
         List<Entity> candidates = collectTargetEntities(observations, vehicle, ciwsRange, entity -> {
             if (!(entity instanceof AmmoEntity ammo)) {
@@ -706,7 +676,8 @@ public final class GunnerTargeting {
             if (ammo.vehicle == vehicle) {
                 return false;
             }
-            if (isFriendlyAmmoOwner(gunner, vehicle, vehicleTeam, gunnerTeam, ammo.getOwner())) {
+            // 调用 APS 共用的弹药敌我识别，保留能追溯到发射载具的友方弹药。
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
                 return false;
             }
             if (!isInterceptableRvpProjectile(entity)) {

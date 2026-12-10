@@ -12,6 +12,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.saclos.RVP_SaclosOperatorSession;
@@ -114,9 +115,8 @@ public final class RVP_LaserWarnService {
             if (vehicle.hasPassenger(user)) {
                 continue;
             }
-            // 友方照射不告警
-            if (vehicle.getTeam() != null && user.getTeam() != null
-                    && user.getTeam().isAlliedTo(vehicle.getTeam())) {
+            // 调用共用敌我识别，检查实际照射者与受照车辆的全体乘员。
+            if (RVP_EcmIff.isFriendlyFireSource(vehicle, null, user)) {
                 continue;
             }
             if (isIlluminated(vehicle, mount.position(), entry.getValue())) {
@@ -212,8 +212,8 @@ public final class RVP_LaserWarnService {
                 || sourceVehicle == targetVehicle) {
             return;
         }
-        if (sourceVehicle.getTeam() != null && targetVehicle.getTeam() != null
-                && sourceVehicle.getTeam().isAlliedTo(targetVehicle.getTeam())) {
+        // 调用车辆敌我识别，照射武器只传载具时检查双方乘员。
+        if (RVP_EcmIff.areCombatVehiclesFriendly(sourceVehicle, targetVehicle)) {
             return;
         }
         if (!shouldWarnPair(sourceVehicle.getId() + ":" + targetVehicle.getId(),
@@ -234,8 +234,8 @@ public final class RVP_LaserWarnService {
         if (!player.isAlive()) {
             return;
         }
-        if (sourceVehicle.getTeam() != null && player.getTeam() != null
-                && sourceVehicle.getTeam().isAlliedTo(player.getTeam())) {
+        // 调用共用关系判定，步行玩家也能识别载具的非驾驶席队友。
+        if (RVP_EcmIff.isFriendlyFireSource(sourceVehicle, null, player)) {
             return;
         }
         if (!shouldWarnPair(sourceVehicle.getId() + ":" + player.getId(),

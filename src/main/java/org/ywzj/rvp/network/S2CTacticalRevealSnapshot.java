@@ -16,6 +16,8 @@ public class S2CTacticalRevealSnapshot {
 
     public ResourceLocation dimension = new ResourceLocation("minecraft", "overworld");
     public List<Integer> fireRevealIds = List.of();
+    /** 接收玩家在服务端已确认的友军玩家和载具。 */
+    public List<Integer> friendlyEntityIds = List.of();
     /** 吊舱标记的实体（含 IFF 类型） */
     public List<MarkedEntry> markedEntries = List.of();
 
@@ -41,6 +43,8 @@ public class S2CTacticalRevealSnapshot {
             buf.writeDouble(entry.pos().y);
             buf.writeDouble(entry.pos().z);
         }
+        buf.writeVarInt(msg.friendlyEntityIds.size());
+        for (int id : msg.friendlyEntityIds) buf.writeVarInt(id);
     }
 
     public static S2CTacticalRevealSnapshot decode(FriendlyByteBuf buf) {
@@ -61,6 +65,13 @@ public class S2CTacticalRevealSnapshot {
         }
         msg.fireRevealIds = fireIds;
         msg.markedEntries = entries;
+        int friendlyCount = buf.readVarInt();
+        if (friendlyCount < 0 || friendlyCount > buf.readableBytes()) {
+            throw new io.netty.handler.codec.DecoderException("Invalid tactical friendly entity count");
+        }
+        List<Integer> friendlyIds = new ArrayList<>(friendlyCount);
+        for (int i = 0; i < friendlyCount; i++) friendlyIds.add(buf.readVarInt());
+        msg.friendlyEntityIds = friendlyIds;
         return msg;
     }
 

@@ -16,6 +16,7 @@ public final class RVP_ClientTacticalRevealState {
     @Nullable
     private static ResourceLocation dimension;
     private static final Set<Integer> FIRE_REVEAL_IDS = new LinkedHashSet<>();
+    private static final Set<Integer> FRIENDLY_ENTITY_IDS = new LinkedHashSet<>();
     private static final Map<Integer, S2CTacticalRevealSnapshot.MarkedEntry> MARKED_ENTITIES = new LinkedHashMap<>();
 
     private RVP_ClientTacticalRevealState() {}
@@ -25,6 +26,8 @@ public final class RVP_ClientTacticalRevealState {
         FIRE_REVEAL_IDS.clear();
         MARKED_ENTITIES.clear();
         FIRE_REVEAL_IDS.addAll(msg.fireRevealIds);
+        FRIENDLY_ENTITY_IDS.clear();
+        FRIENDLY_ENTITY_IDS.addAll(msg.friendlyEntityIds);
         for (S2CTacticalRevealSnapshot.MarkedEntry entry : msg.markedEntries) {
             MARKED_ENTITIES.put(entry.entityId(), entry);
         }
@@ -35,6 +38,10 @@ public final class RVP_ClientTacticalRevealState {
             return false;
         }
         return FIRE_REVEAL_IDS.contains(entityId) || MARKED_ENTITIES.containsKey(entityId);
+    }
+
+    public static boolean isFriendly(ResourceLocation currentDimension, int entityId) {
+        return matchesDimension(currentDimension) && FRIENDLY_ENTITY_IDS.contains(entityId);
     }
 
     /** 获取标记实体的 IFF 类型，未标记返回 -1 */
@@ -74,6 +81,7 @@ public final class RVP_ClientTacticalRevealState {
     public static void clear() {
         dimension = null;
         FIRE_REVEAL_IDS.clear();
+        FRIENDLY_ENTITY_IDS.clear();
         MARKED_ENTITIES.clear();
     }
 

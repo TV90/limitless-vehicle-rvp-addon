@@ -9,6 +9,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.RVP_CustomMountRenderLogic;
 import org.ywzj.rvp.client.shader.RVP_EodasRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
+import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.visual.vehicle.RVP_MuzzleSmokeEmitter;
@@ -48,6 +49,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        // 电视导弹会话与右键保护均绑定客户端世界，卸载时一起释放。
+        RVP_ClientHitlState.clearForWorldChange();
         RVP_EodasState.reset();
         RVP_EodasRenderer.clear();
         // 炮口烟节流表的 value 反向引用载具 key，必须显式清空。

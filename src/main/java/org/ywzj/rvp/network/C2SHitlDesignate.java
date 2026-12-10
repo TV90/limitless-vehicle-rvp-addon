@@ -15,6 +15,7 @@ public class C2SHitlDesignate {
     public int targetEntityId = -1;
     public Vec3 targetPos;
     public boolean clearDesignation;
+    public boolean resolveTerrain;
     /** 载具弱点的稳定骨名/cube 索引；非载具和点指定为空。 */
     public org.ywzj.rvp.util.RVP_NamedVehicleObbs.Key targetObb;
 
@@ -29,6 +30,12 @@ public class C2SHitlDesignate {
         C2SHitlDesignate msg = new C2SHitlDesignate();
         msg.missileEntityId = missileEntityId;
         msg.targetPos = targetPos;
+        return msg;
+    }
+
+    public static C2SHitlDesignate rayEnd(int missileEntityId, Vec3 end) {
+        C2SHitlDesignate msg = point(missileEntityId, end);
+        msg.resolveTerrain = true;
         return msg;
     }
 
@@ -65,6 +72,7 @@ public class C2SHitlDesignate {
             buf.writeUtf(msg.targetObb.bone(), 128);
             buf.writeVarInt(msg.targetObb.index());
         }
+        buf.writeBoolean(msg.resolveTerrain);
     }
 
     public static C2SHitlDesignate decode(FriendlyByteBuf buf) {
@@ -79,6 +87,7 @@ public class C2SHitlDesignate {
             msg.targetPos = new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
         }
         if (buf.readBoolean()) msg.targetObb = new org.ywzj.rvp.util.RVP_NamedVehicleObbs.Key(buf.readUtf(128), buf.readVarInt());
+        msg.resolveTerrain = buf.readBoolean();
         return msg;
     }
 
@@ -121,7 +130,11 @@ public class C2SHitlDesignate {
                     }
                 }
                 if (msg.targetPos != null) {
-                    missile.rvp$setHitlDesignatedTarget(msg.targetPos);
+                    if (msg.resolveTerrain) {
+                        missile.rvp$setHitlDesignatedRayEnd(msg.targetPos);
+                    } else {
+                        missile.rvp$setHitlDesignatedTarget(msg.targetPos);
+                    }
                 }
             } finally {
                 // 成功、拒绝、同实体改选与显式清除都必须向操作手确认当前结果。

@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.EntityHitResult;
@@ -39,10 +40,12 @@ public class RVP_ClientHitlState {
     private static final int ENTITY_WAIT_TICKS = 80;
     private static final int VEHICLE_WAIT_TICKS = 8;
     private static final int EXIT_CLICK_GUARD_TICKS = 4;
-    /** 右键被 RVP 消费（空爆引爆/退出视角）后的抑制窗口 tick，期间拦截本体右键放大。 */
-    private static int rightClickGuardUntilTick = Integer.MIN_VALUE;
+    /** 消费右键时的客户端世界，保护窗口仅在该世界有效。 */
+    private static @Nullable ClientLevel rightClickGuardLevel;
+    /** 消费右键的世界刻，用于在同一世界内屏蔽随后两刻的余留输入。 */
+    private static long rightClickConsumedTick;
     /** Shared range for HUD crosshair, designation, and virtual sky aim points. */
-    public static final double DESIGNATE_AIM_RANGE = 1200.0;
+    public static final double DESIGNATE_AIM_RANGE = org.ywzj.rvp.guidance.RVP_HitlTvTargeting.DESIGNATE_AIM_RANGE;
     /** HITL 独立倍率范围与滚轮步进；倍率只影响电视画面，不写回武器站 zoom。 */
     private static final float HITL_ZOOM_MIN = 1.0f;
     private static final float HITL_ZOOM_MAX = 8.0f;
@@ -113,12 +116,22 @@ public class RVP_ClientHitlState {
         return activeMissileId >= 0;
     }
 
-    public static void markRightClickConsumed(long gameTime) {
-        rightClickGuardUntilTick = (int) Math.max(rightClickGuardUntilTick, gameTime + 2);
+    public static void markRightClickConsumed(ClientLevel level) {
+        rightClickGuardLevel = level;
+        rightClickConsumedTick = level.getGameTime();
     }
 
-    public static boolean isRightClickGuardActive(long gameTime) {
-        return gameTime <= rightClickGuardUntilTick;
+    public static boolean isRightClickGuardActive(ClientLevel level) {
+        if (level != rightClickGuardLevel) {
+            return false;
+        }
+        long elapsed = level.getGameTime() - rightClickConsumedTick;
+        if (elapsed < 0 || elapsed > 2) {
+            // 服务器回拨时间或窗口结束后消费该状态，后续刻不会重新进入保护。
+            rightClickGuardLevel = null;
+            return false;
+        }
+        return true;
     }
 
     public static boolean isMouseSteering() {
@@ -403,7 +416,7 @@ public class RVP_ClientHitlState {
                 mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle);
         // 调用原有退出流程，立即归还相机/热成像/区块，提示不保留导弹实体。
         if (showEnd) {
-            clearSession();
+            clearSession(true);
             long now = System.nanoTime();
             if (detonated) signalLoss.detonate(mc.level, now);
             else signalLoss.endLink(mc.level, now);
@@ -424,14 +437,21 @@ public class RVP_ClientHitlState {
 
     public static void clear() {
         signalLoss.clear();
-        clearSession();
+        clearSession(true);
+    }
+
+    /** 世界卸载或断线时销毁旧会话，包括普通退出电视视角必须保留的短暂输入保护。 */
+    public static void clearForWorldChange() {
+        rightClickGuardLevel = null;
+        signalLoss.clear();
+        clearSession(false);
     }
 
     /** 释放操控与镜头；终结提示可以在释放后接着播放。 */
-    private static void clearSession() {
+    private static void clearSession(boolean notifyServer) {
         boolean thermalView = isActive() && videoMode == RVP_EnumVideoMode.THERMAL;
-        // 退出镜头时回收额外缓存并发送当前会话的退出心跳，未启用时为空操作。
-        org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.clear(true);
+        // 退出镜头时回收额外缓存；世界卸载后的旧会话不再向当前连接发心跳。
+        org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.clear(notifyServer);
         RVP_ClientHitlCamera.reset();
         activeMissileId = -1;
         controlMode = RVP_EnumHitlControlMode.VIEW;
@@ -550,7 +570,8 @@ public class RVP_ClientHitlState {
         if (ThermalHandler.isActive() != thermal) ThermalHandler.setActive(thermal);
 
         if (tickExitClick(mc) && missile != null && missile.rvp$isHitlRightClickDetonate()) {
-            markRightClickConsumed(mc.level.getGameTime());
+            // 为本世界内同一次引爆点击保留短保护。
+            markRightClickConsumed(mc.level);
             RVP_Network.CHANNEL.sendToServer(C2SHitlDetonate.of(activeMissileId));
             onDetonation(activeMissileId);
             return;
@@ -657,11 +678,14 @@ public class RVP_ClientHitlState {
             RVP_Network.CHANNEL.sendToServer(C2SHitlDesignate.entity(activeMissileId, entityId, point));
             return;
         }
-        Vec3 point = resolveLiveAimPoint(mc, missile);
+        // 一次按键只取一次射线。区块同步或镜头插值变化时也沿用这次命中的表面。
+        Vec3 point = hit != null ? hit.getLocation() : null;
         if (point == null) {
             return;
         }
-        RVP_Network.CHANNEL.sendToServer(C2SHitlDesignate.point(activeMissileId, point));
+        RVP_Network.CHANNEL.sendToServer(hit.getType() == HitResult.Type.MISS
+                ? C2SHitlDesignate.rayEnd(activeMissileId, point)
+                : C2SHitlDesignate.point(activeMissileId, point));
     }
 
     @Nullable
@@ -744,7 +768,8 @@ public class RVP_ClientHitlState {
 
     public static void exitView(Minecraft mc) {
         if (!isActive() || mc.level == null) return;
-        markRightClickConsumed(mc.level.getGameTime());
+        // 退出后收到的同一次点击不能切换载具倍率。
+        markRightClickConsumed(mc.level);
         RVP_Network.CHANNEL.sendToServer(C2SExitHitlView.of(activeMissileId));
         clear();
     }

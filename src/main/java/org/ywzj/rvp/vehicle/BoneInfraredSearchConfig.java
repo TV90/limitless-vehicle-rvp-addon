@@ -1,6 +1,7 @@
 package org.ywzj.rvp.vehicle;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -29,8 +30,11 @@ public record BoneInfraredSearchConfig(
 
     public static @Nullable BoneInfraredSearchConfig parse(@Nullable JsonElement element) {
         if (element == null || !element.isJsonObject()) return null;
-        var object = element.getAsJsonObject();
-        double range = GsonHelper.getAsDouble(object, "range", 0);
+        JsonObject object = element.getAsJsonObject();
+        return parseCoverage(object, GsonHelper.getAsDouble(object, "range", 0));
+    }
+
+    static @Nullable BoneInfraredSearchConfig parseCoverage(JsonObject object, double range) {
         double yaw = GsonHelper.getAsDouble(object, "yaw_half_angle", 180);
         double minPitch = GsonHelper.getAsDouble(object, "min_pitch", -90);
         double maxPitch = GsonHelper.getAsDouble(object, "max_pitch", 90);
