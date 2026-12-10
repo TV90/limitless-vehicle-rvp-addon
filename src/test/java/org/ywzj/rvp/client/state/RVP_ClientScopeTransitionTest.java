@@ -138,5 +138,7 @@ class RVP_ClientScopeTransitionTest {
         private TestStation() { super(0, null, null); }
         @Override public Quaternionf baseRot() { return new Quaternionf(); }
         @Override public boolean withFocusLocker() { return true; }
+        // 该 L1 夹具只验证目标写入，没有真实世界；明确无操作者，避免本体按 ID 查询缺失世界。
+        @Override public net.minecraft.world.entity.LivingEntity getOwner() { return null; }
     }
 }

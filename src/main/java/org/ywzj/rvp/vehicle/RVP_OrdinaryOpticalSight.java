@@ -1,5 +1,8 @@
 package org.ywzj.rvp.vehicle;
 
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -12,7 +15,32 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 /** 普通过极点观瞄的连续解角；沿用本体武器站、稳定器资格、转速与机械范围。 */
 public final class RVP_OrdinaryOpticalSight {
+    /** 保留请求时的双精度世界方向；弱键不阻止部件卸载，集成服双逻辑线程共用时按操作同步。 */
+    private static final Map<WeaponUnit, WorldRequest> WORLD_REQUESTS = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private record WorldRequest(
+            /** 最近一次提交给本体的局部目标俯仰，单位度。 */ float pitch,
+            /** 最近一次提交给本体的局部目标偏航，单位度。 */ float yaw,
+            /** 操作者实体 ID；不保留实体强引用，换操作者后不复用旧请求。 */ int ownerId,
+            /** 对应的本体世界缓存，用于识别外部请求变更。 */ Vec3 nativeAim,
+            /** 同一请求的双精度机械世界方向，不包含炮口固定偏角。 */ Vec3 preciseAim) {}
+
     private RVP_OrdinaryOpticalSight() {}
+
+    /** 鼠标提交目标后保存精确世界请求，机体随后转向时不能再退回本体三角查表精度。 */
+    public static void rememberRequest(WeaponUnit unit) {
+        // 调用既有资格与方向换算，只保留普通观瞄请求，不改实际角或原同步字段。
+        if (!supports(unit)) return;
+        rememberRequest(unit, unit.worldVec(unit.getXAimRot(), unit.getYAimRot()),
+                worldDirection(unit, unit.getXAimRot(), unit.getYAimRot()));
+    }
+
+    /** 更新世界缓存对应的角度基准，值对象不得反向强引用弱键部件。 */
+    private static void rememberRequest(WeaponUnit unit, Vec3 nativeAim, Vec3 preciseAim) {
+        var owner = unit.getOwner();
+        WORLD_REQUESTS.put(unit, new WorldRequest(unit.getXAimRot(), unit.getYAimRot(),
+                owner == null ? -1 : owner.getId(), nativeAim, preciseAim));
+    }
 
     /** 只接管明确允许经过竖直方向的普通焦点站。 */
     public static boolean supports(WeaponUnit unit) {
@@ -67,14 +95,25 @@ public final class RVP_OrdinaryOpticalSight {
         float requestedYaw = unit.getYAimRot();
         // 调用本体机械方向缓存检查；实际求解须包含固定炮口偏角，等价光轴才不会换成另一条视线。
         Vec3 nativeRequest = unit.worldVec(requestedPitch, requestedYaw);
+        Vec3 preciseRequest = worldDirection(unit, requestedPitch, requestedYaw);
         Vec3 direction = worldDirection(unit, requestedPitch + unit.xBarrelSelfRot, requestedYaw + unit.yBarrelSelfRot);
-        // 缓存仍是当前基座下的同一请求时保留精确角；只有方向已变化才使用原世界稳定缓存。
-        if (stabilized && unit.getOwner() != null && VectorUtil.angleBetween(worldAim, previousWorld) < Math.PI / 36
-                && !worldAim.equals(nativeRequest)) {
-            direction = worldAim;
+        Vec3 preciseAim = worldAim;
+        var saved = WORLD_REQUESTS.get(unit);
+        var owner = unit.getOwner();
+        // 优先复用仍有效的精确快照；即使本体查表方向碰撞，也不能把机体转动后的局部方向当作原世界请求。
+        if (saved != null && saved.ownerId() == (owner == null ? -1 : owner.getId())
+                && saved.pitch() == requestedPitch && saved.yaw() == requestedYaw && saved.nativeAim().equals(worldAim)) {
+            preciseAim = saved.preciseAim();
+        } else if (worldAim.equals(nativeRequest)) {
+            preciseAim = preciseRequest;
+        }
+        // 只有精确世界方向改变时才补偿；本体缓存相等不足以证明基座和请求都未变化。
+        if (stabilized && owner != null && VectorUtil.angleBetween(worldAim, previousWorld) < Math.PI / 36
+                && !preciseAim.equals(preciseRequest)) {
+            direction = preciseAim;
             if (unit.xBarrelSelfRot != 0 || unit.yBarrelSelfRot != 0) {
                 // 本体缓存不含炮口偏角，先沿当前请求分支还原机械角，再补成真实光轴。
-                Vec2 cached = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()), worldAim),
+                Vec2 cached = RVP_OpticalSightMath.localAngles(RVP_OpticalSightMath.inverse(new Quaterniond(unit.baseRot()), preciseAim),
                         requestedPitch, requestedYaw, unit.xRotMin - unit.xSelfRot, unit.xRotMax - unit.xSelfRot,
                         unit.yRotMin - unit.ySelfRot, unit.yRotMax - unit.ySelfRot);
                 requestedYaw = cached.y;
@@ -88,6 +127,8 @@ public final class RVP_OrdinaryOpticalSight {
         if (unit.xBarrelSelfRot != 0 && Math.abs(Mth.wrapDegrees(target.y - requestedYaw)) > 90) {
             // 固定俯仰偏角换支后机械方向已改变；调用本体缓存更新，避免下一刻被旧机械方向拉回。
             unit.updateWorldAimVec();
+            worldAim = unit.worldVec(target.x, target.y);
+            preciseAim = worldDirection(unit, target.x, target.y);
         }
         float pitch = unit.xRotO, yaw = unit.yRotO;
         if (!unit.isDestroyed() && (!unit.needPower || unit.getVehicle().hasPower())) {
@@ -101,6 +142,8 @@ public final class RVP_OrdinaryOpticalSight {
         // 只有无限轴才折回接缝插值；有限轴即使单刻预算超过半圈，也必须保留合法长路的前态。
         if (maxPitch - minPitch >= 360) unit.xRotO = pitch - Mth.wrapDegrees(pitch - unit.xRotO);
         if (maxYaw - minYaw >= 360) unit.yRotO = yaw - Mth.wrapDegrees(yaw - unit.yRotO);
+        // 保存补偿后目标角对应的同一世界请求；外部重新写角或更换操作者会使该快照失效。
+        rememberRequest(unit, worldAim, preciseAim);
     }
 
     /** 鼠标沿画面轴修改目标，保留普通站的输入幅度；只返回目标，不推进机构或移动相机。 */

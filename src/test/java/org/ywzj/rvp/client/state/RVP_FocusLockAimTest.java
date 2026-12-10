@@ -1,7 +1,9 @@
 package org.ywzj.rvp.client.state;
 
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,6 +68,44 @@ class RVP_FocusLockAimTest {
 
         // 调用方向断言核对回到原方向。
         assertDirection(aim.direction(Vec3.ZERO), new Vec3(0.0D, 0.0D, 1.0D));
+    }
+
+    @Test
+    void screenAxisDiagonalInputIsIndependentOfFramePartition() {
+        var opening = RVP_OpticalSightMath.rotation(89.99, 35, 30);
+        Vec3 start = RVP_OpticalSightMath.direction(opening);
+        double angle = Math.hypot(12, 6);
+        // 以同一画面切向量的轴角旋转独立构造预期；两轴同时拖动不能依赖回调拆包数量。
+        Vec3 expected = RVP_OpticalSightMath.direction(new Quaterniond(opening)
+                .rotateAxis(Math.toRadians(angle), 6 / angle, -12 / angle, 0));
+        for (int frames : new int[]{30, 60, 120, 144, 240}) {
+            var aim = new RVP_FocusLockAim();
+            aim.acceptRay(Vec3.ZERO, start, null);
+            aim.viewRotation(Vec3.ZERO, opening);
+            for (int frame = 0; frame < frames; frame++) {
+                // 调用 R 锁定实际使用的屏幕轴入口，并重放射线 MISS 与逐帧姿态读取。
+                aim.turnInView(Vec3.ZERO, opening, 12.0 / frames, 6.0 / frames);
+                aim.acceptRay(Vec3.ZERO, aim.direction(Vec3.ZERO), null);
+                aim.viewRotation(Vec3.ZERO, opening);
+            }
+            assertDirection(aim.direction(Vec3.ZERO), expected);
+        }
+    }
+
+    @Test
+    void screenAxisReversalIsAnExactInverseForPointAndDirectionLocks() {
+        var opening = RVP_OpticalSightMath.rotation(90.001, -47, 25);
+        Vec3 start = RVP_OpticalSightMath.direction(opening);
+        for (boolean pointLock : new boolean[]{false, true}) {
+            var aim = new RVP_FocusLockAim();
+            aim.acceptRay(Vec3.ZERO, start, pointLock ? start.scale(1000) : null);
+            aim.viewRotation(Vec3.ZERO, opening);
+            // 调用真实屏幕轴焦点输入；正反同一向量必须互为逆操作，不遗留欧拉旋转顺序误差。
+            aim.turnInView(Vec3.ZERO, opening, 25, 10);
+            aim.turnInView(Vec3.ZERO, opening, -25, -10);
+            assertDirection(aim.direction(Vec3.ZERO), start);
+            assertEquals(!pointLock, aim.isDirectionLocked());
+        }
     }
 
     @Test
@@ -323,7 +363,7 @@ class RVP_FocusLockAimTest {
 
     @Test
     void sensitivityFollowsDisplayedZoomIncludingIntermediateTransition() {
-        for (double displayedZoom : new double[]{1.0D, 2.0D, 4.0D, 16.0D}) {
+        for (double displayedZoom : new double[]{1.0D, 2.0D, 4.0D, 12.0D, 16.0D}) {
             double renderedFov = Math.toDegrees(2.0D * Math.atan(
                     Math.tan(Math.toRadians(70.0D * 0.5D)) / displayedZoom));
             // 调用正式比例解析，配置即使已切到 16 倍也应跟随过渡中的显示倍率。

@@ -320,8 +320,8 @@ public class RVP_OrdinaryOpticalSightGameTests {
         // 调用固定翼夹具和独立预算检查；不直接调用 RVP 运动辅助类。
         var unit = spawnAircraftSight(helper, WeaponUnitData.OpticalSightType.CRT);
         observeActualBudget(helper, unit);
-        // 调用本体世界方向换算，保存越过正下方后的请求光轴。
-        Vec3 expectedWorld = unit.worldVec(70, 180);
+        // 使用独立双精度三角函数保存请求，不能再以本体查表误差作为实际光轴的预期。
+        Vec3 expectedWorld = preciseDirection(70, 180);
         var bone = unit.getStructureGroup();
         var forward = new Vec3(0, 0, 1);
         helper.startSequence().thenIdle(2).thenExecute(() -> {
@@ -340,16 +340,17 @@ public class RVP_OrdinaryOpticalSightGameTests {
                             && new Vec3(bone.rotation.transform(forward.toVector3f())).distanceTo(unit.worldVec(87, 0)) < 0.0002,
                     "固定翼角度提交后没有由外层恰好刷新一次骨骼及其插值前态");
         }).thenWaitUntil(() -> {
-            // 本体角度消息先经过三角查表；用独立保存的原始世界请求验证实际视线，而不是钳到理论整数 110°。
-            helper.assertTrue(unit.getXRot() > 90 && unit.worldVec().distanceTo(expectedWorld) < 0.00005
+            // 调用独立几何参考核对实际光轴，不因缓存已经量化就把该误差写进预期。
+            helper.assertTrue(unit.getXRot() > 90 && preciseDirection(unit.getXRot(), unit.getYRot()).distanceTo(expectedWorld) < 0.000003
                             && Math.abs(unit.getXRot() - unit.getXAimRot()) < 0.0002,
                     "固定翼未到达请求光轴，实际俯仰=" + unit.getXRot() + " 目标俯仰=" + unit.getXAimRot());
         }).thenExecute(() -> {
             // 调用本体姿态入口只转机身，不重发请求；补偿需要上一刻实际方向缓存已经跟到当前光轴。
             unit.getVehicle().setYRot(6);
         }).thenIdle(1).thenExecute(() -> {
-            // 调用本体实际世界方向，不能只用目标角判断稳定器是否保轴。
-            helper.assertTrue(Math.abs(unit.getYRot() + 6) < 0.03 && unit.worldVec().distanceTo(expectedWorld) < 0.0005,
+            // 纯机体偏航下叠加实际机械角，以双精度参考验证稳定器保轴，不能只看目标角。
+            helper.assertTrue(Math.abs(unit.getYRot() + 6) < 0.03
+                            && preciseDirection(unit.getXRot(), unit.getYRot() + unit.getVehicle().getYRot()).distanceTo(expectedWorld) < 0.000003,
                     "机身转动后未按上一刻世界方向补偿");
             unit.getVehicle().discard();
         }).thenSucceed();
@@ -368,6 +369,311 @@ public class RVP_OrdinaryOpticalSightGameTests {
                     "光学类型 NONE 的站没有先执行本体父类步进：" + unit.observedPitch);
             unit.getVehicle().discard();
         }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 90)
+    public static void movingAircraftKeepsSubTableWorldRequestsAcrossNadir(GameTestHelper helper) {
+        float[] pitches = {89.99131F, 89.99131F, 90.00231F, 90.00231F};
+        var units = new ObservedWeaponUnit[pitches.length];
+        var expected = new Vec3[pitches.length];
+        for (int index = 0; index < units.length; index++) {
+            // 调用真实固定翼夹具与独立预算检查，双轴范围与实测 J16D 相同。
+            var unit = spawnAircraftSight(helper, WeaponUnitData.OpticalSightType.CRT);
+            unit.xRotMin = unit.yRotMin = -180;
+            unit.xRotMax = unit.yRotMax = 180;
+            units[index] = unit;
+            observeActualBudget(helper, unit);
+            expected[index] = preciseDirection(pitches[index], 13.25);
+        }
+        var sequence = helper.startSequence().thenIdle(2).thenExecute(() -> {
+            // 调用正式角度消息，在原基座下先提交精确请求，随后不再重发以暴露稳定器缓存精度。
+            for (int index = 0; index < units.length; index++) request(units[index], pitches[index], 13.25F);
+        }).thenIdle(4);
+        for (int tick = 1; tick <= 20; tick++) {
+            float bodyYaw = tick * 0.125F;
+            sequence.thenExecute(() -> {
+                for (int index = 0; index < units.length; index++) units[index].getVehicle().setYRot(index % 2 == 0 ? bodyYaw : -bodyYaw);
+            }).thenIdle(1).thenExecute(() -> {
+                for (int index = 0; index < units.length; index++) {
+                    var unit = units[index];
+                    // 纯机体偏航的世界方位可独立相加；不用本体查表 worldVec 自证精度。
+                    Vec3 actual = preciseDirection(unit.getXRot(), unit.getYRot() + unit.getVehicle().getYRot());
+                    helper.assertTrue(actual.distanceTo(expected[index]) < 0.000003,
+                            "机体转向使过底小请求退回查表台阶：" + pitches[index] + " -> " + unit.getXRot());
+                }
+            });
+        }
+        sequence.thenExecute(() -> {
+            for (var unit : units) unit.getVehicle().discard();
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fixedWingPositiveYawVisitsEveryDegreeForThreeLaps(GameTestHelper helper) {
+        // 调用真实固定翼场景，逐度核对正向三圈，不以整圈终点代替中间实际角。
+        aircraftDegreeCircuits(helper, 1, false);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fixedWingNegativeYawVisitsEveryDegreeForThreeLaps(GameTestHelper helper) {
+        // 调用同一场景反向跨接缝，逐刻骨骼刷新和转速门也必须成立。
+        aircraftDegreeCircuits(helper, -1, false);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 5000)
+    public static void fixedWingFiniteAxesVisitEveryDegreeForThreeReturnTrips(GameTestHelper helper) {
+        // 调用有限轴矩形往返；保留 -10..120／-120..120，不把有限机构改成完整转圈。
+        aircraftDegreeCircuits(helper, 1, true);
+    }
+
+    /** 正式角度消息驱动真实固定翼部件刻；逐点检查实际角、独立预算、骨骼刷新和覆盖完整性。 */
+    private static void aircraftDegreeCircuits(GameTestHelper helper, int direction, boolean finite) {
+        float openingPitch = finite ? -10 : 80, openingYaw = finite ? -120 : 0;
+        var aircraft = new TestAircraft(helper.getLevel());
+        // 调用已有夹具放置和普通站配置；只在整圈场景放开偏航，俯仰仍保留 120 度止挡。
+        placeVehicle(helper, aircraft);
+        var pojo = sightPojo(openingPitch, openingYaw, !finite, true);
+        pojo.rotInfo.xRotMax = 120;
+        var unit = new ObservedWeaponUnit(aircraft, new WeaponUnitData(pojo));
+        installSight(helper, aircraft, unit, openingPitch, openingYaw);
+        observeActualBudget(helper, unit);
+        var pitchCovered = new boolean[finite ? 131 : 1];
+        var yawCovered = new boolean[finite ? 241 : 360];
+        // 跨刻闭包独立保存实际偏航与累计行程，不使用生产插值 O 自证转动圈数。
+        double[] travel = {openingYaw, 0};
+        int circuitSteps = finite ? 740 : 360;
+        var sequence = helper.startSequence().thenIdle(2);
+        for (int step = 1; step <= 3 * circuitSteps; step++) {
+            int phase = step % circuitSteps;
+            float pitch, yaw;
+            if (!finite) {
+                pitch = 80; yaw = Mth.wrapDegrees(direction * phase);
+            } else if (phase <= 240) {
+                pitch = -10; yaw = -120 + phase;
+            } else if (phase <= 370) {
+                pitch = -10 + phase - 240; yaw = 120;
+            } else if (phase <= 610) {
+                pitch = 120; yaw = 120 - (phase - 370);
+            } else {
+                pitch = 120 - (phase - 610); yaw = -120;
+            }
+            int lap = step / circuitSteps;
+            boolean closes = phase == 0;
+            String context = "逐角步数=" + step + " 请求=" + pitch + "/" + yaw;
+            sequence.thenExecute(() -> {
+                unit.rotationUpdates = 0;
+                // 调用正式客户端角度消息处理，不写实际机械角，也不直接调用 RVP 推进辅助类。
+                request(unit, pitch, yaw);
+            }).thenIdle(1).thenExecute(() -> {
+                helper.assertTrue(Math.abs(unit.getXRot() - pitch) < 0.0002
+                                && Math.abs(unit.getYRot() - yaw) < 0.0002,
+                        context + " 实际角=" + unit.getXRot() + "/" + unit.getYRot());
+                // 调用本体骨方向和世界方向作交叉检查；静止基座下两者应一致，每刻只能刷新一次骨骼。
+                Vec3 boneDirection = new Vec3(unit.getStructureGroup().rotation.transform(new org.joml.Vector3f(0, 0, 1)));
+                helper.assertTrue(unit.rotationUpdates == 1 && boneDirection.distanceTo(unit.worldVec(pitch, yaw)) < 0.0002,
+                        context + " 骨骼未逐刻跟随实际机构，或重复刷新");
+                pitchCovered[finite ? Math.round(unit.getXRot()) + 10 : 0] = true;
+                yawCovered[finite ? Math.round(unit.getYRot()) + 120 : Math.floorMod(Math.round(unit.getYRot()), 360)] = true;
+                double delta = unit.getYRot() - travel[0];
+                travel[1] += finite ? Math.abs(delta) : Mth.wrapDegrees(delta);
+                travel[0] = unit.getYRot();
+                if (closes) {
+                    for (boolean reached : pitchCovered) helper.assertTrue(reached, "服务端有俯仰整数角未实际到达");
+                    for (boolean reached : yawCovered) helper.assertTrue(reached, "服务端有偏航整数角未实际到达");
+                    helper.assertTrue(Math.abs(travel[1] - (finite ? 480 : direction * 360) * lap) < 0.01,
+                            "服务端实际行程没有完成预期圈数／往返次数：" + travel[1]);
+                    helper.assertTrue(unit.xRotMin == -10 && unit.xRotMax == 120
+                                    && unit.yRotMin == (finite ? -120 : -180) && unit.yRotMax == (finite ? 120 : 180)
+                                    && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7,
+                            "逐角转动改变了配置限位或转速");
+                }
+            });
+        }
+        sequence.thenExecute(aircraft::discard).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesPositivePitchLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，单独正向驱动俯仰三圈。
+        fullAxesCircuits(helper, 1, 0);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesNegativePitchLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，单独反向驱动俯仰三圈。
+        fullAxesCircuits(helper, -1, 0);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesPositiveYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，单独正向驱动偏航三圈。
+        fullAxesCircuits(helper, 0, 1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesNegativeYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，单独反向驱动偏航三圈。
+        fullAxesCircuits(helper, 0, -1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesPositivePitchPositiveYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，同时正向转动两轴三圈。
+        fullAxesCircuits(helper, 1, 1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesPositivePitchNegativeYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，俯仰正向、偏航反向联动三圈。
+        fullAxesCircuits(helper, 1, -1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesNegativePitchPositiveYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，俯仰反向、偏航正向联动三圈。
+        fullAxesCircuits(helper, -1, 1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 2500)
+    public static void fullAxesNegativePitchNegativeYawLaps(GameTestHelper helper) {
+        // 调用双轴完整范围场景，同时反向转动两轴三圈。
+        fullAxesCircuits(helper, -1, -1);
+    }
+
+    /** 双轴 ±180° 的连续逐度推进；极点补采样后再转偏航，完整经过两轴所有整数相位。 */
+    private static void fullAxesCircuits(GameTestHelper helper, int pitchDirection, int yawDirection) {
+        float openingPitch = pitchDirection == 0 ? 80 : 0;
+        var aircraft = new TestAircraft(helper.getLevel());
+        // 调用既有普通站配置和入世入口，仅修改测试 POJO 的俯仰下限为 -180°。
+        placeVehicle(helper, aircraft);
+        var pojo = sightPojo(openingPitch, 0, true, true);
+        pojo.rotInfo.xRotMin = -180;
+        var unit = new ObservedWeaponUnit(aircraft, new WeaponUnitData(pojo));
+        installSight(helper, aircraft, unit, openingPitch, 0);
+        observeActualBudget(helper, unit);
+        var pitchCovered = new boolean[360];
+        var yawCovered = new boolean[360];
+        // 跨刻保存独立实际前态和累计行程，不用生产插值前态证明预算或圈数。
+        double[] travel = {openingPitch, 0, 0, 0};
+        var sequence = helper.startSequence().thenIdle(2);
+        for (int step = 1; step <= 1080; step++) {
+            int phase = step % 360;
+            boolean coupledPole = pitchDirection != 0 && yawDirection != 0 && (phase == 90 || phase == 270);
+            for (int sample = 0; sample < (coupledPole ? 2 : 1); sample++) {
+                float pitch = pitchDirection == 0 ? openingPitch
+                        : Mth.wrapDegrees(pitchDirection * phase) + (sample == 1 ? pitchDirection * 0.001F : 0);
+                int yawPhase = coupledPole && sample == 0 ? phase - 1 : phase;
+                float yaw = Mth.wrapDegrees(yawDirection * yawPhase);
+                int lap = step / 360;
+                boolean closes = phase == 0;
+                String context = "双轴全范围步数=" + step + " 采样=" + sample + " 请求=" + pitch + "/" + yaw;
+                sequence.thenExecute(() -> {
+                    unit.rotationUpdates = 0;
+                    // 调用正式消息，正向半圈显式提交 +180°，验证其与 -180° 的周期等价。
+                    request(unit, phase == 180 && pitchDirection > 0 ? 180 : pitch,
+                            phase == 180 && yawDirection > 0 ? 180 : yaw);
+                }).thenIdle(1).thenExecute(() -> {
+                    helper.assertTrue(Math.abs(unit.getXRot() - pitch) < 0.0002 && Math.abs(unit.getYRot() - yaw) < 0.0002,
+                            context + " 实际角=" + unit.getXRot() + "/" + unit.getYRot());
+                    // 调用本体骨方向与光轴交叉检查，两轴同时过接缝也只能刷新一次骨骼。
+                    Vec3 boneDirection = new Vec3(unit.getStructureGroup().rotation.transform(new org.joml.Vector3f(0, 0, 1)));
+                    helper.assertTrue(unit.rotationUpdates == 1 && boneDirection.distanceTo(unit.worldVec(pitch, yaw)) < 0.0002,
+                            context + " 骨骼方向错误或重复刷新");
+                    pitchCovered[Math.floorMod(Math.round(unit.getXRot()), 360)] = true;
+                    yawCovered[Math.floorMod(Math.round(unit.getYRot()), 360)] = true;
+                    travel[2] += Mth.wrapDegrees(unit.getXRot() - travel[0]);
+                    travel[3] += Mth.wrapDegrees(unit.getYRot() - travel[1]);
+                    travel[0] = unit.getXRot(); travel[1] = unit.getYRot();
+                    if (closes) {
+                        if (pitchDirection != 0) for (boolean reached : pitchCovered) helper.assertTrue(reached, "完整俯仰有整数相位未到达");
+                        if (yawDirection != 0) for (boolean reached : yawCovered) helper.assertTrue(reached, "完整偏航有整数相位未到达");
+                        helper.assertTrue(Math.abs(travel[2] - pitchDirection * 360 * lap) < 0.01
+                                        && Math.abs(travel[3] - yawDirection * 360 * lap) < 0.01,
+                                "双轴实际圈数错误：" + travel[2] + "/" + travel[3]);
+                        helper.assertTrue(unit.xRotMin == -180 && unit.xRotMax == 180 && unit.yRotMin == -180 && unit.yRotMax == 180
+                                        && unit.getXRotSpeed() == 7 && unit.getYRotSpeed() == 7,
+                                "双轴完整范围或原转速被改写");
+                        java.util.Arrays.fill(pitchCovered, false);
+                        java.util.Arrays.fill(yawCovered, false);
+                    }
+                });
+            }
+        }
+        sequence.thenExecute(aircraft::discard).thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 7000)
+    public static void fullAxesPositiveGridVisitsEveryIntegerPair(GameTestHelper helper) {
+        // 调用真实服务端完整二维网格，正向逐度覆盖三圈。
+        fullAxesIntegerGrid(helper, 1);
+    }
+
+    @GameTest(template = "empty", batch = "rvp_ordinary_optical", timeoutTicks = 7000)
+    public static void fullAxesNegativeGridVisitsEveryIntegerPair(GameTestHelper helper) {
+        // 调用同一完整二维网格反向扫描，不能只验单轴角度集合。
+        fullAxesIntegerGrid(helper, -1);
+    }
+
+    /** 单台固定翼承载 360 个真实普通站，按俯仰分行并行扫描，避免用数十万串行世界刻遍历网格。 */
+    private static void fullAxesIntegerGrid(GameTestHelper helper, int direction) {
+        var aircraft = new TestAircraft(helper.getLevel());
+        // 调用现有载具放置，普通站直接使用本体 WeaponUnit，不覆写推进方法。
+        placeVehicle(helper, aircraft);
+        var owner = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "rvp_optical_grid"));
+        var units = new WeaponUnit[360];
+        for (int index = 0; index < units.length; index++) {
+            float pitch = index - 180;
+            var pojo = sightPojo(pitch, -180, true, true);
+            pojo.id = "sight_" + index;
+            pojo.rotInfo.xRotMin = -180;
+            var unit = new WeaponUnit(index, aircraft, new WeaponUnitData(pojo));
+            unit.xRotO = pitch; unit.yRotO = -180;
+            // 调用本体操作者与世界请求缓存入口，所有行均由真实的外层部件刻推进。
+            unit.setOwner(owner);
+            unit.updateWorldAimVec();
+            units[index] = unit;
+            aircraft.getPartUnits().add(unit);
+            observeActualBudget(helper, unit);
+        }
+        helper.assertTrue(helper.getLevel().addFreshEntity(aircraft), "双轴网格固定翼未入世");
+        var covered = new boolean[360][360];
+        int[] count = {0};
+        var sequence = helper.startSequence().thenIdle(2);
+        for (int step = 1; step <= 1080; step++) {
+            float previousYaw = Mth.wrapDegrees(-180 + direction * (step - 1));
+            float yaw = Mth.wrapDegrees(-180 + direction * step);
+            int lap = step / 360;
+            boolean closes = step % 360 == 0;
+            // 精确极点先离开 0.001°，在可观测方向上改变偏航，再回到极点；不直接写实际角。
+            sequence.thenExecute(() -> {
+                for (int index : new int[]{90, 270}) request(units[index], index - 180 - 0.001F, previousYaw);
+            }).thenIdle(1).thenExecute(() -> {
+                for (int index = 0; index < units.length; index++) {
+                    float pitch = index - 180;
+                    request(units[index], Math.abs(pitch) == 90 ? pitch - 0.001F : pitch, yaw);
+                }
+            }).thenIdle(1).thenExecute(() -> {
+                for (int index : new int[]{90, 270}) request(units[index], index - 180, yaw);
+            }).thenIdle(1).thenExecute(() -> {
+                int column = Math.floorMod(Math.round(yaw), 360);
+                for (int index = 0; index < units.length; index++) {
+                    var unit = units[index];
+                    helper.assertTrue(unit.getClass() == WeaponUnit.class
+                                    && Math.abs(unit.getXRot() - (index - 180)) < 0.0002 && Math.abs(unit.getYRot() - yaw) < 0.0002,
+                            "服务端双轴网格未实际到达：俯仰=" + (index - 180) + " 偏航=" + yaw
+                                    + " 实际=" + unit.getXRot() + "/" + unit.getYRot());
+                    if (!covered[index][column]) { covered[index][column] = true; count[0]++; }
+                    helper.assertTrue(unit.xRotMin == -180 && unit.xRotMax == 180 && unit.yRotMin == -180 && unit.yRotMax == 180,
+                            "双轴完整网格修改了机械限位");
+                }
+                if (closes) {
+                    helper.assertTrue(count[0] == 360 * 360, "服务端第 " + lap + " 圈双轴整数网格覆盖不足：" + count[0]);
+                    for (boolean[] row : covered) java.util.Arrays.fill(row, false);
+                    count[0] = 0;
+                }
+            });
+        }
+        sequence.thenExecute(aircraft::discard).thenSucceed();
     }
 
     /** 在真实实体 Tick 中同时覆盖有限轴正负止挡，并等待合法长路完整到达。 */
@@ -416,9 +722,13 @@ public class RVP_OrdinaryOpticalSightGameTests {
     private static void observeActualBudget(GameTestHelper helper, WeaponUnit unit) {
         float[] previous = {unit.getXRot(), unit.getYRot()};
         helper.onEachTick(() -> {
-            helper.assertTrue(Math.abs(unit.getXRot() - previous[0]) <= unit.getXRotSpeed() + 0.0002,
+            // 有限轴必须比较区间内直差，只有完整旋转轴才允许环绕接缝；均不读取生产 O。
+            float pitchDelta = unit.getXRot() - previous[0], yawDelta = unit.getYRot() - previous[1];
+            if (unit.xRotMax - unit.xRotMin >= 360) pitchDelta = Mth.wrapDegrees(pitchDelta);
+            if (unit.yRotMax - unit.yRotMin >= 360) yawDelta = Mth.wrapDegrees(yawDelta);
+            helper.assertTrue(Math.abs(pitchDelta) <= unit.getXRotSpeed() + 0.0002,
                     "真实俯仰单刻超预算：" + previous[0] + " -> " + unit.getXRot());
-            helper.assertTrue(Math.abs(unit.getYRot() - previous[1]) <= unit.getYRotSpeed() + 0.0002,
+            helper.assertTrue(Math.abs(yawDelta) <= unit.getYRotSpeed() + 0.0002,
                     "真实偏航单刻超预算：" + previous[1] + " -> " + unit.getYRot());
             helper.assertTrue(unit.getXRot() >= unit.xRotMin - unit.xSelfRot && unit.getXRot() <= unit.xRotMax - unit.xSelfRot
                     && unit.getYRot() >= unit.yRotMin - unit.ySelfRot && unit.getYRot() <= unit.yRotMax - unit.ySelfRot,
@@ -490,6 +800,12 @@ public class RVP_OrdinaryOpticalSightGameTests {
         unit.updateWorldAimVec();
         vehicle.getPartUnits().add(unit);
         helper.assertTrue(helper.getLevel().addFreshEntity(vehicle), "普通观瞄测试载具未入世");
+    }
+
+    /** 独立双精度方向参考，参数为世界俯仰／偏航（度）；不调用本体查表或 RVP 推进算法。 */
+    private static Vec3 preciseDirection(double pitchDegrees, double yawDegrees) {
+        double pitch = Math.toRadians(pitchDegrees), yaw = Math.toRadians(yawDegrees);
+        return new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     }
 
     /** 通过本体正式角度消息处理更新世界请求缓存，不直接调用修复辅助类。 */

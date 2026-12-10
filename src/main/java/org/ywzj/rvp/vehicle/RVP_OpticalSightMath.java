@@ -17,11 +17,14 @@ public final class RVP_OpticalSightMath {
     /** 工具类不允许实例化。 */
     private RVP_OpticalSightMath() {}
 
-    /** 以完整画面姿态解释鼠标：向右绕画面上轴转，向下绕画面横轴转，不限制世界俯仰。 */
+    /** 以完整画面姿态同时累加鼠标两轴，不限制世界俯仰，也不依赖同一输入向量的回调拆分。 */
     public static Quaterniond turnInView(Quaterniondc view, Vec3 direction, double yawDelta, double pitchDelta) {
-        // 调用最短旋转对齐，先补偿观察位置移动或尚未追上的炮口，再在当前画面局部轴累加输入。
-        return followDirection(view, direction).rotateY(Math.toRadians(-yawDelta))
-                .rotateX(Math.toRadians(pitchDelta)).normalize();
+        // 调用最短旋转对齐，先补偿观察位置移动或尚未追上的炮口。
+        Quaterniond aligned = followDirection(view, direction);
+        double angle = Math.hypot(yawDelta, pitchDelta);
+        if (angle == 0) return aligned.normalize();
+        // 两轴合成一次轴角旋转；先偏航再俯仰的欧拉乘积会让拆包、变帧率和反向拖动产生残差。
+        return aligned.rotateAxis(Math.toRadians(angle), pitchDelta / angle, -yawDelta / angle, 0).normalize();
     }
 
     /** 只转动看向目标所需的最小角度，保留画面横轴；经过正下方不由机械偏航强制翻滚。 */

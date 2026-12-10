@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
@@ -185,6 +186,70 @@ class RVP_OrdinarySightCameraTest {
             }
             assertTrue(unit.getXRot() > 90.25 && unit.getXRot() < 90.4, "小输入未连续越过正下方");
         }
+    }
+
+    @ParameterizedTest(name = "鼠标后机体转向 pitch={0},bodyYawStep={1}")
+    @CsvSource({"89.99,0.125", "89.999,0.125", "90.001,0.125", "90.01,0.125",
+            "89.99,-0.125", "89.999,-0.125", "90.001,-0.125", "90.01,-0.125"})
+    void bodyYawBetweenMouseAndMechanicalTickDoesNotQuantizeTheWorldRequest(float pitch, float bodyYawStep) {
+        // 调用 J16D 同类双轴普通站和实际鼠标入口；输入先发生，随后机体才在逻辑刻转向。
+        mountAircraft(); fullBothAxes(); body(0, 0, 0); startView(pitch, 13.25F);
+        local.mouseTurnedAfterScope = true;
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0, 0.02, 1));
+        float requestedPitch = unit.getXAimRot(), requestedYaw = unit.getYAimRot();
+        Vec3 expected = RVP_OrdinaryOpticalSight.worldDirection(unit, requestedPitch, requestedYaw);
+        for (int tick = 1; tick <= 20; tick++) {
+            // 只转机体偏航，所需补偿小于 7°/Tick；不重发请求掩盖稳定器对旧世界缓存的读取。
+            movingBody(0, bodyYawStep * tick, 0);
+            moveAircraft(); tickCamera();
+            Vec3 actual = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXRot(), unit.getYRot());
+            double error = expected.distanceTo(actual);
+            assertTrue(error < 0.000003, () -> "机体转向把精确鼠标请求量化：request=" + requestedPitch + "/" + requestedYaw
+                    + " actual=" + unit.getXRot() + "/" + unit.getYRot() + " directionError=" + error);
+            assertDirection(unit, 1, render(1));
+        }
+    }
+
+    @Test void bodyRollKeepsThePreciseRequestWhenTheNativeLookupDirectionIsUnchanged() {
+        mountAircraft(); fullBothAxes(); body(0, 0, 0); startView(0, 0);
+        local.mouseTurnedAfterScope = true;
+        // 调用实际小输入，生成仍落在本体零角查表单元内的非零双精度请求。
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0, 0.02, 1));
+        Vec3 nativeRequest = unit.worldVec(unit.getXAimRot(), unit.getYAimRot());
+        Vec3 expected = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXAimRot(), unit.getYAimRot());
+        movingBody(0, 0, 180);
+        assertEquals(nativeRequest, unit.worldVec(unit.getXAimRot(), unit.getYAimRot()), "本例必须真实命中本体缓存碰撞");
+        moveAircraft();
+        Vec3 actual = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXRot(), unit.getYRot());
+        assertTrue(actual.distanceTo(expected) < 0.000003, "本体查表方向相等不能掩盖精确世界方向已经变化");
+    }
+
+    @Test void anExternalHostAimDoesNotReuseThePreviousManualWorldRequest() {
+        mountAircraft(); fullBothAxes(); body(0, 0, 0); startView(90.001F, 13.25F);
+        local.mouseTurnedAfterScope = true;
+        // 调用实际鼠标入口建立快照，再提交落在同一查表单元、但精确角不同的宿主请求。
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0, 0.02, 1));
+        request(90.00031F, 13.25F);
+        Vec3 expected = unit.worldVec(unit.getXAimRot(), unit.getYAimRot());
+        movingBody(0, 0.125F, 0);
+        moveAircraft();
+        Vec3 actualRequest = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXAimRot(), unit.getYAimRot());
+        assertTrue(actualRequest.distanceTo(expected) < 0.000003, "外部火控改写后仍沿用旧鼠标世界请求");
+    }
+
+    @Test void anotherOperatorCannotReuseThePreviousManualWorldRequest() {
+        mountAircraft(); fullBothAxes(); body(0, 0, 0); startView(90.001F, 13.25F);
+        local.mouseTurnedAfterScope = true;
+        assertTrue(RVP_ClientScopeTransition.turnOrdinary(local, unit, 0, 0.02, 1));
+        Vec3 nativeRequest = unit.worldVec(unit.getXAimRot(), unit.getYAimRot());
+        var other = environment(TestPlayer.class);
+        // 调用本体实体 ID 和操作者入口，验证同一站换人后回到宿主缓存，不继承旧人的精确请求。
+        other.setId(local.player.getId() + 1);
+        unit.operator = other;
+        movingBody(0, 0.125F, 0);
+        moveAircraft();
+        Vec3 actualRequest = RVP_OrdinaryOpticalSight.worldDirection(unit, unit.getXAimRot(), unit.getYAimRot());
+        assertTrue(actualRequest.distanceTo(nativeRequest) < 0.000003, "换操作者后仍复用旧请求快照");
     }
 
     @Test void horizontalInputKeepsItsScreenSideAtThePreviouslyFlippingAngles() {
@@ -605,7 +670,206 @@ class RVP_OrdinarySightCameraTest {
         assertTrue(screenDirectedInputs > 100, "必须在非止挡区持续核对真实屏幕轴输入");
     }
 
-    /** 只给本例配置完整转圈范围，不改变生产或权威载具包参数。 */
+    @ParameterizedTest(name = "逐角三圈 fullPitch={0},fullYaw={1},direction={2},body={3}/{4}/{5},barrel={6}/{7}")
+    @CsvSource({"false,true,1,0,0,0,0,0", "false,true,-1,0,0,0,0,0",
+            "false,true,1,12,35,30,2,-5", "false,true,-1,12,35,30,2,-5",
+            "false,false,1,-25,-60,-45,-2,5", "false,false,-1,-25,-60,-45,-2,5",
+            "false,false,1,45,170,80,0,0", "false,false,-1,45,170,80,0,0",
+            "true,true,1,0,0,0,0,0", "true,true,-1,0,0,0,0,0",
+            "true,true,1,12,35,30,2,-5", "true,true,-1,12,35,30,2,-5"})
+    void everyMechanicalAngleKeepsTheSameCompleteViewAcrossThreeCircuits(boolean fullPitch, boolean fullYaw, int direction,
+            float bodyPitch, float bodyYaw, float bodyRoll, float barrelPitch, float barrelYaw) {
+        // 调用固定翼会话夹具；分别保留有限轴、仅完整偏航和双轴完整旋转三种范围，不改生产配置。
+        mountAircraft();
+        if (fullPitch) fullBothAxes();
+        else if (fullYaw) fullRange();
+        unit.xBarrelSelfRot = barrelPitch; unit.yBarrelSelfRot = barrelYaw;
+        body(bodyPitch, bodyYaw, bodyRoll);
+        var pitches = degreeSamples(unit.xRotMin, unit.xRotMax, -90 - barrelPitch, 90 - barrelPitch);
+        var yaws = degreeSamples(unit.yRotMin, unit.yRotMax, -90, 90);
+        // 完整旋转的 +180° 与 -180° 是同一点；保留接缝两侧小数角，正负端点输入另由连续多圈用例覆盖。
+        if (fullPitch) pitches.remove(Float.valueOf(unit.xRotMax));
+        if (fullYaw) yaws.remove(Float.valueOf(unit.yRotMax));
+        int openingYaw = !fullYaw && direction < 0 ? yaws.size() - 1 : 0;
+        startView(pitches.get(0), yaws.get(openingYaw));
+        Quaterniond opening = render(1), previous = opening;
+        var reference = new Quaterniond[pitches.size()][yaws.size()];
+        int covered = 0;
+        double yawTravel = 0;
+        int circuitSteps = fullYaw ? yaws.size() : 2 * (yaws.size() - 1);
+        for (int lap = 1; lap <= 3; lap++) {
+            for (int column = 1; column <= circuitSteps; column++) {
+                int phase = column % circuitSteps;
+                int yawIndex = fullYaw ? Math.floorMod(direction * column, yaws.size())
+                        : Math.min(phase, circuitSteps - phase);
+                if (!fullYaw && direction < 0) yawIndex = yaws.size() - 1 - yawIndex;
+                float yaw = yaws.get(yawIndex), beforeYaw = unit.getYRot();
+                String context = "圈=" + lap + " 偏航=" + yaw;
+                for (int step = 0; step <= 2 * (pitches.size() - 1); step++) {
+                    int pitchIndex = Math.min(step, 2 * (pitches.size() - 1) - step);
+                    float pitch = pitches.get(pitchIndex);
+                    // 先在非极点改变偏航，再逐度俯仰往返；极点也实际经过每个偏航，不能以不可观测的原地偏航请求充数。
+                    request(pitch, yaw);
+                    moveAircraft(); tickCamera();
+                    assertEquals(pitch, unit.getXRot(), 0.0002, context);
+                    assertEquals(yaw, unit.getYRot(), 0.0002, context);
+                    Quaterniond shown = null;
+                    for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                        shown = render(partial);
+                        assertDirection(unit, partial, shown);
+                        assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.999,
+                                context + " 逐角扫描时画面横轴突跳");
+                        previous = shown;
+                    }
+                    // 每个角度都比较完整画面，不仅检查整圈终点；反向经过同一姿态也不得遗留横滚。
+                    if (reference[pitchIndex][yawIndex] == null) {
+                        reference[pitchIndex][yawIndex] = shown;
+                        covered++;
+                    } else {
+                        assertPose(reference[pitchIndex][yawIndex], shown);
+                    }
+                }
+                yawTravel += fullYaw ? Mth.wrapDegrees(unit.getYRot() - beforeYaw)
+                        : Math.abs(unit.getYRot() - beforeYaw);
+            }
+            assertEquals(pitches.size() * yaws.size(), covered, "逐角矩阵有未实际到达的组合");
+            assertEquals((fullYaw ? direction * 360 : 480) * lap, yawTravel, 0.01, "实际偏航行程不足三圈／三个往返");
+            assertPose(opening, render(1));
+            assertEquals(fullPitch ? -180 : -10, unit.xRotMin);
+            assertEquals(fullYaw ? 180 : 120, unit.xRotMax);
+            assertEquals(fullYaw ? -180 : -120, unit.yRotMin);
+            assertEquals(fullYaw ? 180 : 120, unit.yRotMax);
+            assertEquals(7, unit.getXRotSpeed()); assertEquals(7, unit.getYRotSpeed());
+        }
+    }
+
+    @ParameterizedTest(name = "机体逐度三圈 axis={0},direction={1}")
+    @CsvSource({"0,1", "0,-1", "1,1", "1,-1", "2,1", "2,-1"})
+    void everyBodyAxisClosesThreeFullDegreeByDegreeTurns(int axisIndex, int direction) {
+        // 调用固定翼生产入口，同时转动机体和普通站；三轴分别逐度遍历，不冒充三轴笛卡尔积穷举。
+        mountAircraft(); fullRange(); body(0, 0, 0); startView(80, 0);
+        Quaterniond opening = render(1), previous = opening;
+        var reference = new Quaterniond[360];
+        double yawTravel = 0;
+        for (int step = 1; step <= 1080; step++) {
+            int phase = step % 360;
+            float angle = direction * step;
+            movingBody(axisIndex == 0 ? angle : 0, axisIndex == 1 ? angle : 0, axisIndex == 2 ? angle : 0);
+            float pitch = 80 + (float) (5 * Math.sin(Math.toRadians(phase)));
+            float yaw = Mth.wrapDegrees(angle), beforeYaw = unit.getYRot();
+            // 调用手动请求与单次机构推进；不以直接布置实际角替代持续转动。
+            request(pitch, yaw);
+            moveAircraft(); tickCamera();
+            assertEquals(pitch, unit.getXRot(), 0.0002);
+            assertEquals(yaw, unit.getYRot(), 0.0002);
+            yawTravel += Mth.wrapDegrees(unit.getYRot() - beforeYaw);
+            Quaterniond shown = null;
+            for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                shown = render(partial);
+                assertDirection(unit, partial, shown);
+                assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.999,
+                        "机体逐度多圈时画面横轴突跳，步数=" + step);
+                if (partial == 0.5F) assertPose(shown, render(partial));
+                previous = shown;
+            }
+            if (reference[phase] == null) reference[phase] = shown;
+            else assertPose(reference[phase], shown);
+            if (phase == 0) assertPose(opening, shown);
+        }
+        assertEquals(direction * 1080, yawTravel, 0.01, "机体转动期间机构必须实际完成三圈");
+    }
+
+    @ParameterizedTest(name = "双轴全范围连续三圈 pitchDirection={0},yawDirection={1}")
+    @CsvSource({"1,0", "-1,0", "0,1", "0,-1", "1,1", "1,-1", "-1,1", "-1,-1"})
+    void bothFullAxesKeepTheCompleteViewThroughIndependentAndCoupledLaps(int pitchDirection, int yawDirection) {
+        // 调用双轴 ±180° 夹具，独立俯仰／偏航、同向和反向联动均真实连续转动三圈。
+        mountAircraft(); fullBothAxes(); body(12, 35, 30);
+        float openingPitch = pitchDirection == 0 ? 80 : 0;
+        startView(openingPitch, 0);
+        Quaterniond opening = render(1), previous = opening;
+        var reference = new Quaterniond[720];
+        double pitchTravel = 0, yawTravel = 0;
+        for (int step = 1; step <= 1080; step++) {
+            int phase = step % 360;
+            boolean coupledPole = pitchDirection != 0 && yawDirection != 0 && (phase == 90 || phase == 270);
+            for (int sample = 0; sample < (coupledPole ? 2 : 1); sample++) {
+                float pitch = pitchDirection == 0 ? openingPitch
+                        : Mth.wrapDegrees(pitchDirection * phase) + (sample == 1 ? pitchDirection * 0.001F : 0);
+                // 精确极点先保留前刻偏航，再离开 0.001° 补齐该偏航相位，不能漏掉 90°／270°。
+                int yawPhase = coupledPole && sample == 0 ? phase - 1 : phase;
+                float yaw = Mth.wrapDegrees(yawDirection * yawPhase);
+                float beforePitch = unit.getXRot(), beforeYaw = unit.getYRot();
+                // 调用正式手动请求；正向半圈显式提交 +180°，实际角仍须与 -180° 的合法周期一致。
+                request(phase == 180 && pitchDirection > 0 ? 180 : pitch,
+                        phase == 180 && yawDirection > 0 ? 180 : yaw);
+                moveAircraft(); tickCamera();
+                assertEquals(pitch, unit.getXRot(), 0.0002, "双轴全范围俯仰未跟随，步数=" + step);
+                assertEquals(yaw, unit.getYRot(), 0.0002, "双轴全范围偏航未跟随，步数=" + step);
+                pitchTravel += Mth.wrapDegrees(unit.getXRot() - beforePitch);
+                yawTravel += Mth.wrapDegrees(unit.getYRot() - beforeYaw);
+                Quaterniond shown = null;
+                for (float partial : new float[]{0, 0.25F, 0.5F, 0.75F, 1}) {
+                    shown = render(partial);
+                    assertDirection(unit, partial, shown);
+                    assertTrue(axis(previous, 1, 0, 0).dot(axis(shown, 1, 0, 0)) > 0.999,
+                            "双轴同时跨接缝或极点时画面横轴突跳，步数=" + step);
+                    previous = shown;
+                }
+                int referenceIndex = phase + sample * 360;
+                if (reference[referenceIndex] == null) reference[referenceIndex] = shown;
+                else assertPose(reference[referenceIndex], shown);
+                if (phase == 0) {
+                    assertEquals(pitchDirection * step, pitchTravel, 0.01);
+                    assertEquals(yawDirection * step, yawTravel, 0.01);
+                    assertPose(opening, shown);
+                }
+            }
+        }
+    }
+
+    /** 整数角全覆盖，极点、补偿折返点和止挡另取 ±0.001°；只保留合法机械角。 */
+    private static List<Float> degreeSamples(float min, float max, float... criticalAngles) {
+        var samples = new TreeSet<Float>();
+        for (int angle = (int) Math.ceil(min); angle <= Math.floor(max); angle++) samples.add((float) angle);
+        samples.add(min); samples.add(max);
+        for (float center : new float[]{min, 0, max}) {
+            for (float offset : new float[]{-0.001F, 0, 0.001F}) {
+                float angle = center + offset;
+                if (angle >= min && angle <= max) samples.add(angle);
+            }
+        }
+        for (float center : criticalAngles) {
+            for (float offset : new float[]{-0.001F, 0, 0.001F}) {
+                float angle = center + offset;
+                if (angle >= min && angle <= max) samples.add(angle);
+            }
+        }
+        return new ArrayList<>(samples);
+    }
+
+    /** L1 重放固定翼 tickRot 的 HEAD 转发和尾部缓存；真实 Mixin／实体刻由 L2 验证。 */
+    private void moveAircraft() {
+        float beforePitch = unit.getXRot(), beforeYaw = unit.getYRot();
+        Vec3 previousWorld = (Vec3) read(WeaponUnit.class, unit, "worldVec");
+        // 无构造器夹具首刻补齐世界缓存，此后只使用上一次推进后保存的实际方向。
+        if (previousWorld == null) previousWorld = unit.worldVec();
+        assertTrue(RVP_OrdinaryOpticalSight.advanceAircraft(unit,
+                (Vec3) read(WeaponUnit.class, unit, "worldAimVec"), previousWorld));
+        write(WeaponUnit.class, unit, "worldVec", unit.worldVec());
+        float pitchDelta = unit.getXRot() - beforePitch;
+        if (unit.xRotMax - unit.xRotMin >= 360) pitchDelta = Mth.wrapDegrees(pitchDelta);
+        assertTrue(Math.abs(pitchDelta) <= 7.0001, "俯仰超过单刻机械预算或跨越有限轴止挡");
+        float yawDelta = unit.getYRot() - beforeYaw;
+        if (unit.yRotMax - unit.yRotMin >= 360) yawDelta = Mth.wrapDegrees(yawDelta);
+        assertTrue(Math.abs(yawDelta) <= 7.0001, "偏航超过单刻机械预算或跨越有限轴止挡");
+        assertTrue(unit.getXRot() >= unit.xRotMin && unit.getXRot() <= unit.xRotMax);
+        assertTrue(unit.getYRot() >= unit.yRotMin && unit.getYRot() <= unit.yRotMax);
+    }
+
+    /** 双轴均放开至 ±180°，仅用于明确要求完整俯仰与偏航的测试。 */
+    private void fullBothAxes() { fullRange(); unit.xRotMin = -180; }
+
+    /** 只给本例配置完整偏航，俯仰仍为 -10..180；不改变生产或权威载具包参数。 */
     private void fullRange() { unit.xRotMax = 180; unit.yRotMin = -180; unit.yRotMax = 180; }
 
     /** 模拟重新开镜，成对初始化真实机械角；每个闭环期间不清理相机历史。 */

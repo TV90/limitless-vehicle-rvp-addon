@@ -163,6 +163,8 @@ public final class RVP_ClientScopeTransition {
         station.setXAimRot(target.x);
         station.setYAimRot(target.y);
         station.updateWorldAimVec();
+        // 调用双精度请求锁存，保留鼠标输入后、下一机构刻前发生的机体转向补偿精度。
+        RVP_OrdinaryOpticalSight.rememberRequest(station);
         local.mouseTurnedAfterScope = true;
         local.playerLerpSteps = 0;
         return true;
