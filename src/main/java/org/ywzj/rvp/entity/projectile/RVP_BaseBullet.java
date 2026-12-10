@@ -68,6 +68,7 @@ import org.ywzj.rvp.weapon.damage.RVP_VehicleHurtScalingHandler;
 import org.ywzj.rvp.guidance.RVP_GuidanceMath;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
 import org.ywzj.rvp.guidance.RVP_GuidancePhaseState;
+import org.ywzj.rvp.guidance.RVP_MissileDatalinks;
 import org.ywzj.rvp.guidance.RVP_GuidanceModelResolver;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_TargetMotionState;
@@ -575,6 +576,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected int guidanceOverlapResolveIndex = -1;
     protected final java.util.Set<Integer> guidanceStickyPhaseIndices = new java.util.HashSet<>();
     protected final RVP_GuidancePhaseState guidancePhaseState = new RVP_GuidancePhaseState();
+    private final RVP_MissileDatalinks.Flight datalinkFlight = new RVP_MissileDatalinks.Flight();
+
+    public RVP_MissileDatalinks.Flight datalinkFlight() {
+        return datalinkFlight;
+    }
 
     /** ===== SACLOS 半自动修正状态（世界坐标 3D 向量，避免 perp 基旋转导致画圆） ===== */
     public Vec3 saclosOffsetVec = Vec3.ZERO;
@@ -1874,6 +1880,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         terminalSeekerCaptured = true;
         // 调用公共本地化键出口；导弹与制导炸弹共用捕获提示，服务端不依赖客户端类。
         var terminal = rvpData == null ? null : rvpData.getGuidanceData().getTerminalGuidance();
+        if (terminal != null && (terminal.getGuidanceType() == RVP_EnumGuidanceType.ARH
+                || terminal.getGuidanceType() == RVP_EnumGuidanceType.IR
+                || terminal.getGuidanceType() == RVP_EnumGuidanceType.AIR)) {
+            RVP_MissileDatalinks.releaseToSeeker(this);
+        }
         String key = terminal == null ? null
                 : org.ywzj.rvp.guidance.runtime.RVP_RuntimeTerminalSeekerHandoff.captureMessageKey(terminal.getGuidanceType());
         if (key != null && !level().isClientSide() && getOwner() instanceof ServerPlayer player) {
@@ -2117,6 +2128,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         this.activeRadarCatch = true;
         this.entityData.set(DATA_ACTIVE_RADAR_CATCH, true);
         this.activeRadarLostTargetTick = 0;
+        RVP_MissileDatalinks.releaseToSeeker(this);
     }
 
     /** 清除当前自主捕获状态，保留指定身份与记忆点，允许 AIR 重新获取或恢复雷达中继。 */
@@ -2285,6 +2297,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void addAdditionalSaveData(CompoundTag tag) {
         // 调用本体/原版存档入口保留所有父类字段。
         super.addAdditionalSaveData(tag);
+        datalinkFlight.save(tag);
         tag.putBoolean("rvpTerminalSeekerCaptured", terminalSeekerCaptured);
         if (detonationSmokeSpawned) {
             tag.putBoolean("rvpDetonationSmokeSpawned", true);
@@ -2308,6 +2321,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void readAdditionalSaveData(CompoundTag tag) {
         // 调用本体/原版恢复入口后，再校验并恢复本项目双轴状态。
         super.readAdditionalSaveData(tag);
+        datalinkFlight.load(tag);
         terminalSeekerCaptured = tag.getBoolean("rvpTerminalSeekerCaptured");
         detonationSmokeSpawned = tag.getBoolean("rvpDetonationSmokeSpawned");
         guidancePhaseState.restore("TERMINAL".equals(tag.getString("rvpGuidancePhase"))
@@ -2837,6 +2851,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         CompoundTag tag = new CompoundTag();
         // 实体时钟与飞行时钟分别保存，区块等待前的干扰截止刻不能在重建后错位。
         tag.putInt("runtimeVersion", 1);
+        datalinkFlight.save(tag);
         tag.putBoolean("virtualLifeEndPending", virtualLifeEndPending);
         if (detonationSmokeSpawned) {
             tag.putBoolean("detonationSmokeSpawned", true);
@@ -2954,6 +2969,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** 恢复运行态，实际位置/速度/机头仍由类型化快照负责；不调用制导、引信或发射初始化。 */
     public void restoreVirtualRuntimeData(CompoundTag tag) {
         if (tag.isEmpty()) return;
+        datalinkFlight.load(tag);
         virtualLifeEndPending = tag.getBoolean("virtualLifeEndPending");
         detonationSmokeSpawned = tag.getBoolean("detonationSmokeSpawned");
         tickCount = Math.max(0, tag.getInt("entityTickCount"));
@@ -3128,6 +3144,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     @Override
     public void remove(Entity.RemovalReason reason) {
+        RVP_MissileDatalinks.unregister(this);
         if (virtualMidcourseTarget) {
             // 调用权威记录删除入口；直击、近炸和 APS 的既有引爆链最终都会到达这里。
             org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileManager.removeTarget(this);
@@ -3377,13 +3394,13 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void tickGuidance() {
         // 智能引信：已接管制导后直接飞向目标点，不再走正常制导/线导逻辑。
         // 被干扰期间不执行：光电干扰已切断导弹引导，禁止智能引信追踪接管（避免残留追踪效果）。
-        if (jammingStrength <= 0.0 && smartFuseActive && smartFuseTargetPos != null) {
+        if (!datalinkFlight.isWaiting() && jammingStrength <= 0.0 && smartFuseActive && smartFuseTargetPos != null) {
             if (!level().isClientSide()) {
                 tickSmartFuseGuidance();
             }
             return;
         }
-        if (!level().isClientSide()) {
+        if (!level().isClientSide() && !datalinkFlight.isWaiting()) {
             // 目的：视线类制导（SACLOS/LBR）不参与实体追踪——弹上即使残留 targetEntity，
             // 也不把 targetPos/lastGuidancePos 刷成锁定目标实时位置（防止 evaluate 失败时
             // 惯性分支追发射锁定目标）；LH/SALH 锁定追踪与 HITL_TV 实时跟随保持原逻辑。

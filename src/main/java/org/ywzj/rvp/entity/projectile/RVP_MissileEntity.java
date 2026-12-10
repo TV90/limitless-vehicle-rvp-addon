@@ -24,6 +24,7 @@ import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
+import org.ywzj.rvp.guidance.RVP_MissileDatalinks;
 import org.ywzj.rvp.guidance.RVP_HitlSteeringMath;
 import org.ywzj.rvp.guidance.RVP_TvVideoModeMask;
 import org.ywzj.rvp.guidance.runtime.RVP_ActiveSeekerRelayPolicy;
@@ -227,6 +228,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         }
 
         // 调用统一阶段更新，先通过冷发射/姿态保护，再按本刻阶段管理主动导引头。
+        RVP_MissileDatalinks.registerExisting(this);
         org.ywzj.rvp.guidance.RVP_GuidanceRuntimeController.updatePhase(this);
 
         RVP_EnumGuidanceType activeType = resolveNewActiveSeekerType();
@@ -244,7 +246,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
         super.tickGuidance();
         // AIR 本刻完成红外捕获或雷达更新后再计时，避免边界 tick 先自毁再捕获。
-        if (activeType == RVP_EnumGuidanceType.AIR) tickAirTargetLoss();
+        if (activeType == RVP_EnumGuidanceType.AIR && !datalinkFlight().isWaiting()) tickAirTargetLoss();
 
         // 服务端：DIRCM 对 HITL 弹的临时干扰状态变化 → 同步客户端（白闪滤镜驱动）
         if (!level().isClientSide()) {
@@ -335,8 +337,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         relayLostSelfDestructTicks = config.relayLostSelfDestructTick();
 
         Entity designated = rvp$getActiveSeekerDesignatedTargetEntity();
-        boolean hasDesignation = rvp$hasActiveSeekerDesignation();
-        boolean supportAvailable = designated != null && rvp$hasActiveSeekerSupportForDesignatedTarget();
+        boolean allowsRelay = datalinkFlight().allowsRelay();
+        boolean hasDesignation = allowsRelay && rvp$hasActiveSeekerDesignation();
+        boolean supportAvailable = hasDesignation && designated != null && rvp$hasActiveSeekerSupportForDesignatedTarget();
         // 中继支持每 tick 实时评估（2026-10-06，替代旧版"断一拍即永久锁存"）：
         // 支持可用 → 重绑 designated 持续修正；失援 → 冻结最后已知点滑行（不跟目标运动）；
         // 恢复跟踪（重锁/碟扫回/雷达重开重新探测到）→ 下一 tick 立即恢复中继，无锁存阻挡
@@ -353,7 +356,10 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         activeSeekerRelayLost = relayDecision.relayLost();
 
         if (!activeRadarCatch) {
-            if (relayDecision.rebind()) {
+            if (!allowsRelay) {
+                if (getTargetEntity() != null) setTargetEntity(null);
+                activeSeekerRelayLostTicks = 0;
+            } else if (relayDecision.rebind()) {
                 setTargetEntity(designated);
                 setTargetPos(designated.getBoundingBox().getCenter());
                 activeSeekerRelayLostTicks = 0;
@@ -416,7 +422,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             }
         }
 
-        if (activeRadarOn && targetEntity == null) {
+        if (activeRadarOn && targetEntity == null && !datalinkFlight().isWaiting()) {
             // 被 DIRCM 干扰期间不计入"丢目标自毁"：断锁是干扰的预期效果，
             // 不应触发 life=0 的弹体自毁（否则被干扰弹转圈后凭空消失）。
             if (dircmJammed) {
@@ -442,13 +448,15 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 || !org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy.isAirInfraredCandidate(targetEntity))) {
             clearAutonomousSeekerCatch();
         }
-        boolean support = org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy.allowsTarget(designated)
+        boolean allowsRelay = datalinkFlight().allowsRelay();
+        boolean support = (allowsRelay || datalinkFlight().isWaiting())
+                && org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy.allowsTarget(designated)
                 && !dircmJammed && !isSeekerShutOff()
                 && !isJamGracePeriodActive() && !hasSmokeBreakLock()
                 && rvp$hasActiveSeekerSupportForDesignatedTarget();
-        activeSeekerRelayLost = rvp$hasActiveSeekerDesignation() && !support;
+        activeSeekerRelayLost = allowsRelay && rvp$hasActiveSeekerDesignation() && !support;
         if (!activeRadarCatch) {
-            if (support) {
+            if (allowsRelay && support) {
                 // 雷达有效时才能读取实时点；指定箔条也只由这条数据链更新，不能标为红外捕获。
                 setTargetEntity(designated);
                 setTargetPos(org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(designated));
@@ -488,7 +496,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     /** 本刻雷达中继是否可用；仅供 AIR 执行器使用，由管理阶段每刻重新核验。 */
     public boolean rvp$hasAirRadarRelaySupport() {
-        return rvp$hasActiveSeekerDesignation() && !activeSeekerRelayLost;
+        return datalinkFlight().allowsRelay() && rvp$hasActiveSeekerDesignation() && !activeSeekerRelayLost;
     }
 
     private void notifyActiveSeekerOnline(RVP_EnumGuidanceType type) {
@@ -586,6 +594,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
     public boolean rvp$canActiveSeekerFreeAcquire() {
         return activeRadarCatch
+                || !datalinkFlight().allowsRelay()
                 || activeSeekerDesignatedTargetId == Integer.MIN_VALUE
                 || activeSeekerRelayLost;
     }

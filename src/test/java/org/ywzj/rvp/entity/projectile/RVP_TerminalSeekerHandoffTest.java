@@ -122,6 +122,40 @@ class RVP_TerminalSeekerHandoffTest {
         assertSame(RVP_EnumGuidanceType.SACLOS, f.m.resolveEffectiveGuidanceType());
     }
 
+    @Test void queuedCommandMissileCoastsAndCanStillCaptureWithItsTerminalSeeker() {
+        var f = new Fixture("SACLOS", "IR", "", 128, 40, 100, 1);
+        var owner = new Marker(EntityType.MARKER, f.level);
+        f.m.setOwner(owner);
+        RVP_MissileDatalinks.registerLaunch(f.m);
+        var newer = new TestMissile(f.level);
+        newer.initFromWeapon(f.data, RVP_EnumWeaponKind.MISSILE, null, null,
+                f.m.position(), new RVP_BaseBullet.AimRot(0, 0), f.m.getDeltaMovement());
+        newer.setOwner(owner);
+        RVP_MissileDatalinks.registerLaunch(newer);
+        assertTrue(f.m.datalinkFlight().isWaiting());
+
+        f.unit.direction = new Vec3(.3, 0, 1);
+        Vec3 velocity = f.m.getDeltaMovement();
+        Vec3 memory = f.m.getTargetPos();
+        f.guide(38);
+        assertEquals(velocity, f.m.getDeltaMovement());
+        assertEquals(memory, f.m.getTargetPos());
+
+        var target = f.vehicle(0, 100);
+        f.guide(40);
+        assertTrue(f.m.hasTerminalSeekerCaptured());
+        assertSame(target, f.m.getTargetEntity());
+        assertFalse(f.m.datalinkFlight().isWaiting());
+        assertFalse(f.m.datalinkFlight().allowsRelay());
+        assertTrue(newer.datalinkFlight().allowsRelay());
+
+        CompoundTag saved = f.m.saveVirtualRuntimeData();
+        var restored = new TestMissile(f.level);
+        restored.restoreVirtualRuntimeData(saved);
+        assertFalse(restored.datalinkFlight().allowsRelay());
+        RVP_MissileDatalinks.unregister(newer);
+    }
+
     @Test void realVehicleIsAcquiredAutonomouslyWithNoRadarLockOrLaunchTarget() {
         Fixture f = new Fixture("SACLOS", "IR", "",128);
         var target = f.vehicle(0,100);
@@ -365,18 +399,23 @@ class RVP_TerminalSeekerHandoffTest {
             this(main, terminal, options, searchRange, 40, 100);
         }
         Fixture(String main, String terminal, String options, int searchRange, int startTick, int radarActivationRange) {
+            this(main, terminal, options, searchRange, startTick, radarActivationRange, 0);
+        }
+        Fixture(String main, String terminal, String options, int searchRange, int startTick,
+                int radarActivationRange, int datalinkLimit) {
             data = GsonUtil.GSON.fromJson("""
                 {"type":"rvp:missile","life":1200,
                  "projectile_data":{"velocity":1,"max_speed":5,"has_rocket_engine":true,"mass":100,"fuel_mass":10,
                     "thrust":20,"motor_burn_time":60,"second_pulse":true,"second_pulse_trigger_speed":10,
                     "second_pulse_burn_time":100,"second_pulse_thrust":10},
-                 "guidance_data":{"guidance_type":"%s","guidance_tick_range":"[[11,inf]]",
+                 "guidance_data":{"guidance_type":"%s","datalink_limit":%d,"guidance_tick_range":"[[11,inf]]",
                     "guidance_target_distance_range":"[[0,4500]]","max_guidance_angle":80,"enable_inertial_guidance":true,
                     "terminal_guidance":{"guidance_type":"%s","guidance_start_tick":%d,
                       "max_lock_angle":15,"max_guidance_angle":50,"scan_interval_tick":2,
                       "seeker_search_distance_range":"[[0,%d]]","guidance_target_distance_range":"[[0,1800]]",
                       "active_radar_activation_range":%d,"enable_inertial_guidance":true%s}}}
-                """.formatted(main, terminal, startTick, searchRange, radarActivationRange, options), RVP_WeaponData.class);
+                """.formatted(main, datalinkLimit, terminal, startTick, searchRange, radarActivationRange, options),
+                    RVP_WeaponData.class);
             data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
             data.setWeaponId(ResourceLocation.tryParse("rvp:terminal_handoff_probe"));
             m.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, null, null,

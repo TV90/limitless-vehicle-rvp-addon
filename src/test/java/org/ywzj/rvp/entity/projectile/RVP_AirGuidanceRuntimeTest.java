@@ -50,6 +50,33 @@ class RVP_AirGuidanceRuntimeTest {
         f.step();
         assertEquals(0, f.m.lifeLeft());
     }
+
+    @Test void directInfraredLaunchDoesNotDisplaceMissileUsingRadarRelay() {
+        var f = new Fixture(100, ",\"datalink_limit\":1");
+        var owner = new Marker(EntityType.MARKER, f.level);
+        f.m.setOwner(owner);
+        f.m.radar = true;
+        f.designate(f.target(0, 1000));
+        RVP_MissileDatalinks.registerLaunch(f.m);
+
+        var direct = new TestMissile(f.level);
+        direct.initFromWeapon(f.data, RVP_EnumWeaponKind.MISSILE, null, null,
+                f.m.position(), new RVP_BaseBullet.AimRot(0, 0), f.m.getDeltaMovement());
+        direct.setOwner(owner);
+        var heat = new Decoy(f.level, RVP_EnumCountermeasureType.FLARE);
+        heat.setPos(0, 100, 45);
+        f.level.addObserver(heat);
+        direct.initializeLaunchTarget(heat, null, null);
+        RVP_MissileDatalinks.registerLaunch(direct);
+        direct.tickCount = 2;
+        direct.tickGuidance();
+
+        assertTrue(f.m.datalinkFlight().allowsRelay());
+        assertFalse(direct.datalinkFlight().allowsRelay());
+        assertSame(heat, direct.getTargetEntity());
+        assertTrue(direct.hasAutonomousSeekerCatch());
+        RVP_MissileDatalinks.unregister(f.m);
+    }
     @Test void captureOnLastTickResetsLossBeforeTimeout() {
         var f = new Fixture();
         // 用近处坐标启动丢失计时，第 199 刻结束时场景中仍无候选实体。
