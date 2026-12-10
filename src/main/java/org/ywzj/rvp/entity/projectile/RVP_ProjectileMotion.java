@@ -30,10 +30,10 @@ public final class RVP_ProjectileMotion {
 
     private static final double MISSILE_COAST_LERP = 0.2D;
 
-    /** 新攻角导弹解除发射姿态锁定后的限角时长，单位 Tick。 */
-    private static final int LAUNCH_TURN_LIMIT_TICKS = 16;
-    /** 离架初期的航迹转角上限，单位度/Tick。 */
-    private static final double LAUNCH_TURN_LIMIT_DEG = 1.5;
+    /** 新攻角导弹解除发射姿态锁定后的限角时长，单位 Tick；公开供模拟测试核对同一窗口。 */
+    public static final int LAUNCH_TURN_LIMIT_TICKS = 16;
+    /** 离架初期的航迹转角上限，单位度/Tick；2.5 度/刻 = 50 度/秒（20 TPS）。 */
+    public static final double LAUNCH_TURN_LIMIT_DEG = 2.5;
 
     /**
      * 临时开关（2026-11-12）：关闭空中载具"叠加式冷发射"修复，回到冷发射窗口内每 Tick

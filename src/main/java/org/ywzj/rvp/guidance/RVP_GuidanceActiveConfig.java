@@ -60,7 +60,11 @@ public record RVP_GuidanceActiveConfig(
         int seekerJamLimit,
         float seekerFovShrinkFactor,
         Integer seekerShutOffTime,
-        float chaffResistance
+        float chaffResistance,
+        /** 迎头角度门（度），0 关闭；目标朝弹体飞行且速度与弹目视线夹角不超过本值时干扰不脱锁。 */
+        float seekerAngleGateHeadOn,
+        /** 尾追角度门（度），0 关闭；目标背离弹体飞行且速度与弹目视线夹角不超过本值时干扰不脱锁。 */
+        float seekerAngleGateTailChase
 ) {
     public RVP_GuidanceActiveConfig {
         phase = phase == null ? RVP_GuidancePhase.MAIN : phase;
@@ -101,6 +105,11 @@ public record RVP_GuidanceActiveConfig(
         seekerFovShrinkFactor = Float.isFinite(seekerFovShrinkFactor) ? Math.max(0.1f, seekerFovShrinkFactor) : 1.0f;
         seekerShutOffTime = seekerShutOffTime == null ? null : Math.max(0, seekerShutOffTime);
         chaffResistance = Float.isFinite(chaffResistance) ? Math.max(0f, chaffResistance) : 0f;
+        // 角度门钳制到 0～90：0 表示关闭；超过 90 的锥没有物理意义。
+        seekerAngleGateHeadOn = Float.isFinite(seekerAngleGateHeadOn)
+                ? Math.max(0f, Math.min(90f, seekerAngleGateHeadOn)) : 0f;
+        seekerAngleGateTailChase = Float.isFinite(seekerAngleGateTailChase)
+                ? Math.max(0f, Math.min(90f, seekerAngleGateTailChase)) : 0f;
     }
 
     public float maxLockHalfAngle() {

@@ -61,6 +61,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
     /** 仅供本实体的客户端事件，复用原版实体事件通道。 */
     private static final byte HITL_DETONATION_EVENT = 101;
 
+    /** 主动雷达（ARH）与红外（AIR）导引头丢锁自爆倒计时上限，单位 tick；200 = 10 秒（20 TPS）。 */
+    private static final int ACTIVE_RADAR_LOST_SELF_DESTRUCT_TICKS = 200;
+
     public static final int HITL_MODE_COLOR = RVP_TvVideoModeMask.COLOR;
     public static final int HITL_MODE_BW = RVP_TvVideoModeMask.BW;
     public static final int HITL_MODE_THERMAL = RVP_TvVideoModeMask.THERMAL;
@@ -420,9 +423,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 activeRadarLostTargetTick = 0;
             } else {
                 activeRadarLostTargetTick++;
-                // 主动ECM对ARH设为 200 tick 自毁（批示：60→200），且禁止重获后仍按 200 计
-                int threshold = ecmActiveNoReacquire ? 200 : 60;
-                if (activeRadarLostTargetTick >= threshold) {
+                // 丢锁自爆统一 10 秒（200 tick，2026-12-10 定版）：主动 ECM 下不再缩短，
+                // 给载机雷达重新照射/导引头重锁留出和普通丢锁相同的窗口。
+                if (activeRadarLostTargetTick >= ACTIVE_RADAR_LOST_SELF_DESTRUCT_TICKS) {
                     life = 0;
                 }
             }
@@ -473,7 +476,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 activeRadarLostTargetTick, airLossTimerArmed, hasTarget, dircmJammed);
         activeSeekerRelayLostTicks = org.ywzj.rvp.guidance.runtime.RVP_AirSeekerPolicy.nextLostTicks(
                 activeSeekerRelayLostTicks, airLossTimerArmed, hasTarget || !activeSeekerRelayLost, dircmJammed);
-        if (activeRadarLostTargetTick >= 60 || RVP_ActiveSeekerRelayPolicy.shouldSelfDestruct(
+        if (activeRadarLostTargetTick >= ACTIVE_RADAR_LOST_SELF_DESTRUCT_TICKS || RVP_ActiveSeekerRelayPolicy.shouldSelfDestruct(
                 activeSeekerRelayLostTicks, relayLostSelfDestructTicks)) {
             org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug.noteEvent(this,
                     org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug.Event.GUIDANCE,

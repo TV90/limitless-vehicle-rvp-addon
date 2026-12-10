@@ -43,21 +43,25 @@ class RVP_AirGuidanceRuntimeTest {
         f.m.setPos(950, 100, 0); f.step();
         assertEquals(1, f.m.getAutonomousSeekerLostTargetTick());
         f.m.setPos(0, 100, 0); f.step(); assertEquals(2, f.m.getAutonomousSeekerLostTargetTick());
-        for (int i = 0; i < 58; i++) f.step();
+        // AIR 丢锁自爆窗口为 200 tick（10 秒）：第 199 刻仍有寿命，第 200 刻才自毁。
+        for (int i = 0; i < 197; i++) f.step();
+        assertEquals(199, f.m.getAutonomousSeekerLostTargetTick());
+        assertTrue(f.m.lifeLeft() > 0);
+        f.step();
         assertEquals(0, f.m.lifeLeft());
     }
     @Test void captureOnLastTickResetsLossBeforeTimeout() {
         var f = new Fixture();
-        // 用近处坐标启动丢失计时，第 59 刻结束时场景中仍无候选实体。
+        // 用近处坐标启动丢失计时，第 199 刻结束时场景中仍无候选实体。
         f.m.setTargetPos(new Vec3(0, 100, 50));
-        for (int tick = 1; tick <= 59; tick++) f.step();
+        for (int tick = 1; tick <= 199; tick++) f.step();
         assertNull(f.m.getTargetEntity());
         assertFalse(f.m.hasAutonomousSeekerCatch());
-        assertEquals(59, f.m.getAutonomousSeekerLostTargetTick());
+        assertEquals(199, f.m.getAutonomousSeekerLostTargetTick());
 
         var flare = new Decoy(f.level, RVP_EnumCountermeasureType.FLARE);
         flare.setPos(0, 100, 45);
-        // 第 60 刻只增加场景观测，超时和捕获的先后由导弹本身决定。
+        // 第 200 刻只增加场景观测，超时和捕获的先后由导弹本身决定。
         f.level.addObserver(flare);
         f.step();
         assertSame(flare, f.m.getTargetEntity());

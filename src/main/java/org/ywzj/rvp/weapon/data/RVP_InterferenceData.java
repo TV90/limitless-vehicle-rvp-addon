@@ -25,6 +25,16 @@ public final class RVP_InterferenceData {
     @SerializedName("chaff_resistance")
     private float chaffResistance = 0.5F;
 
+    /** 迎头角度门，单位度，默认 0（关闭）；目标速度与弹目视线夹角不超过本值且目标朝弹体飞时，
+     *  导引头可按多普勒区分真目标与干扰物，干扰计数不触发脱锁。读取时钳制到 0～90。 */
+    @SerializedName("seeker_angle_gate_head_on")
+    private float seekerAngleGateHeadOn;
+
+    /** 尾追角度门，单位度，默认 0（关闭）；目标速度与弹目视线夹角不超过本值且目标背离弹体飞时，
+     *  导引头可按多普勒区分真目标与干扰物，干扰计数不触发脱锁。读取时钳制到 0～90。 */
+    @SerializedName("seeker_angle_gate_tail_chase")
+    private float seekerAngleGateTailChase;
+
     public int getSeekerJamLimit() {
         return Math.max(1, seekerJamLimit);
     }
@@ -39,5 +49,17 @@ public final class RVP_InterferenceData {
 
     public float getChaffResistance() {
         return Float.isFinite(chaffResistance) ? Math.max(0.0F, chaffResistance) : 0F;
+    }
+
+    /** @return 迎头角度门（度）；非有限值回退 0，显式值钳制到 0～90（超过 90 没有物理意义）。 */
+    public float getSeekerAngleGateHeadOn() {
+        return Float.isFinite(seekerAngleGateHeadOn)
+                ? Math.max(0F, Math.min(90F, seekerAngleGateHeadOn)) : 0F;
+    }
+
+    /** @return 尾追角度门（度）；非有限值回退 0，显式值钳制到 0～90。 */
+    public float getSeekerAngleGateTailChase() {
+        return Float.isFinite(seekerAngleGateTailChase)
+                ? Math.max(0F, Math.min(90F, seekerAngleGateTailChase)) : 0F;
     }
 }

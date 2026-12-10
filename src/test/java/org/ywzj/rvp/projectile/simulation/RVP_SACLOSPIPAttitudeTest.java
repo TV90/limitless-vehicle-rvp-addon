@@ -49,9 +49,18 @@ class RVP_SACLOSPIPAttitudeTest {
                     String sample = id + " 高度=" + altitude + " 目标速度=" + targetSpeed + " Tick=" + tick;
                     assertTrue(bodyStep <= MAX_BODY_STEP_DEG, sample + " 机头单刻突变=" + bodyStep);
                     if (tick >= 11) assertTrue(flight.guidanceAppliedLastTick(), sample + " 未实际执行 PIP");
-                    // 调用实体预算，核对离架 16 刻与后续配置限角均未放宽。
+                    // 调用实体预算，核对离架 16 刻的硬限角与窗口外的数据限角。
                     var limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, weapon.data(), 0.1f);
-                    double expectedCap = tick <= 16 ? 1.5 : weapon.data().getProjectileData().getRvpTurnRateLimit();
+                    // 调用数据解析器取本刻未夹取的原始限角，作为夹取规则的对照输入。
+                    double configuredCap = weapon.data().getProjectileData().resolveAeroSteeringLimits(
+                            weapon.data().getProjectileVelocity(), projectile.getY(), 0.1f, tick)
+                            .turnRateLimitDegPerTick();
+                    double expectedCap = configuredCap;
+                    if (tick <= RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_TICKS) {
+                        expectedCap = configuredCap > 0.0
+                                && configuredCap <= RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_DEG
+                                ? configuredCap : RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_DEG;
+                    }
                     assertEquals(expectedCap, limits.turnRateLimitDegPerTick(), EPSILON);
                     double trackStep = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(beforeVelocity, after.velocity()));
                     assertTrue(trackStep <= expectedCap + 0.01, sample + " 航迹超出限角=" + trackStep);
