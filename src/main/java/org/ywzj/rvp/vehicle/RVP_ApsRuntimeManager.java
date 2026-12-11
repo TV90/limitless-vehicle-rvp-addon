@@ -13,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.countermeasure.RVP_JammingRuntime;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
-import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
@@ -294,7 +293,7 @@ public final class RVP_ApsRuntimeManager {
      * 判定目标弹体归属哪个存活模块的探测扇区：
      * 以传感器骨块 cube 中心（无部件时回退车体原点）为探测起点，
      * 目标落在模块前向（{@code facing_part} + {@code facing_yaw}）的
-     * {@code scan_fov/2} 半角锥内，且距离 ≤ {@code detect_radius}。
+     * 圆锥或独立水平/俯仰范围内，且距离 ≤ {@code detect_radius}。
      * 按骨块声明顺序返回第一个命中的模块；无命中扇区返回 null（左侧模块不拦右侧目标）。
      */
     private static @org.jetbrains.annotations.Nullable ActiveApsModule resolveTargetModule(
@@ -306,17 +305,11 @@ public final class RVP_ApsRuntimeManager {
             BoneApsConfig cfg = module.config();
             Vec3 origin = moduleOrigin(vehicle, module.boneName());
             Vec3 toTarget = targetPos.subtract(origin);
-            if (toTarget.lengthSqr() <= 1.0E-8) {
-                continue;
-            }
             Vec3 front = RVP_JammingRuntime.resolveHorizontalFacing(vehicle, cfg.facingPart(), cfg.facingYawDeg());
             if (front == null || front.lengthSqr() <= 1.0E-8) {
                 continue;
             }
-            if (toTarget.length() > cfg.detectRadius()) {
-                continue;
-            }
-            if (RVP_GuidanceRuntimeGeometry.withinAngle(front, toTarget, cfg.halfAngleDeg())) {
+            if (cfg.covers(front, toTarget)) {
                 return module;
             }
         }
@@ -328,7 +321,7 @@ public final class RVP_ApsRuntimeManager {
      * 结构未就绪或没有对应部件时回退该部件枢轴，最后回退载具原点。
      * 与本体 {@code structure_bone + "_barrel"} 自动取 cube 的思路一致，但只用于 APS 传感器。
      */
-    private static Vec3 moduleOrigin(AbstractVehicle vehicle, String boneName) {
+    public static Vec3 moduleOrigin(AbstractVehicle vehicle, String boneName) {
         PartUnit<?> partUnit = vehicle.getPartUnit(boneName).orElse(null);
         if (partUnit != null) {
             VehicleCubeOBB cube = partUnit.getLargestCube();
@@ -393,7 +386,7 @@ public final class RVP_ApsRuntimeManager {
         if (speed < config.projectileSpeedMin() || speed > config.projectileSpeedMax()) {
             return false;
         }
-        // 保留自身弹药的配置开关，同时排除同阵营其他载具的弹药。
+        // 调用共用弹药敌我识别，保留 APS 自身弹药的配置开关。
         return !RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)
                 || !config.excludeOwnerProjectile() && RVP_EcmIff.isOwnProjectile(vehicle, projectile);
     }

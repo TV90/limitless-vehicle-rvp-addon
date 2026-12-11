@@ -81,6 +81,10 @@ public final class RVP_GuidanceRuntimeController {
             return false;
         }
 
+        boolean activeSeekerSearch = (active.guidanceType() == RVP_EnumGuidanceType.ARH
+                || active.guidanceType() == RVP_EnumGuidanceType.AIR) && projectile.isAutonomousSeekerOn();
+        if (projectile.datalinkFlight().isWaiting() && !activeSeekerSearch) return false;
+
         RVP_RuntimeGuidanceSource source = RVP_RuntimeGuidanceSourceRegistry.get(active.guidanceType());
         if (source == null) {
             return false;
@@ -90,6 +94,8 @@ public final class RVP_GuidanceRuntimeController {
         // 外部环境只提供观测，不能替换下面的惯性回退或实体转向执行器。
         RVP_GuidanceIntent intent = captured != null && captured.success() ? captured
                 : observation == null ? source.evaluate(context) : observation.apply(context);
+        // 排队弹仅保留自主搜索。即使制导源有记忆点，在真正捕获之前也不能用它转向。
+        if (projectile.datalinkFlight().isWaiting()) return false;
         if (!intent.success() && active.enableInertialGuidance()) {
             Vec3 memory = projectile.getLastGuidancePos();
             if (memory != null) {

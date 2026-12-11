@@ -64,6 +64,7 @@ public final class RVP_EntityTrajectoryIntegrator {
             missile.setVirtualMidcourseTarget(true);
             state.trajectoryEntity = missile;
             if (previous != null) {
+                org.ywzj.rvp.guidance.RVP_MissileDatalinks.replaceVirtualEntity(previous, missile);
                 // 调用目标交接入口，已发射拦截弹和雷达不能继续追旧计算对象。
                 RVP_VirtualMissileTargets.replaceReferences(level, previous, missile);
                 // 电视远程观察仍持有权威对象引用，配置重载重建时同样交接，不能静默结束控制会话。

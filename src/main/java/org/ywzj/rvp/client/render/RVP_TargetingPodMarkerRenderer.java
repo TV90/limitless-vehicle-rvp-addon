@@ -11,15 +11,17 @@ import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
+import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.vehicle.client.render.util.GuiHelper;
 import org.ywzj.vehicle.util.VectorUtil;
 
+import java.util.HashSet;
 import java.util.List;
 
 /**
  * 目标指示吊舱标记渲染器：
  * <ul>
- *   <li>实体头顶倒三角，红色为敌对、白色为中立、蓝色为友方。</li>
+ *   <li>友方常显蓝色正三角，已发现的敌方为红色倒三角，中立目标为白色倒三角。</li>
  *   <li>方块标记红圈及标记者名称。</li>
  * </ul>
  */
@@ -81,33 +83,56 @@ public final class RVP_TargetingPodMarkerRenderer {
     }
 
     private static void renderEntityMarkers(GuiGraphics gg, Minecraft mc, ResourceLocation dim) {
+        if (mc.player.isSpectator()) {
+            return;
+        }
         float scale = RVP_HitlReticleRenderer.scale(gg);
+        var drawn = new HashSet<Integer>();
+        Entity own = RVP_MarkedTargetManager.markerTarget(mc.player);
+        for (Entity entity : RVP_ClientTacticalRevealState.getFriendlyTargets()) {
+            Entity target = RVP_MarkedTargetManager.markerTarget(entity);
+            if (target != own && target.isAlive() && drawn.add(target.getId())) {
+                drawProjectedMarker(gg, markerPosition(mc, target), scale, RVP_MarkedTargetManager.IFF_FRIENDLY);
+            }
+        }
         for (S2CTacticalRevealSnapshot.MarkedEntry entry : RVP_ClientTacticalRevealState.getMarkedEntries(dim)) {
             Entity entity = mc.level.getEntity(entry.entityId());
-            if (entity != null && !entity.isAlive()) {
+            Entity target = entity == null ? null : RVP_MarkedTargetManager.markerTarget(entity);
+            if (target == own || (target != null && !target.isAlive())
+                    || !drawn.add(target == null ? entry.entityId() : target.getId())) {
                 continue;
             }
-            // 就近追踪时使用插值坐标，超出客户端实体追踪范围时使用服务端头顶坐标。
-            Vec3 markerPos = entity == null ? entry.pos()
-                    : entity.getPosition(mc.getFrameTime()).add(0, entity.getBoundingBox().maxY - entity.getY() + 0.8, 0);
-            Vec3 screenPos = VectorUtil.worldToScreen(markerPos);
-            if (screenPos.z <= 0 || screenPos.x < 0 || screenPos.x >= gg.guiWidth()
-                    || screenPos.y < 0 || screenPos.y >= gg.guiHeight()) {
-                continue;
-            }
-            drawEntityMarker(gg, screenPos.x, screenPos.y, scale, entry.iffType());
+            // 兼容仍以乘员为目标的标记包，已知乘坐关系时转到车体。
+            int iff = target != null && target != entity
+                    ? RVP_MarkedTargetManager.classifyIff(mc.player, target) : entry.iffType();
+            drawProjectedMarker(gg, target == null ? entry.pos() : markerPosition(mc, target), scale, iff);
         }
     }
 
-    /** 固定按视口缩放的倒三角，顶点指向标记位置。 */
+    private static Vec3 markerPosition(Minecraft mc, Entity entity) {
+        return entity.getPosition(mc.getFrameTime()).add(0, entity.getBoundingBox().maxY - entity.getY() + 0.8, 0);
+    }
+
+    private static void drawProjectedMarker(GuiGraphics gg, Vec3 markerPos, float scale, int iffType) {
+        Vec3 screenPos = VectorUtil.worldToScreen(markerPos);
+        if (screenPos.z > 0 && screenPos.x >= 0 && screenPos.x < gg.guiWidth()
+                && screenPos.y >= 0 && screenPos.y < gg.guiHeight()) {
+            drawEntityMarker(gg, screenPos.x, screenPos.y, scale, iffType);
+        }
+    }
+
+    /** 友方三角朝上，敌对和中立标记朝下。 */
     public static void drawEntityMarker(GuiGraphics gg, double x, double y, float scale, int iffType) {
         int color = iffToColor(iffType);
         PoseStack pose = gg.pose();
         pose.pushPose();
         pose.translate(x, y, 0);
         pose.scale(scale, scale, 1.0F);
-        for (int row = -6; row < 0; row++) {
-            int halfWidth = -row;
+        int height = 9;
+        boolean upright = iffType == RVP_MarkedTargetManager.IFF_FRIENDLY;
+        for (int row = -height; row < 0; row++) {
+            int distanceFromTip = upright ? row + height + 1 : -row;
+            int halfWidth = (distanceFromTip * 5 + height - 1) / height;
             gg.fill(-halfWidth, row, halfWidth, row + 1, color);
         }
         pose.popPose();
@@ -115,8 +140,8 @@ public final class RVP_TargetingPodMarkerRenderer {
 
     private static int iffToColor(int iffType) {
         return switch (iffType) {
-            case 0 -> COLOR_FRIENDLY;
-            case 1 -> COLOR_HOSTILE;
+            case RVP_MarkedTargetManager.IFF_FRIENDLY -> COLOR_FRIENDLY;
+            case RVP_MarkedTargetManager.IFF_HOSTILE -> COLOR_HOSTILE;
             default -> COLOR_NEUTRAL;
         };
     }

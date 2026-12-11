@@ -21,13 +21,14 @@ import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.render.RVP_WorkshopAmmo;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 
 import java.io.IOException;
 
-/** 先画城市背景和真实实体，随后 ApricityUI 的毛玻璃才能采样到这两个图层。 */
+/** 绘制工坊背景和载具模型，再交由 ApricityUI 绘制界面。 */
 final class RVP_WorkshopPreview {
     /** 背景纹理及原始宽高比，按屏幕边缘等比裁切。 */
     private static final ResourceLocation RAIN = new ResourceLocation(RVP_MOD.MOD_ID, "textures/gui/workshop_rain.png");
@@ -236,7 +237,8 @@ final class RVP_WorkshopPreview {
             RenderSystem.setShaderLights(KEY_LIGHT, FILL_LIGHT);
             RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
             // 直接调用注册的实体渲染器绘制当前涂装和挂件，跳过世界投影、实体火焰以及调试调度器。
-            RenderSystem.runAsFancy(() -> dispatcher.getRenderer(vehicle).render(vehicle, 0, 1f, pose, gui.bufferSource(), LightTexture.FULL_BRIGHT));
+            RenderSystem.runAsFancy(() -> RVP_WorkshopAmmo.renderFull(vehicle,
+                    () -> dispatcher.getRenderer(vehicle).render(vehicle, 0, 1f, pose, gui.bufferSource(), LightTexture.FULL_BRIGHT)));
             gui.flush();
         } finally {
             pose.popPose();

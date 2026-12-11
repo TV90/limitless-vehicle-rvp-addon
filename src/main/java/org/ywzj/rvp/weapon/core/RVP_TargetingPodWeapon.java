@@ -21,6 +21,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -119,14 +120,15 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
         List<Entity> candidates = player.level().getEntitiesOfClass(Entity.class, scanBox,
                 e -> e != null && e.isAlive() && e != player && e.getId() != ownVehicleId);
 
+        var scanned = new HashSet<Integer>();
         int marked = 0;
-        for (Entity entity : candidates) {
-            // 类型过滤
-            if (!passesFilter(entity, podData)) {
+        for (Entity candidate : candidates) {
+            Entity entity = RVP_MarkedTargetManager.markerTarget(candidate);
+            if (entity == ownVehicle || !entity.isAlive() || !scanned.add(entity.getId())
+                    || !passesFilter(entity, podData)) {
                 continue;
             }
-            // IFF：友军跳过
-            if (isFriendly(player, entity)) {
+            if (RVP_MarkedTargetManager.classifyIff(player, entity) == RVP_MarkedTargetManager.IFF_FRIENDLY) {
                 continue;
             }
             // 距离、扫描角和遮挡都取同一个瞄准点，避免瞄着头部时被脚底位置排除。
@@ -146,8 +148,7 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
                 continue;
             }
             // 标记
-            int iffType = classifyIff(player, entity);
-            RVP_MarkedTargetManager.markEntity(player, entity, expireTick, iffType, podData.isTeamShare());
+            RVP_MarkedTargetManager.markEntity(player, entity, expireTick, podData.isTeamShare());
             marked++;
         }
         return marked;
@@ -203,54 +204,5 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
         }
         // 非载具、非玩家、非生物的实体（如掉落物、经验球）不标记
         return false;
-    }
-
-    private boolean isFriendly(ServerPlayer observer, Entity target) {
-        // 简单 IFF：同队伍为友军
-        var observerTeam = observer.getTeam();
-        if (observerTeam == null) {
-            return false;
-        }
-        return observerTeam.isAlliedTo(target.getTeam());
-    }
-
-    /**
-     * IFF 分类：
-     * <ul>
-     *   <li>敌对怪物 + 不同阵营玩家及其驾驶载具 → HOSTILE（红）</li>
-     *   <li>中立生物 + 无主载具 → NEUTRAL（白）</li>
-     *   <li>同阵营玩家 → FRIENDLY（蓝）</li>
-     * </ul>
-     */
-    private int classifyIff(ServerPlayer observer, Entity target) {
-        var observerTeam = observer.getTeam();
-        // 载具：检查驾驶员阵营
-        if (target instanceof AbstractVehicle vehicle) {
-            Entity driver = vehicle.getDriver();
-            if (driver instanceof Player driverPlayer) {
-                if (observerTeam != null && observerTeam.isAlliedTo(driverPlayer.getTeam())) {
-                    return RVP_MarkedTargetManager.IFF_FRIENDLY;
-                }
-                return RVP_MarkedTargetManager.IFF_HOSTILE;
-            }
-            // 无主载具
-            return RVP_MarkedTargetManager.IFF_NEUTRAL;
-        }
-        // 玩家
-        if (target instanceof Player targetPlayer) {
-            if (observerTeam != null && observerTeam.isAlliedTo(targetPlayer.getTeam())) {
-                return RVP_MarkedTargetManager.IFF_FRIENDLY;
-            }
-            return RVP_MarkedTargetManager.IFF_HOSTILE;
-        }
-        // 敌对怪物
-        if (target instanceof net.minecraft.world.entity.monster.Enemy) {
-            return RVP_MarkedTargetManager.IFF_HOSTILE;
-        }
-        // 其他生物（中立）
-        if (target instanceof LivingEntity) {
-            return RVP_MarkedTargetManager.IFF_NEUTRAL;
-        }
-        return RVP_MarkedTargetManager.IFF_NEUTRAL;
     }
 }

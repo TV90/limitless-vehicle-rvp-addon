@@ -504,7 +504,8 @@ public final class RVP_CustomMountRenderLogic {
                                                   String partUnitId,
                                                   AbstractVehicleWeapon<?> currentWeapon) {
         int syncedAmmo = Math.max(0, currentWeapon.getRemainAmmo());
-        if (currentWeapon.getData() == null || currentWeapon.getData().getWeaponId() == null) {
+        if (RVP_WorkshopAmmo.isRendering(vehicle)
+                || currentWeapon.getData() == null || currentWeapon.getData().getWeaponId() == null) {
             return new VisibleAmmo(syncedAmmo, syncedAmmo, null);
         }
         PredictionKey key = new PredictionKey(vehicle.getId(), partUnitId, currentWeapon.getData().getWeaponId());

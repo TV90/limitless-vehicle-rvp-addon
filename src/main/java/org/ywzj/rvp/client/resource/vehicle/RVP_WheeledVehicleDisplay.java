@@ -5,7 +5,7 @@ import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.Bedr
 import org.ywzj.vehicle.api.scripts.ScriptContextFactory;
 import org.ywzj.vehicle.client.resource.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
-import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
+import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory.RadarScanGate;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
 import org.ywzj.vehicle.client.render.animation.context.WheeledVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
@@ -31,6 +31,9 @@ public class RVP_WheeledVehicleDisplay extends WheeledVehicleDisplay implements 
 
     protected final List<RVP_LodModel> lodModels;
 
+    /** 由显示配置指定哪些扫描动画需要等待基座展开。 */
+    private final Map<String, RadarScanGate> radarScanGates;
+
     public RVP_WheeledVehicleDisplay(RVP_BaseDisplayPojo pojo) {
         super(RVP_DeferredVehicleModel.base(pojo, RVP_BedrockBackend.fromString(pojo.bedrockBackend)));
         this.bedrockBackend = RVP_BedrockBackend.fromString(pojo.bedrockBackend);
@@ -47,6 +50,7 @@ public class RVP_WheeledVehicleDisplay extends WheeledVehicleDisplay implements 
                         .map(RVP_DistanceHiddenBone.Pojo::toRule)
                         .toList();
         this.lodModels = RVP_LodModel.parse(pojo.lodModels);
+        this.radarScanGates = pojo.radarScanGates == null ? Map.of() : pojo.radarScanGates;
         this.deferredModel = bedrockBackend == RVP_BedrockBackend.RVP
                 ? new RVP_DeferredVehicleModel(this, pojo, this::installModel) : null;
         if (deferredModel != null) {
@@ -118,8 +122,9 @@ public class RVP_WheeledVehicleDisplay extends WheeledVehicleDisplay implements 
             }
             entity.getPartUnit(partId).ifPresent(part -> {
                 if (part instanceof RadarUnit radarUnit) {
-                    context.addSwitchableRunner(key, RVP_SwitchableRunnerFactory.create(
-                            new RadarUnitSwitchableAdapter(radarUnit), anim, invert));
+                    // 用显示配置为扫描轨道绑定基座启转条件。
+                    context.addSwitchableRunner(key, RVP_SwitchableRunnerFactory.createRadar(
+                            radarUnit, anim, invert, context, key, radarScanGates.get(key)));
                 }
             });
         }

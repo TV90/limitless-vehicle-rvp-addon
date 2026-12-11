@@ -5,14 +5,15 @@ import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.Bone
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.config.RVP_PartHiddenBonesCache;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehiclePartRender;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 import org.ywzj.vehicle.entity.misc.VehiclePart;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 
@@ -32,6 +33,12 @@ public class RVP_VehiclePartRender extends VehiclePartRender {
 
     public RVP_VehiclePartRender(EntityRendererProvider.Context context) {
         super(context);
+    }
+
+    @Override
+    public Vec3 getRenderOffset(VehiclePart part, float partialTick) {
+        return RVP_ThermalParticleChannel.alignVehicleRenderOffset(part, partialTick,
+                super.getRenderOffset(part, partialTick));
     }
 
     @Override

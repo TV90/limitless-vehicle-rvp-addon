@@ -366,12 +366,8 @@ public final class RVP_EcmActiveManager {
             int inRange = 0;
             int jammed = 0;
             for (RVP_BaseBullet bullet : bullets) {
-                // 敌我过滤：不干扰自身或同阵营发射的导弹
-                Entity shooterVehicle = bullet.getShooterVehicle();
-                if (shooterVehicle == ecmVehicle) {
-                    continue;
-                }
-                if (shooterVehicle instanceof AbstractVehicle sv && RVP_EcmIff.areVehiclesFriendly(ecmVehicle, sv)) {
+                // 调用共用弹药敌我识别，发射者、乘员和发射载具均参与。
+                if (RVP_EcmIff.isFriendlyProjectile(ecmVehicle, bullet)) {
                     continue;
                 }
                 // 距离过滤

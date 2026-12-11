@@ -2,9 +2,11 @@ package org.ywzj.rvp.countermeasure;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.util.RandomSource;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 
 /**
  * Read-only view of target countermeasures for seeker and guidance decisions.
@@ -248,13 +251,19 @@ public final class RVP_CountermeasureState {
         memory.entrySet().removeIf(seen -> now - seen.getValue() >= DECOY_MEMORY_TICKS
                 || isFriendlyDecoy(seeker, seeker.level().getEntity(seen.getKey())));
         int count = memory.size();
-        boolean jam = count > config.seekerJamLimit();
+        boolean overLimit = count > config.seekerJamLimit();
+        // 目的：角度门（2026-12-10 定版）——目标速度沿弹目视线的分量越大（迎头/尾追锥内），
+        // 真目标与刚抛撒干扰物的多普勒差越明显，导引头可把干扰物滤掉。门开时记忆照常累计
+        // 但不脱锁；几何转为侧向（门关）时按记忆立即结算，干扰物的效果随姿态变化连续生效。
+        boolean gateOpen = angleGateOpen(target.getDeltaMovement(), axis,
+                config.seekerAngleGateHeadOn(), config.seekerAngleGateTailChase());
+        boolean jam = overLimit && !gateOpen;
         // 干扰检测节流日志（开关：/rvpdebug flags jam）：有干扰物计数、触发脱锁、或 memory 非空时按间隔输出
         if (RVP_DebugFlags.JAM.isEnabled() && (now % JAM_LOG_INTERVAL_TICKS == 0 || jam)) {
-            LOGGER.info("[RVP-Jam] seeker={} target={} type={} 锥内={} 机体{}格内={} 记忆累计={} 阈值={} 脱锁={}",
+            LOGGER.info("[RVP-Jam] seeker={} target={} type={} 锥内={} 机体{}格内={} 记忆累计={} 阈值={} 角度门={} 脱锁={}",
                     seeker.getId(), target.getId(), decoyType, coneCount,
                     targetRadius, nearCount, count,
-                    config.seekerJamLimit(), jam);
+                    config.seekerJamLimit(), gateOpen ? "开" : "关", jam);
         }
         if (jam) {
             return true;
@@ -295,6 +304,39 @@ public final class RVP_CountermeasureState {
 
     private static double targetDecoyRadius(RVP_GuidanceActiveConfig config) {
         return TARGET_DECOY_RADIUS * config.seekerFovShrinkFactor();
+    }
+
+    /**
+     * 迎头/尾追角度门（纯数学，供干扰判定与单元测试共用）：
+     * 目标速度单位向量与弹目视线单位向量的夹角落在对应阈值内时门开——真目标沿视线方向的速度
+     * 分量远大于刚抛撒、正在快速减速的干扰物，导引头可按多普勒区分，干扰计数不应触发脱锁。
+     * 迎头（目标朝弹体飞，点积为负）与尾追（背离飞，点积为正）各用独立阈值，阈值 0 表示该侧关闭；
+     * 目标近似静止（悬停）时不存在多普勒差，门始终关闭。
+     */
+    static boolean angleGateOpen(Vec3 targetVelocity, Vec3 lineOfSightUnit,
+                                 float headOnDeg, float tailChaseDeg) {
+        if (targetVelocity == null || lineOfSightUnit == null) {
+            return false;
+        }
+        // 阈值钳制到 0～90（NaN 经 max/min 后仍为 NaN，比较恒为假 → 视为关闭）。
+        double headOn = Math.max(0.0, Math.min(90.0, headOnDeg));
+        double tailChase = Math.max(0.0, Math.min(90.0, tailChaseDeg));
+        if (headOn <= 0.0 && tailChase <= 0.0) {
+            return false;
+        }
+        double speedSqr = targetVelocity.lengthSqr();
+        double axisSqr = lineOfSightUnit.lengthSqr();
+        // 速度或视线退化（悬停目标 / 弹目共位）时没有可用的方向分量。
+        if (speedSqr < 1.0E-4 || axisSqr < 1.0E-6) {
+            return false;
+        }
+        double dot = targetVelocity.scale(1.0 / Math.sqrt(speedSqr))
+                .dot(lineOfSightUnit.scale(1.0 / Math.sqrt(axisSqr)));
+        if (dot < 0.0) {
+            // 迎头锥：速度与视线夹角 ≥ 90°；-dot ≥ cos(阈值) 等价于偏离正迎头的角度 ≤ 阈值。
+            return headOn > 0.0 && -dot >= Math.cos(Math.toRadians(headOn));
+        }
+        return tailChase > 0.0 && dot >= Math.cos(Math.toRadians(tailChase));
     }
 
     /** 干扰物是否落入检测区域：导引头锥内，或距目标中心不超过缩放后的球半径。
@@ -517,7 +559,9 @@ public final class RVP_CountermeasureState {
             if (clampEnd == null) {
                 return false;
             }
-            hit = level.clip(new ClipContext(seeker.position(), clampEnd,
+            var terrain = level instanceof ServerLevel server
+                    ? org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
+            hit = terrain.clip(new ClipContext(seeker.position(), clampEnd,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, seeker));
         }
         // 指向可见方块表面属于有效点锁；只有终点前的方块才构成遮挡（容差 1 厘米）。
@@ -527,34 +571,29 @@ public final class RVP_CountermeasureState {
     /** 把射线终点回退到最后一个已加载区块内；起点即未加载时返回 null（不做方块遮挡判定）。 */
     @Nullable
     private static Vec3 clampRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {
-        Vec3 dir = end.subtract(start);
-        double dist = dir.length();
-        if (dist <= 1.0E-4) {
+        if (level instanceof ServerLevel server) {
+            return clampRayToLoadedChunks(start, end, (x, z) -> server.getChunkSource().getChunkNow(x, z) != null);
+        }
+        return clampRayToLoadedChunks(start, end, level::hasChunk);
+    }
+
+    /** 以区块为网格找第一个缺块；末段始终保留真实端点。 */
+    static @Nullable Vec3 clampRayToLoadedChunks(Vec3 start, Vec3 end,
+            BiPredicate<Integer, Integer> hasChunk) {
+        if (start.distanceToSqr(end) <= 1.0E-8 || !hasChunk.test(Mth.floor(start.x) >> 4, Mth.floor(start.z) >> 4)) {
             return null;
         }
-        Vec3 unit = dir.scale(1.0D / dist);
-        int lastCx = Integer.MIN_VALUE;
-        int lastCz = Integer.MIN_VALUE;
-        double lastLoaded = -1.0D;
-        double d = 0.0D;
-        while (d <= dist) {
-            Vec3 p = start.add(unit.scale(d));
-            int cx = Mth.floor(p.x) >> 4;
-            int cz = Mth.floor(p.z) >> 4;
-            if (cx != lastCx || cz != lastCz) {
-                lastCx = cx;
-                lastCz = cz;
-                if (!level.isLoaded(BlockPos.containing(p))) {
-                    break;
-                }
-            }
-            lastLoaded = d;
-            d += 1.0D;
-        }
-        if (lastLoaded < 0.0D) {
-            return null;
-        }
-        return lastLoaded >= dist ? end : start.add(unit.scale(lastLoaded));
+        Vec3 from = start.multiply(1.0 / 16, 0, 1.0 / 16);
+        Vec3 to = end.multiply(1.0 / 16, 0, 1.0 / 16);
+        BlockPos missing = BlockGetter.traverseBlocks(from, to, hasChunk,
+                (probe, cell) -> probe.test(cell.getX(), cell.getZ()) ? null : cell.immutable(), probe -> null);
+        if (missing == null) return end;
+        double dx = to.x - from.x;
+        double dz = to.z - from.z;
+        double xEntry = dx == 0 ? 0 : ((dx > 0 ? missing.getX() : missing.getX() + 1) - from.x) / dx;
+        double zEntry = dz == 0 ? 0 : ((dz > 0 ? missing.getZ() : missing.getZ() + 1) - from.z) / dz;
+        double entryFraction = Math.max(xEntry, zEntry);
+        return start.lerp(end, Mth.clamp(entryFraction - 1.0E-3 / start.distanceTo(end), 0, 1));
     }
 
     private static boolean hasInterceptorNear(Entity seeker, double radius) {

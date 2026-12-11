@@ -215,6 +215,7 @@ public final class RVP_ProjectileSpawner {
             return new RVP_ProjectileSpawnResult(
                     RVP_ProjectileSpawnResult.Status.ADD_TO_WORLD_REJECTED, projectile);
         }
+        org.ywzj.rvp.guidance.RVP_MissileDatalinks.registerLaunch(projectile);
         // 调用本项目动态路径加载器：仅在成功入世且最终速度已确定后预热飞行路径。
         projectile.primeDynamicChunkPath();
         return new RVP_ProjectileSpawnResult(RVP_ProjectileSpawnResult.Status.SPAWNED, projectile);

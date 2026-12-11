@@ -15,6 +15,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.guidance.RVP_MissileDatalinks;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.util.RVP_AimPointResolver;
 import org.ywzj.rvp.virtualflight.common.RVP_VirtualFlightPhase;
@@ -248,11 +249,13 @@ public final class RVP_VirtualMissileManager {
         for (StateRef ref : created) {
             // 第二遍重绑目标、导引头指定与命中历史，此时其它新读档虚拟目标都已可查询。
             ref.state.trajectoryEntity.restoreVirtualRuntimeData(ref.state.runtimeData);
+            RVP_MissileDatalinks.registerExisting(ref.state.trajectoryEntity);
         }
     }
 
     /** 在不强制加载目标区块的前提下刷新虚拟弹的最后已知目标运动。 */
     private static void refreshLiveTargetMotion(StateRef ref, RVP_VirtualMissileState state) {
+        if (state.trajectoryEntity != null && state.trajectoryEntity.datalinkFlight().isWaiting()) return;
         Entity target = resolveEntity(ref.level, state.snapshot.targetEntityUuid());
         if (target == null || !target.isAlive()) {
             return;
@@ -532,6 +535,7 @@ public final class RVP_VirtualMissileManager {
 
     /** 输出终止原因并从所属维度 SavedData 删除记录。 */
     private static void terminate(StateRef ref, RVP_VirtualFlightReason reason, String detail) {
+        RVP_MissileDatalinks.unregister(ref.state.trajectoryEntity);
         RVP_VirtualMissileDebug.lifecycle(ref.state, reason, detail);
         for (long chunk : ref.state.grantedRestoreChunks) {
             // 终止后立即归还恢复区块票据，拦截成功不能再触发末段重建。

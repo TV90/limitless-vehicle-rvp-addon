@@ -20,6 +20,17 @@ public class RVP_GuidanceData {
     @SerializedName("guidance_type")
     private RVP_EnumGuidanceType guidanceType = RVP_EnumGuidanceType.NONE;
 
+    /** 同载具同武器的并行数据链数量，默认 0 表示不限。 */
+    @SerializedName("datalink_limit")
+    private int datalinkLimit;
+
+    public int getDatalinkLimit() {
+        return switch (getGuidanceType()) {
+            case LH, SALH, SACLOS, LBR, SARH, ARH, AIR -> Math.max(0, datalinkLimit);
+            default -> 0;
+        };
+    }
+
     /** 允许操作手观察弹载画面，无单位，默认 false；仅 TV/ATV 光学导弹使用，观察不授予手动操控权。 */
     @SerializedName("allow_missile_view")
     private boolean allowMissileView;

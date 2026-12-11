@@ -2,9 +2,12 @@ package org.ywzj.rvp.vehicle;
 
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonObject;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.Team;
@@ -12,6 +15,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.entity.gunner.GunnerEntity;
+import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
@@ -35,6 +40,8 @@ class RVP_ApsRuntimeManagerTest {
     private RVP_ProjectileSimulationLevel level;
     /** 生产环境使用的默认速度上下限和己方排除开关。 */
     private BoneApsConfig config;
+    /** 测试角色使用不同的实体 ID，复现原版乘员列表的实体比较。 */
+    private int nextEntityId = 10_000;
     /** 通过原有过滤入口比对实际弹体数据。 */
     private static Method validTarget;
 
@@ -50,6 +57,33 @@ class RVP_ApsRuntimeManagerTest {
     void prepare() {
         level = RVP_ProjectileSimulationLevel.create(0, null);
         config = BoneApsConfig.parse(new JsonObject());
+    }
+
+    @Test
+    void angularCoverageSeparatesAzimuthAndElevation() {
+        var data = new JsonObject();
+        data.addProperty("yaw_half_angle", 55);
+        data.addProperty("min_pitch", -15);
+        data.addProperty("max_pitch", 5);
+        BoneApsConfig sector = BoneApsConfig.parse(data);
+        var facing = new Vec3(1, 0, 0);
+        var rotation = sector.coverageRotation(facing);
+        assertTrue(sector.covers(facing, BoneInfraredSearchConfig.direction(rotation, 55, -15).scale(24)));
+        assertFalse(sector.covers(facing, BoneInfraredSearchConfig.direction(rotation, 56, 0).scale(24)));
+        assertFalse(sector.covers(facing, BoneInfraredSearchConfig.direction(rotation, 0, 6).scale(24)));
+        assertFalse(sector.covers(facing, facing.scale(33)));
+        assertTrue(config.covers(facing, BoneInfraredSearchConfig.direction(rotation, 0, 20).scale(24)));
+        assertFalse(sector.covers(facing, BoneInfraredSearchConfig.direction(rotation, 0, 20).scale(24)));
+    }
+
+    @Test
+    void tacticalIffUsesAffiliationOfNonDrivingCrew() {
+        Scoreboard scoreboard = new Scoreboard();
+        Team friendly = scoreboard.addPlayerTeam("map_friends");
+        Carrier vehicle = carrier(null);
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, vehicle, "passengers", ImmutableList.of(player(friendly)));
+        assertTrue(org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player(friendly), vehicle));
+        assertFalse(org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player(null), vehicle));
     }
 
     @Test
@@ -73,6 +107,75 @@ class RVP_ApsRuntimeManagerTest {
                 carrier(scoreboard.addPlayerTeam("opposing")))));
     }
 
+    @Test
+    void apsRejectsRoundsAlliedToNonDrivingCrew() throws ReflectiveOperationException {
+        Scoreboard scoreboard = new Scoreboard();
+        Team friendly = scoreboard.addPlayerTeam("crew_team");
+        Carrier defense = carrier(null);
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, defense, "passengers", ImmutableList.of(player(friendly)));
+
+        assertFalse(valid(defense, missileFrom(player(friendly), carrier(null))));
+        assertTrue(valid(defense, missileFrom(player(scoreboard.addPlayerTeam("opponent")), carrier(null))));
+    }
+
+    @Test
+    void apsTreatsPlayersAndFriendlyGunnersAsAlliesInBothDirections() throws ReflectiveOperationException {
+        Carrier aiVehicle = carrier(null);
+        aiVehicle.driver = gunner(RVP_EnumGunnerFaction.FRIENDLY);
+        Carrier playerVehicle = carrier(null);
+        playerVehicle.driver = player(null);
+
+        assertFalse(valid(aiVehicle, missileFrom(playerVehicle.driver, playerVehicle)));
+        assertFalse(valid(playerVehicle, missileFrom(null, aiVehicle)));
+        assertTrue(valid(aiVehicle, missileFrom(gunner(RVP_EnumGunnerFaction.ENEMY), carrier(null))));
+        assertTrue(valid(playerVehicle, missileFrom(player(null), carrier(null))));
+    }
+
+    @Test
+    void teamGunnersUseTheirActualScoreboardTeams() throws ReflectiveOperationException {
+        Scoreboard scoreboard = new Scoreboard();
+        Team blue = scoreboard.addPlayerTeam("blue");
+        Team red = scoreboard.addPlayerTeam("red");
+        Carrier defense = carrier(blue);
+        TestGunner operator = gunner(RVP_EnumGunnerFaction.TEAM);
+        operator.team = blue;
+        defense.driver = operator;
+        Carrier other = carrier(red);
+        TestGunner shooter = gunner(RVP_EnumGunnerFaction.TEAM);
+        shooter.team = red;
+        other.driver = shooter;
+
+        // 调用生产拦截门，发射者存在与缺失时都须识别对方队伍。
+        assertTrue(valid(defense, missileFrom(shooter, other)));
+        assertTrue(valid(defense, missileFrom(null, other)));
+        shooter.team = blue;
+        other.team = blue;
+        assertFalse(valid(defense, missileFrom(shooter, other)));
+        assertFalse(valid(defense, missileFrom(null, other)));
+    }
+
+    private RVP_BaseBullet missileFrom(LivingEntity owner, Carrier launcher) {
+        RVP_BaseBullet missile = round(RVP_EnumWeaponKind.MISSILE, 100, 1, launcher);
+        missile.setOwner(owner);
+        return missile;
+    }
+
+    private TestPlayer player(Team team) {
+        TestPlayer player = RVP_ProjectileSimulationBootstrap.environment(TestPlayer.class);
+        player.setId(nextEntityId++);
+        player.setUUID(UUID.randomUUID());
+        player.team = team;
+        return player;
+    }
+
+    private TestGunner gunner(RVP_EnumGunnerFaction faction) {
+        TestGunner gunner = RVP_ProjectileSimulationBootstrap.environment(TestGunner.class);
+        gunner.setId(nextEntityId++);
+        gunner.setUUID(UUID.randomUUID());
+        gunner.faction = faction;
+        return gunner;
+    }
+
     /** 使用弹体初始化读取物理口径和曳光口径，避免测试替代数据解析。 */
     private RVP_BaseBullet round(RVP_EnumWeaponKind kind, float caliber, float tracerCaliber, Carrier launcher) {
         var data = GsonUtil.GSON.fromJson("""
@@ -91,6 +194,7 @@ class RVP_ApsRuntimeManagerTest {
     /** 创建保留队伍关系的无驾驶载具测试对象。 */
     private Carrier carrier(Team team) {
         Carrier carrier = RVP_ProjectileSimulationBootstrap.environment(Carrier.class);
+        carrier.setId(nextEntityId++);
         carrier.setUUID(UUID.randomUUID());
         RVP_ProjectileSimulationBootstrap.write(Entity.class, carrier, "passengers", ImmutableList.of());
         carrier.team = team;
@@ -106,6 +210,8 @@ class RVP_ApsRuntimeManagerTest {
     private static final class Carrier extends WheeledVehicle {
         /** 测试输入的 Minecraft 队伍。 */
         private Team team;
+        /** 测试输入的驾驶员，和载具上的其他乘员区分。 */
+        private LivingEntity driver;
 
         private Carrier() {
             super(null, null);
@@ -113,12 +219,37 @@ class RVP_ApsRuntimeManagerTest {
 
         @Override
         public LivingEntity getDriver() {
-            return null;
+            return driver;
         }
 
         @Override
         public Team getTeam() {
             return team;
         }
+    }
+
+    private static final class TestPlayer extends Player {
+        /** 测试输入的记分板队伍。 */
+        private Team team;
+
+        private TestPlayer() {
+            super(null, BlockPos.ZERO, 0, new GameProfile(UUID.randomUUID(), "aps_test"));
+        }
+
+        @Override public Team getTeam() { return team; }
+        @Override public boolean isSpectator() { return false; }
+        @Override public boolean isCreative() { return false; }
+    }
+
+    private static final class TestGunner extends GunnerEntity {
+        /** 测试输入的 Gunner 阵营。 */
+        private RVP_EnumGunnerFaction faction;
+        /** TEAM 炮手使用的记分板队伍。 */
+        private Team team;
+
+        private TestGunner() { super(null, null); }
+
+        @Override public RVP_EnumGunnerFaction getProfileFaction() { return faction; }
+        @Override public Team getTeam() { return team; }
     }
 }

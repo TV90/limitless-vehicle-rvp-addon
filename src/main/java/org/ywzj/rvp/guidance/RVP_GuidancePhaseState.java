@@ -27,8 +27,15 @@ public final class RVP_GuidancePhaseState {
     /** 已进入需要捕获才接管的末段；捕获后仍保留这一配置语义。 */
     public boolean usesTerminalSeekerHandoff(RVP_WeaponData data) {
         if (!isTerminal() || data == null) return false;
-        var terminal = data.getGuidanceData().getTerminalGuidance();
-        if (terminal == null || !terminal.isRetainMainGuidanceUntilCapture()) return false;
+        var guidance = data.getGuidanceData();
+        var terminal = guidance.getTerminalGuidance();
+        if (terminal == null) return false;
+        if (!terminal.isRetainMainGuidanceUntilCapture()) {
+            return guidance.getGuidanceType() == RVP_EnumGuidanceType.SACLOS && guidance.getDatalinkLimit() > 0
+                    && (terminal.getGuidanceType() == RVP_EnumGuidanceType.ARH
+                    || terminal.getGuidanceType() == RVP_EnumGuidanceType.IR
+                    || terminal.getGuidanceType() == RVP_EnumGuidanceType.AIR);
+        }
         // 使用配置规范化后的类型，末段 AIR 与 IR 共用同一交接规则。
         return switch (terminal.getGuidanceType()) {
             case IR, ARH, ARM -> true;
