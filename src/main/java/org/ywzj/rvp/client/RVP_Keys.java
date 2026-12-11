@@ -54,6 +54,8 @@ public class RVP_Keys {
 
     /** HMD helmet-mounted display / ACM dogfight mode toggle (5 key). */
     public static final KeyMapping HMD_TOGGLE = key("hmd_toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_5);
+    /** 切换雷达是否隐藏友军航迹，默认 ↑。 */
+    public static final KeyMapping RADAR_FRIENDLY_FILTER = key("radar_friendly_filter", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UP);
     public static final KeyMapping FIRE_CONTROL_STABILIZER = key("fire_control_stabilizer", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_6);
     /** 按住暂时关闭激光照射，松开恢复；沿用原键位 ID，保留用户已有绑定。 */
     public static final KeyMapping TOGGLE_LASER_DESIGNATION = key("toggle_laser_designation", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_GRAVE_ACCENT);
@@ -95,6 +97,7 @@ public class RVP_Keys {
         event.register(TOGGLE_UAV_LOITER);
         event.register(TOGGLE_HELI_DOCK);
         event.register(HMD_TOGGLE);
+        event.register(RADAR_FRIENDLY_FILTER);
         event.register(FIRE_CONTROL_STABILIZER);
         event.register(TOGGLE_LASER_DESIGNATION);
         event.register(HITL_REDESIGNATE);

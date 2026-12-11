@@ -47,6 +47,8 @@ public final class RVP_ClientVisualEvents {
             RVP_ClientVisualEffectDispatcher.clear();
             // 退出或卸载世界时释放共享球壳和场景缓冲。
             RVP_ShockwaveRenderer.clear();
+            // 独立核爆波面与当前世界一起释放。
+            RVP_NuclearShockwaveRenderer.clear();
             // 调用 RVP 弹药视觉状态与渲染器，清除退出世界后遗留的授权集合和尾迹。
             clearRemoteAmmoVisuals();
             // 调用 RVP 载具视觉状态，清除退出世界后遗留的非世界代理。
@@ -64,8 +66,9 @@ public final class RVP_ClientVisualEvents {
         }
         // 调用 RVP 客户端视觉分派器，统一推进当前世界的效果实例。
         RVP_ClientVisualEffectDispatcher.tick(level);
-        // 新工厂球壳仅在此处推进一次；核爆仍由自身管理器推进。
+        // 两类球壳都独立于云团实例推进，每刻各调用一次。
         RVP_ShockwaveRenderer.tick();
+        RVP_NuclearShockwaveRenderer.tick(level);
         // 调用 RVP 载具视觉状态，执行维度互斥与 25 Tick 代理超时清理。
         RVP_ClientRemoteVehicleVisualState.tick(level);
     }
@@ -75,6 +78,12 @@ public final class RVP_ClientVisualEvents {
     public static void onCaptureShockwaveFrame(RenderLevelStageEvent event) {
         // 调用空气冲击层的输入保存入口，只在天气后的世界阶段执行，不提前读取最终画面颜色。
         RVP_ShockwaveRenderer.captureFrame(event);
+    }
+
+    /** 独立渲染 HBM 核爆球壳，在旧 HBM 云团的普通优先级绘制之前执行。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onRenderNuclearShockwave(RenderLevelStageEvent event) {
+        RVP_NuclearShockwaveRenderer.render(event);
     }
 
     @SubscribeEvent
@@ -111,6 +120,8 @@ public final class RVP_ClientVisualEvents {
             RVP_ClientVisualEffectDispatcher.clear();
             // 退出或卸载世界时释放共享球壳和场景缓冲。
             RVP_ShockwaveRenderer.clear();
+            // 丢弃已卸载世界的核爆球壳及颜色缓冲。
+            RVP_NuclearShockwaveRenderer.clear();
             // 调用 RVP 弹药视觉状态与渲染器，确保切换维度后不保留旧世界集合和尾迹。
             clearRemoteAmmoVisuals();
             // 调用 RVP 载具视觉状态，确保换维度后不复用旧世界代理与样本。

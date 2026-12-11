@@ -11,7 +11,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.scores.Team;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.apache.commons.lang3.StringUtils;
@@ -20,6 +19,7 @@ import org.ywzj.rvp.config.UIPresetManager;
 import org.ywzj.rvp.config.UIPresetManager.UIPosition;
 import org.ywzj.rvp.config.VehicleUIPresetCache;
 import org.ywzj.rvp.client.state.RVP_ClientExternalRadarState;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.network.S2CExternalRadarSnapshot;
 import org.ywzj.rvp.client.state.RVP_ClientHmdState;
@@ -139,6 +139,8 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                             drawScanLine(matrix, 0, 0, radius, scanAngle, 0.4f, lineColor);
                         }
                         radarUnit.getDetectedEntities().values().forEach(detectedObject -> {
+                            // 过滤显示前返回，同时隐藏目标的速度线和雷达锁定线。
+                            if (RVP_ClientRadarFriendlyFilter.hides(detectedObject.entity)) return;
                             // 调用本项目统一弹体位置解析，让雷达航迹点与 HUD 框共用外推/插值轨迹。
                             Vec3 detectedPosition = RVP_ClientProjectileRenderInterpolator.resolveRenderCenter(
                                     detectedObject.entity, partialTick);
@@ -289,6 +291,7 @@ public class RVP_RadarOverlay implements IGuiOverlay {
             double yaw = sector.yaw();
             Vec3 lockedLine = null;
             for (S2CExternalRadarSnapshot.Entry entry : entries) {
+                if (RVP_ClientRadarFriendlyFilter.hides(entry)) continue;
                 // 调用本项目外置雷达位置解析，让无本地实体的弹体快照也按速度短时外推。
                 Vec3 entryPosition = RVP_ClientProjectileRenderInterpolator.resolveExternalRadarEntryPosition(
                         entry, partialTick);
@@ -355,8 +358,7 @@ public class RVP_RadarOverlay implements IGuiOverlay {
             if (!entry.ammo()) {
                 guiGraphics.vLine(-2, -2, 3, color);
                 guiGraphics.vLine(3, -2, 3, color);
-                if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN
-                        || entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.FRIEND) {
+                if (RVP_ClientRadarFriendlyFilter.isFriendly(entry)) {
                     guiGraphics.hLine(-2, 3, -3, color);
                 }
             }
@@ -373,8 +375,7 @@ public class RVP_RadarOverlay implements IGuiOverlay {
             if (!isAmmoLikeTarget(detectedObject.entity)) {
                 guiGraphics.vLine(-2, -2, 3, color);
                 guiGraphics.vLine(3, -2, 3, color);
-                Team team = detectedObject.entity.getTeam();
-                if (team != null && team.isAlliedTo(LocalVehiclePlayer.instance.getPlayer().getTeam())) {
+                if (RVP_ClientRadarFriendlyFilter.isFriendly(detectedObject.entity)) {
                     guiGraphics.hLine(-2, 3, -3, color);
                 }
             }

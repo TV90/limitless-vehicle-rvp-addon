@@ -25,6 +25,7 @@ import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteAmmoEntityStat
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteVehicleVisualState;
 import org.ywzj.rvp.client.visual.RVP_ClientVisualEffectDispatcher;
 import org.ywzj.rvp.client.visual.RVP_DefaultExplosionEffectFactory;
+import org.ywzj.rvp.client.visual.RVP_NuclearExplosionEffect;
 import org.ywzj.rvp.client.visual.RVP_WilsonMachEffectFactory;
 import org.ywzj.rvp.client.visual.RVP_MissileAirTargetImpactFragmentEffects;
 import org.ywzj.rvp.client.visual.thermobaric.RVP_ThermobaricEffectFactory;
@@ -36,6 +37,7 @@ import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoEntityEndpoint;
 import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoVisualEndpoint;
 import org.ywzj.rvp.network.remotevisibility.RVP_RemoteVehicleVisualEndpoint;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEndpoint;
+import org.ywzj.rvp.weapon.visual.RVP_NuclearExplosionVisualService;
 import org.ywzj.vehicle.all.AllEntities;
 
 /**
@@ -76,6 +78,9 @@ public final class RVP_ClientBootstrap {
             // 注册由数据选择的威尔逊云/马赫杆工厂，复用公共视觉网络事件。
             RVP_ClientVisualEffectDispatcher.register(RVP_WilsonMachEffectFactory.EFFECT_TYPE,
                     new RVP_WilsonMachEffectFactory());
+            // 注册独立 RVP 核爆视觉，使用同一套维度过滤和客户端生命周期。
+            RVP_ClientVisualEffectDispatcher.register(RVP_NuclearExplosionVisualService.EFFECT_TYPE,
+                    RVP_NuclearExplosionEffect::create);
             // 客户端初始化时安装既有核爆视觉消费端，保持旧 HBM 视觉行为并隔离物理侧。
             RVP_NuclearVisualEndpoint.install(message -> {
                 if ("nuclear".equalsIgnoreCase(message.preset()) || "nuke".equalsIgnoreCase(message.preset())) {

@@ -107,8 +107,8 @@ public final class RVP_NuclearVisualManager {
         EFFECTS.add(effect);
         long elapsed = Math.max(0L, level.getGameTime() - message.startGameTime());
         // 调用核爆专用球壳，保留原参数与迟到事件的 219 tick 年龄上限。
-        RVP_NuclearShockwaveRenderer.spawn(message.x(), message.y(), message.z(),
-                (int) Math.min(elapsed, 219L), message.seed());
+        RVP_NuclearShockwaveRenderer.spawn(level, effect.center,
+                (int) Math.min(elapsed, 219L), message.seed(), true);
         renderCacheDirty = true;
         if (message.flash() && minecraft.player != null
                 && minecraft.player.distanceToSqr(message.x(), message.y(), message.z()) <= effect.flashRangeSq()) {
@@ -141,8 +141,6 @@ public final class RVP_NuclearVisualManager {
                 EFFECTS.remove(i);
             }
         }
-        // 调用核爆自身的更新入口，保留原来的推进时机。
-        RVP_NuclearShockwaveRenderer.tick();
         renderCacheDirty = true;
     }
 
@@ -187,8 +185,6 @@ public final class RVP_NuclearVisualManager {
         EFFECTS.clear();
         RENDER_CLOUDS.clear();
         RENDER_CLOUD_POOL.clear();
-        // 只清理核爆球壳，威尔逊云持有独立生命周期。
-        RVP_NuclearShockwaveRenderer.clear();
         activeLevel = nextLevel;
         cachedRenderGameTime = Long.MIN_VALUE;
         cachedCameraPos = Vec3.ZERO;
@@ -204,8 +200,6 @@ public final class RVP_NuclearVisualManager {
     }
 
     private static void render(RenderLevelStageEvent event, Minecraft minecraft) {
-        // 维持原顺序：先画核爆球壳，再画核爆云团和闪光。
-        RVP_NuclearShockwaveRenderer.render(event);
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
         long gameTime = minecraft.level.getGameTime();

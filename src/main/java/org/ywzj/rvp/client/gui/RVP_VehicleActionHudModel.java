@@ -63,7 +63,8 @@ public final class RVP_VehicleActionHudModel {
         OPTICAL_LOCK,
         /** 激光测距装表，沿用本体导引头键。 */
         LASER_RANGEFINDER,
-        VISION_EODAS
+        VISION_EODAS,
+        RADAR_FRIENDLY_FILTER
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
@@ -187,6 +188,7 @@ public final class RVP_VehicleActionHudModel {
             case AIRBURST -> 80;
             case VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS -> 90;
             case LOITER, ROTARY_NORMAL, ROTARY_AUTO_COLLECTIVE, ROTARY_HOVER -> 100;
+            case RADAR_FRIENDLY_FILTER -> 105;
             case MAP, FIRE_SUPPORT_BIND, ARTILLERY_MAP -> 110;
             case STATUS -> 120;
         };

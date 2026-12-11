@@ -12,12 +12,23 @@ import org.ywzj.vehicle.vehicle.pojo.Explosion;
 public class RVP_Explosion extends Explosion {
 
     /**
+     * RVP 核爆视觉开关，无单位，默认 false。有效爆炸启用后，按最后结算的爆炸半径
+     * 显示本体风格蘑菇云与 HBM 冲击波，爆炸伤害及普通地形破坏由本对象的其他字段控制。
+     */
+    @SerializedName("rvp_nuclear_visual")
+    private boolean rvpNuclearVisual;
+
+    public boolean isRvpNuclearVisual() {
+        return rvpNuclearVisual;
+    }
+
+    /**
      * 方块破坏半径（对生物杀伤半径 {@code radius} 之外独立可配，语义对齐 MCHeli 的 ExplosionBlock）：
      * <ul>
      *   <li>{@code null}（缺省）——继承 {@code radius}，破坏范围 = 杀伤范围（历史行为）；
      *   <li>{@code 0}——不破坏方块（{@code destroy_block=true} 时只伤人不破坏地形）；
      *   <li>{@code >0}——地形破坏使用独立半径，{@code radius} 只管对实体杀伤与视觉档位。
-     *       大于 32 时引擎自动走核爆炸（分 tick 批量破坏 + 蘑菇云视觉）。
+     *       超过 32 时能否分批处理取决于服务端配置，RVP 核爆视觉使用普通地形破坏。
      * </ul>
      * 仅在 {@code destroy_block=true} 时生效；不等、有效时引爆走"地形爆炸 + 杀伤爆炸"双爆炸路径。
      */

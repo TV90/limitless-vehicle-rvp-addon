@@ -24,6 +24,7 @@ import org.ywzj.rvp.client.state.RVP_FireControlStabilizerState;
 import org.ywzj.rvp.client.state.RVP_NvgState;
 import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.state.RVP_ClientInfraredSearch;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.event.RVP_RotaryFlightMode;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
@@ -57,7 +58,8 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             texture("fire_support_bind"), texture("artillery_map"), texture("focus_lock"),
             // HITL 复用已有锁点、切换和空爆图标，不覆盖美术资源。
             texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
-            texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal")};
+            texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal"),
+            texture("radar_friendly_filter")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
@@ -65,7 +67,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             "gps_mark", "gps_single", "gps_multi", "gps_fast", "gps_radar", "airburst",
             "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
             "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock",
-            "laser_rangefinder", "vision_eodas"};
+            "laser_rangefinder", "vision_eodas", "radar_friendly_filter"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -83,7 +85,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             RVP_Keys.HITL_REDESIGNATE, RVP_Keys.HITL_EXIT, RVP_Keys.HITL_EXIT, RVP_Keys.OPTICAL_MISSILE_VIEW,
             // TV 发射前锁定显示导引头键，弹上重新指定仍显示原人在回路键位。
             RVP_Keys.OPTICAL_MISSILE_VIEW, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_SEEKER,
-            AllKeys.TOGGLE_THERMAL_IMAGING};
+            AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -95,7 +97,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                 || RVP_ClientHitlState.isActive() || RVP_ClientHitlState.isNoImage(mc.level)) return;
         var state = RVP_ClientAuxiliaryHudState.get(vehicle.getUUID(), mc.level.getGameTime());
         var operator = LocalVehiclePlayer.instance;
-        WeaponUnit unit = operator.onVehicle() && operator.vehicle == vehicle ? operator.getWeaponUnit() : null;
+        WeaponUnit unit = operator != null && operator.onVehicle() && operator.vehicle == vehicle ? operator.getWeaponUnit() : null;
         boolean fcsDamaged = unit != null && org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(unit);
         Action seekerKeyAction = null;
         boolean seekerKeyActive = false;
@@ -208,7 +210,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         }
         Action mapAction = RVP_VehicleActionHudModel.mapAction(fireSupportBind, artilleryMap);
         // 焦点锁定卡只在观瞄站带焦点锁定器且处于观瞄视角时出现；焦点锁住或已吸附载具时常亮
-        boolean scopeView = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE;
+        boolean scopeView = operator != null && operator.viewType == LocalVehiclePlayer.ViewType.SCOPE;
         boolean focusLock = !optical && unit != null && unit.withFocusLocker() && scopeView;
         boolean focusLockActive = focusLock && !fcsDamaged && (unit.getFocusLockPos() != null
                 || RVP_FocusLockSnapState.isSnapped(unit));
@@ -232,6 +234,12 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                     RVP_ClientOpticalState.hasLock() ? Phase.ACTIVE : Phase.READY, true, 0));
             if (opticalView) cards.add(new Card(Action.HITL_VIEW,
                     opticalViewReady ? Phase.READY : Phase.DISABLED, opticalViewReady, 0));
+        }
+        if (RVP_ClientRadarFriendlyFilter.isAvailable(vehicle)) {
+            cards = new ArrayList<>(cards);
+            cards.add(new Card(Action.RADAR_FRIENDLY_FILTER, RVP_ClientRadarFriendlyFilter.isEnabled()
+                    ? Phase.ACTIVE : Phase.READY, true, 0));
+            cards = sortForDisplay(cards);
         }
         drawBoundRow(graphics, cards);
     }
@@ -272,7 +280,9 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         if (key.isUnbound()) return "--";
         var bound = key.getKey();
         String name = bound.getType() == com.mojang.blaze3d.platform.InputConstants.Type.MOUSE
-                ? "M" + (bound.getValue() + 1) : bound.getDisplayName().getString();
+                ? "M" + (bound.getValue() + 1)
+                : bound.getType() == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+                        && bound.getValue() == org.lwjgl.glfw.GLFW.GLFW_KEY_UP ? "↑" : bound.getDisplayName().getString();
         String modifier = switch (key.getKeyModifier().name()) {
             case "CONTROL" -> "Ctrl+"; case "SHIFT" -> "Shift+"; case "ALT" -> "Alt+"; default -> "";
         };

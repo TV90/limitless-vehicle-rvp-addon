@@ -28,6 +28,7 @@ import org.ywzj.rvp.client.state.RVP_ClientFcsState;
 import org.ywzj.rvp.client.state.RVP_ClientFocusLock;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_FocusLockAim;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.network.S2CExternalRadarSnapshot;
@@ -795,8 +796,9 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         RadarUnit mainRadarUnit = RVP_RadarRoleHelper.getLockedRadar(weaponUnit);
         Entity radarLocked = mainRadarUnit == null ? null : mainRadarUnit.getLockedEntity();
         // 武器站锁定目标（雷达锁分支接管同目标时跳过，避免双框）
-        if (weaponUnit.getLockedEntity() != null && weaponUnit.getLockedEntity() != radarLocked) {
-            Entity entity = weaponUnit.getLockedEntity();
+        Entity entity = weaponUnit.getLockedEntity();
+        if (entity != null && entity != radarLocked && (sensorType != WeaponUnitData.FireControlSensorType.RF
+                || !RVP_ClientRadarFriendlyFilter.hides(entity))) {
             // 调用本项目统一弹体位置解析，避免弹体锁定圈与 3D 弹体渲染位置脱节。
             Vec3 targetPosition = RVP_ClientProjectileRenderInterpolator.resolveRenderCenter(entity, partialTick);
             Vec3 screenPos = VectorUtil.worldToScreen(targetPosition);
@@ -843,6 +845,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                 guiGraphics, partialTick, weaponUnit, mainRadarUnit);
         if (!drewLockBox && sensorType == WeaponUnitData.FireControlSensorType.RF
                 && externalLockedEntry != null
+                && !RVP_ClientRadarFriendlyFilter.hides(externalLockedEntry)
                 && vehicle != null) {
             // 外置雷达若已解析到本体广播克隆，则复用同一平滑锚点，保持硬锁双框连续。
             Vec3 targetPos = RVP_ClientProjectileRenderInterpolator.resolveExternalRadarEntryPosition(
@@ -866,6 +869,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         // 雷达可锁定的目标
         if (mainRadarUnit != null) {
             for (RadarUnit.DetectedObject detectedObject : weaponUnit.getRadarDetectedEntities()) {
+                if (RVP_ClientRadarFriendlyFilter.hides(detectedObject.entity)) continue;
                 Entity lockedEntity = mainRadarUnit.getLockedEntity();
                 if (lockedEntity != null && detectedObject.entity.getId() == lockedEntity.getId()) {
                     continue;
@@ -913,6 +917,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             return false;
         }
         Entity radarLocked = lockedRadar.getLockedEntity();
+        if (RVP_ClientRadarFriendlyFilter.hides(radarLocked)) return false;
         // 调用本项目探测记录解析，确保锁定框只使用本机雷达实际持有的航迹数据。
         RadarUnit.DetectedObject detectedObject = resolveDetectedObject(weaponUnit, lockedRadar, radarLocked);
         if (detectedObject == null) {
@@ -972,6 +977,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         java.util.Collection<S2CExternalRadarSnapshot.Entry> entries =
                 RVP_ExternalRadarLinkHelper.getClientEntries(vehicle, mc.level.dimension().location());
         for (S2CExternalRadarSnapshot.Entry entry : entries) {
+            if (RVP_ClientRadarFriendlyFilter.hides(entry)) continue;
             dbgCount++;
             if (mainRadarUnit != null && mainRadarUnit.getDetectedEntities().containsKey(entry.entityId())) {
                 dbgInOwn++;
@@ -1129,21 +1135,15 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
     }
 
     private static void alliesInfo(GuiGraphics guiGraphics, RadarUnit.DetectedObject detectedObject) {
-        Team team = detectedObject.entity.getTeam();
-        if (team != null && team.isAlliedTo(LocalVehiclePlayer.instance.getPlayer().getTeam())) {
-            Integer teamColor = team.getColor().getColor();
-            if (teamColor == null) {
-                teamColor = color;
-            } else {
-                teamColor = 0xFF000000 | teamColor;
-            }
-            guiGraphics.hLine(-6, 6, -11, teamColor);
+        if (RVP_ClientRadarFriendlyFilter.isFriendly(detectedObject.entity)) {
+            Team team = detectedObject.entity.getTeam();
+            Integer teamColor = team == null ? null : team.getColor().getColor();
+            guiGraphics.hLine(-6, 6, -11, teamColor == null ? Color.GREEN : 0xFF000000 | teamColor);
         }
     }
 
     private static void alliesInfoExternal(GuiGraphics guiGraphics, S2CExternalRadarSnapshot.Entry entry) {
-        if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.FRIEND
-                || entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN) {
+        if (RVP_ClientRadarFriendlyFilter.isFriendly(entry)) {
             guiGraphics.hLine(-6, 6, -11, Color.GREEN);
         }
     }

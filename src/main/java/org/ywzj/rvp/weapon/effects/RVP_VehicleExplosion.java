@@ -279,7 +279,7 @@ public class RVP_VehicleExplosion {
      * （原 {@code VehicleExplosionImmediatePathMixin} 的 @ModifyConstant 内联）。
      */
     private static float batchedDestructionRadiusThreshold() {
-        return RVP_ExplosionImmediatePath.active() && RVP_Config.isForceImmediateExplosionDestruction()
+        return RVP_ExplosionImmediatePath.active()
                 ? Float.MAX_VALUE
                 : BATCHED_DESTRUCTION_RADIUS_THRESHOLD;
     }

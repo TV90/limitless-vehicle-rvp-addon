@@ -1,9 +1,6 @@
 package org.ywzj.rvp.weapon.core;
 
 import net.minecraft.world.entity.Entity;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.fml.loading.FMLEnvironment;
-import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.mixin.accessor.SwitchableUnitAccessor;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
@@ -33,7 +30,6 @@ import java.util.WeakHashMap;
  *       并保留无电源不开关弹舱的语义。</li>
  *   <li>手动覆盖（玩家手动 toggle 弹舱后自动同步暂停）由原 mixin 注入的字段维护；
  *       本实现通过“索引未变但弹舱状态与期望不符”自动推断，语义一致。</li>
- *   <li>seekerOn 复位随 B3（反射卡点），不在本批次。</li>
  * </ul>
  */
 public final class RVP_WeaponSwitchSyncHelper {
@@ -55,28 +51,19 @@ public final class RVP_WeaponSwitchSyncHelper {
     private static final Map<WeaponUnit, int[]> MANUAL_OVERRIDE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    /** B3：切换武器时关闭导引头的私有字段（无公共 setter，`toggleSeeker` 为 @OnlyIn(CLIENT)）。
-     * 服务端不调用 toggleSeeker、seekerOn 恒为 false，无需反射；且服务端 WeaponUnit 含客户端专属字段类型
-     * （{@code VehicleSound}），反射 WeaponUnit 会连带加载该类而被 RuntimeDistCleaner 拦截，
-     * 每次失败后字段缓存为 null 导致每 tick 重试，造成日志刷屏与性能损耗。 */
-    @Nullable
-    private static volatile Field seekerOnField;
+    /** 仅在客户端首次需要关闭导引头时，解析本体模组的私有字段。 */
+    private static final class SeekerField {
+        private static final @Nullable Field VALUE = find();
 
-    @Nullable
-    private static Field seekerOnField() {
-        if (FMLEnvironment.dist != Dist.CLIENT) {
-            return null;
-        }
-        Field field = seekerOnField;
-        if (field == null) {
+        private static @Nullable Field find() {
             try {
-                field = ObfuscationReflectionHelper.findField(WeaponUnit.class, "seekerOn");
-            } catch (RuntimeException ignored) {
-                // 反射不可用时降级（seekerOn 保持原状）
+                Field field = WeaponUnit.class.getDeclaredField("seekerOn");
+                field.setAccessible(true);
+                return field;
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                return null;
             }
-            seekerOnField = field;
         }
-        return field;
     }
 
     /** 世界卸载/停服时显式清空；弱键只负责兜底，不保证立即回收。 */
@@ -96,10 +83,10 @@ public final class RVP_WeaponSwitchSyncHelper {
             return;
         }
         LAST_TICK.put(unit, tickCount);
+        // 选弹也可能只更换同一组内的弹药，主武器槽位索引保持不变。
+        syncSeekerOn(unit);
 
         if (unit.weaponBayUnits.isEmpty()) {
-            // 无弹舱的武器站仍需复位导引头（如 cssa5：HQ13 导弹切到机炮后 seekerOn 残留）
-            syncSeekerOn(unit, unit.getCurrentWeaponIndex(), unit.getCurrentSecondaryWeaponIndex());
             // 无弹舱分支同样要恢复雷达锁（2026-09-23 修复）：本体切换武器时清空武器站级
             // lockedEntity（WeaponUnit.setCurrentWeaponIndex），而发射门对雷达制导/AIR 弹只读
             // 武器站锁——有弹舱路径每 tick 经 :112 恢复，此处漏调导致 cssa5 机炮切导弹后
@@ -130,43 +117,34 @@ public final class RVP_WeaponSwitchSyncHelper {
 
         LAST_INDEX.put(unit, new int[]{primary, secondary});
         MANUAL_OVERRIDE.remove(unit);
-        syncSeekerOn(unit, primary, secondary);
         syncBays(unit, primary, secondary);
         restoreRadarLock(unit);
     }
 
     /**
      * B3：替代被删 WeaponUnitSwitchWeaponMixin 的 seekerOn 复位。
-     * 切换武器后，若当前主/副武器没有寻的器，自动关闭导引头（防止 SARH/IR 切到 SACLOS 时状态残留）。
+     * 导引头开关绑定当前主武器，切换到没有导引头的主武器后清除旧状态。
      * <p>武器判定须先解开 agent / 多弹种包装（{@link RVP_WeaponResolveHelper#unwrap}）：
      * 否则 agent 包装（如 J15 的 variable_aam）的 {@code withSeeker()} 恒为 false，无弹舱载具
      * 每 tick 走本方法时会把已开启的导引头反复复位关闭。</p>
      */
-    private static void syncSeekerOn(WeaponUnit unit, int primary, int secondary) {
-        Field seekerField = seekerOnField();
+    private static void syncSeekerOn(WeaponUnit unit) {
+        if (!unit.isSeekerOn() || !unit.getVehicle().level().isClientSide()) {
+            return;
+        }
+        AbstractVehicleWeapon<?> primary = RVP_WeaponResolveHelper.currentPrimary(unit);
+        if (primary != null && primary.withSeeker()) {
+            return;
+        }
+        Field seekerField = SeekerField.VALUE;
         if (seekerField == null) {
             return;
         }
         try {
-            AbstractVehicleWeapon<?> primaryWeapon = primary >= 0 && primary < unit.weapons.size()
-                    ? unit.weapons.get(primary) : null;
-            if (primaryWeapon != null && !hasResolvedSeeker(primaryWeapon)) {
-                seekerField.setBoolean(unit, false);
-            }
-            AbstractVehicleWeapon<?> secondaryWeapon = secondary >= 0 && secondary < unit.secondaryWeapons.size()
-                    ? unit.secondaryWeapons.get(secondary) : null;
-            if (secondaryWeapon != null && !hasResolvedSeeker(secondaryWeapon)) {
-                seekerField.setBoolean(unit, false);
-            }
+            seekerField.setBoolean(unit, false);
         } catch (IllegalAccessException e) {
             // 反射失败：seekerOn 保持原状（极罕见，字段访问已 setAccessible）
         }
-    }
-
-    /** 解开 agent / 多弹种包装后判断是否带寻的器。 */
-    private static boolean hasResolvedSeeker(AbstractVehicleWeapon<?> weapon) {
-        AbstractVehicleWeapon<?> resolved = RVP_WeaponResolveHelper.unwrap(weapon);
-        return resolved != null && resolved.withSeeker();
     }
 
     private static void syncBays(WeaponUnit unit, int primary, int secondary) {

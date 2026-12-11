@@ -19,8 +19,10 @@ import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.math.Axis;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.ViewportEvent;
@@ -48,20 +50,24 @@ public final class RVP_NuclearShockwaveRenderer {
     /** 仅核爆使用的实例列表，不参与新效果的预算淘汰。 */
     private static final List<Shockwave> ACTIVE = new ArrayList<>();
 
+    /** 球壳所属的客户端世界，独立于烟云实例。 */
+    private static ClientLevel activeLevel;
     /** 核爆原绘制阶段的场景副本，不与新效果交叉清理。 */
     private static TextureTarget sceneCopy;
 
     private RVP_NuclearShockwaveRenderer() {}
 
-    public static void spawn(double x, double y, double z, int initialAge, long seed) {
+    public static void spawn(ClientLevel level, Vec3 center, int initialAge, long seed, boolean shake) {
+        ensureLevel(level);
         if (initialAge < LIFETIME) {
-            ACTIVE.add(new Shockwave(x, y, z, Math.max(0, initialAge), seed));
+            ACTIVE.add(new Shockwave(center, Math.max(0, initialAge), seed, shake));
         }
     }
 
-    public static void tick() {
+    public static void tick(ClientLevel level) {
+        ensureLevel(level);
         for (int i = ACTIVE.size() - 1; i >= 0; i--) {
-            if (ACTIVE.get(i).age++ >= LIFETIME) {
+            if (++ACTIVE.get(i).age >= LIFETIME) {
                 ACTIVE.remove(i);
             }
         }
@@ -69,19 +75,31 @@ public final class RVP_NuclearShockwaveRenderer {
 
     public static void clear() {
         ACTIVE.clear();
+        activeLevel = null;
+        if (sceneCopy != null) {
+            sceneCopy.destroyBuffers();
+            sceneCopy = null;
+        }
+    }
+
+    private static void ensureLevel(ClientLevel level) {
+        if (activeLevel != level) {
+            clear();
+            activeLevel = level;
+        }
     }
 
     /** 核爆沿原球壳扩张速度检查玩家抵达，不改动原核爆震动或声音。 */
     public static void updateScreenShake(ViewportEvent.ComputeCameraAngles event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || minecraft.player == null) { return; }
+        if (activeLevel == null || minecraft.level != activeLevel || minecraft.player == null) { return; }
         Vec3 playerPosition = minecraft.player.getPosition((float) event.getPartialTick());
         double now = minecraft.level.getGameTime() + event.getPartialTick();
         for (Shockwave wave : ACTIVE) {
             float age = wave.age + (float) event.getPartialTick();
-            if (age >= LIFETIME) { continue; }
+            if (age >= LIFETIME || wave.screenShake == null) { continue; }
             // 调用与核爆球壳绘制共用的半径公式，按实际玩家位置触发一次，并按最大范围衰减。
-            wave.screenShake.update(now, playerPosition.distanceTo(new Vec3(wave.x, wave.y, wave.z)),
+            wave.screenShake.update(now, playerPosition.distanceTo(wave.center),
                     radius(age), radius(LIFETIME));
         }
     }
@@ -97,7 +115,21 @@ public final class RVP_NuclearShockwaveRenderer {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null) {
+        if (activeLevel == null || minecraft.level != activeLevel) {
+            return;
+        }
+        float partialTick = event.getPartialTick();
+        var frustum = event.getFrustum();
+        List<Shockwave> visible = new ArrayList<>();
+        for (Shockwave wave : ACTIVE) {
+            float age = wave.age + partialTick;
+            if (age < LIFETIME
+                    && (frustum == null || frustum.isVisible(new AABB(wave.center, wave.center).inflate(radius(age))))) {
+                visible.add(wave);
+            }
+        }
+        // 所有球壳都在视野外时跳过整屏颜色复制。
+        if (visible.isEmpty()) {
             return;
         }
         // 调用通用性能范围，默认关闭时不申请显卡查询；所有提前返回和异常均自动封口。
@@ -110,7 +142,6 @@ public final class RVP_NuclearShockwaveRenderer {
 
             Camera camera = event.getCamera();
             Vec3 cameraPos = camera.getPosition();
-            float partialTick = event.getPartialTick();
 
             RenderSystem.backupProjectionMatrix();
             RenderSystem.setProjectionMatrix(event.getProjectionMatrix(), VertexSorting.DISTANCE_TO_ORIGIN);
@@ -133,7 +164,7 @@ public final class RVP_NuclearShockwaveRenderer {
             setUniform(timeUniform, minecraft.level.getGameTime() + partialTick);
 
             Tesselator tesselator = Tesselator.getInstance();
-            for (Shockwave shockwave : ACTIVE) {
+            for (Shockwave shockwave : visible) {
                 float visualAge = shockwave.age + partialTick;
                 float alpha = alpha(visualAge);
                 if (alpha <= 0.0F) {
@@ -144,9 +175,9 @@ public final class RVP_NuclearShockwaveRenderer {
                 builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
                 // 调用共用半径公式绘制核爆球壳，使相机抵达判断与眼前波面保持同一速度。
                 buildSphere(builder,
-                        (float) (shockwave.x - cameraPos.x),
-                        (float) (shockwave.y - cameraPos.y),
-                        (float) (shockwave.z - cameraPos.z),
+                        (float) (shockwave.center.x - cameraPos.x),
+                        (float) (shockwave.center.y - cameraPos.y),
+                        (float) (shockwave.center.z - cameraPos.z),
                         radius(visualAge),
                         Mth.clamp((int) (alpha * 255.0F), 0, 255));
                 // 调用球壳实际绘制计数，几何投影面积不在这里猜测。
@@ -219,24 +250,18 @@ public final class RVP_NuclearShockwaveRenderer {
     }
 
     private static final class Shockwave {
-        /** 球心 X 坐标（格）。 */
-        private final double x;
-        /** 球心 Y 坐标（格）。 */
-        private final double y;
-        /** 球心 Z 坐标（格）。 */
-        private final double z;
+        /** 球心世界坐标（格）。 */
+        private final Vec3 center;
         /** 核爆球壳年龄（tick）。 */
         private int age;
         /** 本核爆球壳的一次性抵达状态，新增反馈与旧核爆震动互不取消。 */
         private final RVP_ShockwaveScreenShake screenShake;
 
-        private Shockwave(double x, double y, double z, int age, long seed) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
+        private Shockwave(Vec3 center, int age, long seed, boolean shake) {
+            this.center = center;
             this.age = age;
             // 创建核爆球壳的独立抵达状态，波面回收不截断已提交的 0.6 秒震动。
-            screenShake = new RVP_ShockwaveScreenShake(seed);
+            screenShake = shake ? new RVP_ShockwaveScreenShake(seed) : null;
         }
     }
 }

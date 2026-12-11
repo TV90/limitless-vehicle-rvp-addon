@@ -98,6 +98,7 @@ import org.ywzj.rvp.weapon.effects.RVP_TerrainOnlyExplosion;
 import org.ywzj.rvp.config.RVP_Config;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionVisualService;
+import org.ywzj.rvp.weapon.visual.RVP_NuclearExplosionVisualService;
 import org.ywzj.rvp.weapon.visual.RVP_AutomaticShockwaveService;
 import org.ywzj.rvp.weapon.visual.RVP_RocketFlameRuntimeTuning;
 import org.ywzj.rvp.weapon.visual.RVP_VisualEffects;
@@ -5524,10 +5525,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      * {@code RVP_VehicleExplosion#batchedDestructionRadiusThreshold()} 将批量破坏半径阈值（32）抬到正无穷，
      * 任意半径都走 ≤32 的即时破坏路径（GridCollectionTask + destroyBlocksImmediately，
      * 单 tick 完成、无烧灼方块替换、无跨 tick 服务端持续负载），不再被 32 截断进核爆炸
-     * 批处理。配置关闭或本体/其它 mod 的爆炸不受影响。
+     * 批处理。RVP 核爆视觉同样使用此路径；普通弹药由服务端设置决定。
      */
-    private static Runnable wrapImmediatePath(Runnable action) {
-        return RVP_Config.isForceImmediateExplosionDestruction()
+    private static Runnable wrapImmediatePath(Runnable action, boolean rvpNuclearVisual) {
+        return rvpNuclearVisual || RVP_Config.isForceImmediateExplosionDestruction()
                 ? () -> RVP_ExplosionImmediatePath.run(action)
                 : action;
     }
@@ -5626,15 +5627,17 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                                     @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
         org.ywzj.rvp.weapon.data.RVP_DetonateData detonateData = rvpData != null ? rvpData.getDetonateData() : null;
         boolean hasExplosion = explosion != null && explosion.explode;
-        boolean inWater = hasExplosion && explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion
-                && isWaterAt(level(), pos);
+        RVP_Explosion rvpExplosion = explosion instanceof RVP_Explosion spec ? spec : null;
+        boolean inWater = hasExplosion && rvpExplosion != null && isWaterAt(level(), pos);
+        // 读取武器爆炸配置，选择独立的蘑菇云与球壳组合。
+        boolean rvpNuclearVisual = hasExplosion && rvpExplosion != null && rvpExplosion.isRvpNuclearVisual();
         // 先解析引信和水下覆盖，后续爆炸和火场使用同一个半径。
         float radius = hasExplosion ? resolveDetonationRadius(kind, inWater) : 0f;
         var napalm = detonateData == null ? null : detonateData.getNapalmData();
         boolean napalmEnabled = napalm != null && napalm.isEnabled(radius);
         // 调用自动冲击波服务，按原始 explosion_data.radius >= 8 准备附加效果；
         // 必须早于 HBM 和普通爆炸破坏地形，且不使用引信覆盖或 destroy_radius 作为门槛。
-        RVP_VisualEffectEvent automaticShockwave = hasExplosion && !napalmEnabled
+        RVP_VisualEffectEvent automaticShockwave = hasExplosion && !napalmEnabled && !rvpNuclearVisual
                 && level() instanceof ServerLevel shockwaveLevel
                 ? RVP_AutomaticShockwaveService.prepare(shockwaveLevel, pos, explosion.radius) : null;
         // HBM 特效实际生效标记（由 hbm_effect_data 在数据层推导，经桥接层 Result.anyApplied 判定）。
@@ -5642,7 +5645,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 半径门槛自动追加的三种冲击前沿独立保留。
         // 避免画面出现双重特效（任务1）。anyApplied 已包含 visualApplied，故不依赖 suppress_native_explosion_effect 开关。
         boolean hbmApplied = false;
-        if (!napalmEnabled && detonateData != null && detonateData.hasHbmEffect() && level() instanceof ServerLevel serverLevel) {
+        if (!rvpNuclearVisual && !napalmEnabled && detonateData != null && detonateData.hasHbmEffect()
+                && level() instanceof ServerLevel serverLevel) {
             RVP_HbmEffectBridge.Result hbmResult =
                     RVP_HbmEffectBridge.apply(serverLevel, pos, detonateData.getHbmEffectData(), getOwner());
             if (hbmResult.realExplosionApplied()) {
@@ -5680,8 +5684,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 爆心处于水中时使用 explosion_data.damage_in_water / radius_in_water（null=复用
         // damage/radius）。只改参数选择，不触碰 RVP 自维护的爆炸链路；直击/近炸/寿终
         // 自爆全部经本解析点，一处生效。
-        if (inWater && explosion instanceof org.ywzj.rvp.weapon.data.RVP_Explosion rvpExplosionWater) {
-            Float damageInWater = rvpExplosionWater.getDamageInWater();
+        if (inWater) {
+            Float damageInWater = rvpExplosion.getDamageInWater();
             if (damageInWater != null) {
                 damage = damageInWater;
             }
@@ -5693,21 +5697,22 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // >0 且 ≠ radius = 独立的方块破坏半径，走"地形爆炸(A) + 杀伤爆炸(B)"双爆炸路径。
         // explosion 字段声明类型是本体 AmmoEntity 的基类 Explosion，实际持有 RVP_Explosion；
         // 防御式取值：类型不符时按未配置处理（继承 radius，历史行为）。
-        Float destroyRadiusCfg = explosion instanceof RVP_Explosion rvpExplosion
-                ? rvpExplosion.getDestroyRadius()
-                : null;
+        Float destroyRadiusCfg = rvpExplosion == null ? null : rvpExplosion.getDestroyRadius();
         // 武器侧爆炸伤害倍率（2026-09-20 拆分，仅载具目标乘算）：窗口包装见 wrapExplosionDamageFactor。
         // 2026-10-12 起取整张倍率表（null=未配置），handler 爆炸分支按受击载具机型求值；
         // 数字写法经 RVP_DamageFactorAdapter 归一为 vehicle_default，≤0/非有限已由 adapter 过滤为 null。
-        RVP_DamageFactor explosionDamageFactor = explosion instanceof RVP_Explosion rvpExplosion2
-                ? rvpExplosion2.getExplosionDamageFactor()
-                : null;
+        RVP_DamageFactor explosionDamageFactor = rvpExplosion == null ? null : rvpExplosion.getExplosionDamageFactor();
         boolean disableTerrain = destroyRadiusCfg != null && destroyRadiusCfg <= 0f;
         boolean splitDestroyRadius = explosion.destroyBlock && destroyRadiusCfg != null
                 && !disableTerrain && destroyRadiusCfg != radius;
+        // 调用 RVP 核爆视觉发布入口，仅发送最终爆炸半径和视觉数据。
+        boolean nuclearVisualPublished = rvpNuclearVisual && level() instanceof ServerLevel nuclearLevel
+                && RVP_NuclearExplosionVisualService.spawn(
+                        nuclearLevel, pos, radius, weaponKind, rvpExplosion.getExplosionSound());
         RVP_VisualPublishResult visualResult = RVP_VisualPublishResult.NONE;
         // HBM 特效生效时跳过视觉工厂发布（任务1）：视觉工厂与 HBM 同属特效类参数，双发会造成双重特效。
-        if (!napalmEnabled && !hbmApplied && detonateData != null && level() instanceof ServerLevel serverLevel) {
+        if (!rvpNuclearVisual && !napalmEnabled && !hbmApplied && detonateData != null
+                && level() instanceof ServerLevel serverLevel) {
             Entity owner = getOwner();
             RVP_DetonationVisualContext visualContext = new RVP_DetonationVisualContext(
                     serverLevel,
@@ -5734,7 +5739,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 默认路径（无视觉工厂/无屏蔽标记）：广播 RVP 内置 MCHR 爆炸视觉（数值按最终半径自动算）
         // + 同一事件在客户端按武器类型、半径和听者距离播放近音或远音。
         // HBM 特效生效时同样跳过 MCHR 默认烟雾（任务1），避免与 HBM 视觉叠加。
-        boolean suppressRvpDefault = napalmEnabled || hbmApplied
+        boolean suppressRvpDefault = napalmEnabled || hbmApplied || nuclearVisualPublished
                 || visualResult.publishedCount() > 0
                 || (detonateData != null && detonateData.getVisualEffectData() != null
                 && detonateData.getVisualEffectData().stream()
@@ -5752,7 +5757,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     cannonSound);
             defaultVisualSpawned = true;
         }
-        boolean resolvedSuppressNative = napalmEnabled || hbmApplied
+        boolean resolvedSuppressNative = napalmEnabled || hbmApplied || nuclearVisualPublished
                 || visualResult.shouldSuppressNativeExplosionEffect()
                 || defaultVisualSpawned;
         RVP_ProjectileLifecycleDebug.noteEvent(this,
@@ -5813,7 +5818,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         Set<Entity> excludedSnapshot = Set.copyOf(excluded);
         Runnable baseExplosionAction = wrapImmediatePath(wrapExplosionDamageFactor(!excludedSnapshot.isEmpty()
                 ? () -> ex.explode(List.copyOf(excludedSnapshot))
-                : ex::explode, explosionDamageFactor));
+                : ex::explode, explosionDamageFactor), rvpNuclearVisual);
         var directObb = directExplosionHitbox != null && impactTarget instanceof AbstractVehicle
                 && directExplosionHitbox.vehicle().equals(impactTarget.getUUID())
                 && directExplosionHitbox.tick() == level().getGameTime() ? directExplosionHitbox : null;
@@ -5822,7 +5827,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         Runnable terrainExplosionAction = terrainExplosionFinal == null ? null
                 : wrapImmediatePath(wrapExplosionDamageFactor(!excludedSnapshot.isEmpty()
                         ? () -> terrainExplosionFinal.explode(List.copyOf(excludedSnapshot))
-                        : terrainExplosionFinal::explode, explosionDamageFactor));
+                        : terrainExplosionFinal::explode, explosionDamageFactor), rvpNuclearVisual);
         // RVP 爆炸命中提示：载具集合必须在爆炸伤害结算前快照 —— AbstractVehicle.hurt
         // 会把被炸死的载具同步 setDestroyed()（已在销毁状态的直接 discard），若结算后再
         // 查询/按 isDestroyed 过滤，被秒杀载具会被全部跳过，客户端只剩本体

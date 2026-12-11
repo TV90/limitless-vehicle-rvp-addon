@@ -1,11 +1,14 @@
 package org.ywzj.rvp.client.state;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -19,6 +22,8 @@ public final class RVP_ClientTacticalRevealState {
 
     @Nullable
     private static ResourceLocation dimension;
+    /** 用世界实例区分相同维度 ID 的不同存档和连接。 */
+    private static @Nullable ClientLevel snapshotLevel;
     private static final Set<Integer> FIRE_REVEAL_IDS = new LinkedHashSet<>();
     private static final Set<Integer> FRIENDLY_ENTITY_IDS = new LinkedHashSet<>();
     private static final Map<Integer, S2CTacticalRevealSnapshot.MarkedEntry> MARKED_ENTITIES = new LinkedHashMap<>();
@@ -27,7 +32,14 @@ public final class RVP_ClientTacticalRevealState {
 
     private RVP_ClientTacticalRevealState() {}
 
+    /** 在客户端收包时取当前世界，交给快照处理入口。 */
     public static void applySnapshot(S2CTacticalRevealSnapshot msg) {
+        applySnapshot(Minecraft.getInstance().level, msg);
+    }
+
+    public static void applySnapshot(@Nullable ClientLevel level, S2CTacticalRevealSnapshot msg) {
+        if (level == null || !msg.dimension.equals(level.dimension().location())) return;
+        snapshotLevel = level;
         dimension = msg.dimension;
         FIRE_REVEAL_IDS.clear();
         MARKED_ENTITIES.clear();
@@ -48,6 +60,25 @@ public final class RVP_ClientTacticalRevealState {
 
     public static boolean isFriendly(ResourceLocation currentDimension, int entityId) {
         return matchesDimension(currentDimension) && FRIENDLY_ENTITY_IDS.contains(entityId);
+    }
+
+    /** 当前世界已收到服务器快照时，其友军 ID 列表具有优先权。 */
+    public static boolean hasSnapshot(ClientLevel level) {
+        return snapshotLevel == level;
+    }
+
+    /** 雷达、IRST、EODAS 和地图共用的客户端敌我判定。 */
+    public static boolean isFriendlyContact(@Nullable Player viewer, @Nullable Entity contact) {
+        if (viewer == null || contact == null || viewer.level() != contact.level()) return false;
+        // 调用标记目标归并，避免把车内乘员按另一种图标画出来。
+        Entity target = RVP_MarkedTargetManager.markerTarget(contact);
+        if (target == RVP_MarkedTargetManager.markerTarget(viewer)) return true;
+        if (snapshotLevel == viewer.level() && (target instanceof AbstractVehicle || target instanceof Player)) {
+            return FRIENDLY_ENTITY_IDS.contains(target.getId());
+        }
+        // 快照首包到达前使用已有乘员和记分板规则。
+        return target instanceof AbstractVehicle vehicle ? RVP_EcmIff.isFriendlyVehicleFor(viewer, vehicle)
+                : RVP_MarkedTargetManager.classifyIff(viewer, target) == RVP_MarkedTargetManager.IFF_FRIENDLY;
     }
 
     /** 获取标记实体的 IFF 类型，未标记返回 -1 */
@@ -82,8 +113,7 @@ public final class RVP_ClientTacticalRevealState {
             clear();
             return;
         }
-        ResourceLocation levelDimension = mc.level.dimension().location();
-        if (dimension != null && !dimension.equals(levelDimension)) {
+        if (snapshotLevel != null && snapshotLevel != mc.level) {
             clear();
         }
         FRIENDLY_TARGETS.clear();
@@ -101,9 +131,8 @@ public final class RVP_ClientTacticalRevealState {
             if (target == ownTarget || !target.isAlive() || FRIENDLY_TARGETS.contains(target)) {
                 continue;
             }
-            // 已同步的友军按服务端结论显示，本地队伍判定补齐当前附近的实体。
-            if (isFriendly(levelDimension, target.getId())
-                    || RVP_MarkedTargetManager.classifyIff(player, target) == RVP_MarkedTargetManager.IFF_FRIENDLY) {
+            // 调用同一客户端敌我判定，让战术地图和传感器使用一致的队伍数据。
+            if (isFriendlyContact(player, target)) {
                 FRIENDLY_TARGETS.add(target);
             }
         }
@@ -111,6 +140,7 @@ public final class RVP_ClientTacticalRevealState {
 
     public static void clear() {
         dimension = null;
+        snapshotLevel = null;
         FIRE_REVEAL_IDS.clear();
         FRIENDLY_ENTITY_IDS.clear();
         MARKED_ENTITIES.clear();

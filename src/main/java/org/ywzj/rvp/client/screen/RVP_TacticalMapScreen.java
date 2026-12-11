@@ -49,6 +49,7 @@ import org.ywzj.rvp.client.state.RVP_ClientInfraredSearch;
 import org.ywzj.rvp.client.state.RVP_ClientLoiterState;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.client.state.RVP_ClientRemoteAmmoState;
@@ -252,7 +253,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private TerminalButton radarHideFriendlyButton;
     /** 每次打开普通战术地图时开启，重排界面时保留玩家的选择。 */
     private boolean gpsQuickMarkMode;
-    private boolean hideFriendlyRadarRows;
 
     private int mapLeft;
     private int mapTop;
@@ -508,8 +508,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         radarHideFriendlyButton = addRenderableWidget(new TerminalButton(
                 0, 0, 72, compactToolbarHeight,
                 radarHideFriendlyLabel(),
-                () -> hideFriendlyRadarRows = !hideFriendlyRadarRows,
-                () -> hideFriendlyRadarRows
+                RVP_ClientRadarFriendlyFilter::toggle,
+                RVP_ClientRadarFriendlyFilter::isEnabled
         ));
 
         closeButton = addRenderableWidget(new TerminalButton(0, 0, 52, compactToolbarHeight,
@@ -561,7 +561,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private Component radarHideFriendlyLabel() {
-        return hideFriendlyRadarRows
+        return RVP_ClientRadarFriendlyFilter.isEnabled()
                 ? Component.translatable("gui.ywzj_rvp.tactical_map.btn.radar_hide_friendly_on")
                 : Component.translatable("gui.ywzj_rvp.tactical_map.btn.radar_hide_friendly_off");
     }
@@ -2554,7 +2554,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     continue;
                 }
                 int relationColor = relationColorForEntity(player, entity);
-                if (hideFriendlyRadarRows && isRealtimeVisibleRelation(relationColor)) {
+                if (RVP_ClientRadarFriendlyFilter.hides(entity)
+                        || (RVP_ClientRadarFriendlyFilter.isEnabled() && isRealtimeVisibleRelation(relationColor))) {
                     continue;
                 }
                 Vec3 radarPos = radarUnit.worldRadarPosition();
@@ -2586,7 +2587,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             }
             Entity resolvedEntity = RVP_ExternalRadarLinkHelper.resolveClientEntity(entry.entityId());
             int relationColor;
-            if (resolvedEntity != null) {
+            if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN) {
+                relationColor = OWN_ICON_COLOR;
+            } else if (RVP_ClientRadarFriendlyFilter.isFriendly(entry)) {
+                relationColor = FRIEND_ICON_COLOR;
+            } else if (resolvedEntity != null) {
                 int clientColor = relationColorForEntity(player, resolvedEntity);
                 // 客户端实体信息不全（如 getDriver() 为 null 导致判定为无人/中立色）时，
                 // 优先使用服务端外部雷达的 affiliation 判定
@@ -2603,7 +2608,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             } else {
                 relationColor = relationColorForAffiliation(entry.affiliation());
             }
-            if (hideFriendlyRadarRows && isRealtimeVisibleRelation(relationColor)) {
+            if (RVP_ClientRadarFriendlyFilter.isEnabled() && isRealtimeVisibleRelation(relationColor)) {
                 continue;
             }
             // 调用本项目外置雷达插值/外推入口，列表和 HUD 共用显示位置。
@@ -3452,8 +3457,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (player.getVehicle() == vehicle) {
             return OWN_ICON_COLOR;
         }
-        if (RVP_ClientTacticalRevealState.isFriendly(player.level().dimension().location(), vehicle.getId())
-                || org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player, vehicle)) {
+        if (RVP_ClientTacticalRevealState.isFriendlyContact(player, vehicle)) {
             return FRIEND_ICON_COLOR;
         }
         AbstractVehicle playerVehicle = player.getVehicle() instanceof AbstractVehicle v ? v : null;
@@ -3493,10 +3497,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (target == player) {
             return OWN_ICON_COLOR;
         }
-        if (RVP_ClientTacticalRevealState.isFriendly(player.level().dimension().location(), target.getId())) {
-            return FRIEND_ICON_COLOR;
-        }
-        return isAlliedTeam(player, target.getTeam()) ? FRIEND_ICON_COLOR : HOSTILE_ICON_COLOR;
+        return RVP_ClientTacticalRevealState.isFriendlyContact(player, target) ? FRIEND_ICON_COLOR : HOSTILE_ICON_COLOR;
     }
 
     public static int relationColorForBullet(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {

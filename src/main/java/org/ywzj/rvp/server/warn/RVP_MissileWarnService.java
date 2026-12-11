@@ -41,17 +41,23 @@ public final class RVP_MissileWarnService {
         if (missile.level().isClientSide() || missile.tickCount % 4 != 0 || target == null
                 || !target.isAlive() || missile.level().players().isEmpty()) return;
 
-        // ARH、AIR 要求已开机且已捕获；IR 持续跟踪只看烟雾脱锁，电视指定只需活目标。
-        byte code = switch (type) {
-            case ARH -> autonomousTracking ? S2CMissileTrackAlert.TYPE_ARH : 0;
-            case AIR -> autonomousTracking ? S2CMissileTrackAlert.TYPE_AIR : 0;
-            case IR -> smokeBreakLock ? 0 : S2CMissileTrackAlert.TYPE_IR;
-            case HITL_TV -> S2CMissileTrackAlert.TYPE_HITL_TV;
-            default -> 0;
-        };
+        // 用本刻的生效制导类型选择告警；ARM 预选和被动跟踪始终返回 0。
+        byte code = trackingAlertType(type, autonomousTracking, smokeBreakLock);
         if (code != 0) {
             RVP_Network.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> target),
                     new S2CMissileTrackAlert(missile.getId(), target.getId(), code));
         }
+    }
+
+    /** 解析游戏内跟踪告警类型码，0 表示该制导阶段静默。 */
+    static byte trackingAlertType(RVP_EnumGuidanceType type, boolean autonomousTracking, boolean smokeBreakLock) {
+        return switch (type) {
+            case ARH -> autonomousTracking ? S2CMissileTrackAlert.TYPE_ARH : 0;
+            case AIR -> autonomousTracking ? S2CMissileTrackAlert.TYPE_AIR : 0;
+            case IR -> smokeBreakLock ? 0 : S2CMissileTrackAlert.TYPE_IR;
+            case HITL_TV -> S2CMissileTrackAlert.TYPE_HITL_TV;
+            case ARM -> 0;
+            default -> 0;
+        };
     }
 }

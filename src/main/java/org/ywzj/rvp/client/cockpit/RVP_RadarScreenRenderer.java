@@ -6,6 +6,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.gui.RVP_RadarOverlay;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.vehicle.client.render.util.Color;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
@@ -88,6 +89,7 @@ public final class RVP_RadarScreenRenderer {
         }
         for (RadarUnit.DetectedObject detectedObject : detected.values()) {
             Entity entity = detectedObject.entity;
+            if (RVP_ClientRadarFriendlyFilter.hides(entity)) continue;
             // 调用本项目统一显示位置解析，与 HUD 航迹同源；屏幕每 Tick 刷新，取该 Tick 的插值位置。
             Vec3 worldPos = entity != null
                     ? RVP_ClientProjectileRenderInterpolator.resolveRenderCenter(entity, 0f)
@@ -104,7 +106,7 @@ public final class RVP_RadarScreenRenderer {
             double l = Math.min(1.0, local.length() / range) * (outer * 0.95f);
             Vec3 direction = local.lengthSqr() > 1.0E-6
                     ? local.normalize().scale(-l) : new Vec3(0, 0, 0);
-            int color = isFriendly(entity, vehicle) ? 0xFF3D9140 : Color.GREEN;
+            int color = RVP_ClientRadarFriendlyFilter.isFriendly(entity) ? 0xFF3D9140 : Color.GREEN;
             int r = (int) Math.max(1, Math.round(7 * elemScale));
             pose.pushPose();
             {
@@ -150,13 +152,4 @@ public final class RVP_RadarScreenRenderer {
         RVP_CockpitCanvas.drawScaledCenteredString(graphics, pose, range + " m", cx, cy + outer - 10, Color.GREEN, textScale);
     }
 
-    /** 简易 IFF：同队为友军（绿色暗色调），其余按敌对亮绿。 */
-    private static boolean isFriendly(Entity entity, AbstractVehicle observer) {
-        var team = observer.getTeam();
-        if (team == null || entity == null) {
-            return false;
-        }
-        Entity driver = entity instanceof AbstractVehicle vehicle ? vehicle.getDriver() : entity;
-        return driver != null && team.isAlliedTo(driver.getTeam());
-    }
 }

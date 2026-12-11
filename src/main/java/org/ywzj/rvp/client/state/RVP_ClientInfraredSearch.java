@@ -13,8 +13,6 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteAmmoVisualRenderer;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
-import org.ywzj.rvp.ecm.RVP_EcmIff;
-import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_InfraredSearchConfidence;
 import org.ywzj.rvp.guidance.RVP_OpticalTargeting;
@@ -124,7 +122,7 @@ public final class RVP_ClientInfraredSearch {
                 var sight = RVP_OpticalTargeting.sampleVisibility(vehicle, view, target, foreground,
                         point -> hasLoadedPath(level, view.origin(), point));
                 if (RVP_InfraredSearchConfidence.detects(base, sight.confidence())) {
-                    CONTACTS.put(target.getId(), new Contact(target, kind(vehicle, target)));
+                    CONTACTS.put(target.getId(), new Contact(target, kind(target)));
                     break;
                 }
             }
@@ -183,15 +181,11 @@ public final class RVP_ClientInfraredSearch {
         return RVP_InfraredSearchConfidence.missileBase(distance, entity.getDeltaMovement().length(), burning);
     }
 
-    private static Kind kind(AbstractVehicle vehicle, Entity target) {
-        if (!(target instanceof AbstractVehicle other)) return Kind.MISSILE;
-        var a = vehicle.getDriver();
-        var b = other.getDriver();
-        // 共享阵营判定原语，同 faction 炮手单独匹配。
-        boolean friendly = a != null && b != null && RVP_EcmIff.areTeamsAllied(a.getTeam(), b.getTeam())
-                || a instanceof GunnerEntity first && b instanceof GunnerEntity second
-                && first.getProfileFaction() == second.getProfileFaction();
-        return friendly ? Kind.FRIENDLY_VEHICLE : Kind.OTHER_VEHICLE;
+    private static Kind kind(Entity target) {
+        if (!(target instanceof AbstractVehicle)) return Kind.MISSILE;
+        // 调用同步后的敌我判定，远处驾驶员实体不在客户端时仍能画出友机三角。
+        return RVP_ClientTacticalRevealState.isFriendlyContact(Minecraft.getInstance().player, target)
+                ? Kind.FRIENDLY_VEHICLE : Kind.OTHER_VEHICLE;
     }
 
     /** 按 X/Z 区块遍历整条射线，未知区块不会被当地形空气处理。 */

@@ -1,18 +1,33 @@
 package org.ywzj.rvp.config;
 
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.ForgeConfigSpec;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModLoadingContext;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.event.config.ModConfigEvent;
 import org.apache.commons.lang3.tuple.Pair;
+import org.ywzj.rvp.RVP_MOD;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
+@Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public class RVP_Config {
 
     private static RVP_Config INSTANCE;
+    /** 服务端配置规范，用于识别本文件的加载和重载事件。 */
+    private static ForgeConfigSpec SPEC;
 
     private final ForgeConfigSpec.ConfigValue<List<? extends String>> craterDepthRules;
 
@@ -22,6 +37,11 @@ public class RVP_Config {
 
     /** 多人服是否允许在玩家实际视距外显示离地 25 格及以下的载具，默认 false。 */
     private final ForgeConfigSpec.BooleanValue allowVehiclesBeyondViewDistance;
+
+    /** 地面载具可立即碾碎的方块 ID 和 #方块标签，默认包含全部树叶。 */
+    private final ForgeConfigSpec.ConfigValue<List<? extends String>> vehicleCrushBlocks;
+    /** 当前服务端配置解析后的白名单，供碰撞事件直接读取。 */
+    private volatile VehicleCrushWhitelist vehicleCrushWhitelist = VehicleCrushWhitelist.EMPTY;
 
     /** Parsed cache: sorted by maxRadius ascending. */
     private volatile List<CraterRule> parsedRules = List.of();
@@ -91,6 +111,53 @@ public class RVP_Config {
                         "未开放 LAN 的普通单人世界不受服务端默认值钳制。")
                 .define("allowBeyondViewDistance", false);
         builder.pop();
+
+        builder.push("vehicleCollision");
+        vehicleCrushBlocks = builder
+                .comment("轮式和履带式载具与白名单中的方块发生碰撞时立即碾碎方块，不生成掉落物。",
+                        "支持方块 ID（如 minecraft:glass）和 #方块标签（如 #minecraft:leaves）。",
+                        "默认只包含原版和模组加入 minecraft:leaves 标签的树叶。填 [] 可关闭。")
+                .defineListAllowEmpty(List.of("blockWhitelist"), () -> List.of("#minecraft:leaves"),
+                        value -> value instanceof String entry && crushBlockId(entry) != null);
+        builder.pop();
+    }
+
+    /** 获取服务端当前生效的碾压方块白名单。 */
+    public static VehicleCrushWhitelist getVehicleCrushWhitelist() {
+        return INSTANCE == null ? VehicleCrushWhitelist.EMPTY : INSTANCE.vehicleCrushWhitelist;
+    }
+
+    /** 仅在本服务端配置加载或重载时解析白名单，避免逐接触点解析字符串。 */
+    @SubscribeEvent
+    public static void onConfigEvent(ModConfigEvent event) {
+        if (INSTANCE == null || event.getConfig().getSpec() != SPEC) {
+            return;
+        }
+        if (event instanceof ModConfigEvent.Loading || event instanceof ModConfigEvent.Reloading) {
+            Set<ResourceLocation> blocks = new HashSet<>();
+            Set<TagKey<Block>> tags = new HashSet<>();
+            for (String entry : INSTANCE.vehicleCrushBlocks.get()) {
+                ResourceLocation id = crushBlockId(entry);
+                if (id == null) {
+                    continue;
+                }
+                if (entry.trim().startsWith("#")) {
+                    tags.add(TagKey.create(Registries.BLOCK, id));
+                } else {
+                    blocks.add(id);
+                }
+            }
+            INSTANCE.vehicleCrushWhitelist = new VehicleCrushWhitelist(Set.copyOf(blocks), Set.copyOf(tags));
+        } else if (event instanceof ModConfigEvent.Unloading) {
+            INSTANCE.vehicleCrushWhitelist = VehicleCrushWhitelist.EMPTY;
+        }
+    }
+
+    /** 解析方块 ID 或方块标签 ID。 */
+    private static ResourceLocation crushBlockId(String entry) {
+        String token = entry.trim();
+        String id = token.startsWith("#") ? token.substring(1) : token;
+        return id.isEmpty() ? null : ResourceLocation.tryParse(id);
     }
 
     /** 返回多人服低空超视距载具显示许可。 */
@@ -174,7 +241,32 @@ public class RVP_Config {
         Pair<RVP_Config, ForgeConfigSpec> specPair =
                 new ForgeConfigSpec.Builder().configure(RVP_Config::new);
         INSTANCE = specPair.getLeft();
-        context.registerConfig(ModConfig.Type.SERVER, specPair.getRight(), "ywzj_rvp-server.toml");
+        SPEC = specPair.getRight();
+        context.registerConfig(ModConfig.Type.SERVER, SPEC, "ywzj_rvp-server.toml");
+    }
+
+    /**
+     * 碾压方块白名单。blocks 为显式方块 ID，tags 为随数据包重载更新的方块标签。
+     */
+    public record VehicleCrushWhitelist(Set<ResourceLocation> blocks, Set<TagKey<Block>> tags) {
+        /** 配置未加载或禁用时使用的空白名单。 */
+        private static final VehicleCrushWhitelist EMPTY = new VehicleCrushWhitelist(Set.of(), Set.of());
+
+        public boolean isEmpty() {
+            return blocks.isEmpty() && tags.isEmpty();
+        }
+
+        public boolean matches(BlockState state) {
+            if (!blocks.isEmpty() && blocks.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()))) {
+                return true;
+            }
+            for (TagKey<Block> tag : tags) {
+                if (state.is(tag)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private record CraterRule(float maxRadius, int maxDepth) {
