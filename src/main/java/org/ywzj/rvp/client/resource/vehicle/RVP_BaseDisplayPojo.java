@@ -1,9 +1,11 @@
 package org.ywzj.rvp.client.resource.vehicle;
 
 import com.google.gson.annotations.SerializedName;
+import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory.RadarScanGate;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplayPojo;
 
 import java.util.List;
+import java.util.Map;
 
 public class RVP_BaseDisplayPojo extends VehicleDisplayPojo {
 
@@ -22,6 +24,10 @@ public class RVP_BaseDisplayPojo extends VehicleDisplayPojo {
 
     @SerializedName("distance_hidden_bones")
     public List<RVP_DistanceHiddenBone.Pojo> distanceHiddenBones = List.of();
+
+    /** 供轮式载具使用，以扫描动画引用为键的启转条件，默认为空。 */
+    @SerializedName("radar_scan_gates")
+    public Map<String, RadarScanGate> radarScanGates = Map.of();
 
     @SerializedName("lod_models")
     public List<RVP_LodModel.Pojo> lodModels = List.of();
