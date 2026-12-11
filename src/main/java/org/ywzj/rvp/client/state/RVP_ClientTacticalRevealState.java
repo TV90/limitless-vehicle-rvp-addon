@@ -2,8 +2,12 @@ package org.ywzj.rvp.client.state;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
+import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,6 +22,8 @@ public final class RVP_ClientTacticalRevealState {
     private static final Set<Integer> FIRE_REVEAL_IDS = new LinkedHashSet<>();
     private static final Set<Integer> FRIENDLY_ENTITY_IDS = new LinkedHashSet<>();
     private static final Map<Integer, S2CTacticalRevealSnapshot.MarkedEntry> MARKED_ENTITIES = new LinkedHashMap<>();
+    /** 客户端已加载且可绘制的友军本体，载具内乘员归到车体。 */
+    private static final Set<Entity> FRIENDLY_TARGETS = new LinkedHashSet<>();
 
     private RVP_ClientTacticalRevealState() {}
 
@@ -66,6 +72,10 @@ public final class RVP_ClientTacticalRevealState {
         return matchesDimension(currentDimension) ? List.copyOf(MARKED_ENTITIES.values()) : List.of();
     }
 
+    public static Iterable<Entity> getFriendlyTargets() {
+        return FRIENDLY_TARGETS;
+    }
+
     public static void clientTick() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
@@ -76,6 +86,27 @@ public final class RVP_ClientTacticalRevealState {
         if (dimension != null && !dimension.equals(levelDimension)) {
             clear();
         }
+        FRIENDLY_TARGETS.clear();
+        var player = mc.player;
+        if (player == null || player.isSpectator() || mc.options.hideGui) {
+            return;
+        }
+        Entity ownTarget = RVP_MarkedTargetManager.markerTarget(player);
+        // 每游戏刻更新阵营与乘坐关系，逐帧绘制使用实体插值位置。
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof LivingEntity || entity instanceof AbstractVehicle) || entity.isSpectator()) {
+                continue;
+            }
+            Entity target = RVP_MarkedTargetManager.markerTarget(entity);
+            if (target == ownTarget || !target.isAlive() || FRIENDLY_TARGETS.contains(target)) {
+                continue;
+            }
+            // 已同步的友军按服务端结论显示，本地队伍判定补齐当前附近的实体。
+            if (isFriendly(levelDimension, target.getId())
+                    || RVP_MarkedTargetManager.classifyIff(player, target) == RVP_MarkedTargetManager.IFF_FRIENDLY) {
+                FRIENDLY_TARGETS.add(target);
+            }
+        }
     }
 
     public static void clear() {
@@ -83,6 +114,7 @@ public final class RVP_ClientTacticalRevealState {
         FIRE_REVEAL_IDS.clear();
         FRIENDLY_ENTITY_IDS.clear();
         MARKED_ENTITIES.clear();
+        FRIENDLY_TARGETS.clear();
     }
 
     private static boolean matchesDimension(@Nullable ResourceLocation currentDimension) {

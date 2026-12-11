@@ -3,9 +3,15 @@ package org.ywzj.rvp.targeting;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Team;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
+import org.ywzj.rvp.entity.gunner.GunnerEntity;
+import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -29,12 +35,55 @@ public final class RVP_MarkedTargetManager {
 
     private RVP_MarkedTargetManager() {}
 
+    /** 有座位层级时沿乘坐关系找到乘员所在的车体。 */
+    public static Entity markerTarget(Entity entity) {
+        if (entity instanceof AbstractVehicle) {
+            return entity;
+        }
+        for (Entity mount = entity.getVehicle(); mount != null; mount = mount.getVehicle()) {
+            if (mount instanceof AbstractVehicle) {
+                return mount;
+            }
+        }
+        return entity;
+    }
+
+    /** 载具优先按驾驶员辨认，无驾驶员时按乘员辨认。 */
+    public static int classifyIff(Player viewer, Entity target) {
+        if (target instanceof AbstractVehicle vehicle) {
+            var driver = vehicle.getDriver();
+            if (driver != null) {
+                return classifyIff(viewer, driver);
+            }
+            for (Entity passenger : vehicle.getIndirectPassengers()) {
+                if (passenger instanceof Player || passenger instanceof GunnerEntity) {
+                    return classifyIff(viewer, passenger);
+                }
+            }
+            return IFF_NEUTRAL;
+        }
+        if (target instanceof GunnerEntity gunner) {
+            if (gunner.getProfileFaction() == RVP_EnumGunnerFaction.ENEMY) {
+                return IFF_HOSTILE;
+            }
+            if (gunner.getProfileFaction() == RVP_EnumGunnerFaction.FRIENDLY || gunner.isOwnedBy(viewer)) {
+                return IFF_FRIENDLY;
+            }
+        }
+        Team team = target.getTeam();
+        if (target == viewer || RVP_EcmIff.areTeamsAllied(viewer.getTeam(), team)) {
+            return IFF_FRIENDLY;
+        }
+        return target instanceof Player || target instanceof Enemy || team != null ? IFF_HOSTILE : IFF_NEUTRAL;
+    }
+
     /** 为本次扫描的实体追加标记，同一共享范围重复标记时更新有效期。 */
-    public static void markEntity(ServerPlayer owner, Entity target, long expireTick, int iffType, boolean teamShare) {
+    public static void markEntity(ServerPlayer owner, Entity entity, long expireTick, boolean teamShare) {
+        Entity target = markerTarget(entity);
         Audience audience = Audience.from(owner, teamShare);
         LevelMarks marks = LEVEL_MARKS.computeIfAbsent(owner.serverLevel(), level -> new LevelMarks());
         marks.entities.put(new EntityMarkKey(audience.scope(), target.getUUID()),
-                new MarkedEntity(audience, expireTick, iffType));
+                new MarkedEntity(audience, expireTick));
     }
 
     /** 每个共享范围保留最新的方块标记，其他阵营的标记各自独立。 */
@@ -68,17 +117,22 @@ public final class RVP_MarkedTargetManager {
         }
         long gameTime = level.getGameTime();
         Map<UUID, MarkedEntityEntry> entries = new LinkedHashMap<>();
+        Entity ownTarget = markerTarget(viewer);
         for (var entry : marks.entities.entrySet()) {
             MarkedEntity mark = entry.getValue();
             if (mark.expireTick() <= gameTime || !mark.audience().includes(viewer)) {
                 continue;
             }
-            Entity target = level.getEntity(entry.getKey().targetId());
-            if (target != null && target.isAlive()) {
-                // 提交头顶标记的世界坐标，客户端失去实体对象时也能渲染。
-                Vec3 markerPos = new Vec3(target.getX(), target.getBoundingBox().maxY + 0.8, target.getZ());
-                entries.put(target.getUUID(), new MarkedEntityEntry(target.getId(), mark.iffType(), markerPos));
+            Entity markedEntity = level.getEntity(entry.getKey().targetId());
+            if (markedEntity == null || !markedEntity.isAlive()) {
+                continue;
             }
+            Entity target = markerTarget(markedEntity);
+            if (target == ownTarget || !target.isAlive() || entries.containsKey(target.getUUID())) {
+                continue;
+            }
+            Vec3 markerPos = new Vec3(target.getX(), target.getBoundingBox().maxY + 0.8, target.getZ());
+            entries.put(target.getUUID(), new MarkedEntityEntry(target.getId(), classifyIff(viewer, target), markerPos));
         }
         return List.copyOf(entries.values());
     }
@@ -145,8 +199,8 @@ public final class RVP_MarkedTargetManager {
     /** 同一共享范围中目标的键。 */
     private record EntityMarkKey(AudienceScope scope, UUID targetId) {}
 
-    /** 实体标记的共享范围、维度内到期刻和敌我颜色类别。 */
-    private record MarkedEntity(Audience audience, long expireTick, int iffType) {}
+    /** 实体标记的共享范围和维度内到期刻。 */
+    private record MarkedEntity(Audience audience, long expireTick) {}
 
     /** 方块标记的共享范围、坐标和维度内到期刻。 */
     private record MarkedBlock(Audience audience, Vec3 pos, long expireTick) {}

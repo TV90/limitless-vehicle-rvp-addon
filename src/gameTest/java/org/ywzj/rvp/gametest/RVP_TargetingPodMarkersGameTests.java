@@ -139,6 +139,66 @@ public class RVP_TargetingPodMarkersGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty", batch = "rvp_targeting_pod")
+    public static void occupiedVehicleReplacesPassengerMarks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var observer = player(level, "rvp_pod_mount_observer");
+        Vec3 start = helper.absoluteVec(new Vec3(0.5, 18, 0.5));
+        var source = RVP_MissileAlertGameTests.spawnTargetVehicle(level, start.add(0, -2, 0));
+        var target = RVP_MissileAlertGameTests.spawnTargetVehicle(level, start.add(0, -0.5, 5));
+        var driver = RVP_MissileAlertGameTests.listen(level, "rvp_pod_mount_driver", target.position());
+        var rider = RVP_MissileAlertGameTests.listen(level, "rvp_pod_mount_rider", target.position());
+        var board = level.getScoreboard();
+        var blue = board.addPlayerTeam("rvp_pod_mount");
+        try {
+            helper.assertTrue(driver.player().startRiding(target, true) && rider.player().startRiding(target, true),
+                    "测试乘员未上车");
+            var pojo = new WeaponUnitPojo();
+            pojo.id = "targeting_pod_test";
+            var unit = new WeaponUnit(0, source, new WeaponUnitData(pojo));
+            var data = GsonUtil.GSON.fromJson("""
+                    {"targeting_pod_data":{"mode":"entity","spot_range":8,"spot_angle":20,
+                    "mark_duration":20,"target_filter":["vehicle","player"]}}
+                    """, RVP_WeaponData.class);
+            data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_targeting_pod"));
+            data.setWeaponKind(RVP_EnumWeaponKind.TARGETING_POD);
+            var weapon = new RVP_TargetingPodWeapon(source, unit, 0, data, "targeting_pod_test");
+            weapon.setRemainAmmo(1);
+            var aim = new AimContext();
+            aim.from = start;
+            aim.direction = Vec2.ZERO;
+            helper.assertTrue(weapon.shoot(List.of(aim), observer), "实体吊舱未执行扫描");
+
+            var marks = RVP_MarkedTargetManager.getMarkedEntityEntries(observer);
+            helper.assertTrue(marks.size() == 1 && marks.get(0).entityId() == target.getId()
+                            && marks.get(0).iffType() == RVP_MarkedTargetManager.IFF_HOSTILE,
+                    "同一辆车上的乘员产生了多余的标记，或载具阵营错误");
+            rider.player().stopRiding();
+            helper.assertTrue(RVP_MarkedTargetManager.getMarkedEntityEntries(observer).size() == 1,
+                    "下车后复现了扫描时错误生成的个人标记");
+            RVP_MarkedTargetManager.markEntity(observer, rider.player(), level.getGameTime() + 20, true);
+            helper.assertTrue(RVP_MarkedTargetManager.getMarkedEntityEntries(observer).size() == 2,
+                    "徒步目标未取得单独标记");
+            helper.assertTrue(rider.player().startRiding(target, true), "带标记的测试乘员未上车");
+            helper.assertTrue(RVP_MarkedTargetManager.getMarkedEntityEntries(observer).size() == 1,
+                    "上车后的旧个人标记未归并到载具");
+
+            for (var teammate : List.of(observer, driver.player(), rider.player())) {
+                board.addPlayerToTeam(teammate.getScoreboardName(), blue);
+            }
+            helper.assertTrue(RVP_MarkedTargetManager.getMarkedEntityEntries(observer).get(0).iffType()
+                            == RVP_MarkedTargetManager.IFF_FRIENDLY,
+                    "乘员换队后载具未按最新阵营显示");
+        } finally {
+            board.removePlayerTeam(blue);
+            rider.close();
+            driver.close();
+            target.discard();
+            source.discard();
+        }
+        helper.succeed();
+    }
+
     private static FakePlayer player(ServerLevel level, String name) {
         return new FakePlayer(level, new GameProfile(UUID.randomUUID(), name));
     }
