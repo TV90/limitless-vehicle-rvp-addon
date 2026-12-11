@@ -1,0 +1,8 @@
+allprojects {
+    afterEvaluate {
+        tasks.matching { it.name == 'runClient' }.configureEach {
+            // 仅本机自动化场景准备与只读取样，不改变正式运行配置。
+            jvmArgs '-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5008'
+        }
+    }
+}
