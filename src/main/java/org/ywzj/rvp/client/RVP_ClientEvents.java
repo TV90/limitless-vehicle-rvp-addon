@@ -1259,9 +1259,7 @@ public class RVP_ClientEvents {
                 event.getWeapon(),
                 event.getVehicle().level().getGameTime(),
                 operatorId);
-        if (RVP_ClientSaclosState.isSaclosWeapon(event.getWeapon())) {
-            RVP_ClientSaclosState.onSaclosWeaponFired();
-        }
+        // 开火广播也包含其他玩家。照射 HUD 由本地 Tick 核实归属，广播只更新公共表现。
     }
 
     /**

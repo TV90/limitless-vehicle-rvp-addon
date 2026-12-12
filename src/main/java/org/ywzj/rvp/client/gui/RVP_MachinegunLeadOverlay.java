@@ -30,15 +30,10 @@ public class RVP_MachinegunLeadOverlay implements IGuiOverlay {
             return;
         }
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
-        if (weaponUnit != null && (org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(weaponUnit)
-                || RVP_LaserRangefinderClient.usesMode(weaponUnit))) {
-            RVP_MachinegunLeadState.clear(weaponUnit);
-            RVP_RightInfoStackOverlay.reportAhead(null);
-            return;
-        }
-        RVP_WeaponData data = weaponUnit == null ? null : RVP_MachinegunLeadSolver.resolveCurrentWeaponData(weaponUnit);
-        if (weaponUnit == null || data == null) {
-            if (weaponUnit != null) {
+        // 与意图圈让位判定共用显示条件，激光测距时保留 EO / RF 锁定的预瞄解。
+        RVP_WeaponData data = RVP_MachinegunLeadState.displayWeapon(weaponUnit);
+        if (data == null) {
+            if (weaponUnit != null && weaponUnit.getVehicle() != null) {
                 RVP_MachinegunLeadState.clear(weaponUnit);
             }
             // 当前不是可解算武器：清掉右侧信息栈里的 AHEAD 行
@@ -49,7 +44,8 @@ public class RVP_MachinegunLeadOverlay implements IGuiOverlay {
         // 目标中心与提前点使用相同 partialTick，使连线锚点和预瞄圈保持同一时间基准。
         RVP_LeadSolution solution = RVP_MachinegunLeadState.resolveDisplayCurrent(weaponUnit, partialTick);
         RVP_AheadSolution aheadSolution = null;
-        if (RVP_AheadProgrammer.isAheadWeapon(data)) {
+        // 测距模式保持原有装表读数，不额外上报 AHEAD 行。
+        if (RVP_AheadProgrammer.isAheadWeapon(data) && !RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
             // 调用本项目发射单元解析，确保 AHEAD HUD 的测距原点与实际炮口一致。
             WeaponUnit launchWeaponUnit = RVP_MachinegunLeadSolver.resolveCurrentLaunchWeaponUnit(weaponUnit);
             if (launchWeaponUnit == null) {

@@ -3,14 +3,12 @@ package org.ywzj.rvp.client.state;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.firecontrol.RVP_RadarMissileTrackHelper;
 import org.ywzj.rvp.client.laser.RVP_LaserWeapons;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
-import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.saclos.RVP_SaclosPodAim;
 import org.ywzj.rvp.network.C2SSaclosDesignation;
 import org.ywzj.rvp.network.RVP_Network;
@@ -21,6 +19,8 @@ import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 
+import java.util.UUID;
+
 /**
  * Client SACLOS laser designator: cockpit pod aim, or HITL TV designated target marker.
  */
@@ -28,17 +28,18 @@ public final class RVP_ClientSaclosState {
 
     private static boolean laserEnabled;
     private static boolean serverTargetingActive;
-    private static int trackedMissileId = -1;
-    private static int pendingAcquireTicks;
+    /** 只记录由本地真实实体确认的身份，代理不能仅凭数字编号接管提示。 */
+    @Nullable private static HudFlight trackedFlight;
     private static int vehicleId = -1;
     @Nullable
     private static Vec3 laserHudPos;
 
     private RVP_ClientSaclosState() {}
 
-    public static void onSaclosWeaponFired() {
-        pendingAcquireTicks = 40;
-        trackedMissileId = -1;
+    record HudFlight(int id, UUID uuid) {
+        boolean matches(Entity entity) {
+            return entity != null && id == entity.getId() && uuid.equals(entity.getUUID());
+        }
     }
 
     public static void tick(Minecraft mc, LocalPlayer player) {
@@ -66,7 +67,8 @@ public final class RVP_ClientSaclosState {
             syncTargetingDisabled();
             return;
         }
-        acquireTrackedMissile(player, mc.level);
+        // 每刻核实一次本地 HUD，红字和世界方框共享结果，避免逐帧重复扫描。
+        updateHudFlight(mc, player);
         laserEnabled = resolveEffectiveLaserEnabled();
         if (laserEnabled) {
             laserHudPos = resolvePodAimPoint();
@@ -121,54 +123,35 @@ public final class RVP_ClientSaclosState {
         return unit;
     }
 
-    private static void acquireTrackedMissile(LocalPlayer player, Level level) {
-        if (trackedMissileId >= 0) {
-            // 只接续先前已跟踪的操作手弹体，虚拟显示不用于发现新的可锁目标。
-            Entity tracked = resolveTrackedMissile(Minecraft.getInstance(), trackedMissileId);
-            if (tracked instanceof RVP_BaseBullet bullet && bullet.isAlive()) {
-                pendingAcquireTicks = 0;
+    /** 测距、普通机炮和纯视线指令均不提供照射提示，原有按键同步逻辑保持独立。 */
+    static boolean supportsLaserHud(@Nullable AbstractVehicleWeapon<?> weapon) {
+        return canUseVehicleLaser(weapon) && weapon instanceof RVP_WeaponBase rvp
+                && rvp.getData().isLaserGuidanceType();
+    }
+
+    private static void updateHudFlight(Minecraft mc, LocalPlayer player) {
+        if (!supportsLaserHud(resolveCurrentWeapon())) {
+            trackedFlight = null;
+            return;
+        }
+        if (trackedFlight != null) {
+            // 远距代理没有 owner，只允许接续此前已核实的同一 UUID。本地实体仍须核实操作者。
+            Entity tracked = mc.level.getEntity(trackedFlight.id());
+            boolean proxy = tracked == null || !tracked.isAlive();
+            if (proxy) {
+                tracked = org.ywzj.rvp.client.state.remotevisibility.RVP_ClientVirtualMissileVisualState
+                        .controlVisual(trackedFlight.id(), mc.getFrameTime());
+            }
+            if (tracked instanceof RVP_BaseBullet bullet && bullet.isAlive() && trackedFlight.matches(bullet)
+                    && (proxy || RVP_ClientSaclosGuidance.matchesOperator(player, player.getVehicle(),
+                            bullet.getOwner(), bullet.getShooterVehicle()))
+                    && RVP_ClientSaclosGuidance.isInSaclosPhase(bullet)) {
                 return;
             }
-            trackedMissileId = -1;
         }
-        if (pendingAcquireTicks <= 0) {
-            return;
-        }
-        pendingAcquireTicks--;
-
-        RVP_BaseBullet best = null;
-        int youngestTick = Integer.MAX_VALUE;
-        Entity vehicle = player.getVehicle();
-        double rangeSqr = 256.0 * 256.0;
-        if (!(level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel)) {
-            return;
-        }
-        // O(实体) 遍历客户端已加载实体，替代 ±256 立方体 getEntitiesOfClass（512³，客户端每tick掉帧）
-        for (net.minecraft.world.entity.Entity entity : clientLevel.entitiesForRendering()) {
-            if (!(entity instanceof RVP_BaseBullet bullet)
-                    || !bullet.isAlive()
-                    || bullet.position().distanceToSqr(player.position()) > rangeSqr) {
-                continue;
-            }
-            RVP_WeaponData data = RVP_ClientSaclosGuidance.resolveWeaponData(bullet);
-            if (data == null || !data.isOperatorGuided()) {
-                continue;
-            }
-            Entity owner = bullet.getOwner();
-            if (owner != player && (vehicle == null || owner != vehicle)) {
-                if (owner != null || bullet.distanceTo(vehicle == null ? player : vehicle) > 256.0D) {
-                    continue;
-                }
-            }
-            if (bullet.tickCount < youngestTick) {
-                youngestTick = bullet.tickCount;
-                best = bullet;
-            }
-        }
-        if (best != null) {
-            trackedMissileId = best.getId();
-            pendingAcquireTicks = 0;
-        }
+        // 仅从本地已同步实体建立归属，兼容生成包与开火广播乱序。
+        RVP_BaseBullet found = RVP_ClientSaclosGuidance.findGuidingMissile(player, mc.level);
+        trackedFlight = found == null ? null : new HudFlight(found.getId(), found.getUUID());
     }
 
     private static void syncDesignation() {
@@ -203,16 +186,6 @@ public final class RVP_ClientSaclosState {
         serverTargetingActive = false;
     }
 
-    /** 只按既有发射跟踪编号接续纯显示代理，实际操控仍由服务端射手身份校验。 */
-    @Nullable
-    private static Entity resolveTrackedMissile(Minecraft mc, int entityId) {
-        if (mc.level == null || entityId < 0) return null;
-        Entity local = mc.level.getEntity(entityId);
-        if (local != null && local.isAlive()) return local;
-        return org.ywzj.rvp.client.state.remotevisibility.RVP_ClientVirtualMissileVisualState.controlVisual(
-                entityId, mc.getFrameTime());
-    }
-
     public static boolean isGuiding() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
@@ -231,13 +204,10 @@ public final class RVP_ClientSaclosState {
             return false;
         }
 
-        if (trackedMissileId >= 0) {
-            Entity missile = resolveTrackedMissile(mc, trackedMissileId);
-            if (missile instanceof RVP_BaseBullet bullet && bullet.isAlive()) {
-                return RVP_ClientSaclosGuidance.isInSaclosPhase(bullet);
-            }
-        }
-        return RVP_ClientSaclosGuidance.isOperatorGuiding(player, mc.level);
+        // 离车、换车或切武器可能早于下一次客户端 Tick，绘制前再次核对上下文。
+        Entity vehicle = player.getVehicle();
+        return trackedFlight != null && vehicle != null && vehicle == LocalVehiclePlayer.instance.vehicle
+                && vehicle.getId() == vehicleId && supportsLaserHud(resolveCurrentWeapon());
     }
 
     public static boolean isLaserEnabled() {
@@ -263,15 +233,9 @@ public final class RVP_ClientSaclosState {
 
     private static void resetLocal() {
         laserEnabled = false;
-        trackedMissileId = -1;
-        pendingAcquireTicks = 0;
+        trackedFlight = null;
         vehicleId = -1;
         laserHudPos = null;
-    }
-
-    public static boolean isSaclosWeapon(AbstractVehicleWeapon<?> weapon) {
-        return weapon instanceof RVP_WeaponBase rvp
-                && rvp.getData().isOperatorGuided();
     }
 
     private static void updateVehicleContext(@Nullable Entity vehicle) {
@@ -283,8 +247,7 @@ public final class RVP_ClientSaclosState {
         if (RVP_Keys.TOGGLE_LASER_DESIGNATION.isDown()) serverTargetingActive = true;
         syncTargetingDisabled();
         vehicleId = nextVehicleId;
-        trackedMissileId = -1;
-        pendingAcquireTicks = 0;
+        trackedFlight = null;
         laserHudPos = null;
     }
 

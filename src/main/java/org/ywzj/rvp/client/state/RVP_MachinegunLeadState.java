@@ -126,6 +126,16 @@ public final class RVP_MachinegunLeadState {
         state.lastSeenTick = nowTick;
     }
 
+    /** 观瞄测距只接管装表，已锁定目标仍可显示预瞄圈。两处 HUD 共用同一个入口。 */
+    @Nullable
+    public static RVP_WeaponData displayWeapon(@Nullable WeaponUnit weaponUnit) {
+        if (weaponUnit == null || weaponUnit.getVehicle() == null || RVP_ClientFcsState.isDestroyed(weaponUnit)) {
+            return null;
+        }
+        // 复用原有机炮判断，锁定和可见性由后续显示解及投影决定。
+        return RVP_MachinegunLeadSolver.resolveCurrentWeaponData(weaponUnit);
+    }
+
     /**
      * 判断当前这一帧机炮预瞄圈是否真的会画出来。
      *
@@ -134,12 +144,7 @@ public final class RVP_MachinegunLeadState {
      * 预瞄圈未显示"时屏幕上会一个圈都没有，比留着抖动的意图圈更糟。</p>
      */
     public static boolean isLeadIndicatorVisible(@Nullable WeaponUnit weaponUnit, float partialTick) {
-        if (weaponUnit == null || weaponUnit.getVehicle() == null
-                || RVP_ClientFcsState.isDestroyed(weaponUnit)
-                || org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient.usesMode(weaponUnit)) {
-            return false;
-        }
-        if (RVP_MachinegunLeadSolver.resolveCurrentWeaponData(weaponUnit) == null) {
+        if (displayWeapon(weaponUnit) == null) {
             return false;
         }
         RVP_LeadSolution solution = resolveDisplayCurrent(weaponUnit, partialTick);

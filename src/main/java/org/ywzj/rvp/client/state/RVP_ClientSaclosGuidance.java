@@ -15,26 +15,13 @@ public final class RVP_ClientSaclosGuidance {
     private RVP_ClientSaclosGuidance() {}
 
     public static boolean isOperatorGuiding(LocalPlayer player, Level level) {
-        if (player == null || level == null || !(level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel)) {
-            return false;
-        }
-        // O(实体) 遍历客户端已加载实体，替代 ±4096 立方体 getEntitiesOfClass（8192³，客户端掉帧）
-        for (Entity entity : clientLevel.entitiesForRendering()) {
-            if (!(entity instanceof RVP_BaseBullet bullet)
-                    || !bullet.isAlive()
-                    || bullet.position().distanceToSqr(player.position()) > 4096.0 * 4096.0) {
-                continue;
-            }
-            if (isOperatorProjectile(bullet, player) && isInSaclosPhase(bullet)) {
-                return true;
-            }
-        }
-        return false;
+        return findGuidingMissile(player, level) != null;
     }
 
     @Nullable
     public static RVP_BaseBullet findGuidingMissile(LocalPlayer player, Level level) {
-        if (player == null || level == null || !(level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel)) {
+        if (player == null || player.getVehicle() == null || player.level() != level
+                || !(level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel)) {
             return null;
         }
         // O(实体) 遍历客户端已加载实体，替代 ±4096 立方体 getEntitiesOfClass（8192³，客户端掉帧）
@@ -44,7 +31,9 @@ public final class RVP_ClientSaclosGuidance {
                     || bullet.position().distanceToSqr(player.position()) > 4096.0 * 4096.0) {
                 continue;
             }
-            if (isOperatorProjectile(bullet, player) && isInSaclosPhase(bullet)) {
+            // 普通生成包同步操作者，远距快照还可能提供载具。归属不明时等待同步。
+            if (matchesOperator(player, player.getVehicle(), bullet.getOwner(), bullet.getShooterVehicle())
+                    && isInSaclosPhase(bullet)) {
                 return bullet;
             }
         }
@@ -68,19 +57,11 @@ public final class RVP_ClientSaclosGuidance {
                 || active == RVP_EnumGuidanceType.LBR;
     }
 
-    private static boolean isOperatorProjectile(RVP_BaseBullet bullet, LocalPlayer player) {
-        Entity owner = bullet.getOwner();
-        if (owner == player) {
-            return true;
-        }
-        Entity vehicle = player.getVehicle();
-        if (vehicle != null && owner == vehicle) {
-            return true;
-        }
-        if (vehicle != null && owner == null && bullet.distanceTo(vehicle) < 512.0D) {
-            return true;
-        }
-        return false;
+    /** 同车也可能有多名玩家。只有本人的实体引用才能建立本地 HUD 归属。 */
+    static boolean matchesOperator(Entity player, @Nullable Entity vehicle, @Nullable Entity owner,
+                                   @Nullable Entity sourceVehicle) {
+        return player != null && vehicle != null && owner == player
+                && (sourceVehicle == null || sourceVehicle == vehicle);
     }
 
     @Nullable
