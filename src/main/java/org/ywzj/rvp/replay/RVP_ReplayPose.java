@@ -2,6 +2,7 @@ package org.ywzj.rvp.replay;
 
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
+import org.ywzj.rvp.config.LauncherDeployPoseHelper;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RotatableUnit;
@@ -63,6 +64,8 @@ public final class RVP_ReplayPose {
         }
         // 回放代理可能没有结构主盒（缺结构模型或数据未就绪）；此时跳过 OBB 更新，避免命中展板整帧异常。
         if (proxy.getMainCubeOBB() != null) {
+            // 回放代理直接应用历史角度，按同一曲线还原对应时刻的结构盒。
+            LauncherDeployPoseHelper.applyObbYaw(proxy, null);
             proxy.updateOBBs();
         }
     }

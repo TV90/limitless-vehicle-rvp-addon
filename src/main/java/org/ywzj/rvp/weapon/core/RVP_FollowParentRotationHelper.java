@@ -1,6 +1,7 @@
 package org.ywzj.rvp.weapon.core;
 
 import org.joml.Quaternionf;
+import org.ywzj.rvp.config.LauncherDeployPoseHelper;
 import org.ywzj.rvp.debug.RVP_HitboxDebug;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -43,6 +44,9 @@ public final class RVP_FollowParentRotationHelper {
             return;
         }
         LAST_TICK.put(unit, tickCount);
+
+        // 本体每刻恢复父组转角。在本体合成整车 OBB 前按显示姿态重算指定的转台组。
+        LauncherDeployPoseHelper.applyObbYaw(unit.getVehicle(), unit);
 
         if (!(unit.getData() instanceof WeaponUnitDataExt ext)) {
             return;

@@ -4,6 +4,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
@@ -20,6 +21,12 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class RVP_VehicleMultiWeaponsTest {
+    @BeforeAll
+    static void initializeRegistry() {
+        // 先准备注册表，防止单独运行改装槽测试时 Level 的静态初始化早于模拟世界工厂。
+        RVP_ProjectileSimulationBootstrap.initialize();
+    }
+
     @Test
     void changingEitherGroupPairsBothAndFKeyKeepsTheInstalledChoices() {
         var fixture = new Fixture();
