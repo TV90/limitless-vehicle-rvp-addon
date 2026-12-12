@@ -4,14 +4,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.GsonHelper;
+import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 
 public record RVP_LauncherDeployConfig(
@@ -38,7 +38,9 @@ public record RVP_LauncherDeployConfig(
         // 按弹种选择俯仰骨下的独立炮管子骨，子骨内 Cube 的顺序决定发射顺序。
         Map<ResourceLocation, String> barrelBonesByWeapon,
         // 收拢到展开的归一化时间与结构俯仰角，省略时保持线性插值。
-        List<PitchPoint> pitchCurve
+        List<PitchPoint> pitchCurve,
+        // 可选的结构盒水平跟随曲线。未配置时完全沿用本体姿态。
+        @Nullable ObbYawFollow obbYawFollow
 ) {
     public static List<RVP_LauncherDeployConfig> parseList(JsonObject vehicleObj) {
         if (!vehicleObj.has("rvp_launcher_deploy")) {
@@ -127,8 +129,39 @@ public record RVP_LauncherDeployConfig(
                 stowedPitch,
                 deployedPitch,
                 parseBarrelBones(obj.get("barrel_bones_by_weapon")),
-                parsePitchCurve(obj.get("pitch_curve"), stowedPitch, deployedPitch)
+                parsePitchCurve(obj.get("pitch_curve"), stowedPitch, deployedPitch),
+                parseObbYawFollow(obj.get("obb_yaw_follow"), stowedPitch, deployedPitch)
         );
+    }
+
+    /**
+     * 展开时使结构盒从车身朝向平滑过渡到父转台朝向，收起时反向取样。
+     * @param partUnitId 单独承担水平旋转的父部件 ID
+     * @param startPitch 开始跟随的俯仰角（度，本体符号）
+     * @param endPitch 完全跟随的俯仰角（度，本体符号）
+     */
+    public record ObbYawFollow(String partUnitId, float startPitch, float endPitch) {
+        /** 与显示模型的平滑插值一致；先规整相对车身的偏航，避免跨一整圈。 */
+        public float yawAt(float pitch, float yaw) {
+            float t = Mth.clamp((pitch - startPitch) / (endPitch - startPitch), 0f, 1f);
+            return Mth.wrapDegrees(yaw) * t * t * (3f - 2f * t);
+        }
+    }
+
+    /** 缺省、零长度、逆序或超出行程的配置都保持原来的父级旋转。 */
+    @Nullable
+    private static ObbYawFollow parseObbYawFollow(JsonElement value, float stowed, float deployed) {
+        if (value == null || !value.isJsonObject()) return null;
+        JsonObject obj = value.getAsJsonObject();
+        if (!GsonHelper.isStringValue(obj, "part_unit_id")
+                || !GsonHelper.isNumberValue(obj, "start_pitch")
+                || !GsonHelper.isNumberValue(obj, "end_pitch")) return null;
+        String id = GsonHelper.getAsString(obj, "part_unit_id").trim();
+        float start = GsonHelper.getAsFloat(obj, "start_pitch");
+        float end = GsonHelper.getAsFloat(obj, "end_pitch");
+        float a = (start - stowed) / (deployed - stowed);
+        float b = (end - stowed) / (deployed - stowed);
+        return !id.isEmpty() && a >= 0f && a < b && b <= 1f ? new ObbYawFollow(id, start, end) : null;
     }
 
     /** 单个结构关键帧：进度从 0 到 1，角度使用本体的俯仰符号。 */

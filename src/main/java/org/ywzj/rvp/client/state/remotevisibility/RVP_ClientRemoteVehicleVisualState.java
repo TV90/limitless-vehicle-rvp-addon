@@ -15,6 +15,7 @@ import org.ywzj.rvp.util.RVP_RemoteVehicleViewPolicy;
 import org.ywzj.rvp.config.RVP_CommonConfig.RemoteVehicleBillboardSource;
 import org.ywzj.rvp.config.RVP_CommonConfig.RemoteVehicleSnapshotWarmupMode;
 import org.ywzj.rvp.config.LauncherDeployRuntimeManager;
+import org.ywzj.rvp.config.LauncherDeployPoseHelper;
 import org.ywzj.rvp.mixin.accessor.SwitchableUnitAccessor;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.LauncherDeployVisualState;
@@ -236,6 +237,8 @@ public final class RVP_ClientRemoteVehicleVisualState {
                 rotatable.updateRot();
             }
         }
+        // 远距代理不运行部件 tick，合成包围盒前使用同一份收放姿态。
+        LauncherDeployPoseHelper.applyObbYaw(state.proxy, null);
         applyPose(state.proxy, pose.position, pose.xRot, pose.yRot, pose.zRot);
         // 调用本体公开几何更新；remote 的默认包围盒只有一格，需显式建立整车受击轮廓。
         state.proxy.updateOBBs();
