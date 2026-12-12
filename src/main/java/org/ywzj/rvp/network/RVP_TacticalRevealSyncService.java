@@ -284,11 +284,13 @@ public final class RVP_TacticalRevealSyncService {
 
     @SubscribeEvent
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) {
-            // 断线仅清理本人的局内标记。
-            RVP_MarkedTargetManager.removeOwner(player.serverLevel(), player.getUUID());
-        }
-        UUID id = event.getEntity().getUUID();
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        UUID id = player.getUUID();
+        // 重连后旧连接可能才退出，按 UUID 清理会误删新会话的标记、观察版本和追踪集合。
+        ServerPlayer current = player.server.getPlayerList().getPlayer(id);
+        if (current != null && current != player) return;
+        // 当前连接断开时撤销其局内标记。
+        RVP_MarkedTargetManager.removeOwner(player.serverLevel(), id);
         SENT_BLOCK_SNAPSHOTS.remove(id);
         VIEWERS.remove(id);
         SENT_VERSIONS.remove(id);
