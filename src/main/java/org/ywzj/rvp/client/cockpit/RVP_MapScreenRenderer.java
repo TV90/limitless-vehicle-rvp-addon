@@ -9,9 +9,9 @@ import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
+import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
-import org.ywzj.vehicle.client.render.util.Color;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
@@ -92,6 +92,8 @@ public final class RVP_MapScreenRenderer {
             if (detected != null) {
                 for (RadarUnit.DetectedObject detectedObject : detected.values()) {
                     Entity entity = detectedObject.entity;
+                    // 与雷达屏共用显示过滤，不改变真实接触集合。
+                    if (RVP_ClientRadarFriendlyFilter.hides(entity)) continue;
                     Vec3Like pos = resolvePos(detectedObject);
                     if (pos == null) {
                         continue;
@@ -102,8 +104,8 @@ public final class RVP_MapScreenRenderer {
                             || y >= contentTop + contentSize) {
                         continue;
                     }
-                    // 敌我识别：友军（同队驾驶）暗绿、其余亮绿——与雷达屏同款判定（2026-10-15 用户要求）
-                    int contactColor = isFriendly(detectedObject.entity, vehicle) ? 0xFF3D9140 : Color.GREEN;
+                    // 两张座舱屏以相同观察者判定关系。
+                    int contactColor = RVP_RadarScreenRenderer.contactColor(entity);
                     graphics.fill(x - contactHalf, y - contactHalf,
                             x + contactHalf, y + contactHalf, contactColor);
                     vectorPts.add(new double[]{x, y});
@@ -233,16 +235,6 @@ public final class RVP_MapScreenRenderer {
                     sy + (float) (velocity.z / speed) * length,
                     3.0F * elemScale, vectorColors.get(i));
         }
-    }
-
-    /** 简易 IFF：同队为友军（暗绿），其余按敌对亮绿（与雷达屏同款判定）。 */
-    private static boolean isFriendly(Entity entity, AbstractVehicle observer) {
-        var team = observer.getTeam();
-        if (team == null || entity == null) {
-            return false;
-        }
-        Entity driver = entity instanceof AbstractVehicle vehicle ? vehicle.getDriver() : entity;
-        return driver != null && team.isAlliedTo(driver.getTeam());
     }
 
     /** 世界 X → 内容区屏像素（本车居中于 70% 内容区中心）。 */

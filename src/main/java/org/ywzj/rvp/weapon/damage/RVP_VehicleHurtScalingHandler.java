@@ -121,7 +121,7 @@ public final class RVP_VehicleHurtScalingHandler {
             if (skipBlastPos != null && shouldSkip(self)) {
                 RVP_VehicleHitboxFactorManager.INSTANCE.accumulateExplosionEquipmentDamage(
                         self, skipBlastPos, amount, source.getEntity(),
-                        RVP_VehicleHitboxFactorManager.peekExplosionRadius());
+                        RVP_VehicleHitboxFactorManager.peekExplosionRadius(), source);
             }
         }
         if (shouldSkip(self)) {
@@ -214,7 +214,7 @@ public final class RVP_VehicleHurtScalingHandler {
             if (explosion && explosionPos != null) {
                 RVP_VehicleHitboxFactorManager.INSTANCE.accumulateExplosionEquipmentDamage(
                         self, explosionPos, amount, source.getEntity(),
-                        RVP_VehicleHitboxFactorManager.peekExplosionRadius());
+                        RVP_VehicleHitboxFactorManager.peekExplosionRadius(), source);
             }
             return;
         }
@@ -295,7 +295,7 @@ public final class RVP_VehicleHurtScalingHandler {
         if (explosion && explosionPos != null && actualLoss > 0f) {
             RVP_VehicleHitboxFactorManager.INSTANCE.accumulateExplosionEquipmentDamage(
                     self, explosionPos, actualLoss, source.getEntity(),
-                    RVP_VehicleHitboxFactorManager.peekExplosionRadius());
+                    RVP_VehicleHitboxFactorManager.peekExplosionRadius(), source);
         }
 
         // 骨骼模块消耗（ERA 等）；shooter = 伤害源攻击者（部件战果通知用）。
@@ -304,7 +304,7 @@ public final class RVP_VehicleHurtScalingHandler {
         // 入账——外源多段武器不再超额（见上）。
         if (res != null && actualLoss > 0f) {
             RVP_VehicleHitboxFactorManager.INSTANCE.tryDestroyBoneModules(
-                    self, res, predicted, source.getEntity(), true, actualLoss);
+                    self, res, predicted, source.getEntity(), true, actualLoss, source);
         }
     }
 

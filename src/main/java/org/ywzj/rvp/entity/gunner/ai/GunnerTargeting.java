@@ -11,6 +11,8 @@ import net.minecraft.world.scores.Team;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
@@ -66,13 +68,13 @@ public final class GunnerTargeting {
         // O(实体) 遍历已加载实体，替代 ±radius（带雷达时可达数千格）立方体 getEntities（服务端掉 TPS）
         List<Entity> entities = collectTargetEntities(observations, vehicle, radius,
                 entity -> passesTargetCollectionGates(gunner, vehicle, weaponUnit,
-                        vehicleTeam, gunnerTeam, entity, profile, radius));
+                        vehicleTeam, gunnerTeam, entity, profile, radius, observations));
         // 目的：限位窗口（硬禁）——被其它同 faction gunner 交战后 60t 内本 gunner 完全不可选
         //（即使它是唯一候选；交战者本人不受限），排除后再做未交战/排斥两池
         List<Entity> rvpAmmo = entities.stream()
                 .filter(entity -> isInterceptableRvpProjectile(entity)
                         && !RVP_GunnerEngagementNet.isHardLockedFor(
-                                vehicle.level(), gunner.getProfileFaction(), entity, gunner))
+                                gunner, entity))
                 .toList();
         if (!rvpAmmo.isEmpty()) {
             // 目的：组网智能拦截（2026-09-15）——同 faction 网络内已被任一 gunner 射击过的
@@ -84,7 +86,7 @@ public final class GunnerTargeting {
                 // 已烘进侧表截止 tick，查询端只需判断是否仍在窗口内
                 List<Entity> fresh = rvpAmmo.stream()
                         .filter(entity -> !RVP_GunnerEngagementNet.isRecentlyEngaged(
-                                vehicle.level(), gunner.getProfileFaction(), entity))
+                                gunner, entity))
                         .toList();
                 if (!fresh.isEmpty()) {
                     rvpAmmo = fresh;
@@ -119,7 +121,7 @@ public final class GunnerTargeting {
         List<Entity> fallbackTargets = entities.stream()
                 .filter(entity -> !(isInterceptableRvpProjectile(entity)
                         && RVP_GunnerEngagementNet.isHardLockedFor(
-                                vehicle.level(), gunner.getProfileFaction(), entity, gunner)))
+                                gunner, entity)))
                 .toList();
         return pickBestInTier(gunner, vehicle, weaponUnit, profile, fallbackTargets, launcher);
     }
@@ -390,8 +392,11 @@ public final class GunnerTargeting {
     private static boolean passesTargetCollectionGates(GunnerEntity gunner, AbstractVehicle vehicle,
                                                        WeaponUnit weaponUnit, @Nullable Team vehicleTeam,
                                                        @Nullable Team gunnerTeam, Entity entity,
-                                                       GunnerProfile profile, double radius) {
-        if (!isValidTarget(gunner, vehicle, vehicleTeam, gunnerTeam, entity, profile)) {
+                                                       GunnerProfile profile, double radius,
+                                                       @Nullable RVP_GunnerObservationService observations) {
+        // 同一刻内的多个行为只读取一次对局目标关系。
+        var relation = observations == null ? RVP_IffApi.managedRelation(gunner, entity) : observations.managedRelation(entity);
+        if (!isValidTarget(gunner, vehicle, vehicleTeam, gunnerTeam, entity, profile, relation)) {
             if (FMLEnvironment.dist == Dist.CLIENT
                     && (entity instanceof AbstractVehicle || entity instanceof Player)) {
                 RVP_GunnerLockDebug.logCandidateReject(vehicle, entity,
@@ -428,10 +433,14 @@ public final class GunnerTargeting {
         if (entity instanceof AbstractVehicle targetVehicle && hasProtectedCreativePassenger(vehicle, targetVehicle)) {
             return "CREATIVE_PASSENGER";
         }
-        TargetMatch match = matchProfileTarget(gunner, vehicle, entity, profile);
+        // 诊断必须与正式选择使用同一阵营来源。
+        var relation = RVP_IffApi.managedRelation(gunner, entity);
+        if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) return relation.name();
+        TargetMatch match = matchProfileTarget(gunner, entity, profile, relation != null);
         if (!match.allowed) {
             return "PROFILE_TYPE";
         }
+        if (relation != null) return "OTHER";
         if (gunner.getProfileFaction() != RVP_EnumGunnerFaction.ENEMY && gunner.isOwnedBy(entity)) {
             return "OWNED";
         }
@@ -451,7 +460,10 @@ public final class GunnerTargeting {
      */
     public static boolean isValidDesignationTarget(GunnerEntity gunner, AbstractVehicle vehicle,
                                                    Entity designated, GunnerProfile profile) {
-        return isValidTarget(gunner, vehicle, vehicle.getTeam(), gunner.getTeam(), designated, profile);
+        // 中继指定目标必须服从当前权威身份。
+        var relation = RVP_IffApi.managedRelation(gunner, designated);
+        return isValidTarget(gunner, vehicle, relation == null ? vehicle.getTeam() : null,
+                relation == null ? gunner.getTeam() : null, designated, profile, relation);
     }
 
     /**
@@ -469,7 +481,11 @@ public final class GunnerTargeting {
         return observer.position().distanceToSqr(ammo.position()) <= effective * effective;
     }
 
-    private static boolean isValidTarget(GunnerEntity gunner, AbstractVehicle vehicle, @Nullable Team vehicleTeam, @Nullable Team gunnerTeam, Entity entity, GunnerProfile profile) {
+    private static boolean isValidTarget(GunnerEntity gunner, AbstractVehicle vehicle, @Nullable Team vehicleTeam,
+                                         @Nullable Team gunnerTeam, Entity entity, GunnerProfile profile,
+                                         @Nullable RVP_EnumIffRelation relation) {
+        // 对局内必须确认敌方；UNKNOWN 不参与自动选择。
+        if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) return false;
         if (!entity.isAlive() || entity == gunner || entity == vehicle) {
             return false;
         }
@@ -481,7 +497,7 @@ public final class GunnerTargeting {
                 return false;
             }
             // 调用共用敌我识别，友方弹药也从普通火控候选中排除。
-            if (RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
+            if (relation == null && RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
                 return false;
             }
         }
@@ -499,7 +515,9 @@ public final class GunnerTargeting {
             return org.ywzj.rvp.ecm.RVP_EcmIff.isDecoyHostileTo(decoy, vehicle)
                     && !org.ywzj.rvp.ecm.RVP_EcmPassiveManager.isViewerBurnedThrough(decoy, vehicle);
         }
-        TargetMatch match = matchProfileTarget(gunner, vehicle, entity, profile);
+        // 对局中档案仅决定可选的实体类别，不能覆盖权威阵营。
+        TargetMatch match = matchProfileTarget(gunner, entity, profile, relation != null);
+        if (relation != null) return match.allowed;
         if (!match.allowed) {
             return false;
         }
@@ -560,7 +578,7 @@ public final class GunnerTargeting {
         return alliedTeam != null && targetTeam != null && targetTeam.isAlliedTo(alliedTeam);
     }
 
-    private static TargetMatch matchProfileTarget(GunnerEntity gunner, AbstractVehicle vehicle, Entity entity, GunnerProfile profile) {
+    private static TargetMatch matchProfileTarget(GunnerEntity gunner, Entity entity, GunnerProfile profile, boolean managed) {
         List<String> targetTypes = profile.getTargetTypes();
         if (targetTypes == null || targetTypes.isEmpty()) {
             return TargetMatch.DISALLOWED;
@@ -593,6 +611,17 @@ public final class GunnerTargeting {
             }
             if ("vehicle".equals(type) && entity instanceof AbstractVehicle) {
                 return isOccupiedVehicle(entity) ? TargetMatch.allowed(false) : TargetMatch.DISALLOWED;
+            }
+            if (managed && switch (type) {
+                case "vehicle:enemy_gunner", "vehicle:friendly_gunner", "vehicle:team_gunner",
+                        "vehicle:non_allied_gunner" -> true;
+                default -> false;
+            }) {
+                // 局内只有已确认敌方能到达此处，固定阵营标签仅代表由 Gunner 驾驶。
+                if (entity instanceof AbstractVehicle car && car.getDriver() instanceof GunnerEntity) {
+                    return TargetMatch.allowed(false);
+                }
+                continue;
             }
             if ("vehicle:enemy_gunner".equals(type) && isVehicleDrivenByFaction(entity, RVP_EnumGunnerFaction.ENEMY)) {
                 return TargetMatch.allowed(true);
@@ -638,8 +667,10 @@ public final class GunnerTargeting {
         Team vehicleTeam = vehicle.getTeam();
         Team gunnerTeam = gunner.getTeam();
         List<Entity> entities = collectTargetEntities(vehicle, radius, entity ->
-                isValidTarget(gunner, vehicle, vehicleTeam, gunnerTeam, entity, profile)
-                        && (isRvpMissile(entity) || isRvpBomb(entity) || isRvpRocket(entity))
+                (isRvpMissile(entity) || isRvpBomb(entity) || isRvpRocket(entity))
+                        // 独立的近距候选入口同样需要实时身份。
+                        && isValidTarget(gunner, vehicle, vehicleTeam, gunnerTeam, entity, profile,
+                                RVP_IffApi.managedRelation(gunner, entity))
                         && passesAmmoAspectPerception(vehicle, entity, radius)
                         && GunnerWeaponSuitability.hasUsableWeaponForTarget(weaponUnit, entity));
         if (entities.isEmpty()) {
@@ -676,8 +707,10 @@ public final class GunnerTargeting {
             if (ammo.vehicle == vehicle) {
                 return false;
             }
-            // 调用 APS 共用的弹药敌我识别，保留能追溯到发射载具的友方弹药。
-            if (RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
+            // 仅主动选择要求确认敌方，被动提示仍按排除已知友军处理。
+            var relation = observations == null ? RVP_IffApi.managedRelation(gunner, ammo) : observations.managedRelation(ammo);
+            if (relation != null ? relation != RVP_EnumIffRelation.HOSTILE
+                    : RVP_EcmIff.isFriendlyProjectile(vehicle, ammo, gunner)) {
                 return false;
             }
             if (!isInterceptableRvpProjectile(entity)) {
@@ -700,7 +733,7 @@ public final class GunnerTargeting {
             }
             // 调用项目组网限位入口，在生成候选时完成硬禁筛选，避免修改阶段 E 返回的只读观察结果。
             return !RVP_GunnerEngagementNet.isHardLockedFor(
-                    vehicle.level(), gunner.getProfileFaction(), entity, gunner);
+                    gunner, entity);
         });
         if (candidates.isEmpty()) {
             return null;
@@ -712,7 +745,7 @@ public final class GunnerTargeting {
         // fresh 池必然为空，回退后照常拦截）。窗口在记账时已烘进截止 tick，此处只判过期。
         List<Entity> freshCandidates = candidates.stream()
                 .filter(entity -> !RVP_GunnerEngagementNet.isRecentlyEngaged(
-                        vehicle.level(), gunner.getProfileFaction(), entity))
+                        gunner, entity))
                 .toList();
         List<Entity> pool = freshCandidates.isEmpty() ? candidates : freshCandidates;
         Vec3 gunnerPos = gunner.position();
@@ -821,6 +854,9 @@ public final class GunnerTargeting {
             return false;
         }
 
+        // 局内优先级只依赖已确认的实际阵营。
+        var relation = RVP_IffApi.managedRelation(sourceGunner, entity);
+        if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
         RVP_EnumGunnerFaction sourceFaction = sourceGunner.getProfileFaction();
         RVP_EnumGunnerFaction targetFaction = targetGunner.getProfileFaction();
 

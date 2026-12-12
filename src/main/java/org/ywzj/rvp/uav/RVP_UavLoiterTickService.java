@@ -17,7 +17,9 @@ import org.ywzj.rvp.flight.RVP_FlightRequest;
 import org.ywzj.rvp.flight.RVP_FlightTickService;
 import org.ywzj.rvp.flight.RVP_FlightTuning;
 import org.ywzj.rvp.flight.RVP_FlightTypes;
-import org.ywzj.rvp.client.state.RVP_ClientLoiterState;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
+import org.ywzj.rvp.network.S2CLoiterStateSync.LoiterCircle;
 import org.ywzj.rvp.config.RVP_LoiterConfig;
 import org.ywzj.rvp.config.RVP_LoiterConfigCache;
 import org.ywzj.rvp.network.RVP_Network;
@@ -210,9 +212,10 @@ public final class RVP_UavLoiterTickService {
         RVP_UavLoiterManager.persist(vehicle);
     }
 
-    /** 同步活跃盘旋圆到所有客户端，供战术地图渲染。 */
+    /** 局外仍共享普通世界的计划。局内只向实际控制席同步同阵营的盘旋圆。 */
     private static void syncLoiterStateToClients(MinecraftServer server) {
-        List<RVP_ClientLoiterState.LoiterCircle> circles = new java.util.ArrayList<>();
+        List<LoiterCircle> publicCircles = new java.util.ArrayList<>();
+        Map<AbstractVehicle, LoiterCircle> matchCircles = new java.util.IdentityHashMap<>();
         for (Map.Entry<UUID, MutableState> entry : RVP_UavLoiterManager.getAllInternal().entrySet()) {
             MutableState state = entry.getValue();
             if (!state.active) {
@@ -220,19 +223,44 @@ public final class RVP_UavLoiterTickService {
             }
             // 查找 UAV 所在维度
             AbstractVehicle uav = resolveVehicle(server, entry.getKey());
-            if (uav == null) {
+            if (uav == null || !(uav.level() instanceof ServerLevel level)) {
                 continue;
             }
-            ResourceLocation dim = uav.level().dimension().location();
-            circles.add(new RVP_ClientLoiterState.LoiterCircle(
-                    dim, state.centerX, state.centerZ, state.effectiveRadius, state.active, uav.getId()));
+            ResourceLocation dim = level.dimension().location();
+            LoiterCircle circle = new LoiterCircle(dim, state.centerX, state.centerZ, state.effectiveRadius, state.active, uav.getId());
+            // 同一服务器中主城及其他房间也不能拿到本局的坐标。
+            if (RVP_IffApi.findMatch(level) == null) publicCircles.add(circle);
+            else matchCircles.put(uav, circle);
         }
-        S2CLoiterStateSync msg = new S2CLoiterStateSync();
-        msg.circles = circles;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            S2CLoiterStateSync msg = new S2CLoiterStateSync();
+            msg.dimension = player.serverLevel().dimension().location();
+            // 读取与战术快照同源的对局及授权版本，空包也用于撤销之前的显示。
+            msg.scope = RVP_TacticalRevealSyncService.scope(player);
+            if (!msg.scope.managed()) {
+                msg.circles = publicCircles;
+            } else if (!matchCircles.isEmpty() && player.getVehicle() instanceof AbstractVehicle seat) {
+                // 只检查本车和与本车有明确关联的子车。
+                var target = matchCircles.containsKey(seat) ? seat : RVP_DeployableUavService.getLinkedChild(seat).orElse(null);
+                if (target != null && matchCircles.containsKey(target) && canReadMatchCircle(player, target)) {
+                    msg.circles = List.of(matchCircles.get(target));
+                }
+            }
             RVP_Network.CHANNEL.send(
                     net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> player), msg);
         }
+    }
+
+    /** 检查当前部署的观察者是否仍有权读取本车或已关联子车的盘旋计划。 */
+    public static boolean canReadMatchCircle(ServerPlayer player, AbstractVehicle target) {
+        if (target.level() != player.level() || !(player.getVehicle() instanceof AbstractVehicle seat)) return false;
+        // 必须在当前局具备接收资格，异方同车不能借座位取得地图坐标。
+        var viewer = RVP_IffApi.identityOf(player);
+        if (viewer == null || !viewer.canShareMarks() || !RVP_IffApi.relation(player, seat).friendly()) return false;
+        // 独立受控的子车可能已换边，不能仅凭原有的母车关联取得权限。
+        if (target != seat && (RVP_DeployableUavService.getLinkedChild(seat).orElse(null) != target
+                || !RVP_IffApi.relation(player, target).friendly())) return false;
+        return RVP_DeployableUavService.isLoiterControlOperator(player, seat, target);
     }
 
     /** 计算制导输出。 */

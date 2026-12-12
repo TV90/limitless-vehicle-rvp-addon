@@ -50,6 +50,14 @@ public final class RVP_CountermeasureEventHandler {
     }
 
     @SubscribeEvent
+    public static void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+            // 对局维度可能再次挂载，旧记录不能跟随维度名称复用。
+            org.ywzj.rvp.entity.gunner.ai.RVP_GunnerEngagementNet.clearLevel(level.dimension().location());
+        }
+    }
+
+    @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
             return;

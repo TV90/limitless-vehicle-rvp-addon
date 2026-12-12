@@ -9,6 +9,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Team;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -48,8 +50,15 @@ public final class RVP_MarkedTargetManager {
         return entity;
     }
 
-    /** 载具优先按驾驶员辨认，无驾驶员时按乘员辨认。 */
+    /** 局内只认权威身份。局外按驾驶员、乘员及原版队伍辨认。 */
     public static int classifyIff(Player viewer, Entity target) {
+        // 已接管但未知的实体不能再从驾驶员和记分板取得正面判定。
+        var relation = RVP_IffApi.managedRelation(viewer, target);
+        if (relation != null) return switch (relation) {
+            case OWN, FRIENDLY -> IFF_FRIENDLY;
+            case HOSTILE -> IFF_HOSTILE;
+            case UNKNOWN -> IFF_NEUTRAL;
+        };
         if (target instanceof AbstractVehicle vehicle) {
             var driver = vehicle.getDriver();
             if (driver != null) {
@@ -80,7 +89,10 @@ public final class RVP_MarkedTargetManager {
     /** 为本次扫描的实体追加标记，同一共享范围重复标记时更新有效期。 */
     public static void markEntity(ServerPlayer owner, Entity entity, long expireTick, boolean teamShare) {
         Entity target = markerTarget(entity);
+        // 跨局来源不可借助新的共享标记恢复可见。
+        if (target.level() != owner.level() || !RVP_IffApi.allowsContact(RVP_IffApi.findMatch(owner.serverLevel()), target)) return;
         Audience audience = Audience.from(owner, teamShare);
+        if (audience == null) return;
         LevelMarks marks = LEVEL_MARKS.computeIfAbsent(owner.serverLevel(), level -> new LevelMarks());
         marks.entities.put(new EntityMarkKey(audience.scope(), target.getUUID()),
                 new MarkedEntity(audience, expireTick));
@@ -89,6 +101,7 @@ public final class RVP_MarkedTargetManager {
     /** 每个共享范围保留最新的方块标记，其他阵营的标记各自独立。 */
     public static void markBlock(ServerPlayer owner, Vec3 pos, long expireTick, boolean teamShare) {
         Audience audience = Audience.from(owner, teamShare);
+        if (audience == null) return;
         LevelMarks marks = LEVEL_MARKS.computeIfAbsent(owner.serverLevel(), level -> new LevelMarks());
         marks.blocks.remove(audience.scope());
         marks.blocks.put(audience.scope(), new MarkedBlock(audience, pos, expireTick));
@@ -118,9 +131,12 @@ public final class RVP_MarkedTargetManager {
         long gameTime = level.getGameTime();
         Map<UUID, MarkedEntityEntry> entries = new LinkedHashMap<>();
         Entity ownTarget = markerTarget(viewer);
+        // 本批所有标记复用同一接收资格。
+        var match = RVP_IffApi.findMatch(level);
+        var identity = RVP_IffApi.identityOf(match, viewer);
         for (var entry : marks.entities.entrySet()) {
             MarkedEntity mark = entry.getValue();
-            if (mark.expireTick() <= gameTime || !mark.audience().includes(viewer)) {
+            if (mark.expireTick() <= gameTime || !mark.audience().includes(viewer, identity)) {
                 continue;
             }
             Entity markedEntity = level.getEntity(entry.getKey().targetId());
@@ -128,11 +144,15 @@ public final class RVP_MarkedTargetManager {
                 continue;
             }
             Entity target = markerTarget(markedEntity);
-            if (target == ownTarget || !target.isAlive() || entries.containsKey(target.getUUID())) {
+            if (target == ownTarget || !target.isAlive() || entries.containsKey(target.getUUID())
+                    || !RVP_IffApi.allowsContact(match, target)) {
                 continue;
             }
             Vec3 markerPos = new Vec3(target.getX(), target.getBoundingBox().maxY + 0.8, target.getZ());
-            entries.put(target.getUUID(), new MarkedEntityEntry(target.getId(), classifyIff(viewer, target), markerPos));
+            // 缴获后的目标按当前控制方分类，原标记不能覆盖友方显示。
+            int type = classifyIff(viewer, target);
+            if (identity != null && type == IFF_FRIENDLY) continue;
+            entries.put(target.getUUID(), new MarkedEntityEntry(target.getId(), type, markerPos));
         }
         return List.copyOf(entries.values());
     }
@@ -146,12 +166,22 @@ public final class RVP_MarkedTargetManager {
         }
         long gameTime = viewer.serverLevel().getGameTime();
         MarkedBlock latest = null;
+        // 个人标记与共享标记使用相同的对局校验。
+        var identity = RVP_IffApi.identityOf(viewer);
         for (MarkedBlock mark : marks.blocks.values()) {
-            if (mark.expireTick() > gameTime && mark.audience().includes(viewer)) {
+            if (mark.expireTick() > gameTime && mark.audience().includes(viewer, identity)) {
                 latest = mark;
             }
         }
         return latest == null ? null : new MarkedBlockEntry(latest.pos(), latest.audience().ownerName());
+    }
+
+    /** 换边、离局和断线时清除最后由此人写入的局内记录。阵亡不执行此操作。 */
+    public static void removeOwner(ServerLevel level, UUID owner) {
+        LevelMarks marks = LEVEL_MARKS.get(level);
+        if (marks == null) return;
+        marks.entities.values().removeIf(mark -> mark.audience().createdInMatchBy(owner));
+        marks.blocks.values().removeIf(mark -> mark.audience().createdInMatchBy(owner));
     }
 
     public static void clearLevel(ServerLevel level) {
@@ -169,23 +199,43 @@ public final class RVP_MarkedTargetManager {
         private final Map<AudienceScope, MarkedBlock> blocks = new LinkedHashMap<>();
     }
 
-    /** 有队时按队伍分组，个人标记按玩家 UUID 分组。 */
-    private record AudienceScope(@Nullable String teamName, @Nullable UUID privateOwner) {}
+    /**
+     * @param matchId 局内唯一标识，局外为空
+     * @param teamName 创建时的阵营或原版队名
+     * @param privateOwner 私人标记所属玩家，共享标记为空
+     */
+    private record AudienceScope(@Nullable UUID matchId, @Nullable String teamName, @Nullable UUID privateOwner) {}
 
     /** 标记者及标记创建时的共享范围。 */
     private record Audience(UUID ownerId, String ownerName, AudienceScope scope) {
-        static Audience from(ServerPlayer owner, boolean teamShare) {
-            Team team = teamShare ? owner.getTeam() : null;
-            AudienceScope scope = team == null
-                    ? new AudienceScope(null, owner.getUUID())
-                    : new AudienceScope(team.getName(), null);
+        static @Nullable Audience from(ServerPlayer owner, boolean teamShare) {
+            // 把创建时的阵营冻结在标记上，玩家死亡不会撤掉队友已有的标记。
+            var identity = RVP_IffApi.identityOf(owner);
+            AudienceScope scope;
+            if (identity != null) {
+                if (!identity.canShareMarks()) return null;
+                scope = new AudienceScope(identity.matchId(), identity.faction(), teamShare ? null : owner.getUUID());
+            } else {
+                Team team = teamShare ? owner.getTeam() : null;
+                scope = team == null ? new AudienceScope(null, null, owner.getUUID())
+                        : new AudienceScope(null, team.getName(), null);
+            }
             return new Audience(owner.getUUID(), owner.getGameProfile().getName(), scope);
         }
 
-        boolean includes(ServerPlayer viewer) {
-            if (ownerId.equals(viewer.getUUID())) {
-                return true;
+        boolean createdInMatchBy(UUID id) {
+            return scope.matchId() != null && ownerId.equals(id);
+        }
+
+        boolean includes(ServerPlayer viewer, @Nullable RVP_IffIdentity identity) {
+            if (identity != null) {
+                // 本人也先检查部署状态，待部署和跨局均不得通过。
+                return identity.canShareMarks() && identity.matchId().equals(scope.matchId())
+                        && identity.faction().equals(scope.teamName())
+                        && (scope.privateOwner() == null || scope.privateOwner().equals(viewer.getUUID()));
             }
+            if (scope.matchId() != null) return false;
+            if (ownerId.equals(viewer.getUUID())) return true;
             Team viewerTeam = viewer.getTeam();
             if (scope.teamName() == null || viewerTeam == null) {
                 return false;

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -84,6 +85,22 @@ class RVP_ApsRuntimeManagerTest {
         RVP_ProjectileSimulationBootstrap.write(Entity.class, vehicle, "passengers", ImmutableList.of(player(friendly)));
         assertTrue(org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player(friendly), vehicle));
         assertFalse(org.ywzj.rvp.ecm.RVP_EcmIff.isFriendlyVehicleFor(player(null), vehicle));
+    }
+
+    @Test
+    void standaloneRulesStillDistinguishNeutralAndFixedCrew() {
+        Carrier observer = carrier(null);
+        Carrier target = carrier(null);
+        // 独立环境无人车辆沿用中立限制，不能因无队伍而被自动认敌。
+        assertFalse(RVP_EcmIff.isHostileVehicle(observer, target));
+        assertFalse(RVP_EcmIff.isHostileIllumination(target, observer));
+        target.driver = gunner(RVP_EnumGunnerFaction.FRIENDLY);
+        // 离开对局后立即恢复原有固定阵营规则。
+        assertTrue(RVP_EcmIff.areVehiclesFriendly(observer, target));
+        assertFalse(RVP_EcmIff.isHostileVehicle(observer, target));
+        target.driver = gunner(RVP_EnumGunnerFaction.ENEMY);
+        assertTrue(RVP_EcmIff.isHostileVehicle(observer, target));
+        assertTrue(RVP_EcmIff.isHostileIllumination(target, observer));
     }
 
     @Test

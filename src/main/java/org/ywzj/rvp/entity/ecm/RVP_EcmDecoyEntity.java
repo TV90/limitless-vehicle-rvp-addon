@@ -14,6 +14,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.PlayMessages;
 import org.jetbrains.annotations.NotNull;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import org.ywzj.rvp.all.RVP_Entities;
 
 /**
@@ -43,6 +45,16 @@ public class RVP_EcmDecoyEntity extends Entity {
     /** NCTR 假标识机型名（仅服务端使用：雷达触点标签解析）。 */
     private String nctrName = "";
 
+    /** 服务端短期实体生成时的对局归属，独立存档为空，不向客户端下发阵营。 */
+    @org.jetbrains.annotations.Nullable
+    private RVP_IffIdentity sourceIdentity;
+
+    /** 向当前对局的身份提供器返回原始归属，载具转手后不重新计算。 */
+    @org.jetbrains.annotations.Nullable
+    public RVP_IffIdentity getSourceIdentity() {
+        return sourceIdentity;
+    }
+
     public RVP_EcmDecoyEntity(EntityType<?> type, Level level) {
         super(type, level);
         // 区块保活由每 tick EntityUtil.keepChunkLoaded 承担（同热焰弹 RVP_DecoyEntity）
@@ -55,6 +67,8 @@ public class RVP_EcmDecoyEntity extends Entity {
 
     /** 服务端生成后初始化：归属、NCTR 名、寿命、漂移速度向量。 */
     public void initDecoy(int ownerVehicleId, String nctrName, int lifetimeTicks, Vec3 driftVelocity) {
+        // 保存生成时的服务端身份，避免车辆被接管后改变既有对象归属。
+        sourceIdentity = RVP_IffApi.identityOf(level().getEntity(ownerVehicleId));
         this.ownerVehicleId = ownerVehicleId;
         this.nctrName = nctrName == null ? "" : nctrName;
         this.entityData.set(DATA_LIFETIME, Math.max(1, lifetimeTicks));

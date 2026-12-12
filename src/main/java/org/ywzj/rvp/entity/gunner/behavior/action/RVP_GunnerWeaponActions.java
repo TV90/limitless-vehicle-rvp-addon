@@ -6,6 +6,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerEngagementNet;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerFireControlPolicy;
@@ -65,6 +67,9 @@ public final class RVP_GunnerWeaponActions {
         if (vehicle == null || vehicle.level().isClientSide()) {
             return RVP_GunnerActionResult.INVALID;
         }
+        // 事务批准前重新读取当前身份，禁止旧候选在换边后继续生效。
+        var relation = RVP_IffApi.managedRelation(gunner, target);
+        if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) return RVP_GunnerActionResult.GATED;
         // 地面载具对地面载具的反击节拍：只对直接瞄准武器生效，导弹和发射架保持原冷却纪律。
         boolean groundDuel = isGroundDuelTarget(vehicle, target, launcher);
         if (groundDuel) {
@@ -251,8 +256,7 @@ public final class RVP_GunnerWeaponActions {
                 vehicle, target, profile.getEngagementNetCooldownTick());
         if (engagementWindowTick > 0L) {
             // 调用本项目组网表记录已进入本体发射链的目标，同时启动排斥窗口与 60 tick 限位窗口。
-            RVP_GunnerEngagementNet.markEngaged(vehicle.level(), gunner.getProfileFaction(), target,
-                    gunner, engagementWindowTick);
+            RVP_GunnerEngagementNet.markEngaged(gunner, target, engagementWindowTick);
         }
         return RVP_GunnerActionResult.DISPATCHED;
     }
@@ -383,6 +387,9 @@ public final class RVP_GunnerWeaponActions {
         if (gunner.getMissileCooldown() > 0) {
             return RVP_GunnerActionResult.GATED;
         }
+        // 延迟执行的行为同样需要已确认敌方。
+        var relation = RVP_IffApi.managedRelation(gunner, target);
+        if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) return RVP_GunnerActionResult.GATED;
         int index = findAntiRadiationWeaponIndex(weaponUnit);
         if (index < 0) {
             return RVP_GunnerActionResult.UNSUPPORTED;

@@ -41,6 +41,9 @@ import org.ywzj.rvp.client.gui.RadarEnabledTickHelper;
 import org.ywzj.rvp.client.state.RVP_ClientExternalRadarState;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
+import org.ywzj.rvp.network.S2CLoiterStateSync.LoiterCircle;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
 import org.ywzj.rvp.client.state.RVP_ClientHbmMissileState;
@@ -118,7 +121,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private static final int OWN_ICON_COLOR = 0xFF84D699;
     private static final int FRIEND_ICON_COLOR = 0xFF74C5FA;
     private static final int HOSTILE_ICON_COLOR = 0xFFFF9187;
-    private static final int NEUTRAL_ICON_COLOR = 0xFFE3CB85;
+    /** 战术地图及其他客户端显示共用的未知关系色。 */
+    public static final int NEUTRAL_ICON_COLOR = 0xFFE3CB85;
     private static final int UNMANNED_VEHICLE_ICON_COLOR = 0xFFE3CB85;
     private static final int GPS_ICON_COLOR = 0xFFF2CB75;
     private static final int LOITER_ICON_COLOR = FRIEND_ICON_COLOR;
@@ -763,6 +767,27 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void closeTransientMenus() {
         closeMapContextMenu();
         closeEntityContextMenu();
+    }
+
+    /** 旧对局留下的选中对象、位置和快捷操作不能在新身份下按复用的实体编号生效。 */
+    public void clearTacticalContacts() {
+        // 关闭持有旧坐标的菜单并取消尚未完成的交互。
+        closeTransientMenus();
+        clearPendingQuickFire();
+        clearRadarLockAssist();
+        selectedMarkerId = null;
+        selectedMarkerHit = null;
+        selectedRadarEntityId = null;
+        lastMapLeftClickEntityId = lastMapRightClickEntityId = Integer.MIN_VALUE;
+        lastRadarRowLeftClickEntityId = lastRadarRowRightClickEntityId = Integer.MIN_VALUE;
+        markerHits.clear();
+        tacticalRadarUnits.clear();
+        tacticalRadarVisibleIds.clear();
+        radarContactRows.clear();
+        trackedAmmoPositions.clear();
+        visibleTrackedAmmoIds.clear();
+        recentImpactCrosses.clear();
+        renderPositions.clear();
     }
 
     private void syncViewToPlayer(boolean force) {
@@ -1516,6 +1541,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     public static boolean isOwnAmmo(Entity player, AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
+        // 当前驾驶员不一定是历史事件发生时的操作者。
+        if (RVP_ClientIff.managed()) return RVP_ClientIff.relation(bullet) == RVP_EnumIffRelation.OWN;
         if (bullet.getOwner() == player) {
             return true;
         }
@@ -1646,6 +1673,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             if (RVP_RemoteAmmoVisualRenderer.isVisualOnlyRvpAmmo(entity)) {
                 continue;
             }
+            // 局内先画本地实体或已授权快照，随后收到的同编号远距实体不再补画。
+            if (entity instanceof RVP_BaseBullet && RVP_ClientIff.managed()
+                    && visibleTrackedAmmoIds.contains(entity.getId())) continue;
             if (!shouldShowEntityOnTacticalMap(player, playerVehicle, entity)) {
                 continue;
             }
@@ -1742,7 +1772,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         ResourceLocation dimension = mc.level.dimension().location();
         for (S2CRemoteAmmoSnapshot.Entry entry : RVP_ClientRemoteAmmoState.getEntries(dimension)) {
-            if (hasTrackedEntity(mc, entry.entityId())) {
+            // 局内只有本帧真实画出的同编号对象才算重复，不能因存在纯渲染替身丢掉授权坐标。
+            if (RVP_ClientIff.managed() ? visibleTrackedAmmoIds.contains(entry.entityId())
+                    : hasTrackedEntity(mc, entry.entityId())) {
                 continue;
             }
             if (!shouldShowRemoteAmmoOnTacticalMap(entry)) {
@@ -1783,6 +1815,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void refreshTacticalRadarContext() {
         tacticalRadarUnits.clear();
         tacticalRadarVisibleIds.clear();
+        // 徒步接收的已授权标记也能绘制，不能依赖本地是否存在座位。
+        tacticalRadarVisibleIds.addAll(RVP_ClientTacticalRevealState.getVisibleIds(currentLevelDimension()));
         WeaponUnit weaponUnit = localWeaponUnit();
         if (weaponUnit == null) {
             return;
@@ -1806,7 +1840,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         for (S2CExternalRadarSnapshot.Entry entry : currentExternalRadarEntries()) {
             tacticalRadarVisibleIds.add(entry.entityId());
         }
-        tacticalRadarVisibleIds.addAll(RVP_ClientTacticalRevealState.getVisibleIds(currentLevelDimension()));
     }
 
     private void renderRadarCoverage(GuiGraphics guiGraphics, float partialTick, boolean foreground) {
@@ -1953,12 +1986,16 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return;
         }
         if (mc.player.getVehicle() instanceof AbstractVehicle vehicle) {
-            drawVehicleMarker(guiGraphics, vehicle, OWN_ICON_COLOR, MarkerKind.OWN_VEHICLE);
+            // 已上车的个人图标保留，局内关系仍由当前控制方确认。
+            drawVehicleMarker(guiGraphics, vehicle, relationColorForVehicle(mc.player, vehicle), MarkerKind.OWN_VEHICLE);
         }
         for (Player player : mc.level.players()) {
             if (player.isSpectator() || player.getVehicle() instanceof AbstractVehicle) {
                 continue;
             }
+            // 原版追踪到实体不等于获得战术常显资格，局内徒步成员也要检查发现条件。
+            if (player != mc.player && RVP_ClientIff.managed()
+                    && !shouldShowEntityOnTacticalMap(mc.player, null, player)) continue;
             drawPlayerMarker(guiGraphics, player, relationColorForPlayer(mc.player, player));
             registerMarkerHit(player, MarkerKind.PLAYER, player.getX(), player.getY(), player.getZ(), 6, null);
         }
@@ -2066,11 +2103,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return;
         }
         ResourceLocation dim = mc.level.dimension().location();
-        List<RVP_ClientLoiterState.LoiterCircle> circles = RVP_ClientLoiterState.getCircles(dim);
+        List<LoiterCircle> circles = RVP_ClientLoiterState.getCircles(dim);
         if (circles.isEmpty()) {
             return;
         }
-        for (RVP_ClientLoiterState.LoiterCircle circle : circles) {
+        for (LoiterCircle circle : circles) {
             int sx = Mth.floor(worldToScreenX(circle.centerX()));
             int sy = Mth.floor(worldToScreenY(circle.centerZ()));
             float radius=(float)(circle.radius()/blocksPerPixel);
@@ -2555,7 +2592,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 }
                 int relationColor = relationColorForEntity(player, entity);
                 if (RVP_ClientRadarFriendlyFilter.hides(entity)
-                        || (RVP_ClientRadarFriendlyFilter.isEnabled() && isRealtimeVisibleRelation(relationColor))) {
+                        || (!RVP_ClientIff.managed() && RVP_ClientRadarFriendlyFilter.isEnabled()
+                        && isRealtimeVisibleRelation(relationColor))) {
                     continue;
                 }
                 Vec3 radarPos = radarUnit.worldRadarPosition();
@@ -2587,7 +2625,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             }
             Entity resolvedEntity = RVP_ExternalRadarLinkHelper.resolveClientEntity(entry.entityId());
             int relationColor;
-            if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN) {
+            // 局内只读取服务端关系，不使用本地驾驶员或未知阵营覆盖快照。
+            if (RVP_ClientIff.managed()) {
+                relationColor = relationColor(RVP_ClientIff.relation(entry.entityId()));
+            } else if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN) {
                 relationColor = OWN_ICON_COLOR;
             } else if (RVP_ClientRadarFriendlyFilter.isFriendly(entry)) {
                 relationColor = FRIEND_ICON_COLOR;
@@ -2608,7 +2649,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             } else {
                 relationColor = relationColorForAffiliation(entry.affiliation());
             }
-            if (RVP_ClientRadarFriendlyFilter.isEnabled() && isRealtimeVisibleRelation(relationColor)) {
+            if (RVP_ClientIff.managed() ? RVP_ClientRadarFriendlyFilter.hides(entry)
+                    : RVP_ClientRadarFriendlyFilter.isEnabled() && isRealtimeVisibleRelation(relationColor)) {
                 continue;
             }
             // 调用本项目外置雷达插值/外推入口，列表和 HUD 共用显示位置。
@@ -3450,7 +3492,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         RVP_MapIconTexture.blitIcon(guiGraphics, icon, centerX, centerY, actualSize, color, rotate, yaw, tint);
     }
 
+    /** 局内四态仅在绘制边界映射为颜色，未知不授予友方常显。 */
+    private static int relationColor(RVP_EnumIffRelation relation) {
+        return switch (relation) {
+            case OWN -> OWN_ICON_COLOR;
+            case FRIENDLY -> FRIEND_ICON_COLOR;
+            case HOSTILE -> HOSTILE_ICON_COLOR;
+            case UNKNOWN -> NEUTRAL_ICON_COLOR;
+        };
+    }
+
     public static int relationColorForVehicle(@Nullable LocalPlayer player, AbstractVehicle vehicle) {
+        // 车辆按当前控制方显示，独立环境继续使用乘员和 Gunner 语义。
+        if (RVP_ClientIff.managed()) return relationColor(RVP_ClientIff.relation(vehicle));
         if (player == null) {
             return FRIEND_ICON_COLOR;
         }
@@ -3491,6 +3545,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     public static int relationColorForPlayer(@Nullable LocalPlayer player, Player target) {
+        // 局内缺少目标的已确认记录时保留未知。
+        if (RVP_ClientIff.managed()) return relationColor(RVP_ClientIff.relation(target));
         if (player == null) {
             return FRIEND_ICON_COLOR;
         }
@@ -3501,6 +3557,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     public static int relationColorForBullet(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
+        // 局内只按历史归属分类。
+        if (RVP_ClientIff.managed()) return relationColor(RVP_ClientIff.relation(bullet));
         if (player == null) {
             return FRIEND_ICON_COLOR;
         }
@@ -3527,6 +3585,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
      */
     public static int relationColorForBaseAmmo(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle,
                                                AmmoEntity ammo) {
+        // 本体与 RVP 的事件来源均依赖服务器确认。
+        if (RVP_ClientIff.managed()) return relationColor(RVP_ClientIff.relation(ammo));
         if (player == null || ammo == null) {
             return FRIEND_ICON_COLOR;
         }
@@ -3561,6 +3621,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private boolean shouldShowEntityOnTacticalMap(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle, Entity entity) {
+        // 跨图加载中的空状态不能获得默认可见性。探测与揭示集合在本帧已合并。
+        if (RVP_ClientIff.managed()) {
+            return player != null && entity != null && entity.level() == player.level()
+                    && (RVP_ClientIff.relation(entity).friendly() || tacticalRadarVisibleIds.contains(entity.getId())
+                    || entity instanceof RVP_BaseBullet && RVP_ClientRemoteAmmoState.hasAuthorizedPosition(
+                            entity.level().dimension().location(), entity.getId()));
+        }
         if (player == null || entity == null) {
             return true;
         }
@@ -3579,6 +3646,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private boolean shouldShowRemoteAmmoOnTacticalMap(S2CRemoteAmmoSnapshot.Entry entry) {
+        // 局内本集合只含服务端已授权的战术位置，含继承的可见性，不属于 HBM 传感器代理。
+        if (RVP_ClientIff.managed()) return true;
         if (entry.affiliation() == S2CRemoteAmmoSnapshot.Affiliation.OWN
                 || entry.affiliation() == S2CRemoteAmmoSnapshot.Affiliation.FRIEND) {
             return true;
@@ -3598,6 +3667,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     public static int relationColorForEntity(@Nullable LocalPlayer player, @Nullable Entity entity) {
+        // 独立士兵和特殊代理也不能按固定阵营覆盖局内身份。
+        if (RVP_ClientIff.managed()) return relationColor(RVP_ClientIff.relation(entity));
         if (player == null || entity == null) {
             return FRIEND_ICON_COLOR;
         }
@@ -3826,7 +3897,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return 0;
         }
         int color = relationColorForBullet(player, playerVehicle, bullet);
-        if (isRealtimeVisibleRelation(color)) {
+        // 受管时必须有已确认的常显关系，不能由颜色反推权限。
+        if (RVP_ClientIff.managed() ? RVP_ClientIff.relation(bullet).friendly()
+                || RVP_ClientRemoteAmmoState.hasAuthorizedPosition(bullet.level().dimension().location(), bullet.getId())
+                : isRealtimeVisibleRelation(color)) {
             return color;
         }
         if (radarVisibleIds != null && radarVisibleIds.contains(bullet.getId())) {
@@ -3851,7 +3925,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return 0;
         }
         int color = relationColorForBaseAmmo(player, playerVehicle, ammo);
-        if (isRealtimeVisibleRelation(color)) {
+        // 本体对象与 RVP 使用相同的常显权限。
+        if (RVP_ClientIff.managed() ? RVP_ClientIff.relation(ammo).friendly() : isRealtimeVisibleRelation(color)) {
             return color;
         }
         if (radarVisibleIds != null && radarVisibleIds.contains(ammo.getId())) {
@@ -3869,6 +3944,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             case OWN -> OWN_ICON_COLOR;
             case FRIEND -> FRIEND_ICON_COLOR;
             case HOSTILE -> HOSTILE_ICON_COLOR;
+            case UNKNOWN -> NEUTRAL_ICON_COLOR;
         };
     }
 
@@ -4021,6 +4097,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private Vec3 getMarkerTargetPos(Entity entity) {
+        // 获得对象当前位置不代表可以读取其私人目标点。
+        if (RVP_ClientIff.managed() && RVP_ClientIff.relation(entity) != RVP_EnumIffRelation.OWN) return null;
         if (entity instanceof RVP_BaseBullet bullet) {
             Minecraft mc = Minecraft.getInstance();
             ResourceLocation dimension = mc.level != null ? mc.level.dimension().location() : null;
@@ -4091,7 +4169,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         var player = Minecraft.getInstance().player;
         // 本车和已确认的友军直接显示本地化车名；其他目标仍沿用传感器的识别结果。
         if (entity instanceof AbstractVehicle vehicle && player != null
-                && isRealtimeVisibleRelation(relationColorForVehicle(player, vehicle))) {
+                && (RVP_ClientIff.managed() ? RVP_ClientIff.relation(vehicle).friendly()
+                : isRealtimeVisibleRelation(relationColorForVehicle(player, vehicle)))) {
             return vehicle.getDisplayName();
         }
         if (entity instanceof RVP_BaseBullet bullet) {

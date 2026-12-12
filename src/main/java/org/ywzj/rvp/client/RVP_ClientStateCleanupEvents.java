@@ -8,9 +8,8 @@ import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.RVP_CustomMountRenderLogic;
 import org.ywzj.rvp.client.shader.RVP_EodasRenderer;
-import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
-import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.visual.vehicle.RVP_MuzzleSmokeEmitter;
 import org.ywzj.rvp.event.RVP_StateCleanupEvents;
@@ -33,6 +32,8 @@ public final class RVP_ClientStateCleanupEvents {
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
+            // 切世界后仍保留连接身份版本，防止旧包重新填入缓存。
+            RVP_ClientIff.onUnload(event.getLevel());
             // 客户端维度切换也会触发 Unload，这里只清客户端自己的实体级缓存；
             // 共享侧表（GPS/空爆测距等）留到真正断线/退出世界再清，避免误删用户设置。
             clearClientLevelCaches();
@@ -43,6 +44,8 @@ public final class RVP_ClientStateCleanupEvents {
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         // 退出连接后恢复默认公式，维度切换时继续使用当前服务端下发的设置。
         RVP_OpticalConfidenceRuntime.setClient(RVP_OpticalConfidenceFormula.DEFAULT);
+        // 只有退出连接时才允许从较低的版本重新接收。
+        RVP_ClientIff.disconnect();
         clearClientLevelCaches();
         // 断线/退出世界：单人模式与集成服务端同 JVM，一并清掉共享运行期侧表。
         RVP_StateCleanupEvents.clearAll();
@@ -60,7 +63,5 @@ public final class RVP_ClientStateCleanupEvents {
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。
         RVP_ClientEvents.clearRadarSnapshots();
         org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.clear();
-        RVP_ClientMarkedBlockState.clear();
-        RVP_ClientTacticalRevealState.clear();
     }
 }

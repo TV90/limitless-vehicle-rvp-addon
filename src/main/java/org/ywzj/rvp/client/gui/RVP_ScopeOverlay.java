@@ -29,6 +29,7 @@ import org.ywzj.rvp.client.state.RVP_ClientFocusLock;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_FocusLockAim;
 import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.network.S2CExternalRadarSnapshot;
@@ -1136,7 +1137,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
 
     private static void alliesInfo(GuiGraphics guiGraphics, RadarUnit.DetectedObject detectedObject) {
         if (RVP_ClientRadarFriendlyFilter.isFriendly(detectedObject.entity)) {
-            Team team = detectedObject.entity.getTeam();
+            // 局内沿用友军默认色，不让记分板颜色覆盖权威关系。
+            Team team = RVP_ClientIff.managed() ? null : detectedObject.entity.getTeam();
             Integer teamColor = team == null ? null : team.getColor().getColor();
             guiGraphics.hLine(-6, 6, -11, teamColor == null ? Color.GREEN : 0xFF000000 | teamColor);
         }

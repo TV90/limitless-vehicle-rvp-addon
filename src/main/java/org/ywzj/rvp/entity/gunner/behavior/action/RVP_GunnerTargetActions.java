@@ -2,6 +2,8 @@ package org.ywzj.rvp.entity.gunner.behavior.action;
 
 import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerEngagementNet;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfile;
@@ -13,6 +15,11 @@ public final class RVP_GunnerTargetActions {
 
     /** 提交权威目标，并在真正切换目标时登记组网排斥窗口。 */
     public RVP_GunnerActionResult commit(RVP_GunnerBehaviorContext context, @Nullable Entity target) {
+        if (target != null) {
+            // 目标在两次扫描间可能被缴获，提交时按实时关系清除失效对象。
+            var relation = RVP_IffApi.managedRelation(context.gunner(), target);
+            if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) target = null;
+        }
         if (target != null) {
             markEngagementNetOnTrack(context.gunner(), context.vehicle(), target, context.profile());
         }
@@ -31,7 +38,7 @@ public final class RVP_GunnerTargetActions {
                 vehicle, target, profile.getEngagementNetCooldownTick());
         if (windowTick > 0L) {
             // 调用组网侧表登记新跟踪目标，防止同阵营 Gunner 重复占用目标。
-            RVP_GunnerEngagementNet.markTracked(vehicle.level(), gunner.getProfileFaction(), target, windowTick);
+            RVP_GunnerEngagementNet.markTracked(gunner, target, windowTick);
         }
     }
 }

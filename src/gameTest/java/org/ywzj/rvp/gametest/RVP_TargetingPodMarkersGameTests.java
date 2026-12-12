@@ -17,6 +17,9 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
+import org.ywzj.rvp.iff.RVP_TacticalVisibility;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.rvp.weapon.core.RVP_TargetingPodWeapon;
@@ -85,7 +88,7 @@ public class RVP_TargetingPodMarkersGameTests {
 
     /** 用实际吊舱射击入口扫描近距离的玩家和生物，并验证网络快照携带世界坐标。 */
     @GameTest(template = "empty", batch = "rvp_targeting_pod")
-    public static void entityScanIncludesPlayerAndMobPositions(GameTestHelper helper) throws ReflectiveOperationException {
+    public static void entityScanIncludesPlayerAndMobPositions(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         var owner = player(level, "rvp_pod_scanner");
         Vec3 start = Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO)).add(0, 5, 0);
@@ -114,9 +117,8 @@ public class RVP_TargetingPodMarkersGameTests {
             aim.direction = Vec2.ZERO;
             helper.assertTrue(weapon.shoot(List.of(aim), owner), "实体吊舱未执行扫描");
 
-            var snapshotBuilder = RVP_TacticalRevealSyncService.class.getDeclaredMethod("buildSnapshot", ServerPlayer.class);
-            snapshotBuilder.setAccessible(true);
-            var snapshot = (S2CTacticalRevealSnapshot) snapshotBuilder.invoke(null, owner);
+            // 直接构造真实服务端快照，不依赖私有方法签名。
+            var snapshot = RVP_TacticalRevealSyncService.buildSnapshot(owner);
             var buffer = new FriendlyByteBuf(Unpooled.buffer());
             try {
                 S2CTacticalRevealSnapshot.encode(snapshot, buffer);
@@ -195,6 +197,67 @@ public class RVP_TargetingPodMarkersGameTests {
             driver.close();
             target.discard();
             source.discard();
+        }
+        helper.succeed();
+    }
+
+    /** 同一原版队伍中的敌对方不得读取标记，死亡与换边的清理时机不同。 */
+    @GameTest(template = "empty", batch = "rvp_targeting_pod")
+    public static void matchMarksAndViewerScope(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var owner = player(level, "iff_owner");
+        var ally = player(level, "iff_ally");
+        var enemy = player(level, "iff_enemy");
+        var board = level.getScoreboard();
+        var same = board.addPlayerTeam("iff_opposite");
+        var pos = helper.absoluteVec(new Vec3(0.5, 3, 0.5));
+        var target = RVP_MissileAlertGameTests.spawnTargetVehicle(level, pos);
+        long until = level.getGameTime() + 30;
+        try (var iff = new RVP_TestIff()) {
+            board.addPlayerToTeam(owner.getScoreboardName(), same);
+            board.addPlayerToTeam(enemy.getScoreboardName(), same);
+            // 同局同阵营无原版同队。敌对方与标记者反而原版同队。
+            iff.assign(owner, "A");
+            iff.assign(ally, "A");
+            iff.assign(enemy, "B");
+            helper.assertTrue(RVP_IffApi.relation(owner, ally) == RVP_EnumIffRelation.FRIENDLY
+                    && RVP_IffApi.relation(owner, enemy) == RVP_EnumIffRelation.HOSTILE, "阵营被原版队伍覆盖");
+            helper.assertTrue(RVP_IffApi.relation(owner, target) == RVP_EnumIffRelation.UNKNOWN
+                    && !RVP_TacticalVisibility.canSee(ally, target), "未知直接取得常显权限");
+            iff.assign(target, "B");
+            // 未追踪、未揭示的敌车没有位置和敌方编号。
+            var before = RVP_TacticalRevealSyncService.buildSnapshot(ally);
+            helper.assertTrue(before.hostileEntityIds.isEmpty() && !RVP_TacticalVisibility.canSee(ally, target), "未授权敌车泄漏");
+            RVP_MarkedTargetManager.markEntity(owner, target, until, true);
+            RVP_MarkedTargetManager.markBlock(owner, pos, until, true);
+            var shown = RVP_TacticalRevealSyncService.buildSnapshot(ally);
+            helper.assertTrue(shown.scope.matchId().equals(iff.matchId()) && shown.markedEntries.size() == 1
+                    && shown.hostileEntityIds.contains(target.getId()) && RVP_TacticalVisibility.canSee(ally, target),
+                    "已授权对象未出现在真实快照中");
+            helper.assertTrue(pos.equals(blockPos(ally)) && blockPos(enemy) == null
+                    && RVP_MarkedTargetManager.getMarkedEntityEntries(enemy).isEmpty(), "共享范围错误");
+            // 个体私有坐标不得覆盖同阵营的共享范围。
+            var personal = pos.add(1, 0, 0);
+            RVP_MarkedTargetManager.markBlock(owner, personal, until, false);
+            helper.assertTrue(personal.equals(blockPos(owner)) && pos.equals(blockPos(ally)), "个人标记越权");
+            iff.assign(owner, "A", false);
+            helper.assertTrue(blockPos(owner) == null && pos.equals(blockPos(ally)), "阵亡清理影响队友");
+            iff.assign(ally, "A", false);
+            var revoked = RVP_TacticalRevealSyncService.buildSnapshot(ally);
+            helper.assertTrue(revoked.scope.version() > shown.scope.version() && revoked.markedEntries.isEmpty()
+                    && blockPos(ally) == null && !RVP_TacticalVisibility.canSee(ally, target), "待部署仍有旧权限");
+            iff.assign(ally, "A");
+            iff.assign(target, "A");
+            helper.assertTrue(RVP_MarkedTargetManager.getMarkedEntityEntries(ally).isEmpty()
+                    && RVP_IffApi.relation(ally, target).friendly(), "缴获后继续显示敌方标记");
+            RVP_MarkedTargetManager.removeOwner(level, owner.getUUID());
+            iff.assign(owner, "B");
+            helper.assertTrue(blockPos(ally) == null && blockPos(owner) == null, "换边残留标记");
+        } finally {
+            // 仅清理本例的标记者与原版测试队伍。
+            RVP_MarkedTargetManager.removeOwner(level, owner.getUUID());
+            board.removePlayerTeam(same);
+            target.discard();
         }
         helper.succeed();
     }

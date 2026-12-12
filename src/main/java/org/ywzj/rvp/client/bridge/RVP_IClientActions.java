@@ -1,11 +1,19 @@
 package org.ywzj.rvp.client.bridge;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 公共弹体可安全调用的客户端动作接口；服务端实现不引用任何纯客户端类型。 */
 public interface RVP_IClientActions {
+
+    /** 仅查询当前观察者的对局快照；专服与独立存档均不接管。 */
+    default @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {
+        return null;
+    }
+
     /** 查找含远距显示代理的红外候选；专用服务端返回 null。 */
     @org.jetbrains.annotations.Nullable
     net.minecraft.world.entity.Entity findInfraredTarget(org.ywzj.vehicle.vehicle.part.WeaponUnit station, float halfAngle);

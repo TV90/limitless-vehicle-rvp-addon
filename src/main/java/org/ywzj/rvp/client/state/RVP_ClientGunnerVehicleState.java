@@ -12,34 +12,24 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * 客户端侧表：远程 Gunner 载具的阵营 / 航向缓存（按 entityId）。
- *
- * <p>替代被删 {@code AbstractVehicleGunnerDataMixin} 注入到远程实体上的
- * {@code rvpRemoteFaction} / 航向字段。数据经 {@link S2CGunnerVehicleSync} 定期推送。</p>
- */
+/** 远距 Gunner 载具航向同步，只有独立环境读取配置阵营。 */
 public final class RVP_ClientGunnerVehicleState {
-
-    private record Entry(float yRot, float xRot, RVP_EnumGunnerFaction faction) {}
-
+    /** 阵营缓存所属维度。 */
     @Nullable
     private static ResourceLocation dimension;
-    private static final Map<Integer, Entry> ENTRIES = new LinkedHashMap<>();
+    /** 仅保留独立环境已加载实体的配置阵营。 */
+    private static final Map<Integer, RVP_EnumGunnerFaction> ENTRIES = new LinkedHashMap<>();
 
     private RVP_ClientGunnerVehicleState() {}
 
     public static void applySnapshot(S2CGunnerVehicleSync msg) {
+        var level = Minecraft.getInstance().level;
+        // 局内只应用本批航向，阵营从观察者战术快照读取。
+        if (!RVP_ClientIff.accept(level, msg.dimension, msg.scope)) return;
         dimension = msg.dimension;
         ENTRIES.clear();
         for (S2CGunnerVehicleSync.Entry entry : msg.entries) {
-            ENTRIES.put(entry.entityId(), new Entry(entry.yRot(), entry.xRot(), entry.faction()));
-        }
-        // 航向应用到已加载的远程实体（remoteTick 为空操作，应用一次即可保持）
-        Level level = Minecraft.getInstance().level;
-        if (level == null) {
-            return;
-        }
-        for (S2CGunnerVehicleSync.Entry entry : msg.entries) {
+            if (!msg.scope.managed()) ENTRIES.put(entry.entityId(), entry.faction());
             Entity entity = level.getEntity(entry.entityId());
             if (entity instanceof AbstractVehicle vehicle) {
                 vehicle.setYRot(entry.yRot());
@@ -55,8 +45,7 @@ public final class RVP_ClientGunnerVehicleState {
      */
     @Nullable
     public static RVP_EnumGunnerFaction getFaction(AbstractVehicle vehicle) {
-        Entry entry = ENTRIES.get(vehicle.getId());
-        return entry == null ? null : entry.faction();
+        return ENTRIES.get(vehicle.getId());
     }
 
     public static void clientTick() {

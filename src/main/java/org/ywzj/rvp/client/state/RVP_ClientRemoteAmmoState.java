@@ -1,6 +1,7 @@
 package org.ywzj.rvp.client.state;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -24,8 +25,14 @@ public final class RVP_ClientRemoteAmmoState {
     private RVP_ClientRemoteAmmoState() {}
 
     public static void applySnapshot(S2CRemoteAmmoSnapshot msg) {
-        Minecraft mc = Minecraft.getInstance();
-        long gameTime = mc.level != null ? mc.level.getGameTime() : 0L;
+        ClientLevel level = Minecraft.getInstance().level;
+        // 读取同一世界的时钟及接收权限。
+        if (level != null) applySnapshot(level, level.getGameTime(), msg);
+    }
+
+    static void applySnapshot(ClientLevel level, long gameTime, S2CRemoteAmmoSnapshot msg) {
+        // 只在同一身份下延续远距位置插值。
+        if (!RVP_ClientIff.accept(level, msg.dimension, msg.scope)) return;
         if (!msg.dimension.equals(dimension) || gameTime < snapshotGameTime) {
             // 调用本类清理入口，防止切维度或时间回退后沿用旧弹体轨迹。
             clear();
@@ -55,6 +62,12 @@ public final class RVP_ClientRemoteAmmoState {
         }
         // 调用本类位置过渡，复用 Minecraft 线性插值并把进度限定在当前样本区间。
         return transition.positionAt(mc.level.getGameTime() + Mth.clamp(partialTick, 0.0f, 1.0f));
+    }
+
+    /** 仅局内的远距战术快照已经按观察者过滤。独立存档和纯渲染代理不能据此获得显示权限。 */
+    public static boolean hasAuthorizedPosition(ResourceLocation currentDimension, int entityId) {
+        // 读取当前身份已接受的包，避免对派生授权重复套用客户端探测条件。
+        return RVP_ClientIff.managed() && getEntry(currentDimension, entityId) != null;
     }
 
     public static Collection<S2CRemoteAmmoSnapshot.Entry> getEntries(@Nullable ResourceLocation currentDimension) {

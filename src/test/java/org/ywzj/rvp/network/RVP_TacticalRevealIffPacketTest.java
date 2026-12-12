@@ -11,6 +11,11 @@ import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
 
 import java.util.List;
+import java.util.UUID;
+import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,7 +52,59 @@ class RVP_TacticalRevealIffPacketTest {
             assertFalse(RVP_ClientTacticalRevealState.isFriendlyContact(viewer, remoteVehicle));
         } finally {
             buffer.release();
-            RVP_ClientTacticalRevealState.clear();
+            RVP_ClientIff.disconnect();
+        }
+    }
+
+    @Test
+    void allMapPacketsCarryObserverScopeAndUnknown() {
+        initialize();
+        var scope = new RVP_IffScope(UUID.randomUUID(), 912);
+        var msg = new S2CTacticalRevealSnapshot();
+        msg.scope = scope;
+        msg.ownEntityIds = List.of(1, 2);
+        msg.friendlyEntityIds = List.of(3);
+        msg.hostileEntityIds = List.of(4);
+        var remote = new S2CRemoteAmmoSnapshot();
+        remote.scope = scope;
+        remote.entries = List.of(new S2CRemoteAmmoSnapshot.Entry(5, null, "test", RVP_EnumWeaponKind.MISSILE,
+                S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN, false, 0, 0, 0, 0, 0, null));
+        var proxy = new S2CHbmMissileSnapshot();
+        proxy.scope = scope;
+        proxy.entries = List.of(new S2CHbmMissileSnapshot.Entry(6, S2CHbmMissileSnapshot.Affiliation.UNKNOWN,
+                1, 2, 3, 0, 0, 0, 0, Vec3.ZERO));
+        var block = new S2CMarkedBlockSync();
+        block.scope = scope;
+        var external = new S2CExternalRadarSnapshot();
+        external.scope = scope;
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            // 连续编解码以发现前后两个包的字段边界或枚举不一致。
+            S2CTacticalRevealSnapshot.encode(msg, buffer);
+            S2CRemoteAmmoSnapshot.encode(remote, buffer);
+            S2CHbmMissileSnapshot.encode(proxy, buffer);
+            S2CMarkedBlockSync.encode(block, buffer);
+            S2CExternalRadarSnapshot.encode(external, buffer);
+            var snapshot = S2CTacticalRevealSnapshot.decode(buffer);
+            assertEquals(scope, snapshot.scope);
+            assertEquals(msg.ownEntityIds, snapshot.ownEntityIds);
+            assertEquals(msg.hostileEntityIds, snapshot.hostileEntityIds);
+            var decodedRemote = S2CRemoteAmmoSnapshot.decode(buffer);
+            assertEquals(scope, decodedRemote.scope);
+            assertEquals(remote.entries, decodedRemote.entries);
+            var decodedProxy = S2CHbmMissileSnapshot.decode(buffer);
+            assertEquals(scope, decodedProxy.scope);
+            assertEquals(proxy.entries, decodedProxy.entries);
+            assertEquals(scope, S2CMarkedBlockSync.decode(buffer).scope);
+            assertEquals(scope, S2CExternalRadarSnapshot.decode(buffer).scope);
+            assertEquals(0, buffer.readableBytes());
+            // 伪造超大计数，必须在申请内存前拒绝。
+            buffer.writeResourceLocation(msg.dimension);
+            scope.write(buffer);
+            buffer.writeVarInt(Integer.MAX_VALUE);
+            assertThrows(io.netty.handler.codec.DecoderException.class, () -> S2CTacticalRevealSnapshot.decode(buffer));
+        } finally {
+            buffer.release();
         }
     }
 }

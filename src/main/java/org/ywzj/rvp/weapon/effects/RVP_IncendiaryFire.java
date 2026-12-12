@@ -54,10 +54,10 @@ public final class RVP_IncendiaryFire {
     }
 
     /** 从已经通过直击判定的目标开始燃烧。生物无受击盒锚点。 */
-    public static void tryIgnite(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
+    public static void tryIgnite(Entity target, @Nullable Entity shooter, @Nullable Entity direct, RVP_IncendiaryData config,
                                  RVP_DamageFactor damageFactor, @Nullable HitboxDamageResult hitbox,
                                  @Nullable Vec3 segmentStart, @Nullable Vec3 segmentEnd) {
-        Burning fire = beginBurn(target, shooter, config, damageFactor);
+        Burning fire = beginBurn(target, shooter, direct, config, damageFactor);
         if (fire == null) return;
         if (target instanceof AbstractVehicle vehicle && segmentStart != null && segmentEnd != null) {
             String bone = hitbox == null ? null : hitbox.hitBoneName();
@@ -72,10 +72,10 @@ public final class RVP_IncendiaryFire {
     }
 
     /** 地面接触共用已有燃烧进度，只在新一轮开始时增加车底或生物火焰。 */
-    public static boolean tryIgniteFromGround(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
+    public static boolean tryIgniteFromGround(Entity target, @Nullable Entity shooter, @Nullable Entity direct, RVP_IncendiaryData config,
                                               @Nullable RVP_DamageFactor damageFactor) {
         if (isBurning(target)) return true;
-        Burning fire = beginBurn(target, shooter, config, damageFactor);
+        Burning fire = beginBurn(target, shooter, direct, config, damageFactor);
         if (fire == null) return false;
         if (target instanceof AbstractVehicle) {
             fire.groundFlames = true;
@@ -86,7 +86,7 @@ public final class RVP_IncendiaryFire {
     }
 
     @Nullable
-    private static Burning beginBurn(Entity target, @Nullable Entity shooter, RVP_IncendiaryData config,
+    private static Burning beginBurn(Entity target, @Nullable Entity shooter, @Nullable Entity direct, RVP_IncendiaryData config,
                                       @Nullable RVP_DamageFactor damageFactor) {
         if (!(target.level() instanceof ServerLevel level) || cannotBurn(target)
                 || config.getDurationTicks() < DAMAGE_INTERVAL || config.getTotalDamage() <= 0f
@@ -100,7 +100,7 @@ public final class RVP_IncendiaryFire {
         }
         Map<UUID, Burning> fires = ACTIVE.computeIfAbsent(level, key -> new HashMap<>());
         return fires.computeIfAbsent(target.getUUID(), key ->
-                new Burning(level.getGameTime(), config.getDurationTicks(), pulseDamage, shooter));
+                new Burning(level.getGameTime(), config.getDurationTicks(), pulseDamage, shooter, direct));
     }
 
     /** 服务端维修流程用此状态降低当下的工作速度。 */
@@ -162,7 +162,7 @@ public final class RVP_IncendiaryFire {
 
     private static void damage(ServerLevel level, Entity target, Burning fire) {
         DamageSource source = new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
-                .getHolderOrThrow(DAMAGE_TYPE), null, fire.shooter);
+                .getHolderOrThrow(DAMAGE_TYPE), fire.direct, fire.shooter);
         if (!(target instanceof AbstractVehicle vehicle)) {
             EntityUtil.hurt(source, target, fire.pulseDamage);
             return;
@@ -186,7 +186,7 @@ public final class RVP_IncendiaryFire {
                     }
                     hitbox = hitboxes.resolveHitboxDamage(vehicle, new RVP_NamedVehicleObbs.Hit(box, box.center(), 0));
                 }
-                hitboxes.tryDestroyBoneModules(vehicle, hitbox, moduleDamage, fire.shooter, true, moduleDamage);
+                hitboxes.tryDestroyBoneModules(vehicle, hitbox, moduleDamage, fire.shooter, true, moduleDamage, source);
             }
         }
         // 调用命中展板出口，地面火场和穿燃弹共用此处的实际扣血。
@@ -256,17 +256,21 @@ public final class RVP_IncendiaryFire {
         final int duration;
         final float pulseDamage;
         @Nullable final Entity shooter;
+        /** 与通知接收人分离的首个对局事件，生命周期限于本次持续效果。 */
+        @Nullable final Entity direct;
         final Map<RVP_NamedVehicleObbs.Key, Integer> vehicleFlames = new HashMap<>();
         final Map<String, ModuleHit> moduleHits = new HashMap<>();
         int bodyFlames;
         /** 地面接触产生的车底火焰。 */
         boolean groundFlames;
 
-        Burning(long startTick, int duration, float pulseDamage, @Nullable Entity shooter) {
+        Burning(long startTick, int duration, float pulseDamage, @Nullable Entity shooter, @Nullable Entity direct) {
             this.startTick = startTick;
             this.duration = duration;
             this.pulseDamage = pulseDamage;
             this.shooter = shooter;
+            // 局外保持原有伤害来源，局内保留首次生效时的归属。
+            this.direct = org.ywzj.rvp.iff.api.RVP_IffApi.identityOf(direct) == null ? null : direct;
         }
     }
 }

@@ -4,6 +4,9 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.client.particle.RVP_MchrSmokeParticle;
 import org.ywzj.rvp.client.particle.RVP_ParticleProjectileEmitter;
 import org.ywzj.rvp.client.firesupport.RVP_ClientFireSupportState;
@@ -23,6 +26,20 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+
+    @Override
+    public @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {
+        // 只有本人及已确认的本人对象能借用观察者的关系，禁止从本地名单推断两个旁人的阵营。
+        if (!RVP_ClientIff.managed()) return null;
+        var client = Minecraft.getInstance();
+        var player = client == null ? null : client.player;
+        if (player == null || target == null || target.level() != player.level()) return RVP_EnumIffRelation.UNKNOWN;
+        if (observer == player || RVP_ClientIff.relation(observer) == RVP_EnumIffRelation.OWN) {
+            return RVP_ClientIff.relation(target);
+        }
+        return RVP_EnumIffRelation.UNKNOWN;
+    }
+
     @Override
     public net.minecraft.world.entity.Entity findInfraredTarget(
             org.ywzj.vehicle.vehicle.part.WeaponUnit station, float halfAngle) {

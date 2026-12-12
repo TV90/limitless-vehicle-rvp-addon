@@ -2,6 +2,7 @@ package org.ywzj.rvp.entity.gunner.behavior.runtime;
 
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.flight.RVP_GunnerFlightAdapter;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerDebugMonitor;
@@ -59,10 +60,18 @@ public final class RVP_GunnerBehaviorManager {
                 gunner, vehicle, profile, profileId, profiles.getGeneration());
         RVP_GunnerBehaviorRuntime runtime = gunner.getBehaviorRuntime();
         if (runtime.requiresExit(context)) {
-            // Profile/资源代次/载具变化时先释放旧计划的锁、制导与补给租约。
+            // 对局身份、档案或载具变化时先释放旧方计划，不能把原目标保留到新方。
             exitBehaviors(gunner, runtime, runtime.previousPlan());
             cleanup(gunner, runtime.previousVehicle(), runtime.previousWeaponUnit());
             runtime.clear();
+            context = context.withTarget(null);
+        } else if (context.target() != null) {
+            // 两次扫描之间目标也会换边，下一次决策开始前先撤销失效引用。
+            var relation = context.observations().managedRelation(context.target());
+            if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) {
+                gunner.setTrackedTarget(null);
+                context = context.withTarget(null);
+            }
         }
         runtime.bind(context, plan);
         synchronizeBehaviors(context, runtime, plan);

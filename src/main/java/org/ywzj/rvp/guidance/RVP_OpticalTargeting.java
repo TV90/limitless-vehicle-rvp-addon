@@ -12,8 +12,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
+import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.physics.RVP_PhysicsOnlyCollisionHelper;
 import org.ywzj.rvp.server.hitl.RVP_HitlRadioPath;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
@@ -74,7 +77,10 @@ public final class RVP_OpticalTargeting {
         if (target instanceof LivingEntity && (target.getVehicle() instanceof AbstractVehicle
                 || root instanceof AbstractVehicle)) return false;
         if (!automatic) return true;
-        // ATV 可识别中立和空载车辆，阵营排除只使用本模式的友方判定。
+        // 手动操作已在上方放行；局内自动行为仅接受已确认敌方。
+        var relation = RVP_IffApi.managedRelation(seeker instanceof RVP_BaseBullet || carrier == null ? seeker : carrier, target);
+        if (relation != null) return target instanceof AbstractVehicle && relation == RVP_EnumIffRelation.HOSTILE;
+        // 独立存档仍可识别中立和空载车辆。
         return target instanceof AbstractVehicle other && !RVP_EcmIff.isFriendlyOpticalTarget(carrier, other);
     }
 

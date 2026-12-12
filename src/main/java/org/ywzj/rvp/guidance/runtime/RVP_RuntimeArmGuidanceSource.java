@@ -1,6 +1,8 @@
 package org.ywzj.rvp.guidance.runtime;
 
 import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
@@ -209,7 +211,10 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
             if (shooterVehicle != null && shooterVehicle == emitter.vehicle()) {
                 continue;
             }
-            if (shooterVehicle instanceof org.ywzj.vehicle.entity.vehicle.AbstractVehicle sv2
+            // 对局内只比较事件原始阵营与载具当前身份，未知不作为确认敌方。
+            var relation = RVP_IffApi.managedRelation(projectile, emitter.vehicle());
+            if (relation != null ? relation != RVP_EnumIffRelation.HOSTILE
+                    : shooterVehicle instanceof org.ywzj.vehicle.entity.vehicle.AbstractVehicle sv2
                     && org.ywzj.rvp.ecm.RVP_EcmIff.areVehiclesFriendly(emitter.vehicle(), sv2)) {
                 continue;
             }

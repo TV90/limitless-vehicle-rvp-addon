@@ -6,6 +6,8 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamState;
 import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerLockDebug;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
@@ -77,7 +79,11 @@ public final class RVP_GunnerRadarActions {
             return RVP_GunnerActionResult.UNSUPPORTED;
         }
         Entity lockTarget = observations == null ? normalizeTarget(target) : observations.normalizeTarget(target);
-        if (lockTarget == null || !lockTarget.isAlive()) {
+        // 归一化后的车体可能与乘客分属不同阵营，必须再验证车体本身。
+        var relation = observations == null ? RVP_IffApi.managedRelation(vehicle, lockTarget)
+                : observations.managedRelation(lockTarget);
+        if (lockTarget == null || !lockTarget.isAlive()
+                || relation != null && relation != RVP_EnumIffRelation.HOSTILE) {
             clearLocalLock(weaponUnit, radar);
             return RVP_GunnerActionResult.INVALID;
         }

@@ -14,10 +14,16 @@ import java.util.function.Supplier;
 
 public class S2CTacticalRevealSnapshot {
 
+    /** 由接收者的当前对局和授权决定，禁止沿用上一身份的数据。 */
+    public RVP_IffScope scope = RVP_IffScope.DEFAULT;
     public ResourceLocation dimension = new ResourceLocation("minecraft", "overworld");
     public List<Integer> fireRevealIds = List.of();
     /** 接收玩家在服务端已确认的友军玩家和载具。 */
     public List<Integer> friendlyEntityIds = List.of();
+    /** 当前观察者已有追踪或情报权限的确认敌方，无坐标。 */
+    public List<Integer> hostileEntityIds = List.of();
+    /** 当前观察者拥有的已追踪对象，无坐标。 */
+    public List<Integer> ownEntityIds = List.of();
     /** 吊舱标记的实体（含 IFF 类型） */
     public List<MarkedEntry> markedEntries = List.of();
 
@@ -31,6 +37,8 @@ public class S2CTacticalRevealSnapshot {
 
     public static void encode(S2CTacticalRevealSnapshot msg, FriendlyByteBuf buf) {
         buf.writeResourceLocation(msg.dimension);
+        // 在条目前写入共享身份版本。
+        msg.scope.write(buf);
         buf.writeVarInt(msg.fireRevealIds.size());
         for (Integer entityId : msg.fireRevealIds) {
             buf.writeInt(entityId == null ? Integer.MIN_VALUE : entityId);
@@ -43,19 +51,23 @@ public class S2CTacticalRevealSnapshot {
             buf.writeDouble(entry.pos().y);
             buf.writeDouble(entry.pos().z);
         }
-        buf.writeVarInt(msg.friendlyEntityIds.size());
-        for (int id : msg.friendlyEntityIds) buf.writeVarInt(id);
+        for (var ids : List.of(msg.friendlyEntityIds, msg.hostileEntityIds, msg.ownEntityIds)) {
+            buf.writeVarInt(ids.size());
+            for (int id : ids) buf.writeVarInt(id);
+        }
     }
 
     public static S2CTacticalRevealSnapshot decode(FriendlyByteBuf buf) {
         S2CTacticalRevealSnapshot msg = new S2CTacticalRevealSnapshot();
         msg.dimension = buf.readResourceLocation();
-        int fireSize = buf.readVarInt();
+        // 先读取版本，客户端按观察者拒绝过期批次。
+        msg.scope = RVP_IffScope.read(buf);
+        int fireSize = RVP_IffScope.count(buf, 4);
         List<Integer> fireIds = new ArrayList<>(fireSize);
         for (int i = 0; i < fireSize; i++) {
             fireIds.add(buf.readInt());
         }
-        int markedSize = buf.readVarInt();
+        int markedSize = RVP_IffScope.count(buf, 29);
         List<MarkedEntry> entries = new ArrayList<>(markedSize);
         for (int i = 0; i < markedSize; i++) {
             int entityId = buf.readInt();
@@ -65,14 +77,19 @@ public class S2CTacticalRevealSnapshot {
         }
         msg.fireRevealIds = fireIds;
         msg.markedEntries = entries;
-        int friendlyCount = buf.readVarInt();
-        if (friendlyCount < 0 || friendlyCount > buf.readableBytes()) {
-            throw new io.netty.handler.codec.DecoderException("Invalid tactical friendly entity count");
-        }
-        List<Integer> friendlyIds = new ArrayList<>(friendlyCount);
-        for (int i = 0; i < friendlyCount; i++) friendlyIds.add(buf.readVarInt());
-        msg.friendlyEntityIds = friendlyIds;
+        // 三组关系分别编码，未出现的编号视为未知。
+        msg.friendlyEntityIds = readIds(buf);
+        msg.hostileEntityIds = readIds(buf);
+        msg.ownEntityIds = readIds(buf);
         return msg;
+    }
+
+    private static List<Integer> readIds(FriendlyByteBuf buf) {
+        // 每个编号最少占一个字节。
+        int count = RVP_IffScope.count(buf, 1);
+        List<Integer> ids = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) ids.add(buf.readVarInt());
+        return ids;
     }
 
     public static void handle(S2CTacticalRevealSnapshot msg, Supplier<NetworkEvent.Context> ctxSupplier) {

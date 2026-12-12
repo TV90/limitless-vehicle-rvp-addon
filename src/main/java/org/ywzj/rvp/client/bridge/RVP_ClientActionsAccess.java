@@ -2,6 +2,8 @@ package org.ywzj.rvp.client.bridge;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.fml.DistExecutor;
+import net.minecraft.world.entity.Entity;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -14,6 +16,13 @@ public final class RVP_ClientActionsAccess {
             () -> NoopClientActions::new);
 
     private RVP_ClientActionsAccess() {}
+
+    /** 经物理侧桥读取本地观察者的服务端快照，公共代码不接触客户端世界类型。 */
+    public static @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {
+        // 委托当前物理端实现判断是否存在适用的对局快照。
+        return INSTANCE.managedRelation(observer, target);
+    }
+
 
     /** 经双端安全桥搜索红外目标，公共注入类不直接加载客户端候选表。 */
     public static net.minecraft.world.entity.Entity findInfraredTarget(

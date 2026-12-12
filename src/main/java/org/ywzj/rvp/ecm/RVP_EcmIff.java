@@ -5,6 +5,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.scores.Team;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import org.ywzj.rvp.entity.ecm.RVP_EcmDecoyEntity;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
@@ -15,6 +17,7 @@ import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 /**
  * 载具电子战与防护设备共用的敌我识别（IFF）工具。
  *
+ * <p>活动对局由注册的服务端身份决定。以下仅描述独立运行的默认规则。</p>
  * <p>判定语义对齐 {@code GunnerTargeting}（CIWS 敌我判定同源），核心是
  * 载具与载具之间的友好关系原语 {@link #areVehiclesFriendly}：</p>
  * <ul>
@@ -38,6 +41,9 @@ public final class RVP_EcmIff {
         if (radarVehicle == null) {
             return true;
         }
+        // 对局内有控制方的空车仍有阵营，不能仅凭驾驶席判断。
+        var identity = RVP_IffApi.identityOf(radarVehicle);
+        if (identity != null) return !identity.known();
         Entity driver = radarVehicle.getDriver();
         return !(driver instanceof Player) && !(driver instanceof GunnerEntity);
     }
@@ -47,11 +53,16 @@ public final class RVP_EcmIff {
      * 判定按序短路，任一命中即友方。
      */
     public static boolean areVehiclesFriendly(@Nullable AbstractVehicle a, @Nullable AbstractVehicle b) {
-        return areVehiclesFriendly(a, b, true, true);
+        // 仅局外执行本项目的固定阵营和乘员规则。
+        var relation = RVP_IffApi.managedRelation(a, b);
+        return relation != null ? relation.friendly() : areVehiclesFriendly(a, b, true, true);
     }
 
     /** ATV 排除游戏友方目标，观察方由友方 AI 驾驶时仍按实际阵营和队伍检查。 */
     public static boolean isFriendlyOpticalTarget(@Nullable AbstractVehicle observer, AbstractVehicle target) {
+        // 不允许固定友方档案覆盖对局关系。
+        var relation = RVP_IffApi.managedRelation(observer, target);
+        if (relation != null) return relation.friendly();
         if (areVehiclesFriendly(observer, target, false, true)) {
             return true;
         }
@@ -112,8 +123,26 @@ public final class RVP_EcmIff {
         return a != null && b != null && (a.isAlliedTo(b) || b.isAlliedTo(a));
     }
 
+    /** 需要已确认敌方的主动行为；原有独立规则仍排除空车与联盟。 */
+    public static boolean isHostileVehicle(AbstractVehicle observer, AbstractVehicle target) {
+        // 有对局时 UNKNOWN 不参与主动行为。
+        var relation = RVP_IffApi.managedRelation(observer, target);
+        return relation != null ? relation == RVP_EnumIffRelation.HOSTILE
+                : !isNeutralRadarVehicle(target) && !areVehiclesFriendly(observer, target);
+    }
+
+    /** 仅用于要求确认敌方的行为，不能用“非友方”代替。 */
+    public static boolean isHostileProjectile(AbstractVehicle observer, Projectile target) {
+        // 跨时刻对象由当前观察方与事件发生时的身份比较。
+        var relation = RVP_IffApi.managedRelation(observer, target);
+        return relation != null ? relation == RVP_EnumIffRelation.HOSTILE : !isFriendlyProjectile(observer, target);
+    }
+
     /** 地图观察者与整车乘员互认，队友坐炮手席或乘员席时也可见。 */
     public static boolean isFriendlyVehicleFor(Player viewer, AbstractVehicle vehicle) {
+        // 普通乘员不能替对局内整车改变控制方。
+        var relation = RVP_IffApi.managedRelation(viewer, vehicle);
+        if (relation != null) return relation.friendly();
         if (isFriendlyToCrew(vehicle, viewer)) return true;
         return viewer.getVehicle() instanceof AbstractVehicle own && areCombatVehiclesFriendly(own, vehicle);
     }
@@ -132,6 +161,9 @@ public final class RVP_EcmIff {
 
     /** 防护设备是否正在处理自身载具或乘员发射的弹药。 */
     public static boolean isOwnProjectile(AbstractVehicle vehicle, Projectile projectile) {
+        // 原始来源不再友好或无法确认时，不能依靠当前座位获取本人例外。
+        var relation = RVP_IffApi.managedRelation(vehicle, projectile);
+        if (relation != null && !relation.friendly()) return false;
         AbstractVehicle launcher = getProjectileLauncher(projectile);
         Entity owner = projectile.getOwner();
         return (launcher != null && vehicle.getUUID().equals(launcher.getUUID()))
@@ -146,6 +178,9 @@ public final class RVP_EcmIff {
     /** AI 入口额外核对实际操作者，覆盖驾驶与乘客状态还未同步的时机。 */
     public static boolean isFriendlyProjectile(AbstractVehicle vehicle, Projectile projectile,
                                                @Nullable GunnerEntity controller) {
+        // 对局按事件最初归属判断，禁止以操作者换边后的身份覆盖历史。
+        var relation = RVP_IffApi.managedRelation(controller != null ? controller : vehicle, projectile);
+        if (relation != null) return relation.friendly();
         // 读取弹药原发射载具，Owner 暂时不可用时仍可判断。
         AbstractVehicle launcher = getProjectileLauncher(projectile);
         Entity owner = projectile.getOwner();
@@ -185,6 +220,9 @@ public final class RVP_EcmIff {
     /** 发射载具、乘员或 Minecraft 队伍任一友方关系成立时，保护该来源的弹药。 */
     public static boolean isFriendlyFireSource(AbstractVehicle vehicle, @Nullable AbstractVehicle launcher,
                                               @Nullable Entity owner) {
+        // 仅在没有历史对象时使用正在操作的来源。
+        var relation = RVP_IffApi.managedRelation(vehicle, owner != null ? owner : launcher);
+        if (relation != null) return relation.friendly();
         // 诱饵和弹药可能在其他平台发出，分别核对操作者和发射载具。
         if (isFriendlyToCrew(vehicle, owner)) {
             return true;
@@ -195,6 +233,9 @@ public final class RVP_EcmIff {
 
     /** 无法取得实际操作者的照射与告警，使用双方当前乘员。 */
     public static boolean areCombatVehiclesFriendly(AbstractVehicle first, AbstractVehicle second) {
+        // 先确认整车控制方，不能借第二个乘员分支重新认友。
+        var relation = RVP_IffApi.managedRelation(first, second);
+        if (relation != null) return relation.friendly();
         if (isFriendlyFireSource(first, second, null) || isFriendlyFireSource(second, first, null)) {
             return true;
         }
@@ -242,6 +283,10 @@ public final class RVP_EcmIff {
     /** 照射判定：雷达载具非中立且与被照载体敌对时才触发被动电子战。 */
     public static boolean isHostileIllumination(@Nullable AbstractVehicle radarVehicle,
                                                 @Nullable AbstractVehicle ewVehicle) {
+        if (radarVehicle == null || ewVehicle == null) return false;
+        // 被动响应仅排除已确认友方。独立环境继续保留原中立车辆限制。
+        var relation = RVP_IffApi.managedRelation(ewVehicle, radarVehicle);
+        if (relation != null) return !relation.friendly();
         if (isNeutralRadarVehicle(radarVehicle)) {
             return false;
         }
@@ -262,6 +307,9 @@ public final class RVP_EcmIff {
             // 归属载具已不存在：假目标无害，视为友方（不攻击、随寿命自然消亡）
             return false;
         }
-        return !areVehiclesFriendly(observerVehicle, ownerVehicle);
+        // 自动处理仅接受已确认敌方，按生成时的身份判断。
+        var relation = RVP_IffApi.managedRelation(observerVehicle, decoy);
+        return relation != null ? relation == RVP_EnumIffRelation.HOSTILE
+                : !areVehiclesFriendly(observerVehicle, ownerVehicle);
     }
 }

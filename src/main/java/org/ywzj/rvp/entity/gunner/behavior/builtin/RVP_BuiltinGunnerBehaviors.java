@@ -11,6 +11,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Team;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLPaths;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureConfigManager;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureData;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
@@ -1699,7 +1700,10 @@ public final class RVP_BuiltinGunnerBehaviors {
             return false;
         }
         Entity revengeTarget = vehicle.level().getEntity(state.revengeTargetId);
-        if (revengeTarget == null || !revengeTarget.isAlive()) {
+        // 跨刻缓存的对象每次使用前都重新确认阵营。
+        var relation = revengeTarget == null ? null : context.observations().managedRelation(revengeTarget);
+        if (revengeTarget == null || !revengeTarget.isAlive()
+                || relation != null && relation != RVP_EnumIffRelation.HOSTILE) {
             clearSead(state);
             return false;
         }
@@ -1827,6 +1831,9 @@ public final class RVP_BuiltinGunnerBehaviors {
      *  其次队伍，无队伍时排除本 gunner 的主人。 */
     private static boolean isHostileTo(GunnerEntity gunner, AbstractVehicle vehicle, AbstractVehicle enemy,
                                        RVP_GunnerObservationService observations) {
+        // 对局内只有已确认敌方才能进入主动行为。
+        var relation = observations.managedRelation(enemy);
+        if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
         if (enemy.getDriver() instanceof GunnerEntity targetGunner) {
             RVP_EnumGunnerFaction sourceFaction = gunner.getProfileFaction();
             RVP_EnumGunnerFaction targetFaction = observations.faction(enemy);

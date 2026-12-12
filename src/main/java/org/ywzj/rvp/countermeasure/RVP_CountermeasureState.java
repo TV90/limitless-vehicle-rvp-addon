@@ -15,6 +15,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -608,6 +609,9 @@ public final class RVP_CountermeasureState {
 
     /** 对兼容拦截弹优先使用部署载具，无载具时检查发射者。 */
     private static boolean isFriendlyInterceptor(Projectile projectile, ActiveProtectionGrenadeEntity interceptor) {
+        // 对局内比较两份历史身份，避免空车、缴获或操作者换边后误判。
+        var relation = RVP_IffApi.managedRelation(projectile, interceptor);
+        if (relation != null) return relation.friendly();
         AbstractVehicle interceptorVehicle = RVP_EcmIff.getProjectileLauncher(interceptor);
         if (interceptorVehicle != null) {
             return RVP_EcmIff.isFriendlyProjectile(interceptorVehicle, projectile);

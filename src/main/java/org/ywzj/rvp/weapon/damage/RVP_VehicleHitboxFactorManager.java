@@ -12,6 +12,8 @@ import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.GsonHelper;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.damagesource.DamageSource;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionVisualService;
 import net.minecraft.world.phys.Vec3;
@@ -626,6 +628,17 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     public boolean tryDestroyBoneModules(AbstractVehicle vehicle, @Nullable HitboxDamageResult result,
                                          float triggerDamage, @Nullable Entity shooter,
                                          boolean useFinalDamageForModules, float finalBoneDamage) {
+        // 无原始事件的调用保留旧的通知接收人。
+        return tryDestroyBoneModules(vehicle, result, triggerDamage, shooter, useFinalDamageForModules, finalBoneDamage, null);
+    }
+
+    /** 对局策略读取原始伤害事件，通知仍发给 shooter。 */
+    public boolean tryDestroyBoneModules(AbstractVehicle vehicle, @Nullable HitboxDamageResult result,
+                                         float triggerDamage, @Nullable Entity shooter,
+                                         boolean useFinalDamageForModules, float finalBoneDamage,
+                                         @Nullable DamageSource source) {
+        // 在任何独立部件记账之前检查与车体相同的对局规则。
+        if (RVP_IffApi.blocksModuleDamage(vehicle, source, source == null ? null : source.getDirectEntity(), shooter)) return false;
         // [RVP] 引擎部件（2026-09-26）：窗口累计直击伤害——必须在无模块/低伤早退之前累计，
         // 三个调用方（RVP_BaseBullet 直击 / RVP_LaserWeapon 激光 / RVP_VehicleHurtScalingHandler
         // 本体武器重放）全部经过本方法，一处埋点全覆盖；累计跨过重损阈值即触发 ENGINE 模块失效。
@@ -1138,6 +1151,16 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             boolean isDirectHit,
             @Nullable Entity shooter
     ) {
+        // 无直接来源时保留原入口。
+        destroyModulesByExplosionRadius(vehicle, explosionRadius, hitPos, isDirectHit, shooter, null);
+    }
+
+    /** 原事件实体可携带发出时的对局身份，不能由当前操作者替代。 */
+    public static void destroyModulesByExplosionRadius(AbstractVehicle vehicle, float explosionRadius,
+                                                       @Nullable Vec3 hitPos, boolean isDirectHit,
+                                                       @Nullable Entity shooter, @Nullable Entity direct) {
+        // 先让对局提供器校验原始归属。
+        if (RVP_IffApi.blocksModuleDamage(vehicle, null, direct, shooter)) return;
         if (vehicle == null || vehicle.level().isClientSide()) {
             return;
         }
@@ -1455,6 +1478,16 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     public void accumulateExplosionEquipmentDamage(
             AbstractVehicle vehicle, Vec3 blastCenter, float damage,
             @Nullable Entity shooter, float explosionRadius) {
+        // 原有无上下文接口继续支持独立模组调用。
+        accumulateExplosionEquipmentDamage(vehicle, blastCenter, damage, shooter, explosionRadius, null);
+    }
+
+    /** 复用实际伤害事件，避免失去已登记的延迟来源。 */
+    public void accumulateExplosionEquipmentDamage(AbstractVehicle vehicle, Vec3 blastCenter, float damage,
+                                                     @Nullable Entity shooter, float explosionRadius,
+                                                     @Nullable DamageSource source) {
+        // 由对局模块校验直接来源和原始事件。
+        if (RVP_IffApi.blocksModuleDamage(vehicle, source, source == null ? null : source.getDirectEntity(), shooter)) return;
         if (vehicle == null || vehicle.level().isClientSide()
                 || !Float.isFinite(damage) || damage <= 0f || blastCenter == null) {
             return;

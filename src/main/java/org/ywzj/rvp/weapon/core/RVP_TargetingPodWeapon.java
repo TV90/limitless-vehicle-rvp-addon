@@ -49,6 +49,11 @@ public class RVP_TargetingPodWeapon extends RVP_WeaponBase {
         if (isCoolingDown() || isReloading() || aimContexts.isEmpty()) {
             return false;
         }
+        if (shooter instanceof ServerPlayer owner) {
+            // 授权在扣除使用次数和发送个人反馈之前检查，防止待部署玩家创建标记。
+            var identity = org.ywzj.rvp.iff.api.RVP_IffApi.identityOf(owner);
+            if (identity != null && !identity.canShareMarks()) return false;
+        }
         if (!consumeAmmo(aimContexts)) {
             return false;
         }

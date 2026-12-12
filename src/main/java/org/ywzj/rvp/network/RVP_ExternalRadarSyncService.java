@@ -2,6 +2,7 @@ package org.ywzj.rvp.network;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec2;
@@ -59,6 +60,8 @@ public final class RVP_ExternalRadarSyncService {
     private static S2CExternalRadarSnapshot buildSnapshot(ServerPlayer player) {
         S2CExternalRadarSnapshot msg = new S2CExternalRadarSnapshot();
         msg.dimension = player.serverLevel().dimension().location();
+        // 所有战术包共用接收者版本，清空包也要带版本。
+        msg.scope = RVP_TacticalRevealSyncService.scope(player);
         if (!(player.getVehicle() instanceof AbstractVehicle launcher)) {
             return msg;
         }
@@ -66,6 +69,11 @@ public final class RVP_ExternalRadarSyncService {
         if (relayVehicle == null || relayVehicle.isRemoved() || !relayVehicle.isAlive() || relayVehicle.isDestroyed()) {
             return msg;
         }
+        // 对局内必须有本席位的访问权，不能通过遗留中继关系读取已被缴获的载具。
+        var identity = RVP_IffApi.identityOf(player);
+        if (identity != null && (!identity.canShareMarks() || resolveCurrentWeaponUnit(player, launcher) == null
+                || !RVP_IffApi.relation(player, launcher).friendly()
+                || !RVP_IffApi.relation(player, relayVehicle).friendly())) return msg;
         msg.launcherVehicleUuid = launcher.getUUID();
         msg.relayVehicleUuid = relayVehicle.getUUID();
         msg.relayRadarOn = hasAnyRadarOn(relayVehicle);
@@ -198,6 +206,8 @@ public final class RVP_ExternalRadarSyncService {
     private static List<S2CExternalRadarSnapshot.Entry> collectEntries(ServerPlayer player,
                                                                        AbstractVehicle launcher,
                                                                        AbstractVehicle relayVehicle) {
+        // 同一批航迹按本局过滤，旧事件不能借中继重新出现。
+        var match = RVP_IffApi.findMatch(player.serverLevel());
         Map<Integer, S2CExternalRadarSnapshot.Entry> byEntityId = new LinkedHashMap<>();
         for (PartUnit<?> partUnit : relayVehicle.getPartUnits()) {
             if (!(partUnit instanceof RadarUnit radarUnit) || !radarUnit.isOn()) {
@@ -205,7 +215,7 @@ public final class RVP_ExternalRadarSyncService {
             }
             List<Entity> detectedEntities = scanTargets(radarUnit, relayVehicle);
             for (Entity entity : detectedEntities) {
-                if (!shouldIncludeTarget(launcher, relayVehicle, entity)) {
+                if (!RVP_IffApi.allowsContact(match, entity) || !shouldIncludeTarget(launcher, relayVehicle, entity)) {
                     continue;
                 }
                 S2CExternalRadarSnapshot.Entry entry = toEntry(player, radarUnit, entity);
@@ -359,6 +369,14 @@ public final class RVP_ExternalRadarSyncService {
     }
 
     private static S2CExternalRadarSnapshot.Affiliation classify(ServerPlayer player, Entity entity) {
+        // 对局身份包含历史归属，未知不能由原版队伍或本地来源覆盖。
+        var relation = RVP_IffApi.managedRelation(player, entity);
+        if (relation != null) return switch (relation) {
+            case OWN -> S2CExternalRadarSnapshot.Affiliation.OWN;
+            case FRIENDLY -> S2CExternalRadarSnapshot.Affiliation.FRIEND;
+            case HOSTILE -> S2CExternalRadarSnapshot.Affiliation.HOSTILE;
+            case UNKNOWN -> S2CExternalRadarSnapshot.Affiliation.UNKNOWN;
+        };
         AbstractVehicle playerVehicle = player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
         if (entity == player || entity == playerVehicle) {
             return S2CExternalRadarSnapshot.Affiliation.OWN;

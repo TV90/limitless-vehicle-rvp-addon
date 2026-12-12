@@ -53,7 +53,7 @@ public class RVP_Network {
     /** 协议 59：普通远程弹体 NBT 增加显示飞行进度和一级燃尽刻，客户端与服务端须同版。 */
     /** 协议 62：移除独立观瞄站消息、追加凝固汽油弹火场快照；客户端和服务端须同时更新。 */
     /** 协议 63：命中展板区分持续燃烧伤害。 */
-    private static final String PROTOCOL = "64";
+    private static final String PROTOCOL = "65";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))

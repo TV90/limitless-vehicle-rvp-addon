@@ -62,6 +62,7 @@ import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.firesupport.RVP_ClientFireSupportState;
 import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
 import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
 import org.ywzj.rvp.client.state.RVP_RocketCcipState;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
@@ -112,8 +113,10 @@ import java.util.Map;
 @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class RVP_ClientEvents {
 
+    /** 车辆标记采样周期计数。 */
     private static int ywzj_rvp$markerRefreshTick;
-    private static final List<VehicleMarker> ywzj_rvp$vehicleMarkers = new ArrayList<>();
+    /** 只缓存附近的载具编号，关系和驾驶员随时可能变化。 */
+    private static final List<Integer> ywzj_rvp$vehicleMarkers = new ArrayList<>();
     private static boolean ywzj_rvp$artilleryFireKeyDown;
     /** 本帧 HITL 覆盖前的无倍率 FOV：HIGHEST 捕获、LOWEST 套用 HITL 倍率。 */
     private static double ywzj_rvp$hitlBaseFov = Double.NaN;
@@ -149,6 +152,7 @@ public class RVP_ClientEvents {
     public static void clearRadarSnapshots() {
         ywzj_rvp$radarPendingFlip.clear();
         ywzj_rvp$radarOnSnapshot.clear();
+        ywzj_rvp$vehicleMarkers.clear();
     }
 
     /**
@@ -348,8 +352,6 @@ public class RVP_ClientEvents {
             ywzj_rvp$radarPendingFlip.add(vehicle.getId());
         }
     }
-
-    private record VehicleMarker(int vehicleId, int argb) {}
 
     /**
      * 上一次观察到的客户端 display 表实例。
@@ -1142,19 +1144,7 @@ public class RVP_ClientEvents {
                     || !entity.getBoundingBox().intersects(box)) {
                 continue;
             }
-            GunnerEntity gunner = null;
-            Entity driver = vehicle.getDriver();
-            if (driver instanceof GunnerEntity g) {
-                gunner = g;
-            }
-            if (gunner == null) {
-                continue;
-            }
-            int argb = ywzj_rvp$getGunnerVehicleMarkerColor(player, gunner);
-            if ((argb >>> 24) == 0) {
-                continue;
-            }
-            ywzj_rvp$vehicleMarkers.add(new VehicleMarker(vehicle.getId(), argb));
+            ywzj_rvp$vehicleMarkers.add(vehicle.getId());
         }
     }
 
@@ -1195,9 +1185,10 @@ public class RVP_ClientEvents {
         RenderSystem.defaultBlendFunc();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
 
-        for (VehicleMarker marker : ywzj_rvp$vehicleMarkers) {
-            Entity e = mc.level.getEntity(marker.vehicleId());
-            if (!(e instanceof AbstractVehicle vehicle)) {
+        for (int vehicleId : ywzj_rvp$vehicleMarkers) {
+            Entity e = mc.level.getEntity(vehicleId);
+            // 再次确认驾驶员，防止换人或实体编号复用后留下旧标记。
+            if (!(e instanceof AbstractVehicle vehicle) || !(vehicle.getDriver() instanceof GunnerEntity gunner)) {
                 continue;
             }
             Vec3 markerPos = new Vec3(
@@ -1211,7 +1202,12 @@ public class RVP_ClientEvents {
             }
             float scale = Mth.clamp(0.06f * (64.0f / (float) Math.max(1.0, dist)), 0.03f, 0.2f);
 
-            int argb = marker.argb();
+            // 关系可能在两次十刻标记采样之间切换。
+            int argb = RVP_ClientIff.managed() ? switch (RVP_ClientIff.relation(vehicle)) {
+                case OWN, FRIENDLY -> 0xFF2B6CFF;
+                case HOSTILE -> 0xFFFF2B2B;
+                case UNKNOWN -> RVP_TacticalMapScreen.NEUTRAL_ICON_COLOR;
+            } : ywzj_rvp$getGunnerVehicleMarkerColor(mc.player, gunner);
             int a = (argb >>> 24) & 0xFF;
             int r = (argb >>> 16) & 0xFF;
             int g = (argb >>> 8) & 0xFF;

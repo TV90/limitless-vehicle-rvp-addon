@@ -24,6 +24,8 @@ public final class RVP_ClientHbmMissileState {
 
     public static void applySnapshot(S2CHbmMissileSnapshot msg) {
         Minecraft mc = Minecraft.getInstance();
+        // 只在同一身份下复用远距代理。
+        if (!RVP_ClientIff.accept(mc.level, msg.dimension, msg.scope)) return;
         if (!msg.dimension.equals(dimension)) {
             // 调用本类清理入口，防止跨维度复用代理和快照时钟。
             clear();

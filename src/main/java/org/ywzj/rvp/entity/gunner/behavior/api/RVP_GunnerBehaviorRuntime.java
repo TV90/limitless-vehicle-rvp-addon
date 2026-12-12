@@ -1,6 +1,7 @@
 package org.ywzj.rvp.entity.gunner.behavior.api;
 
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
 import org.ywzj.rvp.entity.gunner.behavior.debug.RVP_GunnerBehaviorDebugSnapshot;
 import org.ywzj.rvp.entity.gunner.behavior.config.RVP_GunnerBehaviorPlan;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -25,6 +26,8 @@ public final class RVP_GunnerBehaviorRuntime {
     private WeakReference<AbstractVehicle> previousVehicle = new WeakReference<>(null);
     /** 上 tick 武器站弱引用，用于退出时清理本车/外置雷达与制导状态。 */
     private WeakReference<WeaponUnit> previousWeaponUnit = new WeakReference<>(null);
+    /** 上一刻的对局身份，缴获或换边后清除旧方行为状态。 */
+    private @Nullable RVP_IffIdentity previousIdentity;
     /** 上 tick Profile ID。 */
     private String profileId = "";
     /** 上 tick Profile 加载代次。 */
@@ -40,7 +43,9 @@ public final class RVP_GunnerBehaviorRuntime {
     public boolean requiresExit(RVP_GunnerBehaviorContext context) {
         AbstractVehicle previous = previousVehicle.get();
         WeaponUnit previousWeapon = previousWeaponUnit.get();
-        return previous != null && (previous != context.vehicle()
+        // 使用本刻共享的观察身份判断旧方状态能否延续。
+        return previous != null && (!java.util.Objects.equals(previousIdentity, context.observations().observerIdentity())
+                || previous != context.vehicle()
                 || previousWeapon != context.weaponUnit()
                 || previousDriverAi != context.has(RVP_GunnerBehaviorContext.Capability.DRIVER_AI)
                 || !profileId.equals(context.profileId())
@@ -49,6 +54,8 @@ public final class RVP_GunnerBehaviorRuntime {
 
     /** 记录本 tick 身份，用弱引用避免跨 tick 强持有载具实体。 */
     public void bind(RVP_GunnerBehaviorContext context, RVP_GunnerBehaviorPlan plan) {
+        // 身份只保留不可变值，避免持有世界或房间。
+        previousIdentity = context.observations().observerIdentity();
         previousVehicle = new WeakReference<>(context.vehicle());
         previousWeaponUnit = new WeakReference<>(context.weaponUnit());
         profileId = context.profileId();
@@ -113,6 +120,7 @@ public final class RVP_GunnerBehaviorRuntime {
     public void clear() {
         states.clear();
         activeBehaviorIds.clear();
+        previousIdentity = null;
         previousVehicle.clear();
         previousWeaponUnit.clear();
         profileId = "";

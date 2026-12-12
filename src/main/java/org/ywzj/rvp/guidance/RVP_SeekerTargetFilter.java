@@ -2,6 +2,8 @@ package org.ywzj.rvp.guidance;
 
 import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -13,8 +15,13 @@ public final class RVP_SeekerTargetFilter {
 
     /** 同一飞行、本车及仍有乘员的友方载具弹药不能成为寻的目标。 */
     public static boolean allows(RVP_BaseBullet seeker, @Nullable Entity target) {
-        return target != null && !sameIdentity(seeker, target)
-                && allows(seeker.getOwner(), seeker.getShooterVehicle(), target);
+        if (target == null || sameIdentity(seeker, target)) return false;
+        if (target instanceof RVP_BaseBullet || target instanceof RVP_DecoyEntity) {
+            // 已存在的事件以自身历史身份比较，不能回查操作者当前归属。
+            var relation = RVP_IffApi.managedRelation(seeker, target);
+            if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
+        }
+        return allows(seeker.getOwner(), seeker.getShooterVehicle(), target);
     }
 
     /** 发射前尚无弹体实例，使用操作手与发射载具检查同一归属关系。 */
@@ -23,6 +30,9 @@ public final class RVP_SeekerTargetFilter {
         // 持续跟踪、转锁与发射前搜索都排除友方箔条和热焰弹。
         if (target instanceof RVP_DecoyEntity decoy) return !decoy.isFriendlyTo(shooter, carrier);
         if (!(target instanceof RVP_BaseBullet ammo)) return true;
+        // 只有预检没有历史对象，按实际操作者判断。独立运行保留原有乘员语义。
+        var relation = RVP_IffApi.managedRelation(shooter != null ? shooter : carrier, ammo);
+        if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
         // 调用弹体发射来源，先排除本车前一发；owner 相同不代表来自同一发射平台。
         AbstractVehicle ammoCarrier = ammo.getShooterVehicle();
         if (sameIdentity(carrier, ammoCarrier)) return false;

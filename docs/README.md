@@ -24,7 +24,7 @@
 - 下文“根权威包”均指上述联接目标。旧配置快照和自动验收仅适用于原资产基线，不能因目录接入而认定在新基线上重新通过。旧目录归档、`run/**` 沙盒及游戏安装副本都不能代替权威资产提供开发依据。
 - 当前配置按对应数据类、手动解析器和权威包核对；文档与已确认规则不一致时按规则修正文档，实现与规则不一致时登记下表核验。
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
-- 联机时客户端与服务端须使用同版 RVP 模组。当前 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `62`，不接受协议 `61` 的端点。
+- 联机时客户端与服务端须使用同版 RVP 模组。当前源码的 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `65`，两端均按协议号严格相等校验。配套 BFMC 的房间协议为 `20`。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。
 
 构建入口在项目根执行，Java 17 要求见 [build.gradle](../build.gradle) 的工具链配置。以下为 Windows 本机环境示例，JDK 安装路径和短临时目录按实际环境调整：
@@ -43,6 +43,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 主题 | 当前可确认范围与代码依据 | 现状说明与操作入口 |
 | --- | --- | --- |
+| BFMC 敌我识别 | 统一敌我 API、载具控制方、标记与战术快照权限、友伤归属及验证范围 | [RVP 与 BFMC 敌我识别协作](现状/载具与部件/RVP与BFMC敌我识别协作.md) |
 | 弹体、制导与虚实交接 | 当前虚拟轨迹执行入口为 [RVP_EntityTrajectoryIntegrator](../src/main/java/org/ywzj/rvp/virtualflight/server/RVP_EntityTrajectoryIntegrator.java)；逐刻对照入口见 [RVP_EntityFlightParityTest](../src/test/java/org/ywzj/rvp/entity/projectile/RVP_EntityFlightParityTest.java) | [弹体运动学](现状/弹体与制导/弹体运动学开发与测试.md)、[数据链](现状/弹体与制导/导弹数据链.md)、[虚拟中段](现状/弹体与制导/导弹虚拟中段弹道.md)、[PPN 与高抛](现状/弹体与制导/实体寻的PPN与高抛衔接.md) |
 | 导弹制导职责与验收 | 第 0～4 批实现及自动验收已完成，代码提交 `9d6f2099`；联机 HUD、玩家声画和启用 SBW 的验证仍待实测 | [制导运行时](现状/弹体与制导/导弹制导运行时.md)、[实机待验清单](plan/2026-12-02/导弹制导实机待验清单.md) |
 | Gunner 配置 | [加载器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/GunnerProfileManager.java)读取 `gunner/`；[编译器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)只接受 schema v2；根包当前 11 个 Profile、18 种注册行为 | [分类索引](现状/Gunner与无人载具/README.md)、[配置指南](现状/Gunner与无人载具/Gunner_JSON配置指南.md) |
@@ -71,6 +72,8 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | GPS 雷达上行首次调度 | 已启用且归属匹配的 GPS 上行应按间隔更新实体和虚拟目标 | [上行管理器](../src/main/java/org/ywzj/rvp/weapon/gps/RVP_GPSRadarUplinkManager.java)两条路径对未记录时间取 `Long.MIN_VALUE` 后直接相减，正常非负 gameTime 首次计算会溢出为负并被间隔门跳过。待修复调度并补边界验证；文档不据存在更新方法就声称上行已可用 |
 | 光学 TV／ATV 的虚拟中段准入 | [虚拟中段现状说明](现状/弹体与制导/导弹虚拟中段弹道.md#1-运行链)记载支持全部正式导弹制导类型 | [导弹实体](../src/main/java/org/ywzj/rvp/entity/projectile/RVP_MissileEntity.java#L138)的 `tryEnterVirtualMidcourse()` 会提前跳过光学 TV 和 ATV。待确认光学弹的准入规则，再核对显式开启虚拟中段后的实际行为 |
 | 维修高度限制 | `require_max_altitude` 的既有用途为离地高度上限 | [维修触发](../src/main/java/org/ywzj/rvp/maintenance/server/RVP_MaintenanceRuntimeManager.java)实际比较载具 Y 减世界最小建造高度，没有读取地表。待确认并修复高度参照；负值关闭限制不受该分歧影响 |
+| 载具本体原版队伍约束 | [敌我识别协作](现状/载具与部件/RVP与BFMC敌我识别协作.md)规定 BFMC 活动世界按本局阵营解释关系 | 本体 `DamageSystem.hurt` 仍检查原版同队禁伤，`AllEvents.onEntityMount` 仍可按原版队伍限制同乘。BFMC 与原版队伍冲突时，最终结果需结合本体配置复测，本体源码未改 |
+| L2 既有角度与姿态断言 | [阶段限制用例](../src/gameTest/java/org/ywzj/rvp/gametest/RVP_GuidanceGameTests.java)和[姿态用例](../src/gameTest/java/org/ywzj/rvp/gametest/RVP_SACLOSPIPAttitudeGameTests.java)定义各自的期望 | 2026-12-12 的 `bd926f1f` 独立对照和统一敌我识别版本均有三项一致失败，见[验收记录](实施记录/2026-12-12/统一敌我识别验收.md)。待单独核对相应测试输入和实际状态，不据失败放宽断言 |
 | 末段搜索移交测试的目标一致性 | 末段捕获后的实际目标实体及目标点应与测试输入一致 | `terminalSearchHandsOffOnce` 在[早期验证批次](实施记录/2026-12-07/普通吊舱动态基座与有限轴修复验证.md#l2)已因“实体目标或目标点错误”失败，在 [2026-12-10 双轴全范围验证的 74 条批次](实施记录/2026-12-10/普通吊舱双轴全范围验证.md#4-命令与结果)仍为唯一失败。待单独隔离世界输入和实际目标状态后确认原因，不能将全量 L2 记为通过 |
 | HITL 转速原始值与类型 | 配置值须能由实际字段类型表达，不能把原始 JSON 当作生效结果 | 根包三种 HITL_CLOS_TV 配置 `hitl_max_turn_deg_per_tick: 2.5`，当前 [HITL 数据模型](../src/main/java/org/ywzj/rvp/weapon/data/RVP_GuidanceDataHITL.java)和活动配置使用整数。待确认应取整数参数还是支持浮点；未改代码或权威配置 |
 | PIP／PPN 批量对照构建接线 | 文档复现命令必须有实际构建读取方 | [build.gradle](../build.gradle)未注册旧 `guidanceManeuverComparison`，也未读取 `projectileGuidance`。矩阵、评分器与基线脚本存在，不能声称旧命令可复现当前矩阵，见[现状对照说明](现状/弹体与制导/PIP与PPN连续机动对照.md) |

@@ -47,7 +47,20 @@ public final class RVP_ClientInfraredSearch {
         FRIENDLY_VEHICLE, OTHER_VEHICLE, MISSILE
     }
 
-    public record Contact(Entity entity, Kind kind) {}
+    /** 缓存接触本身，关系随战术快照变化，避免沿用上次采样时的控制方。 */
+    public record Contact(Entity entity) {
+        public Kind kind() {
+            // 同一目标在本地显示与地图上均按本帧的身份分类。
+            return RVP_ClientInfraredSearch.kind(entity);
+        }
+    }
+
+    /** 玩家切换观察身份后，原座位获得的接触不得沿用。 */
+    static void clear() {
+        CONTACTS.clear();
+        observer = null;
+        lastScanTick = Long.MIN_VALUE;
+    }
 
     public static boolean hasEodas(AbstractVehicle vehicle) {
         for (var mount : devices(vehicle)) {
@@ -122,7 +135,7 @@ public final class RVP_ClientInfraredSearch {
                 var sight = RVP_OpticalTargeting.sampleVisibility(vehicle, view, target, foreground,
                         point -> hasLoadedPath(level, view.origin(), point));
                 if (RVP_InfraredSearchConfidence.detects(base, sight.confidence())) {
-                    CONTACTS.put(target.getId(), new Contact(target, kind(target)));
+                    CONTACTS.put(target.getId(), new Contact(target));
                     break;
                 }
             }

@@ -36,3 +36,10 @@ mandatory=false
 versionRange="[0,)"
 ordering="AFTER"
 side="CLIENT"
+
+[[dependencies.${mod_id}]]
+modId="bfmc"
+mandatory=false
+versionRange="[0.1.1,)"
+ordering="NONE"
+side="BOTH"

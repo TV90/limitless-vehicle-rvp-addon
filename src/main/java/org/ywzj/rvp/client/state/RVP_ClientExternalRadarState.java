@@ -30,6 +30,8 @@ public final class RVP_ClientExternalRadarState {
 
     public static void applySnapshot(S2CExternalRadarSnapshot msg) {
         Minecraft mc = Minecraft.getInstance();
+        // 拒收其他世界及之前观察身份的航迹。
+        if (!RVP_ClientIff.accept(mc.level, msg.dimension, msg.scope)) return;
         dimension = msg.dimension;
         launcherVehicleUuid = msg.launcherVehicleUuid;
         relayVehicleUuid = msg.relayVehicleUuid;

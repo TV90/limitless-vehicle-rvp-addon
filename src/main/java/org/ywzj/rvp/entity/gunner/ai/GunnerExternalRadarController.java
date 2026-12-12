@@ -9,6 +9,7 @@ import net.minecraft.world.scores.Team;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamState;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
@@ -80,6 +81,11 @@ public final class GunnerExternalRadarController {
         }
 
         Entity lockTarget = observations.normalizeTarget(target);
+        // 人员归并为车体后按车体身份重新核对，普通乘客无法改变整车归属。
+        if (lockTarget != null) {
+            var relation = observations.managedRelation(lockTarget);
+            if (relation != null && relation != RVP_EnumIffRelation.HOSTILE) lockTarget = null;
+        }
         if (lockTarget == null || !lockTarget.isAlive()) {
             // gunner 索敌半径太小（默认 96 格），无自身雷达的发射车只能靠外置雷达：
             // 直接按中继雷达扫描范围找最近敌对载具作为锁定目标，保证 RWR 告警生效
@@ -247,6 +253,9 @@ public final class GunnerExternalRadarController {
     /** 敌对判定：不同队且（ENEMY faction 无差别 / 非自己人载具）。 */
     private static boolean isHostileRelayTarget(AbstractVehicle launcher, Entity entity, GunnerEntity gunner,
                                                 RVP_GunnerObservationService observations) {
+        // 局内只接受权威敌方，禁止回查记分板。
+        var relation = observations.managedRelation(entity);
+        if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
         Team launcherTeam = observations.team(launcher);
         Team targetTeam = observations.team(entity);
         if (launcherTeam != null && targetTeam != null && launcherTeam.isAlliedTo(targetTeam)) {

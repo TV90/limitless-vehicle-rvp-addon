@@ -14,6 +14,8 @@ import net.minecraft.world.scores.Team;
 import net.minecraftforge.network.PlayMessages;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
 import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
@@ -51,6 +53,16 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
     /** 下落加速度（仅服务端运动用，无需同步）。 */
     private float gravity;
 
+    /** 服务端短期实体生成时的对局归属，独立存档为空，不向客户端下发阵营。 */
+    @org.jetbrains.annotations.Nullable
+    private RVP_IffIdentity sourceIdentity;
+
+    /** 向当前对局的身份提供器返回原始归属，载具转手后不重新计算。 */
+    @org.jetbrains.annotations.Nullable
+    public RVP_IffIdentity getSourceIdentity() {
+        return sourceIdentity;
+    }
+
     public RVP_DecoyEntity(EntityType<?> type, Level level) {
         super(type, level);
         // 区块强载由每 tick EntityUtil.keepChunkLoaded 承担（对本实体保持当前+漂移方向区块加载）
@@ -74,17 +86,25 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
     /** 实体进入世界前记录抛撒载具和队伍。 */
     public void setSourceVehicle(AbstractVehicle vehicle) {
         entityData.set(DATA_SOURCE_VEHICLE, vehicle.getId());
+        // 保存生成时的服务端身份，避免车辆被接管后改变既有对象归属。
+        sourceIdentity = RVP_IffApi.identityOf(vehicle);
         Team team = vehicle.getTeam();
         entityData.set(DATA_SOURCE_TEAM, team == null ? "" : team.getName());
     }
 
     /** 使用弹药原发射载具和发射者判定诱饵是否友方。 */
     public boolean isFriendlyTo(Projectile projectile) {
+        // 双方均按创建时身份确认，独立环境继续检查来源载具和乘员。
+        var relation = RVP_IffApi.managedRelation(projectile, this);
+        if (relation != null) return relation.friendly();
         return isFriendlyTo(projectile.getOwner(), RVP_EcmIff.getProjectileLauncher(projectile));
     }
 
     /** 根据抛撒方阵营过滤诱饵，支持发射前尚未创建弹体的预检。 */
     public boolean isFriendlyTo(@Nullable Entity shooter, @Nullable AbstractVehicle launcher) {
+        // 对局内未识别的来源不能由原版记分板补判为友军。
+        var relation = RVP_IffApi.managedRelation(shooter != null ? shooter : launcher, this);
+        if (relation != null) return relation.friendly();
         int sourceId = entityData.get(DATA_SOURCE_VEHICLE);
         if (sourceId < 0) {
             return false;

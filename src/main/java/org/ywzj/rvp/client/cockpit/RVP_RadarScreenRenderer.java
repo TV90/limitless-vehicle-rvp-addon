@@ -7,6 +7,8 @@ import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.gui.RVP_RadarOverlay;
 import org.ywzj.rvp.client.state.RVP_ClientProjectileRenderInterpolator;
 import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
+import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.vehicle.client.render.util.Color;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
@@ -26,6 +28,17 @@ import java.util.HashMap;
 public final class RVP_RadarScreenRenderer {
 
     private RVP_RadarScreenRenderer() {}
+
+    /** 两张座舱屏复用现有友军暗绿和普通亮绿，局内未知使用战术地图中立色。 */
+    static int contactColor(Entity entity) {
+        // 直接读当前观察者关系，不读取本地驾驶员队伍。
+        if (RVP_ClientIff.managed()) return switch (RVP_ClientIff.relation(entity)) {
+            case OWN, FRIENDLY -> 0xFF3D9140;
+            case HOSTILE -> Color.GREEN;
+            case UNKNOWN -> RVP_TacticalMapScreen.NEUTRAL_ICON_COLOR;
+        };
+        return RVP_ClientRadarFriendlyFilter.isFriendly(entity) ? 0xFF3D9140 : Color.GREEN;
+    }
 
     /** 渲染雷达罗盘帧。 */
     public static void render(GuiGraphics graphics, int width, int height, AbstractVehicle vehicle,
@@ -106,7 +119,8 @@ public final class RVP_RadarScreenRenderer {
             double l = Math.min(1.0, local.length() / range) * (outer * 0.95f);
             Vec3 direction = local.lengthSqr() > 1.0E-6
                     ? local.normalize().scale(-l) : new Vec3(0, 0, 0);
-            int color = RVP_ClientRadarFriendlyFilter.isFriendly(entity) ? 0xFF3D9140 : Color.GREEN;
+            // 使用座舱双屏共用的关系色。
+            int color = contactColor(entity);
             int r = (int) Math.max(1, Math.round(7 * elemScale));
             pose.pushPose();
             {

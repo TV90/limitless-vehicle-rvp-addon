@@ -6,6 +6,10 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.scores.Team;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
+import org.ywzj.rvp.iff.api.RVP_IffMatch;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -38,6 +42,12 @@ public final class RVP_GunnerObservationService {
     private final ServerLevel serverLevel;
     /** 已加载且存活实体的单 tick 惰性快照。 */
     private final RVP_GunnerObservationQueryCache<Entity> entityCache;
+    /** 仅本次观察期间使用的活动对局视图，独立运行时为空。 */
+    private final @Nullable RVP_IffMatch match;
+    /** 本次观察使用的实际操作者身份，离开本刻后重新取得。 */
+    private final @Nullable RVP_IffIdentity observerIdentity;
+    /** 同一对象的权威关系在观察期只计算一次，动作提交阶段必须再按实时身份确认。 */
+    private final Map<Entity, RVP_EnumIffRelation> relations;
     /** 实体 Team 单 tick 缓存，Identity 语义避免实体 ID 重用干扰。 */
     private final Map<Entity, Team> teamCache = new IdentityHashMap<>();
     /** 实体对应 Gunner Faction 单 tick 缓存。 */
@@ -66,6 +76,10 @@ public final class RVP_GunnerObservationService {
         this.gunner = gunner;
         this.vehicle = vehicle;
         this.serverLevel = vehicle.level() instanceof ServerLevel level ? level : null;
+        // 复用当前对局视图，避免候选遍历时反复查房间和操作者。
+        this.match = serverLevel == null ? null : RVP_IffApi.findMatch(serverLevel);
+        this.observerIdentity = RVP_IffApi.identityOf(match, gunner);
+        this.relations = match == null ? Map.of() : new IdentityHashMap<>();
         this.entityCache = new RVP_GunnerObservationQueryCache<>(this::loadEntities);
     }
 
@@ -121,6 +135,14 @@ public final class RVP_GunnerObservationService {
         });
     }
 
+    /** 换边后的同一 Gunner 不能继续接管旧阵营的对象。 */
+    private boolean owns(RVP_BaseBullet projectile) {
+        if (projectile.getOwner() != gunner) return false;
+        // 操作者一致后再校验原始阵营；未登记的车载操作者没有独立的结算账户。
+        var relation = managedRelation(projectile);
+        return relation == null || relation.friendly();
+    }
+
     /** 返回指定半径内由当前 Gunner 拥有的在途 RVP 弹药。 */
     public List<RVP_BaseBullet> ownedProjectiles(double radius) {
         return ownedProjectileCache.computeIfAbsent(radius, ignored -> {
@@ -128,7 +150,7 @@ public final class RVP_GunnerObservationService {
             for (Entity entity : candidates(radius, candidate -> candidate instanceof RVP_BaseBullet)) {
                 RVP_BaseBullet projectile = (RVP_BaseBullet) entity;
                 // 调用本体弹药 Owner 入口，只保留属于当前 Gunner 的在途弹体。
-                if (projectile.getOwner() == gunner) {
+                if (owns(projectile)) {
                     result.add(projectile);
                 }
             }
@@ -144,7 +166,7 @@ public final class RVP_GunnerObservationService {
             for (Entity entity : loadedEntities()) {
                 if (entity instanceof RVP_BaseBullet projectile) {
                     // 调用本体弹药 Owner 入口，只收集当前 Gunner 发射且仍已加载的弹体。
-                    if (projectile.getOwner() == gunner) {
+                    if (owns(projectile)) {
                         result.add(projectile);
                     }
                 }
@@ -154,9 +176,24 @@ public final class RVP_GunnerObservationService {
         return allOwnedProjectileSnapshot;
     }
 
-    /** 返回实体当前 Team；同一实体在本 tick 只读取一次。 */
+    /** 行为运行时按此身份判断换边或切局，仅保存值，不持有对局对象。 */
+    public @Nullable RVP_IffIdentity observerIdentity() {
+        return observerIdentity;
+    }
+
+    /** 只在对局接管时返回关系；局外留给原有档案和记分板判断。 */
+    public @Nullable RVP_EnumIffRelation managedRelation(Entity target) {
+        if (observerIdentity == null) return null;
+        if (target == null || target.level() != serverLevel) return RVP_EnumIffRelation.UNKNOWN;
+        // 使用同一对局的身份比较入口，未知关系也缓存，不能用 Team 补全。
+        return relations.computeIfAbsent(target, entity -> org.ywzj.rvp.iff.RVP_IffService.relation(
+                gunner, observerIdentity, entity, RVP_IffApi.identityOf(match, entity)));
+    }
+
+    /** 返回独立运行时的 Team；同一实体在本 tick 只读取一次。 */
     @Nullable
     public Team team(Entity entity) {
+        if (match != null) return null;
         if (!teamCache.containsKey(entity)) {
             teamCache.put(entity, entity.getTeam());
         }

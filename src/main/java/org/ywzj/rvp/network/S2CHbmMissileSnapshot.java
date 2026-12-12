@@ -15,13 +15,17 @@ import java.util.function.Supplier;
 
 public class S2CHbmMissileSnapshot {
 
+    /** 由接收者的当前对局和授权决定，禁止沿用上一身份的数据。 */
+    public RVP_IffScope scope = RVP_IffScope.DEFAULT;
     public ResourceLocation dimension = new ResourceLocation("minecraft", "overworld");
     public List<Entry> entries = List.of();
 
     public enum Affiliation {
         OWN,
         FRIEND,
-        HOSTILE
+        HOSTILE,
+        /** 无权威身份，不能按友方常显。 */
+        UNKNOWN
     }
 
     public record Entry(
@@ -39,6 +43,8 @@ public class S2CHbmMissileSnapshot {
 
     public static void encode(S2CHbmMissileSnapshot msg, FriendlyByteBuf buf) {
         buf.writeResourceLocation(msg.dimension);
+        // 在条目前写入共享身份版本。
+        msg.scope.write(buf);
         buf.writeVarInt(msg.entries.size());
         for (Entry entry : msg.entries) {
             buf.writeInt(entry.entityId());
@@ -62,7 +68,9 @@ public class S2CHbmMissileSnapshot {
     public static S2CHbmMissileSnapshot decode(FriendlyByteBuf buf) {
         S2CHbmMissileSnapshot msg = new S2CHbmMissileSnapshot();
         msg.dimension = buf.readResourceLocation();
-        int size = buf.readVarInt();
+        // 先读取版本，客户端按观察者拒绝过期批次。
+        msg.scope = RVP_IffScope.read(buf);
+        int size = RVP_IffScope.count(buf, 58);
         List<Entry> entries = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             int entityId = buf.readInt();

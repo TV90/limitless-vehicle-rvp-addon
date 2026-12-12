@@ -55,7 +55,7 @@ public final class RVP_NapalmAreas {
     private RVP_NapalmAreas() {}
 
     public static void spawn(ServerLevel level, Vec3 center, float explosionRadius, RVP_NapalmData config,
-                             @Nullable RVP_DamageFactor factors, @Nullable Entity shooter,
+                             @Nullable RVP_DamageFactor factors, @Nullable Entity shooter, @Nullable Entity direct,
                              @Nullable String explosionSound) {
         // 调用配置解析，让点燃区和地表火焰共用独立的火场半径。
         float radius = config.resolveAreaRadius(explosionRadius);
@@ -66,7 +66,7 @@ public final class RVP_NapalmAreas {
         long start = level.getGameTime();
         S2CNapalmArea packet = new S2CNapalmArea(level.dimension().location(), UUID.randomUUID(), center,
                 radius, start, start + config.getAreaDurationTicks(), cells);
-        Area area = new Area(packet, config, factors, shooter);
+        Area area = new Area(packet, config, factors, shooter, direct);
         synchronize(level, area);
         // 粒子替换爆炸视觉后，沿用爆炸声音配置；缺省播放原版爆炸声。
         ResourceLocation soundId = explosionSound == null ? null : ResourceLocation.tryParse(explosionSound);
@@ -149,7 +149,7 @@ public final class RVP_NapalmAreas {
             if (!touchesFire(level, area, target)) continue;
             UUID id = target.getUUID();
             if (area.failedExposure.contains(id)
-                    || !RVP_IncendiaryFire.tryIgniteFromGround(target, area.shooter, area.config.getBurn(), area.factors)) {
+                    || !RVP_IncendiaryFire.tryIgniteFromGround(target, area.shooter, area.direct, area.config.getBurn(), area.factors)) {
                 failedThisTick.add(id);
             }
         }
@@ -209,6 +209,8 @@ public final class RVP_NapalmAreas {
         final RVP_NapalmData config;
         @Nullable final RVP_DamageFactor factors;
         @Nullable final Entity shooter;
+        /** 原始事件只用于对局归属，独立存档不保存。 */
+        @Nullable final Entity direct;
         /** 按列寻址避免每个目标遍历全火场。 */
         final Long2ObjectOpenHashMap<Surface> byColumn = new Long2ObjectOpenHashMap<>();
         /** 粗筛本火场周边实体。 */
@@ -219,11 +221,13 @@ public final class RVP_NapalmAreas {
         Set<UUID> failedExposure = Set.of();
 
         Area(S2CNapalmArea packet, RVP_NapalmData config, @Nullable RVP_DamageFactor factors,
-             @Nullable Entity shooter) {
+             @Nullable Entity shooter, @Nullable Entity direct) {
             this.packet = packet;
             this.config = config;
             this.factors = factors;
             this.shooter = shooter;
+            // 沿用创建时的对局身份。
+            this.direct = org.ywzj.rvp.iff.api.RVP_IffApi.identityOf(direct) == null ? null : direct;
             Vec3 center = packet.center();
             float radius = packet.radius();
             bounds = new AABB(center.x - radius, center.y - MAX_DROP - 1, center.z - radius,

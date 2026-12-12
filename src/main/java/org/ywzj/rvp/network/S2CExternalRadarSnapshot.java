@@ -15,6 +15,8 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 public class S2CExternalRadarSnapshot {
+    /** 由接收者的当前对局和授权决定，禁止沿用上一身份的数据。 */
+    public RVP_IffScope scope = RVP_IffScope.DEFAULT;
     public ResourceLocation dimension = new ResourceLocation("minecraft", "overworld");
     @Nullable
     public UUID launcherVehicleUuid;
@@ -71,6 +73,8 @@ public class S2CExternalRadarSnapshot {
 
     public static void encode(S2CExternalRadarSnapshot msg, FriendlyByteBuf buf) {
         buf.writeResourceLocation(msg.dimension);
+        // 在条目前写入共享身份版本。
+        msg.scope.write(buf);
         buf.writeBoolean(msg.launcherVehicleUuid != null);
         if (msg.launcherVehicleUuid != null) {
             buf.writeUUID(msg.launcherVehicleUuid);
@@ -111,12 +115,14 @@ public class S2CExternalRadarSnapshot {
     public static S2CExternalRadarSnapshot decode(FriendlyByteBuf buf) {
         S2CExternalRadarSnapshot msg = new S2CExternalRadarSnapshot();
         msg.dimension = buf.readResourceLocation();
+        // 先读取版本，客户端按观察者拒绝过期批次。
+        msg.scope = RVP_IffScope.read(buf);
         msg.launcherVehicleUuid = buf.readBoolean() ? buf.readUUID() : null;
         msg.relayVehicleUuid = buf.readBoolean() ? buf.readUUID() : null;
         msg.relayRadarOn = buf.readBoolean();
         msg.requestedEntityId = buf.readInt();
         msg.lockedEntityId = buf.readInt();
-        int size = buf.readVarInt();
+        int size = RVP_IffScope.count(buf, 55);
         List<Entry> entries = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             entries.add(new Entry(
@@ -133,7 +139,7 @@ public class S2CExternalRadarSnapshot {
             ));
         }
         msg.entries = entries;
-        int sectorCount = buf.readVarInt();
+        int sectorCount = RVP_IffScope.count(buf, 45);
         List<RadarSector> sectors = new ArrayList<>(sectorCount);
         for (int i = 0; i < sectorCount; i++) {
             sectors.add(new RadarSector(

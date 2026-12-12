@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.gui.RVP_HitlReticleRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
+import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
@@ -102,8 +103,8 @@ public final class RVP_TargetingPodMarkerRenderer {
                     || !drawn.add(target == null ? entry.entityId() : target.getId())) {
                 continue;
             }
-            // 兼容仍以乘员为目标的标记包，已知乘坐关系时转到车体。
-            int iff = target != null && target != entity
+            // 乘坐关系在两次快照之间变动时，局内仍尊重服务端标记自带的关系。
+            int iff = !RVP_ClientIff.managed() && target != null && target != entity
                     ? RVP_MarkedTargetManager.classifyIff(mc.player, target) : entry.iffType();
             drawProjectedMarker(gg, target == null ? entry.pos() : markerPosition(mc, target), scale, iff);
         }

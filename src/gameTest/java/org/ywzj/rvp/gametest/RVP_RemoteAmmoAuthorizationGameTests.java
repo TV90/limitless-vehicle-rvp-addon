@@ -22,6 +22,9 @@ import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoVisualBroadcastService;
+import org.ywzj.rvp.network.RVP_RemoteAmmoSyncService;
+import org.ywzj.rvp.network.S2CRemoteAmmoSnapshot;
+import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.rvp.server.remotevisibility.RVP_EntityTrackingRange;
 import org.ywzj.rvp.uav.RVP_DeployableUavLinkRegistry;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -38,6 +41,62 @@ import org.ywzj.vehicle.vehicle.part.RadarUnit;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_RemoteAmmoAuthorizationGameTests {
+    /** 直接检查发包条目，独立渲染可见不授予战术地图坐标。 */
+    @GameTest(template = "empty", batch = "rvp_remote_ammo")
+    public static void tacticalCoordinatesRequireViewerGrant(GameTestHelper helper) {
+        try (var scene = new Scene(helper); var iff = new RVP_TestIff()) {
+            var viewer = scene.player;
+            var other = scene.observer("iff_remote_2");
+            iff.assign(viewer, "A");
+            iff.assign(other, "A");
+            var shot = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), scene.level);
+            var data = GsonUtil.GSON.fromJson("{\"life\":100}", RVP_WeaponData.class);
+            data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+            data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_remote_ammo"));
+            // 复用生产构造路径，当前载具不能改写对象的历史归属。
+            shot.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, scene.vehicle, null,
+                    scene.origin.add(0, 5, 0), new RVP_MissileEntity.AimRot(0, 0), Vec3.ZERO);
+            scene.add(shot);
+            try {
+                helper.assertTrue(tacticalEntry(viewer, shot) == null, "未授权的未知坐标进入地图包");
+                iff.assign(shot, "B");
+                helper.assertTrue(tacticalEntry(viewer, shot) == null, "未授权的敌方坐标进入地图包");
+                RVP_MarkedTargetManager.markEntity(viewer, shot, scene.level.getGameTime() + 30, false);
+                var granted = tacticalEntry(viewer, shot);
+                helper.assertTrue(granted != null && granted.affiliation() == S2CRemoteAmmoSnapshot.Affiliation.HOSTILE
+                        && granted.guidancePos() == null && tacticalEntry(other, shot) == null, "私人标记泄漏或未生效");
+                iff.assign(shot, "");
+                helper.assertTrue(tacticalEntry(viewer, shot).affiliation() == S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN,
+                        "有标记的未知目标被擅自判敌");
+                iff.assign(viewer, "A", false);
+                helper.assertTrue(tacticalEntry(viewer, shot) == null, "撤销部署后仍能读取私人标记");
+                iff.assign(shot, "A");
+                helper.assertTrue(tacticalEntry(other, shot).affiliation() == S2CRemoteAmmoSnapshot.Affiliation.FRIEND,
+                        "已确认的友军未进入地图包");
+                // 相同编号跨局后即便保留标记，也不能作为普通未知对象发给原观察者。
+                iff.assign(viewer, "A");
+                iff.expire(shot);
+                helper.assertTrue(tacticalEntry(viewer, shot) == null
+                        && RVP_MarkedTargetManager.getMarkedEntityEntries(viewer).isEmpty(), "旧对局来源借标记恢复可见");
+                // 模拟运行态持久化，快照不能与原对象共享可变的归属标签。
+                shot.getPersistentData().putString("gameTestMatch", "original");
+                var saved = shot.saveVirtualRuntimeData();
+                shot.getPersistentData().putString("gameTestMatch", "changed");
+                shot.restoreVirtualRuntimeData(saved);
+                helper.assertTrue("original".equals(shot.getPersistentData().getString("gameTestMatch")), "重建丢失原始身份");
+            } finally {
+                RVP_MarkedTargetManager.removeOwner(scene.level, viewer.getUUID());
+            }
+        }
+        helper.succeed();
+    }
+
+    private static S2CRemoteAmmoSnapshot.Entry tacticalEntry(ServerPlayer viewer, Entity target) {
+        // 检查服务端坐标列表，不使用客户端颜色判断权限。
+        return RVP_RemoteAmmoSyncService.buildSnapshot(viewer).entries.stream()
+                .filter(entry -> entry.entityId() == target.getId()).findFirst().orElse(null);
+    }
+
     /** 水平授权允许的高空第三方弹，必须先进入候选而不是被三维盒子漏掉。 */
     @GameTest(template = "empty", batch = "rvp_remote_ammo")
     public static void highAltitudeThirdPartyReachesFinalAuthorization(GameTestHelper helper)

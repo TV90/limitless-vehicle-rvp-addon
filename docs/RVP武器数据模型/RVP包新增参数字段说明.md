@@ -1857,7 +1857,7 @@ SACLOS 反坦克导弹（半自动修正）：
 
 目标指示吊舱执行实体或方块标记，可将方块标记写入 GPS 目标点。`targeting_pod_data` 的完整字段、默认值、标记流程和联动边界统一见[吊舱专篇](<RVP 目标指示吊舱数据模型文档.md#rvp_targetingpoddata>)。
 
-`targeting_pod_data.team_share` 默认 `true`，将标记共享给当前维度内同队的玩家。
+`targeting_pod_data.team_share` 默认 `true`，独立运行时按同维度原版队伍共享。BFMC 对局内要求同一局、同阵营、已部署、存活且非旁观，生命周期见[敌我识别协作](../现状/载具与部件/RVP与BFMC敌我识别协作.md)。
 
 #### `rvp_fire_support` 内联火力支援（2026-10-13 吊舱×火力支援整合）
 

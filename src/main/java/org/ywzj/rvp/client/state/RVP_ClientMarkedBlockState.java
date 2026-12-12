@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.state;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
@@ -21,6 +22,8 @@ public final class RVP_ClientMarkedBlockState {
     private RVP_ClientMarkedBlockState() {}
 
     public static void applySnapshot(S2CMarkedBlockSync msg) {
+        // 切换阵营后，同维度内旧权限的方块标记也必须丢弃。
+        if (!RVP_ClientIff.accept(Minecraft.getInstance().level, msg.dimension, msg.scope)) return;
         BLOCKS_BY_DIM.put(msg.dimension, new ArrayList<>(msg.blocks));
     }
 

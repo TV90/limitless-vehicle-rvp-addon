@@ -15,7 +15,7 @@
 | `target_filter` | 实体标记的目标类型过滤，字符串列表。可选值：`"vehicle"`=载具（AbstractVehicle），`"player"`=玩家，`"living"`=生物（LivingEntity）。仅列表中指定类型的实体会被标记；`null` 回退默认，空列表不选实体 | List\<String\> | ["vehicle"] |
 | `block_range` | 方块标记射线最大距离（格），显式值直接用作射线长度。`null` 时使用 `laser_data.range`（缺省为 512）；若激光射程读取值等于 1，则用 8192 | Float | null |
 | `write_gps_target` | 方块标记是否同时写入 GPS 目标点，使 GPS 制导武器可瞄准该坐标。MULTI 模式追加到航点列表（最多保留 8 个），其他模式写入单点 | boolean | true |
-| `team_share` | 为 true 时与当前维度内的同队玩家共享标记。关闭时或标记者没有队伍时，只有标记者能收到 | boolean | true |
+| `team_share` | 开启后局外按同维度原版队伍共享，无队伍时仅本人可见。BFMC 局内仅向同局同阵营已部署、存活且非旁观的成员共享。关闭后限本人，局内仍须具备接收资格 | boolean | true |
 | `rvp_fire_support` | 内联火力支援条目数组，见下节；空列表不提供打击能力。 | `List<RVP_PodFireSupportEntryData>` | `[]` |
 
 标记由服务端玩家触发，使用本次发射的第一个瞄准上下文。字段声明目的和实现差异见[待核对的实现偏差](../README.md#待核对的实现偏差)。
@@ -70,7 +70,7 @@
 | 战术地图 | 点亮已追踪的标记对象。未追踪的目标按服务端同步坐标显示三角标记 |
 | 炮兵地图 | 同战术地图显示被标记的实体 |
 | GPS制导 | `write_gps_target=true` 时方块标记直接写入 `GPSTargetManager`，GPS 导弹/炸弹可瞄准该坐标 |
-| IFF系统 | 扫描筛选、标记颜色和战场友方提示共用队伍及乘员关系 |
+| IFF系统 | 扫描筛选、标记颜色和战场友方提示使用[统一敌我识别](../现状/载具与部件/RVP与BFMC敌我识别协作.md)。局内仅由 BFMC 解释身份，缺少归属时保持未知 |
 | 激光制导 | 方块标记写入的 GPS 目标点与 LH/SALH 激光照射点独立，不互通 |
 
 ## JSON配置示例

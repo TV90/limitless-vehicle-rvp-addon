@@ -2850,6 +2850,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** 保存完整导引头、反制、操作源和世界结算计数；只供服务端交接和存档，不发送到客户端。 */
     public CompoundTag saveVirtualRuntimeData() {
         CompoundTag tag = new CompoundTag();
+        // 与常规实体保存一样保留 Forge 持久数据，重建时不得按当前操作者重新认领旧事件。
+        if (!getPersistentData().isEmpty()) tag.put("ForgeData", getPersistentData().copy());
         // 实体时钟与飞行时钟分别保存，区块等待前的干扰截止刻不能在重建后错位。
         tag.putInt("runtimeVersion", 1);
         datalinkFlight.save(tag);
@@ -2970,6 +2972,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** 恢复运行态，实际位置/速度/机头仍由类型化快照负责；不调用制导、引信或发射初始化。 */
     public void restoreVirtualRuntimeData(CompoundTag tag) {
         if (tag.isEmpty()) return;
+        // 在重新入世事件前恢复原始对局与派生授权，保持其它运行数据不变。
+        if (tag.contains("ForgeData", 10)) getPersistentData().merge(tag.getCompound("ForgeData"));
         datalinkFlight.load(tag);
         virtualLifeEndPending = tag.getBoolean("virtualLifeEndPending");
         detonationSmokeSpawned = tag.getBoolean("detonationSmokeSpawned");
@@ -4995,11 +4999,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     // 比较扣血后的血量，避免大血量载具上浮点差值把 0.1 点擦伤算成有效直伤。
                     if (vehicle.getHealth() < healthBeforeHit - RVP_VehicleHurtScalingHandler.DAMAGE_FLOOR
                             && RVP_VehicleHurtScalingHandler.penetratesArmor(vehicle, preHitboxDamage, hitboxMult)) {
-                        RVP_IncendiaryFire.tryIgnite(vehicle, owner, incendiary, config.getDirectDamageFactor(),
+                        RVP_IncendiaryFire.tryIgnite(vehicle, owner, this, incendiary, config.getDirectDamageFactor(),
                                 hitboxRes, collisionSegmentStart(), collisionSegmentEnd());
                     }
                 } else if (entity instanceof LivingEntity living && !living.isInvulnerableTo(source)) {
-                    RVP_IncendiaryFire.tryIgnite(living, owner, incendiary, config.getDirectDamageFactor(),
+                    RVP_IncendiaryFire.tryIgnite(living, owner, this, incendiary, config.getDirectDamageFactor(),
                             null, null, null);
                 }
             }
@@ -5021,14 +5025,14 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             if (explosion != null && explosion.explode && explosion.radius > 5f) {
                 // HE 弹（爆炸半径 > 5）→ 机制二A（百分比破坏，按直击位置排序，至少 1 块保底）
                 RVP_VehicleHitboxFactorManager.destroyModulesByExplosionRadius(
-                        targetVehicle, explosion.radius, result.getLocation(), true, owner);
+                        targetVehicle, explosion.radius, result.getLocation(), true, owner, this);
             } else {
                 // AP 弹或小爆炸弹 → 机制一（OBB 单块）。
                 // [RVP] 2026-09-27 分轨：finalDamage = preHitboxDamage 乘命中倍率+装甲后的
                 // 实际入账伤害——ERA 仍按 preHitboxDamage（模块前，旧平衡），其余模块（引擎
                 // 累计/雷达/APS 等）按实际到骨伤害判定（用户定版）
                 RVP_VehicleHitboxFactorManager.INSTANCE.tryDestroyBoneModules(
-                        targetVehicle, hitboxRes, preHitboxDamage, owner, true, finalDamage);
+                        targetVehicle, hitboxRes, preHitboxDamage, owner, true, finalDamage, source);
             }
         }
         if (owner instanceof ServerPlayer shooter && entity instanceof AbstractVehicle targetVehicle
@@ -5349,7 +5353,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (!canDamageEntity(entity)) {
             return false;
         }
-        return !org.ywzj.rvp.ecm.RVP_EcmIff.areVehiclesFriendly(this.vehicle, ammo.vehicle);
+        // 当前载具可能已被接管，局内只比较两个历史事件的原始阵营。
+        var relation = org.ywzj.rvp.iff.api.RVP_IffApi.managedRelation(this, ammo);
+        return relation != null ? relation == org.ywzj.rvp.iff.api.RVP_EnumIffRelation.HOSTILE
+                : !RVP_EcmIff.areVehiclesFriendly(this.vehicle, ammo.vehicle);
     }
 
     protected boolean canDamageEntity(Entity entity) {
@@ -5377,9 +5384,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             return false;
         }
         Entity rootEntity = ywzj_rvp$resolveCollisionRoot(entity);
-        // 飞越攻顶引信只响应非友方载具，使用弹药发射来源识别阵营。
+        // 局内只响应已确认敌对的历史归属，独立运行继续排除友方来源。
         return rootEntity instanceof AbstractVehicle targetVehicle
-                && !RVP_EcmIff.isFriendlyProjectile(targetVehicle, this);
+                && RVP_EcmIff.isHostileProjectile(targetVehicle, this);
     }
 
     @Nullable
@@ -5885,7 +5892,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (napalmEnabled && level() instanceof ServerLevel serverLevel) {
             // 爆炸只创建一次火场，使用已结算的实际半径及地面。
             RVP_NapalmAreas.spawn(serverLevel, pos, resolvedRadius, napalm, explosionDamageFactor,
-                    getOwner(), detonateData.getExplosionData().getExplosionSound());
+                    getOwner(), this, detonateData.getExplosionData().getExplosionSound());
         }
         // 爆炸药水效果（2026-09-22）：explosion_data.potion_effects，对杀伤半径内全体
         // LivingEntity（含载具乘员——乘员作为独立实体按各自离爆心距离判定）施加，
@@ -5913,7 +5920,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     continue;
                 }
                 RVP_VehicleHitboxFactorManager.destroyModulesByExplosionRadius(
-                        v, radius, pos, false, getOwner());
+                        v, radius, pos, false, getOwner(), this);
             }
             directHitVehicleIds.clear();
         }

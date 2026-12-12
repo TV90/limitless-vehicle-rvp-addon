@@ -366,8 +366,8 @@ public final class RVP_EcmActiveManager {
             int inRange = 0;
             int jammed = 0;
             for (RVP_BaseBullet bullet : bullets) {
-                // 调用共用弹药敌我识别，发射者、乘员和发射载具均参与。
-                if (RVP_EcmIff.isFriendlyProjectile(ecmVehicle, bullet)) {
+                // 使用原始事件身份，未知不纳入主动行为。
+                if (!RVP_EcmIff.isHostileProjectile(ecmVehicle, bullet)) {
                     continue;
                 }
                 // 距离过滤
@@ -439,7 +439,8 @@ public final class RVP_EcmActiveManager {
                 if (!missile.isAlive() || missile.isRemoved()) {
                     continue;
                 }
-                if (RVP_BaseAmmoCompat.isFriendly(ecmVehicle, missile)) {
+                // 本体对象同样使用权威归属。
+                if (!RVP_EcmIff.isHostileProjectile(ecmVehicle, missile)) {
                     continue;
                 }
                 if (missile.position().distanceToSqr(ecmVehicle.position()) > ammoRadiusSqr) {
@@ -515,10 +516,8 @@ public final class RVP_EcmActiveManager {
                 if (target == ecmVehicle || !target.isAlive()) {
                     continue;
                 }
-                if (RVP_EcmIff.isNeutralRadarVehicle(target)) {
-                    continue;
-                }
-                if (RVP_EcmIff.areVehiclesFriendly(ecmVehicle, target)) {
+                // 对局内的主动判断要求双方阵营已确认。
+                if (!RVP_EcmIff.isHostileVehicle(ecmVehicle, target)) {
                     continue;
                 }
                 double distSqr = ecmVehicle.position().distanceToSqr(target.position());
@@ -590,17 +589,11 @@ public final class RVP_EcmActiveManager {
                 if (target == ecmVehicle || !target.isAlive()) {
                     continue;
                 }
-                if (RVP_EcmIff.isNeutralRadarVehicle(target)) {
+                // 只允许已确认敌方，不能将未知分类为敌军。
+                if (!RVP_EcmIff.isHostileVehicle(ecmVehicle, target)) {
                     if (RVP_DebugFlags.ECM.isEnabled()) {
                         rvpEcmServerLog("[RVP-ECM][RwrFake] veh=" + ecmVehicle.getId()
-                                + " 跳过 target=" + target.getId() + " (中立无主)");
-                    }
-                    continue;
-                }
-                if (RVP_EcmIff.areVehiclesFriendly(ecmVehicle, target)) {
-                    if (RVP_DebugFlags.ECM.isEnabled()) {
-                        rvpEcmServerLog("[RVP-ECM][RwrFake] veh=" + ecmVehicle.getId()
-                                + " 跳过 target=" + target.getId() + " (友方)");
+                                + " 跳过 target=" + target.getId() + " (非确认敌方)");
                     }
                     continue;
                 }

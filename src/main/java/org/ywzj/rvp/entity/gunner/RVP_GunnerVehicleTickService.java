@@ -12,6 +12,7 @@ import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 import org.ywzj.rvp.network.S2CGunnerVehicleSync;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -78,6 +79,8 @@ public final class RVP_GunnerVehicleTickService {
             if (!(player.getVehicle() instanceof AbstractVehicle)) {
                 continue;
             }
+            // 仅独立运行需要固定档案，活动对局的姿态同步不再附带阵营。
+            var scope = RVP_TacticalRevealSyncService.scope(player);
             List<S2CGunnerVehicleSync.Entry> entries = new ArrayList<>();
             for (AbstractVehicle vehicle : gunnerVehicles) {
                 if (vehicle == player.getVehicle()) {
@@ -90,8 +93,8 @@ public final class RVP_GunnerVehicleTickService {
                 if (!(driver instanceof GunnerEntity gunner)) {
                     continue;
                 }
-                RVP_EnumGunnerFaction faction = gunner.getProfileFaction();
-                if (faction == null) {
+                RVP_EnumGunnerFaction faction = scope.managed() ? null : gunner.getProfileFaction();
+                if (!scope.managed() && faction == null) {
                     continue;
                 }
                 entries.add(new S2CGunnerVehicleSync.Entry(
@@ -99,7 +102,7 @@ public final class RVP_GunnerVehicleTickService {
             }
             // 空快照也发送，用于清除客户端残留的过期阵营/航向
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                    new S2CGunnerVehicleSync(level.dimension().location(), entries));
+                    new S2CGunnerVehicleSync(level.dimension().location(), scope, entries));
         }
     }
 

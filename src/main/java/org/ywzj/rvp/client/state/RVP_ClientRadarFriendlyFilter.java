@@ -82,6 +82,8 @@ public final class RVP_ClientRadarFriendlyFilter {
     }
 
     public static boolean isFriendly(@Nullable Entity target) {
+        // 对局内从目标自身读取历史关系，避免因驾驶员换边而错误改色。
+        if (RVP_ClientIff.managed()) return RVP_ClientIff.relation(target).friendly();
         if (target instanceof Projectile projectile) {
             Entity launcher = RVP_EcmIff.getProjectileLauncher(projectile);
             target = launcher != null ? launcher : projectile.getOwner();
@@ -91,6 +93,8 @@ public final class RVP_ClientRadarFriendlyFilter {
     }
 
     public static boolean isFriendly(S2CExternalRadarSnapshot.Entry entry) {
+        // 局内外置航迹与已加载的实体共用服务端关系。
+        if (RVP_ClientIff.managed()) return RVP_ClientIff.relation(entry.entityId()).friendly();
         var client = Minecraft.getInstance();
         if (entry.affiliation() == S2CExternalRadarSnapshot.Affiliation.OWN) return true;
         if (client.level == null) return false;

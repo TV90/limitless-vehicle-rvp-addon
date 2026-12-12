@@ -10,6 +10,11 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.ecm.RVP_EcmIff;
+import org.ywzj.rvp.entity.gunner.ai.GunnerTargeting;
+import org.ywzj.rvp.entity.gunner.ai.RVP_GunnerEngagementNet;
+import org.ywzj.rvp.entity.gunner.behavior.runtime.RVP_GunnerObservationService;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfile;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.gunner.behavior.action.RVP_GunnerActionGateway;
@@ -33,6 +38,58 @@ import org.ywzj.vehicle.vehicle.weapon.VehicleWeaponAgent;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_GunnerClassificationGameTests {
+    @GameTest(template = "empty", batch = "rvp_gunner_iff")
+    public static void authoritativeRelationsExpireAndSeparateGroups(GameTestHelper helper) {
+        var level = helper.getLevel();
+        // 使用真实服务端实体验证固定档案相同、实际阵营不同的分组与复核。
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 8, 1)));
+        var other = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 12, 1)));
+        var gunner = helper.spawn(RVP_Entities.GUNNER.get(), 1, 8, 1);
+        var ally = helper.spawn(RVP_Entities.GUNNER.get(), 1, 8, 2);
+        var target = helper.spawn(RVP_Entities.GUNNER.get(), 1, 12, 1);
+        var profile = new GunnerProfile("test", RVP_EnumGunnerFaction.ENEMY, RVP_GunnerBehaviorPlan.empty())
+                .targeting(List.of("living"), false, 20, 1, 20);
+        try (var iff = new RVP_TestIff()) {
+            // 同一实体先为敌方，之后转友、最后未知，不能复用较早的观察结果。
+            iff.assign(gunner, "A");
+            iff.assign(vehicle, "A");
+            iff.assign(ally, "A");
+            iff.assign(target, "B");
+            iff.assign(other, "B");
+            var observation = RVP_GunnerObservationService.create(gunner, vehicle);
+            helper.assertTrue(observation.managedRelation(target) == RVP_EnumIffRelation.HOSTILE
+                    && GunnerTargeting.isValidDesignationTarget(gunner, vehicle, target, profile), "对局敌方未正确认定");
+            helper.assertTrue(RVP_EcmIff.isHostileVehicle(vehicle, other), "对局内有归属的空车错误使用独立中立规则");
+            // 同阵营共享，仅个人执行者豁免硬限制。
+            RVP_GunnerEngagementNet.markEngaged(gunner, target, 60);
+            helper.assertTrue(RVP_GunnerEngagementNet.isHardLockedFor(ally, target)
+                    && !RVP_GunnerEngagementNet.isHardLockedFor(gunner, target), "同阵营共享记录错误");
+            iff.assign(ally, "B");
+            helper.assertTrue(!RVP_GunnerEngagementNet.isRecentlyEngaged(ally, target), "共享记录随成员跨阵营转移");
+            iff.assign(ally, "");
+            helper.assertTrue(!RVP_GunnerEngagementNet.isRecentlyEngaged(ally, target), "未知成员越权读取共享记录");
+            iff.assign(target, "A");
+            helper.assertTrue(!GunnerTargeting.isValidDesignationTarget(gunner, vehicle, target, profile),
+                    "固定敌方档案覆盖了当前阵营");
+            // 用已切换的目标执行旧候选，应在动作入口被拦截。
+            var result = RVP_GunnerActionGateway.INSTANCE.weapons().engage(gunner, station(vehicle, 0), target, profile, false);
+            helper.assertTrue(result == RVP_GunnerActionResult.GATED, "旧候选未在执行前按当前身份复核");
+            iff.assign(target, "");
+            iff.assign(other, "");
+            helper.assertTrue(!GunnerTargeting.isValidDesignationTarget(gunner, vehicle, target, profile),
+                    "未知身份被选为确认敌方");
+            helper.assertTrue(!RVP_EcmIff.isHostileVehicle(vehicle, other)
+                    && RVP_EcmIff.isHostileIllumination(other, vehicle), "未知身份的主动和被动处理混用");
+        } finally {
+            vehicle.discard();
+            other.discard();
+            gunner.discard();
+            ally.discard();
+            target.discard();
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "rvp_gunner_classification")
     public static void engageClassifiesTheSelectedProxyWeapon(GameTestHelper helper) {
         var level = helper.getLevel();

@@ -1,5 +1,6 @@
 package org.ywzj.rvp.network;
 
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -13,6 +14,12 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
+import org.ywzj.rvp.iff.RVP_IffService;
+import org.ywzj.rvp.iff.RVP_TacticalVisibility;
+import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
+import org.ywzj.rvp.iff.api.RVP_IffApi;
+import org.ywzj.rvp.iff.api.RVP_IffIdentity;
+import org.ywzj.rvp.iff.api.RVP_IffMatch;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
@@ -37,22 +44,53 @@ public final class RVP_RemoteAmmoSyncService {
         if (event.getServer().getTickCount() % SYNC_INTERVAL_TICKS != 0) {
             return;
         }
-        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
-            if (player.isSpectator() || player.serverLevel() == null) {
-                continue;
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            if (level.players().isEmpty()) continue;
+            // 同一世界只收集一次身份，不为每位观察者重复枚举大范围区块。
+            var match = RVP_IffApi.findMatch(level);
+            var candidates = collect(level, match);
+            for (ServerPlayer player : level.players()) {
+                if (player.isSpectator()) continue;
+                var msg = buildSnapshot(player, match, candidates);
+                RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
             }
-            RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), buildSnapshot(player));
         }
     }
 
-    private static S2CRemoteAmmoSnapshot buildSnapshot(ServerPlayer player) {
+    /** @param bullet 本批已加载对象 @param identity 对局确认的历史身份，独立环境为空 */
+    private record Candidate(RVP_BaseBullet bullet, RVP_IffIdentity identity) {}
+
+    private static List<Candidate> collect(ServerLevel level, RVP_IffMatch match) {
+        List<Candidate> candidates = new ArrayList<>();
+        for (Entity entity : level.getEntities().getAll()) {
+            if (entity instanceof RVP_BaseBullet bullet && !bullet.isRemoved() && shouldSync(bullet)) {
+                // 保持原有类型范围，身份只在本次同步内复用。
+                candidates.add(new Candidate(bullet, RVP_IffApi.identityOf(match, bullet)));
+            }
+        }
+        return candidates;
+    }
+
+    /** 单观察者取样，与定时发布使用相同的坐标过滤。 */
+    public static S2CRemoteAmmoSnapshot buildSnapshot(ServerPlayer player) {
+        var match = RVP_IffApi.findMatch(player.serverLevel());
+        return buildSnapshot(player, match, collect(player.serverLevel(), match));
+    }
+
+    private static S2CRemoteAmmoSnapshot buildSnapshot(ServerPlayer player, RVP_IffMatch match, List<Candidate> candidates) {
         S2CRemoteAmmoSnapshot msg = new S2CRemoteAmmoSnapshot();
         msg.dimension = player.serverLevel().dimension().location();
+        // 在组装带坐标的条目前一次性收集该观察者的有效情报。
+        var access = RVP_TacticalVisibility.forViewer(player, match);
+        msg.scope = RVP_TacticalRevealSyncService.scope(player, access.viewer());
         AABB rangeBox = player.getBoundingBox().inflate(SYNC_RANGE);
         List<S2CRemoteAmmoSnapshot.Entry> entries = new ArrayList<>();
-        for (RVP_BaseBullet bullet : player.serverLevel().getEntitiesOfClass(RVP_BaseBullet.class, rangeBox,
-                bullet -> !bullet.isRemoved() && shouldSync(bullet))) {
-            entries.add(toEntry(player, bullet));
+        for (var candidate : candidates) {
+            var bullet = candidate.bullet();
+            if (!rangeBox.intersects(bullet.getBoundingBox())) continue;
+            // 过滤和分类复用同一次解析，绝不发送未获授权的坐标。
+            var relation = match == null ? null : RVP_IffService.relation(player, access.viewer(), bullet, candidate.identity());
+            if (access.canSee(bullet, relation)) entries.add(toEntry(player, bullet, relation));
         }
         msg.entries = entries;
         return msg;
@@ -65,14 +103,17 @@ public final class RVP_RemoteAmmoSyncService {
                 || kind == RVP_EnumWeaponKind.BOMB;
     }
 
-    private static S2CRemoteAmmoSnapshot.Entry toEntry(ServerPlayer player, RVP_BaseBullet bullet) {
+    private static S2CRemoteAmmoSnapshot.Entry toEntry(ServerPlayer player, RVP_BaseBullet bullet, @Nullable RVP_EnumIffRelation relation) {
         Vec3 guidancePos = bullet.getTargetPos() != null ? bullet.getTargetPos() : bullet.getLastGuidancePos();
+        var affiliation = classify(player, bullet, relation);
+        // 共享当前位置不附带其他玩家的个人目标点。
+        if (affiliation != S2CRemoteAmmoSnapshot.Affiliation.OWN && relation != null) guidancePos = null;
         return new S2CRemoteAmmoSnapshot.Entry(
                 bullet.getId(),
                 bullet.getWeaponId(),
                 resolveDisplayName(bullet),
                 bullet.getWeaponKind(),
-                classify(player, bullet),
+                affiliation,
                 isGPSAmmo(bullet),
                 bullet.getCurrentSpeed() * 72.0,
                 bullet.getX(),
@@ -83,7 +124,14 @@ public final class RVP_RemoteAmmoSyncService {
         );
     }
 
-    private static S2CRemoteAmmoSnapshot.Affiliation classify(ServerPlayer player, RVP_BaseBullet bullet) {
+    private static S2CRemoteAmmoSnapshot.Affiliation classify(ServerPlayer player, RVP_BaseBullet bullet, @Nullable RVP_EnumIffRelation relation) {
+        // 对局身份包含历史归属，未知不能由原版队伍或本地来源覆盖。
+        if (relation != null) return switch (relation) {
+            case OWN -> S2CRemoteAmmoSnapshot.Affiliation.OWN;
+            case FRIENDLY -> S2CRemoteAmmoSnapshot.Affiliation.FRIEND;
+            case HOSTILE -> S2CRemoteAmmoSnapshot.Affiliation.HOSTILE;
+            case UNKNOWN -> S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN;
+        };
         AbstractVehicle playerVehicle = player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
         if (bullet.getOwner() == player || (playerVehicle != null && bullet.getShooterVehicle() == playerVehicle)) {
             return S2CRemoteAmmoSnapshot.Affiliation.OWN;
