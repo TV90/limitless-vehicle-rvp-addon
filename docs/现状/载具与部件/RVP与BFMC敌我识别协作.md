@@ -1,6 +1,6 @@
 # RVP 与 BFMC 敌我识别协作
 
-适用于 Minecraft 1.20.1 Forge，RVP `0.1.2_0.6.3`（协议 `65`）及 BFMC Core `0.1.1`（房间协议 `20`）。两条通道都要求客户端和服务端协议号一致。RVP 可独立运行，安装 BFMC 时使用配套版本。版本约束见 [mods.toml](../../../src/main/resources/META-INF/mods.toml)。
+适用于 Minecraft 1.20.1 Forge，RVP `0.1.3_0.6.3`（协议 `67`）及 BFMC Core `0.1.2`（房间协议 `20`）。两条通道都要求客户端和服务端协议号一致。RVP 可独立运行，安装 BFMC 时使用配套版本。版本约束见 [mods.toml](../../../src/main/resources/META-INF/mods.toml)。
 
 **服务端选择阵营来源。** 在 BFMC 活动对局世界内，玩家、士兵、车辆和历史事件使用同一局的归属。局外按各功能原有的原版队伍、乘员、放置者及 Gunner 档案判断。BFMC 不向原版队伍写入阵营，不在客户端重新推断服务端的阵营。
 

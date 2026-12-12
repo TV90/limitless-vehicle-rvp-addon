@@ -35,6 +35,9 @@ public interface RVP_IClientActions {
 
     default void acceptRadarTargetHeights(org.ywzj.rvp.network.S2CRadarTargetHeights message) {}
 
+    /** 服务端忽略本车补给快照。 */
+    default void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {}
+
     /** 转交既有载具鼠标入口；电视导弹优先，其次焦点锁定；服务端恒返回 false。 */
     boolean handleVehiclePlayerTurn(double yawInput, double pitchInput);
 

@@ -54,7 +54,8 @@ public class RVP_Network {
     /** 协议 62：移除独立观瞄站消息、追加凝固汽油弹火场快照；客户端和服务端须同时更新。 */
     /** 协议 63：命中展板区分持续燃烧伤害。 */
     /** 协议 66：有数据链限额的武器新增部件同步字段，双端必须使用相同的字段顺序。 */
-    private static final String PROTOCOL = "66";
+    /** 协议 67 同步 APS 补给暂停原因，客户端和服务端须同版。 */
+    private static final String PROTOCOL = "67";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))

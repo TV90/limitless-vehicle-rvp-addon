@@ -26,7 +26,6 @@ class RVP_VisualArchitectureTest {
     private static final Set<String> LEGACY_NETWORK_CLIENT_IMPORTS = Set.of(
             "C2SSetGPSTarget.java",
             "S2CApsFlameLink.java",
-            "S2CApsHudSync.java",
             "S2CExternalRadarSnapshot.java",
             "S2CGPSStateSync.java",
             "S2CGunnerVehicleSync.java",

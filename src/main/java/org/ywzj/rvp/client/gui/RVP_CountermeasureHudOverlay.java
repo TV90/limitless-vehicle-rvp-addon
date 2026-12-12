@@ -192,15 +192,24 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
     /** 从已同步的防护状态构建共同遥测列中的行。 */
     private static List<DefenseRow> defenseRows(int vehicleId) {
         List<DefenseRow> rows = new ArrayList<>();
-        RVP_ApsHudState.Snapshot aps = RVP_ApsHudState.get(vehicleId);
+        // 只显示服务端确认的本车进度及暂停原因。
+        var aps = RVP_ApsHudState.get(vehicleId);
         if (aps != null && aps.ammoMax() > 0) {
             rows.add(new DefenseRow(Component.literal("APS: " + aps.ammoCurrent() + "/" + aps.ammoMax()),
                     aps.ammoCurrent() > 0 ? Color.GREEN : Color.RED));
             int reloadTicks = Math.max(0, aps.reloadOneTick() - aps.reloadProgressTick());
-            rows.add(aps.ammoCurrent() >= aps.ammoMax()
-                    ? new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.aps_reload_none"), Color.GREEN)
-                    : new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.aps_reload", (reloadTicks + 19) / 20),
-                    Color.RED));
+            if (aps.ammoCurrent() >= aps.ammoMax()) {
+                rows.add(new DefenseRow(Component.translatable("gui.ywzj_rvp.hud.aps_reload_none"), Color.GREEN));
+            } else {
+                // 进度暂停时明确提示玩家，不显示停止变化的倒计时。
+                Component status = switch (aps.reason()) {
+                    case NONE -> Component.translatable("gui.ywzj_rvp.hud.aps_reload", (reloadTicks + 19) / 20);
+                    case OUTSIDE -> Component.translatable("gui.ywzj_rvp.hud.aps_outside");
+                    case CONTESTED -> Component.translatable("gui.ywzj_rvp.hud.aps_contested");
+                    case UNAVAILABLE -> Component.translatable("gui.ywzj_rvp.hud.aps_paused");
+                };
+                rows.add(new DefenseRow(status, Color.RED));
+            }
         }
 
         RVP_DircmHudState.Snapshot dircm = RVP_DircmHudState.get(vehicleId);

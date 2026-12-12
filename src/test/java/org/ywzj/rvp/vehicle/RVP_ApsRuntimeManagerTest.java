@@ -3,7 +3,9 @@ package org.ywzj.rvp.vehicle;
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonObject;
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -23,6 +25,9 @@ import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
+import org.ywzj.rvp.network.S2CApsHudSync;
+import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi;
+import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi.Reason;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
@@ -31,8 +36,11 @@ import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 
 import java.lang.reflect.Method;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 同时验证 APS 探测、延迟锁定和范围拦截共用的目标门。 */
@@ -58,6 +66,89 @@ class RVP_ApsRuntimeManagerTest {
     void prepare() {
         level = RVP_ProjectileSimulationLevel.create(0, null);
         config = BoneApsConfig.parse(new JsonObject());
+    }
+
+    @Test
+    void supplyPausePreservesProgressButConsumptionResetsIt() {
+        // 用生产配置解析设置整车上限，沿用 600 刻补一发的默认时间。
+        var data = new JsonObject();
+        data.addProperty("ammo_max", 4);
+        var settings = BoneApsConfig.parse(data);
+        var car = carrier(null);
+        var state = new RVP_ApsRuntimeManager.ApsState();
+        state.ammoCurrent = 3;
+        var permit = new AtomicReference<>(RVP_VehicleSupplyApi.ALLOW);
+        RVP_VehicleSupplyApi.Provider provider = (vehicle, type) -> {
+            assertEquals(car, vehicle);
+            assertEquals(RVP_VehicleSupplyApi.Type.APS, type);
+            return permit.get();
+        };
+        // 注册测试提供器，仅改变资格，进度全程走生产入口。
+        RVP_VehicleSupplyApi.register(provider);
+        try {
+            for (int i = 0; i < 400; i++) RVP_ApsRuntimeManager.tickReload(car, state, settings);
+            permit.set(RVP_VehicleSupplyApi.CONTESTED);
+            assertEquals(Reason.CONTESTED, RVP_ApsRuntimeManager.tickReload(car, state, settings));
+            permit.set(RVP_VehicleSupplyApi.OUTSIDE);
+            for (int i = 0; i < 601; i++) {
+                assertEquals(Reason.OUTSIDE, RVP_ApsRuntimeManager.tickReload(car, state, settings));
+            }
+            assertEquals(400, state.reloadProgress);
+            assertEquals(3, state.ammoCurrent);
+            // 点外消耗仍然扣余量，清零进度并同步当前原因。
+            RVP_ApsRuntimeManager.onConsumed(car, state, settings);
+            assertEquals(2, state.ammoCurrent);
+            assertEquals(0, state.reloadProgress);
+            assertEquals(Reason.OUTSIDE, state.lastHudReason);
+            permit.set(RVP_VehicleSupplyApi.ALLOW);
+            // 恢复资格后必须重等整发，最后一刻前失去资格仍不补。
+            for (int i = 0; i < 599; i++) RVP_ApsRuntimeManager.tickReload(car, state, settings);
+            permit.set(RVP_VehicleSupplyApi.DENY);
+            assertEquals(Reason.UNAVAILABLE, RVP_ApsRuntimeManager.tickReload(car, state, settings));
+            assertEquals(599, state.reloadProgress);
+            assertEquals(2, state.ammoCurrent);
+        } finally {
+            // 归还注册槽，验证独立运行时保留原有计时。
+            RVP_VehicleSupplyApi.unregister(provider);
+        }
+        assertEquals(Reason.NONE, RVP_ApsRuntimeManager.tickReload(car, state, settings));
+        assertEquals(3, state.ammoCurrent);
+        assertEquals(0, state.reloadProgress);
+    }
+
+    @Test
+    void supplyProviderFailureCannotGrantProgress() {
+        // 提供器异常和空结果均应拒绝，不得悄悄切回局外规则。
+        var car = carrier(null);
+        RVP_VehicleSupplyApi.Provider broken = (vehicle, type) -> { throw new IllegalStateException("测试异常"); };
+        RVP_VehicleSupplyApi.Provider missing = (vehicle, type) -> null;
+        for (var provider : java.util.List.of(broken, missing)) {
+            RVP_VehicleSupplyApi.register(provider);
+            try {
+                // 确认重复注册会失败且错误解绑不能清掉有效提供器。
+                assertThrows(IllegalStateException.class, () -> RVP_VehicleSupplyApi.register(provider));
+                RVP_VehicleSupplyApi.unregister((vehicle, type) -> RVP_VehicleSupplyApi.ALLOW);
+                assertEquals(RVP_VehicleSupplyApi.DENY, RVP_VehicleSupplyApi.query(car, RVP_VehicleSupplyApi.Type.APS));
+            } finally {
+                RVP_VehicleSupplyApi.unregister(provider);
+            }
+        }
+    }
+
+    @Test
+    void apsHudRoundTripsEveryPublicReason() {
+        // 数字完全相同时，暂停原因也必须经网络完整传递。
+        for (Reason reason : Reason.values()) {
+            var packet = new S2CApsHudSync(12, 2, 4, 600, 599, reason);
+            var buffer = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                S2CApsHudSync.encode(packet, buffer);
+                assertEquals(packet, S2CApsHudSync.decode(buffer));
+                assertFalse(buffer.isReadable());
+            } finally {
+                buffer.release();
+            }
+        }
     }
 
     @Test

@@ -23,6 +23,8 @@ RVP support equipment is configured by bone module and has independent durabilit
 
 The equipment panel shows support-equipment status and lets you set repair order. ERA and other support equipment use separate repair queues; when a bone has both ERA and another device, they recover together in the ERA queue.
 
+**BFMC resupply.** By default, Conquest replenishes APS charges at uncontested objectives and HQs held by your team. The vehicle’s position determines eligibility, so crossing the boundary with just the front of the vehicle may be insufficient. Leaving the area or a contest over the point pauses the timer. The HUD shows why. Progress resumes at any eligible point. Spending a charge resets progress toward the next one. Match presets control eligibility. Standalone RVP has no location restriction.
+
 ![image-20261116060711636](../../images/release_1.0.0_preview_0.6.2.1/image-20261116060711636.webp)
 
 **Figure 6.1 Explosive reactive armor.**

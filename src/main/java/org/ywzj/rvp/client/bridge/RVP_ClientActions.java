@@ -82,6 +82,12 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {
+        // 将服务端确认的暂停原因和余量一起交给本车 HUD。
+        org.ywzj.rvp.client.state.RVP_ApsHudState.update(message);
+    }
+
+    @Override
     public void onFocusLockChanged(org.ywzj.vehicle.vehicle.part.WeaponUnit station) {
         // 调用普通观瞄输入清理，切换焦点后不能继承尚未接管的鼠标位移。
         RVP_ClientScopeTransition.clearMouse();

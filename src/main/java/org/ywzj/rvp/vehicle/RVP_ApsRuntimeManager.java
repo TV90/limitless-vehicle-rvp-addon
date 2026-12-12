@@ -16,6 +16,8 @@ import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
+import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi;
+import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi.Reason;
 import org.ywzj.rvp.util.RVP_RadarContactHelper;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
@@ -50,24 +52,24 @@ import java.util.UUID;
  * {@code RVP_ApsEventHandler} 每 tick 驱动 {@link #tick(AbstractVehicle)}；经
  * {@link RVP_ApsStateSavedData} 持久化（载具加入世界恢复、离开写回）。</p>
  *
- * <p>消费点（客户端 HUD）不变：{@link S2CApsHudSync} 每变化/定时推送到客户端，
- * 由 {@code RVP_ApsHudState} + {@code RVP_ApsHudOverlay} 渲染。</p>
+ * <p>补给许可仅限制单发计时。{@link S2CApsHudSync} 将余弹、进度和公开暂停原因交给车内玩家。</p>
  */
 public final class RVP_ApsRuntimeManager {
 
     /** 单载具 APS 运行时状态（弹药/冷却/装填为载具级共享，与模块数量无关）。 */
     public static final class ApsState {
-        int ammoCurrent;
-        int reloadProgress;
-        int cooldownRemaining;
-        int animationCursor;
-        int pendingTargetId = -1;
-        int pendingDelayTick = -1;
-        boolean initialized;
-        int lastHudSyncTick = -999999;
-        int lastHudAmmoCurrent = -1;
-        int lastHudReloadProgress = -1;
-        long lastDisabledSyncTick = Long.MIN_VALUE;
+        /** 整车剩余数量。 */ int ammoCurrent;
+        /** 当前单发累计的有效刻数。 */ int reloadProgress;
+        /** 独立冷却剩余刻数。 */ int cooldownRemaining;
+        /** 整车共用的动画序号。 */ int animationCursor;
+        /** 待处理实体 ID，负值表示无。 */ int pendingTargetId = -1;
+        /** 待处理事件的剩余刻数。 */ int pendingDelayTick = -1;
+        /** 是否已初始化或读入存档。 */ boolean initialized;
+        /** 上次同步时车辆的年龄刻。 */ int lastHudSyncTick = -999999;
+        /** 上次同步的余量。 */ int lastHudAmmoCurrent = -1;
+        /** 上次同步的累计进度。 */ int lastHudReloadProgress = -1;
+        /** 暂停原因独立于进度变化，不持久化跨局许可。 */ Reason lastHudReason;
+        /** 上次发送禁用快照的世界刻。 */ long lastDisabledSyncTick = Long.MIN_VALUE;
     }
 
     /** APS 全部失效时禁用 HUD 推送节流（tick）。 */
@@ -141,8 +143,9 @@ public final class RVP_ApsRuntimeManager {
         if (state.cooldownRemaining > 0) {
             state.cooldownRemaining--;
         }
-        tickReload(state, config);
-        maybeSyncHud(vehicle, state, config);
+        // 只暂停补给计时，继续处理余量、独立冷却和 HUD。
+        Reason reason = tickReload(vehicle, state, config);
+        maybeSyncHud(vehicle, state, config, reason);
 
         if (state.ammoCurrent <= 0 || !vehicle.hasPower()) {
             clearPendingTarget(state);
@@ -169,11 +172,8 @@ public final class RVP_ApsRuntimeManager {
             }
             aimLauncherAt(vehicle, module.config().launcherPart(), pendingTarget.position());
             if (fireInterceptor(vehicle, state, module, pendingTarget)) {
-                state.ammoCurrent--;
-                state.cooldownRemaining = config.cooldownTick();
-                state.reloadProgress = 0;
-                clearPendingTarget(state);
-                maybeSyncHud(vehicle, state, config);
+                // 成功消耗后即使在点外也重置进度。
+                onConsumed(vehicle, state, config);
                 return;
             }
             clearPendingTarget(state);
@@ -193,17 +193,25 @@ public final class RVP_ApsRuntimeManager {
 
         if (config.interceptDelayTick() <= 0) {
             if (fireInterceptor(vehicle, state, target.module(), target.projectile())) {
-                state.ammoCurrent--;
-                state.cooldownRemaining = config.cooldownTick();
-                state.reloadProgress = 0;
-                clearPendingTarget(state);
-                maybeSyncHud(vehicle, state, config);
+                // 两个成功分支共用同一套余量和进度结算。
+                onConsumed(vehicle, state, config);
             }
             return;
         }
 
         state.pendingTargetId = target.projectile().getId();
         state.pendingDelayTick = config.interceptDelayTick();
+    }
+
+    static void onConsumed(AbstractVehicle vehicle, ApsState state, BoneApsConfig config) {
+        // 读取车辆冷却配置，清除本次已经结算的待处理状态。
+        state.ammoCurrent--;
+        state.cooldownRemaining = config.cooldownTick();
+        state.reloadProgress = 0;
+        clearPendingTarget(state);
+        // 满仓时不查许可，首次缺弹也要立即显示准确状态，不额外推进一刻。
+        var decision = RVP_VehicleSupplyApi.query(vehicle, RVP_VehicleSupplyApi.Type.APS);
+        maybeSyncHud(vehicle, state, config, decision.reason());
     }
 
     /* ==================== HUD 同步 ==================== */
@@ -219,33 +227,37 @@ public final class RVP_ApsRuntimeManager {
             return;
         }
         state.lastDisabledSyncTick = now;
-        RVP_Network.CHANNEL.send(
-                PacketDistributor.TRACKING_ENTITY.with(() -> vehicle),
-                new S2CApsHudSync(vehicle.getId(), 0, 0, 1, 0)
-        );
+        // 恢复可用后应立即同步，即使余量与失效前一致。
+        state.lastHudReason = null;
+        sendHud(vehicle, new S2CApsHudSync(vehicle.getId(), 0, 0, 1, 0, Reason.NONE));
     }
 
-    private static void maybeSyncHud(AbstractVehicle vehicle, ApsState state, BoneApsConfig config) {
+    private static void maybeSyncHud(AbstractVehicle vehicle, ApsState state, BoneApsConfig config, Reason reason) {
+        state.lastDisabledSyncTick = Long.MIN_VALUE;
         int now = vehicle.tickCount;
         boolean timeDue = now - state.lastHudSyncTick >= 10;
         boolean changed = state.lastHudAmmoCurrent != state.ammoCurrent
-                || state.lastHudReloadProgress != state.reloadProgress;
+                || state.lastHudReloadProgress != state.reloadProgress
+                || state.lastHudReason != reason;
         if (!timeDue && !changed) {
             return;
         }
         state.lastHudSyncTick = now;
         state.lastHudAmmoCurrent = state.ammoCurrent;
         state.lastHudReloadProgress = state.reloadProgress;
-        RVP_Network.CHANNEL.send(
-                PacketDistributor.TRACKING_ENTITY.with(() -> vehicle),
-                new S2CApsHudSync(
-                        vehicle.getId(),
-                        state.ammoCurrent,
-                        config.ammoMax(),
-                        config.reloadOneTick(),
-                        state.reloadProgress
-                )
-        );
+        state.lastHudReason = reason;
+        // 同步本车上限与时长，客户端无需读取地图或猜测资格。
+        sendHud(vehicle, new S2CApsHudSync(vehicle.getId(), state.ammoCurrent, config.ammoMax(),
+                config.reloadOneTick(), state.reloadProgress, reason));
+    }
+
+    private static void sendHud(AbstractVehicle vehicle, S2CApsHudSync message) {
+        // 暂停原因可能反映据点争夺状态，只发送给实际乘员。
+        for (Entity passenger : vehicle.getPassengers()) {
+            if (passenger instanceof ServerPlayer player) {
+                RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
+            }
+        }
     }
 
     /* ==================== 状态维护 ==================== */
@@ -264,16 +276,22 @@ public final class RVP_ApsRuntimeManager {
         }
     }
 
-    private static void tickReload(ApsState state, BoneApsConfig config) {
+    static Reason tickReload(AbstractVehicle vehicle, ApsState state, BoneApsConfig config) {
+        // 满仓保持原清零规则，避免空耗对局查询。
         if (state.ammoCurrent >= config.ammoMax()) {
             state.reloadProgress = 0;
-            return;
+            return Reason.NONE;
         }
+        // 逐刻按实际控制方和位置判断，跨点续补不需要保存据点 ID。
+        var decision = RVP_VehicleSupplyApi.query(vehicle, RVP_VehicleSupplyApi.Type.APS);
+        if (decision.result() == RVP_VehicleSupplyApi.Result.DENY) return decision.reason();
         state.reloadProgress++;
+        // 沿用本车每发所需的有效刻数。
         if (state.reloadProgress >= config.reloadOneTick()) {
             state.ammoCurrent++;
             state.reloadProgress = 0;
         }
+        return Reason.NONE;
     }
 
     /* ==================== 存活模块 / 扇区归属 ==================== */

@@ -24,7 +24,7 @@
 - 下文“根权威包”均指上述联接目标。旧配置快照和自动验收仅适用于原资产基线，不能因目录接入而认定在新基线上重新通过。旧目录归档、`run/**` 沙盒及游戏安装副本都不能代替权威资产提供开发依据。
 - 当前配置按对应数据类、手动解析器和权威包核对；文档与已确认规则不一致时按规则修正文档，实现与规则不一致时登记下表核验。
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
-- 联机时客户端与服务端须使用同版 RVP 模组。当前源码的 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `65`，两端均按协议号严格相等校验。配套 BFMC 的房间协议为 `20`。
+- 联机时客户端与服务端须使用同版 RVP 模组。当前源码的 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `67`，两端均按协议号严格相等校验。配套 BFMC 的房间协议为 `20`。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。
 
 构建入口在项目根执行，Java 17 要求见 [build.gradle](../build.gradle) 的工具链配置。以下为 Windows 本机环境示例，JDK 安装路径和短临时目录按实际环境调整：
@@ -44,6 +44,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 主题 | 当前可确认范围与代码依据 | 现状说明与操作入口 |
 | --- | --- | --- |
 | BFMC 敌我识别 | 统一敌我 API、载具控制方、标记与战术快照权限、友伤归属及验证范围 | [RVP 与 BFMC 敌我识别协作](现状/载具与部件/RVP与BFMC敌我识别协作.md) |
+| 载具装备与弹药补给 | APS 据点许可、干扰物整仓恢复、车内库存、生成与特殊补给、设备冷却 | [载具装备与弹药补给现状](现状/载具与部件/载具装备与弹药补给.md)、[APS 据点补给验收](plan/2026-12-12/RVP与BFMC的APS据点补给.md) |
 | 弹体、制导与虚实交接 | 当前虚拟轨迹执行入口为 [RVP_EntityTrajectoryIntegrator](../src/main/java/org/ywzj/rvp/virtualflight/server/RVP_EntityTrajectoryIntegrator.java)；逐刻对照入口见 [RVP_EntityFlightParityTest](../src/test/java/org/ywzj/rvp/entity/projectile/RVP_EntityFlightParityTest.java) | [弹体运动学](现状/弹体与制导/弹体运动学开发与测试.md)、[数据链](现状/弹体与制导/导弹数据链.md)、[虚拟中段](现状/弹体与制导/导弹虚拟中段弹道.md)、[PPN 与高抛](现状/弹体与制导/实体寻的PPN与高抛衔接.md) |
 | 导弹制导职责与验收 | 第 0～4 批实现及自动验收已完成，代码提交 `9d6f2099`；联机 HUD、玩家声画和启用 SBW 的验证仍待实测 | [制导运行时](现状/弹体与制导/导弹制导运行时.md)、[实机待验清单](plan/2026-12-02/导弹制导实机待验清单.md) |
 | Gunner 配置 | [加载器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/GunnerProfileManager.java)读取 `gunner/`；[编译器](../src/main/java/org/ywzj/rvp/entity/gunner/ai/profile/RVP_GunnerProfileCompiler.java)只接受 schema v2；根包当前 11 个 Profile、18 种注册行为 | [分类索引](现状/Gunner与无人载具/README.md)、[配置指南](现状/Gunner与无人载具/Gunner_JSON配置指南.md) |
@@ -60,6 +61,10 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
+| APS 共享参数选择 | [运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)注释约定按骨块声明顺序取首个可用模块 | [设备解析](../src/main/java/org/ywzj/rvp/weapon/damage/RVP_VehicleHitboxFactorManager.java)的 `resolveApsDevices` 返回 `HashMap`，不能保证声明顺序。当前各车内部的容量、补弹和冷却值一致，待用异值配置核对选择顺序和模块失效后的切换 |
+| 反制设备存档与恢复 | [APS](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsStateSavedData.java)、[干扰物](../src/main/java/org/ywzj/rvp/countermeasure/server/RVP_CountermeasureStateSavedData.java)、[主动 ECM](../src/main/java/org/ywzj/rvp/ecm/RVP_EcmActiveStateSavedData.java)和 [DIRCM](../src/main/java/org/ywzj/rvp/vehicle/RVP_DircmStateSavedData.java)类说明约定主世界存档，DIRCM 加入回调注释约定保留充能 | 四处均使用传入维度的 `level.getDataStorage()`。[DIRCM 运行时](../src/main/java/org/ywzj/rvp/dircm/RVP_DircmRuntimeManager.java)离开时写入充能，加入时未见将读出的剩余值赋回通道。待核对同维重进、跨维迁移及 BFMC 对局维度回收后的实际状态 |
+| 多弹种槽的直接补给 | [Gunner 司机](现状/Gunner与无人载具/Gunner_JSON配置指南.md)和[部署子车](../src/main/java/org/ywzj/rvp/uav/RVP_DeployableSupplyService.java)应维持有效武器弹药 | [司机补给](../src/main/java/org/ywzj/rvp/entity/gunner/behavior/action/RVP_GunnerSupplyActions.java)和子车补给均向索引对象写入。本体 `VehicleMultiWeapons` 从选中子项读取，未见写入同步转发。待在无库存条件下核对单层、嵌套槽的实际子项余量与装填时间，见[补给现状](现状/载具与部件/载具装备与弹药补给.md) |
+| 生成补给的适用范围 | [公共配置](../src/main/java/org/ywzj/rvp/config/RVP_CommonConfig.java)说明面向生成物品放置的载具 | [生成处理器](../src/main/java/org/ywzj/rvp/event/RVP_VehicleSpawnHandler.java)仅排除客户端、非载具和读盘加载，未校验生成来源。待确认开启时是否应覆盖 BFMC 部署和其他非物品生成的载具 |
 | SBW 红外告警周期 | 联动管理器的类说明和 `SCAN_INTERVAL` 约定每 4 刻扫描 | [SBW 联动入口](../src/main/java/org/ywzj/rvp/sbw/RVP_SbwThreatManager.java)在每个服务端 END 进入扫描，当前入口没有读取该间隔。待在启用 SBW 时记录同一目标的连续收包刻，再确认扫描周期 |
 | 步行玩家的激光提示 | [激光服务](../src/main/java/org/ywzj/rvp/server/warn/RVP_LaserWarnService.java)向被照射的步行玩家直接发包，注释约定本人可见 | [客户端接收门](../src/main/java/org/ywzj/rvp/client/state/RVP_ClientMissileTrackAlert.java)先要求本地载具存在，再判断目标是否为本人。待对照步行端收包和画面，确认显示范围 |
 | 顶层初速回退与加载期搬运 | 新配置的初速写在 `projectile_data.velocity`；禁止旧键别名与加载期迁移 | [RVP_WeaponTypes](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java)仍会将顶层 `velocity` 补入 `projectile_data`；[RVP_WeaponData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_WeaponData.java)的 `getProjectileVelocity`、`resolveMuzzleSpeed` 自身也支持顶层初速回退，[RVP_ProjectileData](../src/main/java/org/ywzj/rvp/weapon/data/RVP_ProjectileData.java)字段注释记载了该回退。权威包的 `052d_yu7.json`、`ddg51_mk46.json` 使用顶层初速。待确认基础字段回退与禁止加载期迁移的边界；确认前保留当前实现与这两份配置 |

@@ -1,0 +1,15 @@
+{
+  "type": "ywzj_vehicle:wheeled_vehicle",
+  "structure_model": "ywzj_vehicle:vehicle/motorcycle",
+  "attributes": {},
+  "bone_modules": {
+    "supply_test": {
+      "modules": ["aps"],
+      "aps": {
+        "launcher_part": "supply_test",
+        "ammo_max": 4,
+        "reload_one_tick": 600
+      }
+    }
+  }
+}

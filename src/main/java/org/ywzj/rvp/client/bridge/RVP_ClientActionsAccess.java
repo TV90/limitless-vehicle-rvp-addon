@@ -63,6 +63,11 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.acceptRadarTargetHeights(message);
     }
 
+    public static void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {
+        // 按物理端分派本车 APS 快照。
+        INSTANCE.acceptApsHud(message);
+    }
+
     /** 经双端安全桥转交载具鼠标输入，Mixin 不直接加载任何纯客户端类型。 */
     public static boolean handleVehiclePlayerTurn(double yawInput, double pitchInput) {
         // 调用按物理端选择的输入实现；专用服务端不消费输入。
