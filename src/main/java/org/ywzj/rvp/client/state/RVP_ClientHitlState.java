@@ -53,6 +53,8 @@ public class RVP_ClientHitlState {
 
     /** 视频终结后的独立显示计时，不延长远程地图或导弹控制会话。 */
     private static final RVP_HitlSignalLossPresentation signalLoss = new RVP_HitlSignalLossPresentation();
+    /** 旧服务端仍会重发自动入镜，记住本世界最近结束的镜头。手动回看不受限制。 */
+    private static final java.util.ArrayDeque<Integer> retiredViews = new java.util.ArrayDeque<>();
     private static int activeMissileId = -1;
     private static RVP_EnumHitlControlMode controlMode = RVP_EnumHitlControlMode.VIEW;
     private static int entityWaitTicks;
@@ -343,9 +345,18 @@ public class RVP_ClientHitlState {
         return steering.pitch();
     }
 
+    static void retireView(int id, RVP_EnumHitlControlMode mode) {
+        if (id < 0 || mode == RVP_EnumHitlControlMode.VIEW) return;
+        // 只保留编号，不延长实体和地图生命周期。覆盖连续切换时积压的五刻重发。
+        if (retiredViews.size() >= 32) retiredViews.removeFirst();
+        retiredViews.addLast(id);
+    }
+
     public static void enter(int missileEntityId, RVP_EnumHitlControlMode mode) {
+        if (mode != RVP_EnumHitlControlMode.VIEW && retiredViews.contains(missileEntityId)) return;
         // 服务端入镜重发是可靠性兜底，不能重置已确认的锁点、离轴游标或再次自动指定。
         if (activeMissileId == missileEntityId && controlMode == mode) return;
+        if (activeMissileId != missileEntityId) retireView(activeMissileId, controlMode);
         // 新视频优先，不能被上一发导弹的失图计时遮挡。
         signalLoss.clear();
         // 同弹重发不清额外地图，切弹则先通知服务端释放旧会话。
@@ -443,12 +454,14 @@ public class RVP_ClientHitlState {
     /** 世界卸载或断线时销毁旧会话，包括普通退出电视视角必须保留的短暂输入保护。 */
     public static void clearForWorldChange() {
         rightClickGuardLevel = null;
+        retiredViews.clear();
         signalLoss.clear();
         clearSession(false);
     }
 
     /** 释放操控与镜头；终结提示可以在释放后接着播放。 */
     private static void clearSession(boolean notifyServer) {
+        if (notifyServer) retireView(activeMissileId, controlMode);
         boolean thermalView = isActive() && videoMode == RVP_EnumVideoMode.THERMAL;
         // 退出镜头时回收额外缓存；世界卸载后的旧会话不再向当前连接发心跳。
         org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.clear(notifyServer);

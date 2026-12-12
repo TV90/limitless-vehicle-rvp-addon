@@ -52,11 +52,16 @@ public final class RVP_ClientHitlRemoteView {
         if (mc.level == null || !mc.level.dimension().location().equals(message.dimension())) return;
         Session session = current;
         if (!message.active()) {
+            // 同编号重建窗口后迟到的旧结束包不得关闭当前会话。
+            if (session != null && session.missileId == message.missileId()
+                    && !session.id.equals(message.session())) return;
             if (session != null && session.id.equals(message.session())) clear(false);
             // 服务端真结束必须即时释放窗口；失图显示由独立计时接管，不继续强载。
             RVP_ClientHitlState.endFeed(message.missileId());
             return;
         }
+        // 入镜消息先于首个地图窗口。上一镜头的移动包不能清空新镜头的区块。
+        if (message.missileId() != RVP_ClientHitlState.getActiveMissileId()) return;
         if (session == null || !session.id.equals(message.session())) {
             clear(false);
             session = new Session(message, mc.level);

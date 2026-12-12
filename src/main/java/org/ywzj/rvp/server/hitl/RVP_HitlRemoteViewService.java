@@ -42,13 +42,27 @@ public final class RVP_HitlRemoteViewService {
     private static final int HEARTBEAT_TIMEOUT = 100;
     /** 以服务器实例隔离，集成服重进世界不会继承旧会话。 */
     private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
+    /** 每个在线玩家最近一次明确选择的镜头。普通镜头也有重发，不能随远程区块票据一起过期。 */
+    private static final Map<ServerPlayer, UUID> SELECTED_VIEW = new WeakHashMap<>();
 
     private RVP_HitlRemoteViewService() {}
+
+    /** 仅首次入镜和手动切换能改写归属。实体迟到的首刻、重发和快照均无权抢回镜头。 */
+    public static void selectView(ServerPlayer player, UUID entityUuid) {
+        SELECTED_VIEW.put(player, entityUuid);
+    }
+
+    /** 按游戏实体的稳定 UUID 匹配，不依赖客户端实体编号的大小或各实体的 tick 顺序。 */
+    public static boolean ownsView(ServerPlayer player, UUID entityUuid) {
+        return entityUuid.equals(SELECTED_VIEW.get(player));
+    }
 
     /** 发射后的第一个实体 tick 建立会话；调用方只尝试一次，不会在用户退出后自动重开。 */
     public static boolean start(RVP_MissileEntity missile, RVP_HitlRemoteViewData config, double range) {
         if (!config.isEnabled() || !(missile.level() instanceof ServerLevel level)
                 || !(missile.getOwner() instanceof ServerPlayer player)) return false;
+        // 旧实体延迟开始时，先验归属再替换窗口，避免关闭新镜头的区块订阅。
+        if (!ownsView(player, missile.getUUID())) return false;
         State state = STATES.computeIfAbsent(level.getServer(), ignored -> new State());
         Session previous = state.sessions.remove(player.getUUID());
         if (previous != null) finish(previous, "replaced", true);
@@ -280,6 +294,7 @@ public final class RVP_HitlRemoteViewService {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        SELECTED_VIEW.remove(player);
         State state = STATES.get(player.server);
         Session session = state == null ? null : state.sessions.remove(player.getUUID());
         if (session != null) finish(session, "logout", false);
@@ -289,6 +304,7 @@ public final class RVP_HitlRemoteViewService {
     public static void onStopped(ServerStoppedEvent event) {
         // 世界已结束，票据随世界销毁；清除全部引用，避免单机重进继承状态。
         STATES.remove(event.getServer());
+        SELECTED_VIEW.keySet().removeIf(player -> player.server == event.getServer());
     }
 
     private static void debug(Session session, String action, int load, int send) {

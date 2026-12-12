@@ -35,7 +35,8 @@ public class S2CEnterHitlView {
     public static void handle(S2CEnterHitlView msg, Supplier<NetworkEvent.Context> ctxSupplier) {
         NetworkEvent.Context ctx = ctxSupplier.get();
         ctx.setPacketHandled(true);
-        ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
-                org.ywzj.rvp.client.state.RVP_ClientHitlState.enter(msg.missileEntityId, msg.controlMode)));
+        // 已由 consumerMainThread 调度，和窗口包按收到的顺序处理。
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
+                org.ywzj.rvp.client.state.RVP_ClientHitlState.enter(msg.missileEntityId, msg.controlMode));
     }
 }

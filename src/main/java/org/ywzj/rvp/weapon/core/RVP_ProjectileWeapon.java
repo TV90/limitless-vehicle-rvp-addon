@@ -619,6 +619,8 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
                 ? RVP_EnumHitlControlMode.MOUSE
                 : RVP_EnumHitlControlMode.DESIGNATE;
         hitlReloadMissile = missile;
+        // 只让本次真正入镜的首个实体补发镜头，后续实体 tick 不能反向覆盖新选择。
+        org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.selectView(player, missile.getUUID());
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 S2CEnterHitlView.of(missile.getId(), mode));
     }

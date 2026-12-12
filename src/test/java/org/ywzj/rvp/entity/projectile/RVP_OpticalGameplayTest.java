@@ -64,6 +64,45 @@ class RVP_OpticalGameplayTest {
     }
 
     @Test
+    void delayedFirstTickCannotClaimAnotherPlayersOrNewerView() {
+        var a = RVP_ProjectileSimulationBootstrap.environment(net.minecraft.server.level.ServerPlayer.class);
+        var b = RVP_ProjectileSimulationBootstrap.environment(net.minecraft.server.level.ServerPlayer.class);
+        a.setId(310);
+        b.setId(311);
+        UUID old = UUID.randomUUID(), next = UUID.randomUUID();
+        org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.selectView(a, old);
+        org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.selectView(b, old);
+        org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.selectView(a, next);
+        for (int i = 0; i < 5; i++) {
+            assertFalse(org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(a, old));
+            assertTrue(org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(a, next));
+            assertTrue(org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(b, old));
+        }
+    }
+
+    @Test
+    void blockedGameEntityFollowedByFiveClearViewsStartsWithFreshCounters() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var list = RVP_ProjectileSimulationBootstrap.environment(net.minecraft.server.dedicated.DedicatedPlayerList.class);
+        RVP_ProjectileSimulationBootstrap.write(net.minecraft.server.MinecraftServer.class, level.getServer(), "playerList", list);
+        RVP_ProjectileSimulationBootstrap.write(net.minecraft.server.players.PlayerList.class, list, "viewDistance", 32);
+        var parent = vehicle(level, 0, 0, false);
+        var old = new Missile(level, "HITL_TV", parent);
+        old.setPos(0, -3, 5);
+        old.guide(1);
+        assertEquals(true, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, old, "hitlLinkBlocked"));
+        for (int i = 1; i <= 5; i++) {
+            var fresh = new Missile(level, "HITL_TV", parent);
+            fresh.setPos(0, 9, i);
+            fresh.guide(1);
+            old.guide(i + 1);
+            assertEquals(false, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, fresh, "hitlLinkBlocked"));
+            assertEquals(0, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, fresh, "hitlLinkBlockedTicks"));
+            assertEquals(i + 1, RVP_ProjectileSimulationBootstrap.read(RVP_MissileEntity.class, old, "hitlLinkBlockedTicks"));
+        }
+    }
+
+    @Test
     void consecutiveTvShotsRetainTheirOwnTargetsAndTrackThroughVideoLoss() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var first = vehicle(level, 0, 40, false);

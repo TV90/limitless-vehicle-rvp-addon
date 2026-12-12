@@ -78,12 +78,13 @@ public class S2CHitlLinkState {
     public static void handle(S2CHitlLinkState msg, Supplier<NetworkEvent.Context> ctxSupplier) {
         NetworkEvent.Context ctx = ctxSupplier.get();
         ctx.setPacketHandled(true);
-        ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+        // 已在主线程，保持入镜、窗口和状态更新的先后顺序。
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
             org.ywzj.rvp.client.state.RVP_ClientHitlState.onHitlLinkState(
                     msg.missileEntityId, msg.blocked, msg.severed);
             org.ywzj.rvp.client.state.RVP_ClientHitlState.onHitlDircmJam(
                     msg.missileEntityId, msg.dircmJam, msg.dircmJamRemainTick, msg.dircmJamTotalTick);
             org.ywzj.rvp.client.state.RVP_ClientHitlState.onHitlLockState(msg.missileEntityId, msg.lock);
-        }));
+        });
     }
 }

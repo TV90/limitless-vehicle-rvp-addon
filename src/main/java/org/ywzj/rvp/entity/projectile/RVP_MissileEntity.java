@@ -285,7 +285,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             hitlEnterViewResendTicks = 0;
             return;
         }
-        if (!(getOwner() instanceof ServerPlayer player)) {
+        // 新镜头已经选定时，旧实体不得再发入镜包，否则紧随其后的旧遮挡快照也会被接受。
+        if (!(getOwner() instanceof ServerPlayer player)
+                || !org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(player, getUUID())) {
             hitlEnterViewResendTicks = 0;
             return;
         }
@@ -736,6 +738,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         }
         // 主动ECM干扰：radio 链路强制阻断（仅 RADIO 源生效，与 §7.5 一致）
         if (ecmActiveJamRemainTick > 0) {
+            logHitlVideoTransition(true, "effect");
             hitlLinkBlocked = true;
             hitlLinkBlockedTicks++;
             if (hitlLinkBlockedTicks >= 40) {
@@ -761,6 +764,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 ? Math.min(hitlControlRange, org.ywzj.rvp.config.RVP_HitlRemoteConfig.range())
                 : resolveRadioLinkViewDistance();
         if (start.distanceToSqr(end) > viewRange * viewRange) {
+            logHitlVideoTransition(true, "view-range");
             hitlLinkBlocked = true;
             hitlLinkBlockedTicks++;
             if (hitlLinkBlockedTicks >= 40) {
@@ -772,9 +776,12 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             return;
         }
         boolean blockedNow;
+        String source;
         if (hitlRemoteConfigured && hitlRemoteView != null && level() instanceof ServerLevel serverLevel) {
+            source = "cached";
             if (tickCount >= hitlRemoteNextRadioCheck) {
                 var result = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.check(serverLevel, this, start, end);
+                source = result.name();
                 hitlRemoteRadioBlocked = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.blocks(
                         result, hitlRemoteView.isRequireLoadedRadioPath());
                 hitlRemoteNextRadioCheck = tickCount + hitlRemoteView.getLinkCheckIntervalTicks();
@@ -788,12 +795,15 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         } else if (isVirtualMidcourseTarget() && level() instanceof ServerLevel serverLevel) {
             // 普通电视弹转虚拟后也使用无加载射线；未启用远程模式时，未知路径不能冒充可通信。
             var result = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.check(serverLevel, this, start, end);
+            source = result.name();
             blockedNow = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.blocks(result, true);
         } else {
             BlockHitResult hit = level().clip(new ClipContext(start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, this));
             blockedNow = hit.getType() == HitResult.Type.BLOCK;
+            source = hit.getType().name();
         }
 
+        logHitlVideoTransition(blockedNow, source);
         if (blockedNow) {
             hitlLinkBlockedTicks++;
         } else {
@@ -822,6 +832,15 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             }
         }
         return 128.0D;
+    }
+
+    /** 只在调试开启时记录首帧与遮挡变化，区分旧镜头重发、本帧方块和未加载区块。 */
+    private void logHitlVideoTransition(boolean blocked, String source) {
+        if ((tickCount <= 1 || blocked != hitlLinkBlocked) && org.ywzj.rvp.debug.RVP_DebugFlags.HITL.isEnabled()) {
+            com.mojang.logging.LogUtils.getLogger().info(
+                    "[RVP-HITL-VIDEO] id={} age={} source={} blocked={} previousTicks={}",
+                    getId(), tickCount, source, blocked, hitlLinkBlockedTicks);
+        }
     }
 
     private void maybeSyncHitlLinkState() {
@@ -1086,6 +1105,8 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         if (!isOpticalMissile() || !rvpData.getGuidanceData().allowsMissileView() || !isAlive()
                 || getOwner() != player || shooterVehicle == null || player.getVehicle() != shooterVehicle) return;
         opticalViewer = true;
+        // 手动回看也属于新的明确选择，取消先前自动镜头的重发权。
+        org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.selectView(player, getUUID());
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 org.ywzj.rvp.network.S2CEnterHitlView.of(getId(), RVP_EnumHitlControlMode.VIEW));
         updateOpticalVideoPath(player.serverLevel());
