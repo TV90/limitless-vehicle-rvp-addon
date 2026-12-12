@@ -197,6 +197,7 @@ final class RVP_WorkshopAuxiliary {
         if (state == null) return I18n.get("gui.ywzj_rvp.auxiliary.syncing");
         if (state.deployed()) return I18n.get("ui.ywzj_rvp.uav.option_deployed");
         String reason = state.lockedReason();
+        if ("exhausted".equals(reason)) return translateReason(reason);
         long cooldown = remainingCooldownSeconds();
         if (cooldown > 0 || "cooldown".equals(reason)) return I18n.get("ui.ywzj_rvp.uav.option_cooldown", cooldown);
         if (reason != null && !reason.isBlank()) return I18n.get("ui.ywzj_rvp.uav.option_locked", translateReason(reason));
@@ -205,6 +206,8 @@ final class RVP_WorkshopAuxiliary {
 
     private String translateReason(String reason) {
         return switch (reason) {
+            case "exhausted" -> net.minecraft.network.chat.Component.translatableWithFallback(
+                    "message.ywzj_rvp.uav.deployment_exhausted", "辅助载具释放次数已用完").getString();
             case "cooldown" -> I18n.get("ui.ywzj_rvp.uav.option_cooldown", remainingCooldownSeconds());
             case "returning" -> I18n.get("gui.ywzj_rvp.auxiliary.reason.returning");
             case "terminating" -> I18n.get("gui.ywzj_rvp.auxiliary.reason.terminating");

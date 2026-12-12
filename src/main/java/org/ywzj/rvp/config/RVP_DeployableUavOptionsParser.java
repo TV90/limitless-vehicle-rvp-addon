@@ -72,8 +72,12 @@ public final class RVP_DeployableUavOptionsParser {
             List<Integer> seats = option.has("allowed_seat_indexes")
                     ? parseSeats(option.get("allowed_seat_indexes"))
                     : parseSeats(parent.get("deployable_uav_allowed_seat_indexes"));
+            // 限额属于整台母车，单个候选不能在换装时扩大或绕过库存。
+            int limit = Math.max(0, GsonHelper.getAsInt(parent, "deployable_uav_max_deployments", 0));
+            boolean linkedLoss = limit > 0 && GsonHelper.getAsBoolean(parent,
+                    "deployable_uav_destroy_parent_on_last_loss", false);
             RVP_DeployableUavConfig config = new RVP_DeployableUavConfig(true, vehicleId, role, offset, yaw,
-                    true, allowSwitch, autoLink, cooldown, autoLoiter, (float) speed, signalRange, seats);
+                    true, allowSwitch, autoLink, cooldown, autoLoiter, (float) speed, signalRange, seats, limit, linkedLoss);
             String name = nonBlank(GsonHelper.getAsString(option, "name", id), id);
             return new RVP_DeployableUavCatalog.Option(id, name, vehicleId, role, offset, yaw,
                     (float) speed, config);

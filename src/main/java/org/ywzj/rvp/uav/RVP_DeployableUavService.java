@@ -38,6 +38,7 @@ public final class RVP_DeployableUavService {
         NO_CONFIG,
         INVALID_TEMPLATE,
         ALREADY_DEPLOYED,
+        EXHAUSTED,
         COOLDOWN,
         SPAWN_FAILED,
         SEAT_NOT_ALLOWED
@@ -100,7 +101,7 @@ public final class RVP_DeployableUavService {
     }
 
     public static DeployResult deployLinkedUav(AbstractVehicle parent, @Nullable LivingEntity operator) {
-        if (parent == null) {
+        if (parent == null || parent.isRemoved() || parent.isDestroyed() || !parent.isAlive()) {
             return DeployResult.NO_PARENT_VEHICLE;
         }
         if (!(parent.level() instanceof ServerLevel serverLevel)) {
@@ -115,7 +116,8 @@ public final class RVP_DeployableUavService {
             return DeployResult.SEAT_NOT_ALLOWED;
         }
         RVP_DeployableUavStateSavedData.StateSnapshot savedState = RVP_DeployableUavStateSavedData.snapshot(
-                serverLevel, parent.getUUID(), RVP_DeployableUavCatalog.getDefaultOptionId(parent.getVehicleId()));
+                serverLevel, parent, RVP_DeployableUavCatalog.getDefaultOptionId(parent.getVehicleId()));
+        if ("exhausted".equals(savedState.lockedReason())) return DeployResult.EXHAUSTED;
         if (savedState.deployed() || (!savedState.lockedReason().isBlank() && !"cooldown".equals(savedState.lockedReason()))) {
             return DeployResult.ALREADY_DEPLOYED;
         }
@@ -148,15 +150,16 @@ public final class RVP_DeployableUavService {
         if (!serverLevel.addFreshEntity(child)) {
             return DeployResult.SPAWN_FAILED;
         }
-        configureLink(parent, child, operator, config);
         String optionId = RVP_DeployableUavCatalog.getSelectedOptionId(serverLevel, parent.getUUID(),
                 parent.getVehicleId());
-        RVP_LinkedUavStateTable.setDeploymentSnapshot(child, optionId, config);
+        // 先提交库存与唯一租约，再写父子关系。生成失败或并发申请失败均不会覆盖已有链接。
         if (!RVP_DeployableUavStateSavedData.recordDeployment(serverLevel, parent.getUUID(), child.getUUID(),
-                optionId, config.redeployCooldownTick())) {
+                optionId, config)) {
             child.discard();
             return DeployResult.ALREADY_DEPLOYED;
         }
+        configureLink(parent, child, operator, config);
+        RVP_LinkedUavStateTable.setDeploymentSnapshot(child, optionId, config);
         applyInitialSpeed(child, spawnYaw, config.initialSpeed());
         applyTakeoffBehavior(child, parent);
         return DeployResult.SUCCESS;
@@ -974,6 +977,8 @@ public final class RVP_DeployableUavService {
                     || child.position().distanceToSqr(center) > 2.25) continue;
             UUID parentUuid = RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child);
             if (parentUuid == null) continue;
+            // 自然毁伤可能先发生在实体移除之前，持久化最后一台的真实毁伤。
+            RVP_DeployableUavStateSavedData.get(level).recordChildDestroyed(parentUuid, child.getUUID());
             RVP_DeployableUavStateSavedData.beginTermination(level, parentUuid, child.getUUID(),
                     PENDING_AUTO_RIDE.values().stream().anyMatch(p -> p.childUuid().equals(child.getUUID())
                             && !p.returned()) ? "returning" : "terminating");
@@ -1106,8 +1111,17 @@ public final class RVP_DeployableUavService {
             RVP_DeployableUavStateSavedData.get(level).recordDeployment(parentUuid, child.getUUID(),
                     RVP_LinkedUavStateTable.getDeploymentOptionId(child), config.redeployCooldownTick());
         }
+        // 终结还包括回收和丢弃，只有已确认摧毁的实例可以触发母车判毁。
+        recordLossIfDestroyed(level, parentUuid, child);
         return RVP_DeployableUavStateSavedData.beginTermination(
                 level, parentUuid, child.getUUID(), "terminating");
+    }
+
+    private static void recordLossIfDestroyed(ServerLevel level, UUID parentUuid, AbstractVehicle child) {
+        if (child.isDestroyed() || child.getRemovalReason() == Entity.RemovalReason.KILLED) {
+            // 比对当前部署的 UUID，重复事件或其它子车不会消费这次额度。
+            RVP_DeployableUavStateSavedData.get(level).recordChildDestroyed(parentUuid, child.getUUID());
+        }
     }
 
     /** 自然致毁爆炸伤害只豁免本tick刚回传且爆炸来源正是该child的玩家。 */
@@ -1145,7 +1159,10 @@ public final class RVP_DeployableUavService {
     public static void finishTermination(ServerLevel level, AbstractVehicle child) {
         if (level == null || child == null) return;
         UUID parentUuid = RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child);
-        if (parentUuid == null || !RVP_DeployableUavStateSavedData.finishTermination(level, parentUuid, child.getUUID())) return;
+        if (parentUuid == null) return;
+        // 部分终结流程先提交回传再改变实体状态，清租约前再次读取最终状态。
+        recordLossIfDestroyed(level, parentUuid, child);
+        if (!RVP_DeployableUavStateSavedData.finishTermination(level, parentUuid, child.getUUID())) return;
         AbstractVehicle parent = resolveVehicleByUuid(level, parentUuid);
         if (parent != null && child.getUUID().equals(RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(parent))) {
             RVP_LinkedUavStateTable.setLinkedChildVehicleUuid(parent, null);

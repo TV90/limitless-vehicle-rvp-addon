@@ -54,6 +54,9 @@ public record C2SSelectDeployableUavOption(int parentEntityId, UUID parentUuid, 
                 rejection = currentReason.equals("returning") || currentReason.equals("terminating")
                         ? currentReason : "deployed";
             }
+            // 换装不增加库存，车间与实际部署使用同一个耗尽状态。
+            else if ("exhausted".equals(RVP_DeployableUavStateSavedData.snapshot(level, parent, "").lockedReason()))
+                rejection = "exhausted";
             else if (RVP_DeployableUavStateSavedData.remainingCooldown(level, parent.getUUID()) > 0)
                 rejection = "cooldown";
             else if (!RVP_VehicleExtendedConfigManager.INSTANCE.canModVehicle(parent))
@@ -67,7 +70,7 @@ public record C2SSelectDeployableUavOption(int parentEntityId, UUID parentUuid, 
     /** 统一回传当前存档选择和锁状态，拒绝时不伪造成功候选。 */
     private static void sendState(ServerPlayer player, ServerLevel level, AbstractVehicle parent, String rejection) {
         String selected = RVP_DeployableUavCatalog.getSelectedOptionId(level, parent.getUUID(), parent.getVehicleId());
-        var state = RVP_DeployableUavStateSavedData.snapshot(level, parent.getUUID(), selected);
+        var state = RVP_DeployableUavStateSavedData.snapshot(level, parent, selected);
         boolean legacyLinked = org.ywzj.rvp.uav.RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(parent) != null;
         String reason = rejection != null ? rejection : state.lockedReason();
         if (reason.isEmpty() && legacyLinked) reason = "deployed";

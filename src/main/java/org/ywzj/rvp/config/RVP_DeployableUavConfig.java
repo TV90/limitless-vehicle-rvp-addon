@@ -29,6 +29,8 @@ import java.util.List;
  * @param initialSpeed 释放初速度（blocks/tick，≤0不赋予）
  * @param signalRange 信号范围（格，≤0表示无限）
  * @param allowedSeatIndexes 允许部署的座位索引，空列表表示驾驶位
+ * @param maxDeployments 每台母车跨候选共享的累计成功释放次数上限，非正数不限
+ * @param destroyParentOnLastLoss 已用完次数且最后一台辅助载具确实被摧毁后，母车一并判毁
  */
 public record RVP_DeployableUavConfig(
         boolean enabled,
@@ -43,8 +45,20 @@ public record RVP_DeployableUavConfig(
         boolean autoLoiterOnSwitchBack,
         float initialSpeed,
         double signalRange,
-        List<Integer> allowedSeatIndexes
+        List<Integer> allowedSeatIndexes,
+        int maxDeployments,
+        boolean destroyParentOnLastLoss
 ) {
+    /** 未指定库存策略的调用方沿用无限次、无连带判毁的语义。 */
+    public RVP_DeployableUavConfig(boolean enabled, ResourceLocation vehicleId, String role, Vec3 spawnOffset,
+                                   String spawnYawMode, boolean singleInstance, boolean allowControlSwitch,
+                                   boolean autoLinkDatalink, int redeployCooldownTick, boolean autoLoiterOnSwitchBack,
+                                   float initialSpeed, double signalRange, List<Integer> allowedSeatIndexes) {
+        this(enabled, vehicleId, role, spawnOffset, spawnYawMode, singleInstance, allowControlSwitch,
+                autoLinkDatalink, redeployCooldownTick, autoLoiterOnSwitchBack, initialSpeed, signalRange,
+                allowedSeatIndexes, 0, false);
+    }
+
     /** 信号范围默认值（格）：母车与无人机的最大可控距离，超出即失联（2026-10-06 用户定版 2048）。 */
     public static final double DEFAULT_SIGNAL_RANGE = 2048.0;
 

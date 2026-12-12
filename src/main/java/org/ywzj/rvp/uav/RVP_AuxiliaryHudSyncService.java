@@ -56,7 +56,7 @@ public final class RVP_AuxiliaryHudSyncService {
             return new RVP_AuxiliaryHudSnapshot(vehicle.getUUID(), role, 0, false, false, false);
         var level = (ServerLevel) vehicle.level();
         String option = RVP_DeployableUavCatalog.getSelectedOptionId(level, vehicle.getUUID(), vehicle.getVehicleId());
-        var state = RVP_DeployableUavStateSavedData.snapshot(level, vehicle.getUUID(), option);
+        var state = RVP_DeployableUavStateSavedData.snapshot(level, vehicle, option);
         boolean deployed = state.deployed() || RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(vehicle) != null;
         boolean operator = RVP_DeployableUavService.isDeployableControlOperator(vehicle, player);
         var child = RVP_DeployableUavService.getLinkedChild(vehicle).orElse(null);

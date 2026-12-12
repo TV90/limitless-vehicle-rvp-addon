@@ -7,6 +7,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.config.RVP_DeployableUavConfig;
+import org.ywzj.rvp.config.RVP_DeployableUavConfigCache;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -84,6 +87,16 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
         boolean cooldownStartedForChild;
         /** 当前租约锁定原因：deployed、returning 或 terminating。 */
         String lockReason = "";
+        /** 按母车 UUID 累计的有限库存成功部署次数，切换候选和冷却均不清零。 */
+        int usedDeployments;
+        /** 在最后一次领取时固定，防止资源重载改变已释放子车的结算规则。 */
+        boolean destroyOnCurrentLoss;
+        /** 当前子车已确认被毁，待乘员回传并清租约后再向已加载的母车结算一次。 */
+        boolean pendingParentLoss;
+
+        boolean exhausted(int limit) {
+            return pendingParentLoss || (limit > 0 && usedDeployments >= limit);
+        }
     }
 
     private RVP_DeployableUavStateSavedData() {}
@@ -97,6 +110,12 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
     /** 查询母车快照；选项状态按 UUID 存储，时间统一读取 overworld 游戏时钟。 */
     public static StateSnapshot snapshot(ServerLevel level, UUID parentUuid, String defaultOptionId) {
         return get(level).getSnapshot(parentUuid, defaultOptionId, level.getServer().overworld().getGameTime());
+    }
+
+    /** HUD、改装和部署均核对当前母车型号的共享限额，保留已在外的最后一台的控制权。 */
+    public static StateSnapshot snapshot(ServerLevel level, AbstractVehicle parent, String defaultOptionId) {
+        int limit = RVP_DeployableUavConfigCache.getDefaultEffective(parent.getVehicleId()).maxDeployments();
+        return get(level).getSnapshot(parent.getUUID(), defaultOptionId, level.getServer().overworld().getGameTime(), limit);
     }
 
     /** 主线程按 revision 原子写入选项，冷却/租约未结束时拒绝。 */
@@ -118,9 +137,10 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
 
     /** 成功部署后固定子机 UUID、候选 ID 和该候选冷却策略。 */
     public static boolean recordDeployment(ServerLevel level, UUID parentUuid, UUID childUuid,
-                                            String optionId, int cooldownTick) {
+                                            String optionId, RVP_DeployableUavConfig config) {
         if (remainingCooldown(level, parentUuid) > 0) return false;
-        return get(level).recordDeployment(parentUuid, childUuid, optionId, cooldownTick);
+        return get(level).recordDeployment(parentUuid, childUuid, optionId, config.redeployCooldownTick(),
+                config.maxDeployments(), config.destroyParentOnLastLoss());
     }
 
     /** 读取子机启动时固定的候选 ID，母车后续选择不会污染在途实体。 */
@@ -161,6 +181,9 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
             entry.deploymentCooldownTick = Math.max(0, row.getInt("deploymentCooldown"));
             entry.cooldownStartedForChild = row.getBoolean("cooldownStartedForChild");
             entry.lockReason = row.getString("lockReason");
+            entry.usedDeployments = Math.max(0, row.getInt("usedDeployments"));
+            entry.destroyOnCurrentLoss = entry.childUuid != null && row.getBoolean("destroyOnCurrentLoss");
+            entry.pendingParentLoss = row.getBoolean("pendingParentLoss");
             data.entries.put(row.getUUID("parent"), entry);
         }
         ListTag returns = tag.getList("pendingReturns", Tag.TAG_COMPOUND);
@@ -187,6 +210,9 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
             row.putInt("deploymentCooldown", entry.deploymentCooldownTick);
             row.putBoolean("cooldownStartedForChild", entry.cooldownStartedForChild);
             row.putString("lockReason", entry.lockReason);
+            if (entry.usedDeployments > 0) row.putInt("usedDeployments", entry.usedDeployments);
+            if (entry.destroyOnCurrentLoss) row.putBoolean("destroyOnCurrentLoss", true);
+            if (entry.pendingParentLoss) row.putBoolean("pendingParentLoss", true);
             list.add(row);
         }
         tag.put("parents", list);
@@ -202,10 +228,15 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
 
     /** 获取当前状态；冷却中即使锁原因为空也返回 cooldown。 */
     public StateSnapshot getSnapshot(UUID parentUuid, String defaultOptionId, long now) {
+        return getSnapshot(parentUuid, defaultOptionId, now, 0);
+    }
+
+    StateSnapshot getSnapshot(UUID parentUuid, String defaultOptionId, long now, int limit) {
         Entry entry = entries.get(parentUuid);
         if (entry == null) return new StateSnapshot(defaultOptionId, 0L, 0, false, "");
         int remaining = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, entry.cooldownEndGameTime - now));
-        String reason = !entry.lockReason.isEmpty() ? entry.lockReason : remaining > 0 ? "cooldown" : "";
+        String reason = entry.lockReason;
+        if (reason.isEmpty()) reason = entry.exhausted(limit) ? "exhausted" : remaining > 0 ? "cooldown" : "";
         return new StateSnapshot(entry.selectedOptionId.isBlank() ? defaultOptionId : entry.selectedOptionId,
                 entry.revision, remaining, entry.childUuid != null, reason);
     }
@@ -235,16 +266,42 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
         return entry == null || entry.selectedOptionId.isBlank() ? defaultOptionId : entry.selectedOptionId;
     }
 
-    /** 成功生成子机后建立租约；单个母车最多持有一台子机租约。 */
+    /** 仅补登记原有在途关系，不为存档中已有的子车重复扣次。 */
     public boolean recordDeployment(UUID parentUuid, UUID childUuid, String optionId, int cooldownTick) {
+        return recordDeployment(parentUuid, childUuid, optionId, cooldownTick, 0, false);
+    }
+
+    /** 在取得唯一租约的同时扣次，所有失败分支均不消耗库存。 */
+    boolean recordDeployment(UUID parentUuid, UUID childUuid, String optionId, int cooldownTick,
+                             int limit, boolean destroyParentOnLastLoss) {
         Entry entry = entries.computeIfAbsent(parentUuid, ignored -> new Entry());
-        if (entry.childUuid != null || childUuid == null) return false;
+        if (entry.childUuid != null || childUuid == null || entry.exhausted(limit)) return false;
+        if (limit > 0) ++entry.usedDeployments;
+        entry.destroyOnCurrentLoss = destroyParentOnLastLoss && limit > 0 && entry.usedDeployments == limit;
         entry.childUuid = childUuid;
         entry.deploymentOptionId = optionId == null ? "" : optionId;
         entry.deploymentCooldownTick = Math.max(0, cooldownTick);
         entry.cooldownStartedForChild = false;
         entry.lockReason = "deployed";
         entry.revision++;
+        setDirty();
+        return true;
+    }
+
+    /** 仅在收到实际摧毁证据时调用。正常回收、暂时卸载和迟到的旧子车通知不触发。 */
+    void recordChildDestroyed(UUID parentUuid, UUID childUuid) {
+        Entry entry = entries.get(parentUuid);
+        if (entry == null || !entry.destroyOnCurrentLoss || childUuid == null || !childUuid.equals(entry.childUuid)) return;
+        entry.destroyOnCurrentLoss = false;
+        entry.pendingParentLoss = true;
+        setDirty();
+    }
+
+    /** 主线程在母车实际加载且回传完成后消费一次。母车未加载时保留在存档中。 */
+    public boolean consumeParentLoss(UUID parentUuid) {
+        Entry entry = entries.get(parentUuid);
+        if (entry == null || !entry.pendingParentLoss || entry.childUuid != null) return false;
+        entry.pendingParentLoss = false;
         setDirty();
         return true;
     }
@@ -282,6 +339,7 @@ public final class RVP_DeployableUavStateSavedData extends SavedData {
         Entry entry = entries.get(parentUuid);
         if (entry == null || !childUuid.equals(entry.childUuid) || hasPendingReturn(childUuid)) return false;
         entry.childUuid = null;
+        entry.destroyOnCurrentLoss = false;
         entry.deploymentOptionId = "";
         entry.deploymentCooldownTick = 0;
         entry.lockReason = "";

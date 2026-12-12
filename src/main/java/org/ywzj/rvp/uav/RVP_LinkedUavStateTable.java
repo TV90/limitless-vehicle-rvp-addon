@@ -91,6 +91,8 @@ public final class RVP_LinkedUavStateTable {
             tag.putBoolean("deploymentSwitch", c.allowControlSwitch());
             tag.putBoolean("deploymentLink", c.autoLinkDatalink());
             tag.putInt("deploymentCooldown", c.redeployCooldownTick());
+            tag.putInt("deploymentLimit", c.maxDeployments());
+            tag.putBoolean("destroyParentOnLastLoss", c.destroyParentOnLastLoss());
             tag.putBoolean("deploymentLoiter", c.autoLoiterOnSwitchBack());
             tag.putFloat("deploymentSpeed", c.initialSpeed());
             tag.putDouble("deploymentSignalRange", c.signalRange());
@@ -131,7 +133,8 @@ public final class RVP_LinkedUavStateTable {
                     tag.getBoolean("deploymentSwitch"), tag.getBoolean("deploymentLink"),
                     tag.getInt("deploymentCooldown"), tag.getBoolean("deploymentLoiter"),
                     tag.getFloat("deploymentSpeed"), tag.getDouble("deploymentSignalRange"),
-                    java.util.Arrays.stream(seats).boxed().toList());
+                    java.util.Arrays.stream(seats).boxed().toList(), tag.getInt("deploymentLimit"),
+                    tag.getBoolean("destroyParentOnLastLoss"));
         }
     }
 

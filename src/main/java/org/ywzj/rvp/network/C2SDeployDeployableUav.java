@@ -41,16 +41,20 @@ public class C2SDeployDeployableUav {
                     || result == RVP_DeployableUavService.DeployResult.NO_CONFIG) {
                 return;
             }
-            player.displayClientMessage(Component.translatable(switch (result) {
+            String messageKey = switch (result) {
                 case SUCCESS -> "message.ywzj_rvp.uav.deploy_success";
                 case NO_PARENT_VEHICLE -> "message.ywzj_rvp.uav.not_in_vehicle";
                 case NO_CONFIG -> "message.ywzj_rvp.uav.no_config";
                 case INVALID_TEMPLATE -> "message.ywzj_rvp.uav.invalid_template";
                 case ALREADY_DEPLOYED -> "message.ywzj_rvp.uav.already_deployed";
+                case EXHAUSTED -> "message.ywzj_rvp.uav.deployment_exhausted";
                 case COOLDOWN -> "message.ywzj_rvp.uav.redeploy_cooldown";
                 case SPAWN_FAILED -> "message.ywzj_rvp.uav.spawn_failed";
                 case SEAT_NOT_ALLOWED -> "message.ywzj_rvp.uav.seat_not_allowed";
-            }), true);
+            };
+            player.displayClientMessage(result == RVP_DeployableUavService.DeployResult.EXHAUSTED
+                    ? Component.translatableWithFallback(messageKey, "辅助载具释放次数已用完")
+                    : Component.translatable(messageKey), true);
         });
         ctx.setPacketHandled(true);
     }

@@ -24,6 +24,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.config.RVP_CommonConfig;
 import org.ywzj.rvp.uav.RVP_DeployableSupplyService;
 import org.ywzj.rvp.uav.RVP_DeployableUavService;
+import org.ywzj.rvp.uav.RVP_DeployableUavStateSavedData;
 import org.ywzj.rvp.uav.RVP_DeployableUavHoverService;
 import org.ywzj.rvp.uav.RVP_LinkedUavStateTable;
 import org.ywzj.rvp.uav.RVP_UavLoiterManager;
@@ -107,7 +108,14 @@ public class RVP_LinkedUavEventHandler {
                 vehicles.add(vehicle);
             }
         }
+        // 复用既有载具快照，不强载远方母车，不额外扫描世界。
+        var saved = RVP_DeployableUavStateSavedData.get(level);
         for (AbstractVehicle vehicle : vehicles) {
+            if (!vehicle.isRemoved() && saved.consumeParentLoss(vehicle.getUUID()) && !vehicle.isDestroyed()) {
+                // 最后一台子车已被毁且乘员回传结束，仅判毁并进入残骸流程，不额外产生范围伤害。
+                vehicle.ejectPassengers();
+                vehicle.setDestroyed();
+            }
             expireWreckEarly(vehicle);
             if (vehicle.level() instanceof ServerLevel serverLevel) {
                 // 终态清理只由已有载具tick快照驱动，不在每次Explosion.Start扫描全维度实体。

@@ -13,6 +13,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 验证多候选 schema、ID 去重、无效项隔离和默认候选回退。 */
 class RVP_DeployableUavOptionsParserTest {
     @Test
+    void deploymentLimitBelongsToParentAndIsOptIn() {
+        JsonObject parent = new JsonObject();
+        parent.addProperty("deployable_uav_enabled", true);
+        JsonArray options = new JsonArray();
+        options.add(candidate("a", "rvp:test_a"));
+        var other = candidate("b", "rvp:test_b");
+        other.addProperty("max_deployments", 99);
+        options.add(other);
+        parent.add("deployable_uav_options", options);
+        for (int limit : new int[]{0, -1, 2}) {
+            if (limit != 0) parent.addProperty("deployable_uav_max_deployments", limit);
+            parent.addProperty("deployable_uav_destroy_parent_on_last_loss", true);
+            var parsed = RVP_DeployableUavOptionsParser.parse(parent);
+            assertEquals(2, parsed.options().size());
+            for (var option : parsed.options()) {
+                assertEquals(Math.max(0, limit), option.effectiveConfig().maxDeployments());
+                assertEquals(limit > 0, option.effectiveConfig().destroyParentOnLastLoss());
+            }
+        }
+        parent.remove("deployable_uav_destroy_parent_on_last_loss");
+        assertFalse(RVP_DeployableUavOptionsParser.parse(parent).options().get(0).effectiveConfig().destroyParentOnLastLoss());
+    }
+
+    @Test
     void rejectsNonFiniteCoordinatesLongIdsAndExtraOffsetValues() {
         JsonObject parent = new JsonObject();
         parent.addProperty("deployable_uav_enabled", true);

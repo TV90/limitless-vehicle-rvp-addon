@@ -30,7 +30,7 @@ public record C2SRequestDeployableUavState(int parentEntityId, UUID parentUuid) 
                     || !(level.getEntity(msg.parentEntityId()) instanceof AbstractVehicle parent)
                     || !parent.getUUID().equals(msg.parentUuid())) return;
             String selected = RVP_DeployableUavCatalog.getSelectedOptionId(level, parent.getUUID(), parent.getVehicleId());
-            var state = RVP_DeployableUavStateSavedData.snapshot(level, parent.getUUID(), selected);
+            var state = RVP_DeployableUavStateSavedData.snapshot(level, parent, selected);
             boolean legacyLinked = org.ywzj.rvp.uav.RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(parent) != null;
             boolean tooFar = player.distanceToSqr(parent) > 256.0;
             String reason = tooFar ? "too_far" : state.lockedReason();

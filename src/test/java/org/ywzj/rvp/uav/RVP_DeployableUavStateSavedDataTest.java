@@ -12,6 +12,78 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 覆盖母车选择、冷却和部署租约的 NBT 往返及重复终结。 */
 class RVP_DeployableUavStateSavedDataTest {
+    private static RVP_DeployableUavStateSavedData reload(RVP_DeployableUavStateSavedData data) {
+        return RVP_DeployableUavStateSavedData.load(data.save(new CompoundTag()));
+    }
+
+    @Test
+    void sharedLimitCountsOnlyAcceptedDeploymentsAndKeepsLastChildControllable() {
+        UUID parent = UUID.randomUUID(), first = UUID.randomUUID(), last = UUID.randomUUID();
+        var data = RVP_DeployableUavStateSavedData.load(new CompoundTag());
+        assertFalse(data.recordDeployment(parent, null, "a", 0, 2, true));
+        assertTrue(data.recordDeployment(parent, first, "a", 0, 2, true));
+        assertFalse(data.recordDeployment(parent, last, "a", 0, 2, true));
+        data.recordChildDestroyed(parent, first);
+        assertTrue(data.finishTermination(parent, first));
+        assertFalse(data.consumeParentLoss(parent));
+        data = reload(data);
+        assertTrue(data.selectOption(parent, "b", data.getSnapshot(parent, "a", 40).revision(), 40));
+        assertTrue(data.recordDeployment(parent, last, "b", 20, 2, true));
+        data.recordChildDestroyed(parent, first);
+        assertEquals("deployed", data.getSnapshot(parent, "a", 40, 2).lockedReason());
+        assertFalse(data.consumeParentLoss(parent));
+        assertTrue(data.beginTermination(parent, last, "terminating", 40));
+        assertTrue(data.finishTermination(parent, last));
+        // 最后一台只是回收，既不能连带判毁，也不能因换候选、冷却结束或重启恢复次数。
+        data = reload(data);
+        assertFalse(data.consumeParentLoss(parent));
+        assertEquals("exhausted", data.getSnapshot(parent, "a", 41, 2).lockedReason());
+        assertEquals("exhausted", data.getSnapshot(parent, "a", 100, 2).lockedReason());
+        assertFalse(data.recordDeployment(parent, UUID.randomUUID(), "a", 0, 2, true));
+        assertTrue(data.recordDeployment(UUID.randomUUID(), UUID.randomUUID(), "a", 0, 2, true));
+        assertTrue(data.recordDeployment(parent, UUID.randomUUID(), "a", 0, 3, true));
+    }
+
+    @Test
+    void lastLossWaitsForReturnAndSurvivesMissingParentAndRestartExactlyOnce() {
+        UUID parent = UUID.randomUUID(), child = UUID.randomUUID(), passenger = UUID.randomUUID();
+        var data = RVP_DeployableUavStateSavedData.load(new CompoundTag());
+        assertTrue(data.recordDeployment(parent, child, "a", 30, 1, true));
+        data = reload(data);
+        assertFalse(data.consumeParentLoss(parent));
+        CompoundTag pending = new CompoundTag();
+        pending.putUUID("child", child);
+        pending.putUUID("parent", parent);
+        data.putPendingReturn(passenger, pending);
+        data.recordChildDestroyed(parent, child);
+        data.recordChildDestroyed(parent, child);
+        assertTrue(data.beginTermination(parent, child, "returning", 4));
+        data = reload(data);
+        assertFalse(data.finishTermination(parent, child));
+        assertFalse(data.consumeParentLoss(parent));
+        data.clearPendingReturn(passenger);
+        assertTrue(data.finishTermination(parent, child));
+        data = reload(data);
+        assertFalse(data.recordDeployment(parent, UUID.randomUUID(), "b", 0, 3, false));
+        assertTrue(data.consumeParentLoss(parent));
+        data.recordChildDestroyed(parent, child);
+        assertFalse(reload(data).consumeParentLoss(parent));
+    }
+
+    @Test
+    void unlimitedOrNoLinkedLossDoesNotDestroyParent() {
+        UUID parent = UUID.randomUUID();
+        var data = RVP_DeployableUavStateSavedData.load(new CompoundTag());
+        for (int i = 0; i < 5; ++i) {
+            UUID child = UUID.randomUUID();
+            assertTrue(data.recordDeployment(parent, child, "a", 0, i < 4 ? 0 : 1, i < 4));
+            data.recordChildDestroyed(parent, child);
+            assertTrue(data.finishTermination(parent, child));
+            assertFalse(data.consumeParentLoss(parent));
+        }
+        assertEquals("exhausted", data.getSnapshot(parent, "a", 0, 1).lockedReason());
+    }
+
     @Test
     void zeroCooldownStillHoldsLeaseUntilFinishAndStaleFinishCannotClearNewChild() {
         UUID parent = UUID.randomUUID();
