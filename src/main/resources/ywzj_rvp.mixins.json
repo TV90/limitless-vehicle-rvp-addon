@@ -57,6 +57,7 @@
     "InfraredMixin",
     "InfraredSignatureMixin",
     "InputHandlerAirburstMixin",
+    "InputHandlerDriveMixin",
     "InputHandlerMagnificationGuardMixin",
     "InputHandlerFullSalvoImmuneMixin",
     "CameraTVMissileMixin",

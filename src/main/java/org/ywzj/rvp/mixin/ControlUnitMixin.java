@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.ywzj.rvp.uav.RVP_UavLoiterManager;
+import org.ywzj.rvp.drive.RVP_DriveServer;
 import org.ywzj.vehicle.network.message.ClientVehicleMoveControl;
 import org.ywzj.vehicle.vehicle.control.ControlUnit;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -34,6 +34,11 @@ public abstract class ControlUnitMixin {
         if (ctx.getSender() == null) {
             return;
         }
+        // 同机试验开始后只允许统一序号校验通过的输入。
+        if (RVP_DriveServer.discardOriginal(ctx)) {
+            ci.cancel();
+            return;
+        }
         Level level = ctx.getSender().level();
         Entity entity = level.getEntity(message.vehicleEntityId);
         if (!(entity instanceof AbstractVehicle vehicle)) {
@@ -46,10 +51,7 @@ public abstract class ControlUnitMixin {
         // 守卫（2026-10-07 修复：此条件曾写反导致全载具运动包被 cancel）：非盘旋且非着舰/接管
         // → return 放行原方法（正常写入运动输入）；盘旋中 或 直升机着舰/接管流程中 → 落到下方
         // 屏蔽段（保留 functional 武器操作，吞运动输入）
-        if (!RVP_UavLoiterManager.isControlLocked(vehicle.getUUID())
-                && !org.ywzj.rvp.helidock.RVP_HeliDockManager.isControlLocked(vehicle.getUUID())
-                // 转发公共会话的只读控制权查询；复用原注入点，保留原操作者校验与功能输入。
-                && !org.ywzj.rvp.flight.RVP_FlightTickService.isControlLocked(vehicle)) {
+        if (!RVP_DriveServer.locked(vehicle)) {
             return;
         }
         // 盘旋时只保留 functional 输入（武器操作），屏蔽运动输入

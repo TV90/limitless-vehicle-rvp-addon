@@ -5,6 +5,8 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.drive.RVP_DriveServer;
+import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.countermeasure.network.C2SFireCountermeasure;
 import org.ywzj.rvp.countermeasure.network.S2CCountermeasureHudSync;
 import org.ywzj.rvp.maintenance.network.C2SSetRepairOrder;
@@ -55,7 +57,8 @@ public class RVP_Network {
     /** 协议 63：命中展板区分持续燃烧伤害。 */
     /** 协议 66：有数据链限额的武器新增部件同步字段，双端必须使用相同的字段顺序。 */
     /** 协议 67 同步 APS 补给暂停原因，客户端和服务端须同版。 */
-    private static final String PROTOCOL = "67";
+    /** 协议 68 增加同机驾驶测试授权和与 UDP 共用序号的主路输入。 */
+    private static final String PROTOCOL = "68";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -568,5 +571,21 @@ public class RVP_Network {
                 .encoder(org.ywzj.rvp.network.visual.S2CNapalmArea::encode)
                 .decoder(org.ywzj.rvp.network.visual.S2CNapalmArea::decode)
                 .consumerMainThread(org.ywzj.rvp.network.visual.S2CNapalmArea::handle).add();
+        // 只在原有登录连接上签发驾驶授权。TCP 和 UDP 在服务器同一刻择新处理。
+        CHANNEL.messageBuilder(RVP_DriveServer.Offer.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((m,b) -> { b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeBytes(m.key()); })
+                .decoder(b -> new RVP_DriveServer.Offer(b.readUUID(), b.readUnsignedShort(), readDriveBytes(b, 32)))
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveOffer(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveServer.Tcp.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeBytes(m.bytes()))
+                .decoder(b -> new RVP_DriveServer.Tcp(readDriveBytes(b, RVP_DriveWire.BYTES)))
+                .consumerMainThread((m,c) -> RVP_DriveServer.receive(c.get(), m)).add();
+    }
+
+    private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {
+        if (buffer.readableBytes() != length) throw new io.netty.handler.codec.DecoderException("Invalid drive packet");
+        byte[] bytes = new byte[length];
+        buffer.readBytes(bytes);
+        return bytes;
     }
 }

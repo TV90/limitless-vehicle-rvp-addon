@@ -17,6 +17,16 @@ public final class RVP_ClientActionsAccess {
 
     private RVP_ClientActionsAccess() {}
 
+    /** 主连接转交本次驾驶授权，客户端复核实际连接。 */
+    public static void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
+        INSTANCE.driveOffer(connection, offer);
+    }
+
+    /** 返回是否已由当前驾驶会话发出，避免同一帧走两条路径。 */
+    public static boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) {
+        return INSTANCE.sendDrive(vehicle, input);
+    }
+
     /** 经物理侧桥读取本地观察者的服务端快照，公共代码不接触客户端世界类型。 */
     public static @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {
         // 委托当前物理端实现判断是否存在适用的对局快照。

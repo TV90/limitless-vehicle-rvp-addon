@@ -8,6 +8,11 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 公共弹体可安全调用的客户端动作接口；服务端实现不引用任何纯客户端类型。 */
 public interface RVP_IClientActions {
+    /** 专服不创建客户端测试端点。 */
+    default void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {}
+
+    /** 只有同机试验会话接管本体驾驶发包。 */
+    default boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) { return false; }
 
     /** 仅查询当前观察者的对局快照；专服与独立存档均不接管。 */
     default @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {

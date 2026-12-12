@@ -26,6 +26,15 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    @Override public void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
+        // 将专服邀请交给本机驾驶试验。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.offer(connection, offer);
+    }
+
+    @Override public boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) {
+        // 由客户端核对当前连接和载具，未接管则走本体。
+        return org.ywzj.rvp.client.drive.RVP_DriveClient.send(vehicle, input);
+    }
 
     @Override
     public @org.jetbrains.annotations.Nullable RVP_EnumIffRelation managedRelation(Entity observer, Entity target) {

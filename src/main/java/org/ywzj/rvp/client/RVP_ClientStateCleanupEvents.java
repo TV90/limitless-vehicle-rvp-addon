@@ -52,6 +52,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        // 每次换世界或退出释放本车驾驶凭证和回环端口。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.clear();
         // 电视导弹会话与右键保护均绑定客户端世界，卸载时一起释放。
         RVP_ClientHitlState.clearForWorldChange();
         RVP_EodasState.reset();
