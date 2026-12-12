@@ -123,7 +123,12 @@ public class RVP_SACLOSPIPAttitudeGameTests {
             helper.assertTrue(tick < 11 || guided, "Tick=" + tick + " 未实际执行 SACLOS PIP");
             // 调用生产预算出口，离架限角及其结束边界必须保持原规则。
             var limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(this, getRvpData(), 0.1f);
-            double cap = tick <= 16 ? 1.5 : getRvpData().getProjectileData().getRvpTurnRateLimit();
+            // 读取弹种自身上限，离架期保留更严格的正值配置。
+            double cap = getRvpData().getProjectileData().getRvpTurnRateLimit();
+            if (tick <= RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_TICKS
+                    && (cap <= 0 || cap > RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_DEG)) {
+                cap = RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_DEG;
+            }
             helper.assertTrue(Math.abs(limits.turnRateLimitDegPerTick() - cap) < 1.0E-6, "离架限角规则改变");
             double trackStep = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(previousVelocity, velocity));
             helper.assertTrue(trackStep <= cap + 0.01, "Tick=" + tick + " 航迹转角超限=" + trackStep);

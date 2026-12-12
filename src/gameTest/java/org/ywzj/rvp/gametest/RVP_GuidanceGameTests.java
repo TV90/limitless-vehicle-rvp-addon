@@ -308,7 +308,7 @@ public class RVP_GuidanceGameTests {
         // 调用本项目推进快照，冷发射点火边界与运动结算一致。
         helper.assertTrue(missile.getFlightTickCount() == tick
                 && RVP_ProjectileMotion.resolvePIPMotorState(missile).burning()
-                && turn > 1.0 && turn <= 1.5 + 1.0E-8, "一级离架转向错误：" + turn);
+                && turn > 1.0 && turn <= RVP_ProjectileMotion.LAUNCH_TURN_LIMIT_DEG + 1.0E-8, "一级离架转向错误：" + turn);
     }
 
     @GameTest(template = "empty", timeoutTicks = 100)
@@ -345,11 +345,18 @@ public class RVP_GuidanceGameTests {
         var missile = result.projectile();
         helper.assertTrue(result.spawned() && missile.getType() == RVP_Entities.RVP_MISSILE.get(),
                 "注册弹体未成功加入世界：" + result.status());
-        // 放置静止箔条供实际末段源搜索；测试不写入弹体的捕获标志或实体目标。
-        var target = helper.spawn(RVP_Entities.RVP_DECOY.get(), 1, 8, 13);
+        // 仅隔离测试箔条受到的流体推动，防止大判定盒接触水流后在采样和断言之间漂移。
+        var target = new RVP_DecoyEntity(RVP_Entities.RVP_DECOY.get(), level) {
+            @Override
+            public boolean isPushedByFluid() {
+                return false;
+            }
+        };
+        // 初始化零重力箔条，仍由末段搜索自行捕获目标。
         target.initDecoy(RVP_EnumCountermeasureType.CHAFF,
                 GsonUtil.GSON.fromJson("{\"gravity\":0}", RVP_CountermeasureDecoyData.class));
         target.setPos(start.add(0, 0, 12));
+        helper.assertTrue(level.addFreshEntity(target), "测试箔条未入世");
 
         helper.startSequence()
                 // 等区块就绪后的首个飞行刻。实体刚加入世界时，年龄已增加也可能仍在等待区块。
