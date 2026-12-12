@@ -4,6 +4,8 @@ import org.ywzj.rvp.client.performance.RVP_RenderMetric;
 import org.ywzj.rvp.client.performance.RVP_RenderStage;
 import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
 import org.ywzj.rvp.client.shader.RVP_ThermalImagerPass;
+import org.ywzj.rvp.client.nuclear.RVP_ExplosionVisualManager;
+import org.ywzj.rvp.client.visual.RVP_ClientVisualEffectDispatcher;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -11,7 +13,6 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.logging.LogUtils;
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleRenderType;
@@ -37,7 +38,6 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -91,6 +91,10 @@ public final class RVP_ThermalParticleChannel {
     private static boolean reflectionBroken = false;
     /** 缓存字段句柄；缓冲仍跟随本体每次创建或缩放后的当前实例。 */
     private static Field thermalChainField;
+    /** 缓存本体注入的公开读取方法，粒子引擎的实际队列仍逐帧读取。 */
+    private static Method particleBatches;
+    /** 引擎接口不可用时只停用原版粒子收集，不影响主体热像和独立特效。 */
+    private static boolean particleAccessFailed;
 
     private RVP_ThermalParticleChannel() {
     }
@@ -134,18 +138,33 @@ public final class RVP_ThermalParticleChannel {
         RVP_ThermalImagerPass.configure(chain, thermalBuffer, event);
         // 调用通用性能范围，默认关闭时不申请显卡查询；所有提前返回和异常均自动封口。
         try (var performance = RVP_RenderPerformance.scope(RVP_RenderStage.THERMAL_PARTICLES)) {
-            List<Particle> visible = collectVisibleParticles(event);
-            visible.addAll(collectVanillaThermalParticles(event, mc));
+            // 直接按绘制材质归组，避免把烟火粒子装进两个临时数组再合并、再次遍历。
+            Map<ParticleRenderType, List<Particle>> groups = new IdentityHashMap<>();
+            int visible = collectVisibleParticles(event, groups) + collectVanillaThermalParticles(event, mc, groups);
             // 调用热粒子候选工作量统计；本体自己的热成像后处理不记成本项目耗时。
-            RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, visible.size());
-            renderIntoThermalBuffer(mc, thermalBuffer, event, visible);
+            RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, visible);
+            // 三条自绘路径都为空才能省略目标切换。上面的每帧调色更新照常运行。
+            if (visible == 0 && !RVP_ClientVisualEffectDispatcher.hasActiveEffects()
+                    && !RVP_ExplosionVisualManager.hasActiveEffects()
+                    && !RVP_WreckMuzzleSmokeSelfRenderer.hasActiveSmoke()) return;
+            renderIntoThermalBuffer(mc, thermalBuffer, event, groups);
         }
     }
 
-    /** 只在本体实际绑定热缓冲时允许载具走即时网格绘制。 */
+    /** 复用热通道的距离边界，更远的世界模型不需要配对重绘。 */
+    public static boolean includesVehicle(AbstractVehicle vehicle, Vec3 camera) {
+        return vehicle.distanceToSqr(camera) <= THERMAL_RANGE_SQ;
+    }
+
+    /** 根据本体实际绑定的热缓冲判断是否正在重绘。 */
     public static boolean isWritingThermalBuffer() {
+        return ThermalHandler.isActive() && isWritingThermalBuffer(GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+    }
+
+    /** 复用调用方已查询的绘制目标，避免每台车重复读取 GL 状态。 */
+    public static boolean isWritingThermalBuffer(int framebuffer) {
         RenderTarget target = thermalBuffer();
-        return target != null && target.frameBufferId == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        return target != null && target.frameBufferId == framebuffer;
     }
 
     /** 把本体以 xo/yo/zo 起算的热重绘位置对齐到主画面的 xOld/yOld/zOld 插值。 */
@@ -191,27 +210,29 @@ public final class RVP_ThermalParticleChannel {
         }
     }
 
-    /** 收集本帧可见的登记粒子（存活 + 512 格内 + 视锥内），死引用随弱表自动淘汰。 */
-    private static List<Particle> collectVisibleParticles(RenderLevelStageEvent event) {
+    /** 收集可见粒子，及时移出已结束的长尾效果，不必每帧反复扫描直到下一次 GC。 */
+    private static int collectVisibleParticles(RenderLevelStageEvent event, Map<ParticleRenderType, List<Particle>> groups) {
         Vec3 cameraPos = event.getCamera().getPosition();
-        List<Particle> visible = null;
-        for (Particle particle : THERMAL_PARTICLES) {
+        int count = 0;
+        var registered = THERMAL_PARTICLES.iterator();
+        while (registered.hasNext()) {
+            Particle particle = registered.next();
             if (particle == null || !particle.isAlive()) {
+                registered.remove();
                 continue;
             }
-            if (particle.getBoundingBox().getCenter().distanceToSqr(cameraPos) > THERMAL_RANGE_SQ) {
-                continue;
-            }
-            if (event.getFrustum() != null && particle.shouldCull()
-                    && !event.getFrustum().isVisible(particle.getBoundingBox())) {
-                continue;
-            }
-            if (visible == null) {
-                visible = new ArrayList<>();
-            }
-            visible.add(particle);
+            if (groupVisible(event, cameraPos, particle, groups)) ++count;
         }
-        return visible == null ? new ArrayList<>() : visible;
+        return count;
+    }
+
+    private static boolean groupVisible(RenderLevelStageEvent event, Vec3 cameraPos, Particle particle,
+                                        Map<ParticleRenderType, List<Particle>> groups) {
+        var bounds = particle.getBoundingBox();
+        if (bounds.getCenter().distanceToSqr(cameraPos) > THERMAL_RANGE_SQ) return false;
+        if (event.getFrustum() != null && particle.shouldCull() && !event.getFrustum().isVisible(bounds)) return false;
+        groups.computeIfAbsent(particle.getRenderType(), ignored -> new ArrayList<>()).add(particle);
+        return true;
     }
 
     /**
@@ -223,43 +244,31 @@ public final class RVP_ThermalParticleChannel {
      * （public 方法，mod 自定义名不参与混淆；本体 {@code ThermalHandler} 强依赖同一方法，
      * 运行时必然存在）。<b>不走编译期 import</b>——本体的 mixin 包只在本体 dev 构建的
      * {@code -all} jar 里，发布 jar 的编译 classpath 不含它（2026-09-20 其它开发者
-     * 编译失败反馈），反射失败走 reflectionBroken 静默降级（仅失去原版烟火粒子路径）。
+     * 编译失败反馈），反射失败仅停用原版烟火粒子路径。
      * 白名单：{@link SmokeParticle} / {@link LargeSmokeParticle} /
      * {@link CampfireSmokeParticle} / {@link BaseAshSmokeParticle} / {@link FlameParticle}
      * （烟火类热源，符合热成像语义）。本体 {@code SmokeCloudParticle} 由本体烟通道自己
      * 重画，此处跳过防双重提亮；RVP 登记表成员走各自 RenderType 分组，不在 translucent 批，
      * 无需排除。</p>
      */
-    private static List<Particle> collectVanillaThermalParticles(RenderLevelStageEvent event, Minecraft mc) {
+    private static int collectVanillaThermalParticles(RenderLevelStageEvent event, Minecraft mc,
+                                                       Map<ParticleRenderType, List<Particle>> groups) {
+        if (particleAccessFailed) return 0;
         Map<?, ?> batches;
         try {
-            Method accessor = mc.particleEngine.getClass().getMethod("getParticles");
-            batches = (Map<?, ?>) accessor.invoke(mc.particleEngine);
-        } catch (Throwable t) {
+            if (particleBatches == null) particleBatches = mc.particleEngine.getClass().getMethod("getParticles");
+            batches = (Map<?, ?>) particleBatches.invoke(mc.particleEngine);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError t) {
             // 本体 accessor 缺失（版本不匹配等）仅失去原版粒子热成像，不影响登记表路径
-            if (!reflectionBroken) {
-                LOGGER.warn("[RVP][ThermalParticle] 读取引擎粒子批次失败，原版烟火类热成像停用", t);
-                reflectionBroken = true;
-            }
-            return new ArrayList<>();
+            LOGGER.warn("[RVP][ThermalParticle] 读取引擎粒子批次失败，原版烟火类热成像停用", t);
+            particleAccessFailed = true;
+            return 0;
         }
-        Queue<Particle> translucent = null;
-        for (Map.Entry<?, ?> entry : batches.entrySet()) {
-            if (entry.getKey() == ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT) {
-                Object value = entry.getValue();
-                if (value instanceof Queue<?> queue) {
-                    translucent = (Queue<Particle>) queue;
-                }
-                break;
-            }
-        }
-        if (translucent == null || translucent.isEmpty()) {
-            return new ArrayList<>();
-        }
+        if (!(batches.get(ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT) instanceof Queue<?> translucent)) return 0;
         Vec3 cameraPos = event.getCamera().getPosition();
-        List<Particle> result = new ArrayList<>();
-        for (Particle particle : translucent) {
-            if (particle == null || !particle.isAlive()
+        int count = 0;
+        for (Object entry : translucent) {
+            if (!(entry instanceof Particle particle) || !particle.isAlive()
                     || particle instanceof SmokeCloudParticle
                     || !(particle instanceof SmokeParticle
                         || particle instanceof LargeSmokeParticle
@@ -268,16 +277,9 @@ public final class RVP_ThermalParticleChannel {
                         || particle instanceof FlameParticle)) {
                 continue;
             }
-            if (particle.getBoundingBox().getCenter().distanceToSqr(cameraPos) > THERMAL_RANGE_SQ) {
-                continue;
-            }
-            if (event.getFrustum() != null && particle.shouldCull()
-                    && !event.getFrustum().isVisible(particle.getBoundingBox())) {
-                continue;
-            }
-            result.add(particle);
+            if (groupVisible(event, cameraPos, particle, groups)) ++count;
         }
-        return result;
+        return count;
     }
 
     /**
@@ -286,7 +288,7 @@ public final class RVP_ThermalParticleChannel {
      * 差异仅在于：粒子来源为 RVP 自登记弱表而非本体 mixin accessor 的引擎批次表。
      */
     private static void renderIntoThermalBuffer(Minecraft mc, RenderTarget thermalBuffer,
-                                                RenderLevelStageEvent event, List<Particle> visible) {
+                                                RenderLevelStageEvent event, Map<ParticleRenderType, List<Particle>> groups) {
         // 目的：记录 fabulous（着色器透明）模式下的粒子渲染目标，画完还原（与本体同款）
         RenderTarget previousTarget = Minecraft.useShaderTransparency()
                 ? mc.levelRenderer.getParticlesTarget() : mc.getMainRenderTarget();
@@ -306,10 +308,6 @@ public final class RVP_ThermalParticleChannel {
 
             // 目的：按 RenderType 分组（自定义类型均为单例，IdentityHashMap 足够）逐组
             // begin→render→end——与粒子引擎渲染同构，复用各类型自己的贴图绑定与混合设置
-            Map<ParticleRenderType, List<Particle>> groups = new IdentityHashMap<>();
-            for (Particle particle : visible) {
-                groups.computeIfAbsent(particle.getRenderType(), k -> new ArrayList<>()).add(particle);
-            }
             Tesselator tesselator = Tesselator.getInstance();
             BufferBuilder builder = tesselator.getBuilder();
             for (Map.Entry<ParticleRenderType, List<Particle>> entry : groups.entrySet()) {
@@ -339,8 +337,8 @@ public final class RVP_ThermalParticleChannel {
             // 云层 alpha 混合 → 白热显形；两类渲染器完全自包含（setIdentity+相机旋转、
             // 自管混合/深度/shader/投影），热缓冲仍在绑定时调用，状态还原由其自身与
             // 下方 finally 共同兜底（2026-09-20 用户需求）
-            org.ywzj.rvp.client.visual.RVP_ClientVisualEffectDispatcher.renderThermal(event);
-            org.ywzj.rvp.client.nuclear.RVP_ExplosionVisualManager.renderThermal(event);
+            RVP_ClientVisualEffectDispatcher.renderThermal(event);
+            RVP_ExplosionVisualManager.renderThermal(event);
             // 自绘炮口烟热成像重画（2026-10-08）：自绘烟脱离了 ParticleEngine，登记表/引擎批次
             // 两条既有路径都覆盖不到——不补则热成像视角下烟不进热缓冲，被实体热源"覆盖"
             RVP_WreckMuzzleSmokeSelfRenderer.renderThermal(event);

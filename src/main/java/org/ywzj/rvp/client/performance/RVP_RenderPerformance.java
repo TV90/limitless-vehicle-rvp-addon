@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.performance;
 
+import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.StaticMeshRenderer;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -145,8 +146,13 @@ public final class RVP_RenderPerformance {
             for (var collector : ManagementFactory.getGarbageCollectorMXBeans()) {
                 gcCount += Math.max(0, collector.getCollectionCount()); gcMillis += Math.max(0, collector.getCollectionTime());
             }
+            // 只在录制时每秒采一次 SBM 公共统计，统计范围为全客户端共享缓存，不等同整卡显存。
+            var mesh = StaticMeshRenderer.preparationStats();
             processContext = Map.of("java_heap_used_bytes", runtime.totalMemory() - runtime.freeMemory(),
-                    "gc_count_total", gcCount, "gc_time_ms_total", gcMillis);
+                    "gc_count_total", gcCount, "gc_time_ms_total", gcMillis,
+                    "sbm_entries", mesh.entries(), "sbm_ready", mesh.ready(), "sbm_pending_parts", mesh.pendingParts(),
+                    "sbm_resident_bytes", mesh.residentBytes(), "sbm_reserved_bytes", mesh.reservedBytes(),
+                    "sbm_pending_bytes", mesh.pendingBytes(), "sbm_captures_total", mesh.capturesTotal());
             contextSampleNanos = now;
         }
         Map<String, Object> context = new LinkedHashMap<>(processContext);

@@ -50,6 +50,16 @@ public enum RVP_RenderStage {
     CRT("post.crt", "CRT屏幕后处理", "frame.render"),
     /** 向本体热成像缓冲补画RVP热粒子，不包含本体自身后处理。 */
     THERMAL_PARTICLES("thermal.rvp_particles", "RVP热粒子补绘", "frame.render"),
+    /** 普通网格可能由 AR 在稍后批量绘制，此处只计 CPU 提交时间。 */
+    MESH_WORLD("mesh.world", "普通车体网格提交", "frame.render"),
+    /** 热像配对专用缓冲在本次提交结束前刷新，可以独立计时。 */
+    MESH_BASE("mesh.thermal_base", "热像主画面车体", "frame.render"),
+    /** 同一帧的热缓冲车体重绘。 */
+    MESH_HEAT("mesh.thermal_replay", "热缓冲车体重绘", "frame.render"),
+    /** RVP 灰阶及热源合成。 */
+    THERMAL_SCENE("thermal.scene", "热像灰阶合成", "frame.render"),
+    /** RVP 热像调色输出。 */
+    THERMAL_PALETTE("thermal.palette", "热像调色输出", "frame.render"),
     /** 夜视后处理不可用时的绿罩和暗角。 */
     NIGHT_VISION_FALLBACK("overlay.night_vision", "夜视绿罩及暗角", "frame.render"),
     /** 激光致盲的全屏覆盖。 */

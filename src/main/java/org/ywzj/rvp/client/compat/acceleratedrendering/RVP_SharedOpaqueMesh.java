@@ -3,6 +3,7 @@ package org.ywzj.rvp.client.compat.acceleratedrendering;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.MeshDrawResult;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.StaticMeshBufferSource;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.StaticMeshRenderer;
+import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.capture.GeometryCollector;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.capture.MeshGeometryProvider;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.debug.MeshRenderDebug;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.baked.BakedGeometryChunk;
@@ -31,7 +32,14 @@ public final class RVP_SharedOpaqueMesh {
     private static final float TRANSFORM_EPSILON = 1.0E-4F;
 
     /** 几何身份仅含 baked chunk 和实际材质；车辆、位置、动画、光照均不能产生新缓存键。 */
-    private record GeometryKey(BakedGeometryChunk chunk, RenderType material) { }
+    private record GeometryKey(BakedGeometryChunk chunk, RenderType material) implements MeshGeometryProvider {
+        @Override
+        public boolean capture(GeometryCollector collector) {
+            // 只有缓存缺失时才导出局部几何，直接以缓存键提供几何，避免逐块分配捕获闭包。
+            writeGeometry(chunk.vertices(), collector.buffer(material, VertexFormat.Mode.TRIANGLES));
+            return true;
+        }
+    }
 
     private RVP_SharedOpaqueMesh() { }
 
@@ -39,11 +47,12 @@ public final class RVP_SharedOpaqueMesh {
     static boolean tryDraw(BakedGeometryChunk chunk, RenderType material, Matrix4fc transform,
                            Matrix3fc normal, int light, int overlay, int color, int minVertices,
                            boolean mainTargetDuringThermal) {
-        // 热成像时只有已确认属于主画面的普通提交走这条路径。热缓冲仍单独批处理。
-        boolean shared = mainTargetDuringThermal ? canDrawThermal() : isEnabled();
-        // EODAS 的本机几何必须经过带深度裁剪的批次。
-        if (RVP_EodasRenderer.submittingOwnship() || !shared || color != -1 || chunk.hasQuads() || !chunk.hasVertices()
-                || chunk.vertices().vertexCount() < minVertices) {
+        // 先剔除不适用的小块，省去重复的光影、配置和缓存状态查询。
+        if (color != -1 || chunk.hasQuads() || !chunk.hasVertices() || chunk.vertexCount() < minVertices) {
+            return false;
+        }
+        // EODAS 本机保留深度裁剪，热成像时仅已经确认的主画面走这里。
+        if (RVP_EodasRenderer.submittingOwnship() || !(mainTargetDuringThermal ? canDrawThermal() : isEnabled())) {
             return false;
         }
         // 本体把主画面深度拷给热缓冲。热重绘若要拆分矩阵，主画面保留 AR 的延迟提交，避免模型遮住自己。
@@ -66,8 +75,7 @@ public final class RVP_SharedOpaqueMesh {
     /** 展板镜像只作用于顶点，不能让 SBM 根据它重新推导法线，否则左右受光会翻转。 */
     public static boolean tryDrawPanel(BakedGeometryChunk chunk, RenderType material, PoseStack pose,
                                        int light, int overlay, int minVertices) {
-        if (!isEnabled() || chunk.hasQuads() || !chunk.hasVertices()
-                || chunk.vertices().vertexCount() < minVertices) return false;
+        if (chunk.hasQuads() || !chunk.hasVertices() || chunk.vertexCount() < minVertices || !isEnabled()) return false;
         PanelTransform split = panelTransform(pose.last().pose(), pose.last().normal());
         if (split == null) return false;
         // 调用 Minecraft 公开矩阵栈：分离屏幕镜像与骨骼法线，不伪造 AR 的世界/GUI 渲染阶段。
@@ -92,8 +100,9 @@ public final class RVP_SharedOpaqueMesh {
 
     /** 在单次车体绘制中复用材质状态；SBM 调试绘制仍使用支持其属性的即时接口。 */
     public static StaticMeshBufferSource openThermalBatch() {
+        // 每批只有一个车身材质，已按骨序提交；无需再为每块建分组表和列表。
         return MeshRenderDebug.attributes == null
-                ? StaticMeshRenderer.openBatch(OWNER, StaticMeshRenderer.BatchOrder.MATERIAL)
+                ? StaticMeshRenderer.openBatch(OWNER, StaticMeshRenderer.BatchOrder.SUBMISSION)
                 : null;
     }
 
@@ -135,8 +144,8 @@ public final class RVP_SharedOpaqueMesh {
                                              RenderType material, PoseStack pose, int light) {
         if (batch != null) {
             // SBM 在提交时保存矩阵。待上传的几何仍走原顶点流。
-            return batch.submit(new GeometryKey(chunk, material), geometry(chunk, material),
-                    pose, light, OverlayTexture.NO_OVERLAY).hasMesh();
+            GeometryKey key = new GeometryKey(chunk, material);
+            return batch.submit(key, key, pose, light, OverlayTexture.NO_OVERLAY).hasMesh();
         }
         // SBM 调试模式下维持即时绘制，同样保留尚未上传几何的原始轮廓。
         return drawCached(chunk, material, pose, light, OverlayTexture.NO_OVERLAY) == MeshDrawResult.DRAWN;
@@ -145,17 +154,8 @@ public final class RVP_SharedOpaqueMesh {
     private static MeshDrawResult drawCached(BakedGeometryChunk chunk, RenderType material, PoseStack pose,
                                              int light, int overlay) {
         // 调用 SBM 原缓存，世界、展板与热成像共用同一份局部顶点及生命周期。
-        return StaticMeshRenderer.tryDraw(OWNER, new GeometryKey(chunk, material),
-                geometry(chunk, material), pose, light, overlay);
-    }
-
-    private static MeshGeometryProvider geometry(BakedGeometryChunk chunk, RenderType material) {
-        return collector -> {
-            VertexConsumer consumer = collector.buffer(material, VertexFormat.Mode.TRIANGLES);
-            // 调用同一局部几何导出，立即绘制和批次使用同一个缓存键及顶点布局。
-            writeGeometry(chunk.vertices(), consumer);
-            return true;
-        };
+        GeometryKey key = new GeometryKey(chunk, material);
+        return StaticMeshRenderer.tryDraw(OWNER, key, key, pose, light, overlay);
     }
 
     /** 两矩阵的乘积仍为原顶点变换；SBM 的逆线性光照变换等于原法线矩阵的转置。 */

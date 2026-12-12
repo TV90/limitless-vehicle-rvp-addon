@@ -23,7 +23,8 @@ class RVP_RenderPerformanceCoverageTest {
                 "particle/RVP_ThermalParticleChannel", "gui/RVP_NvgGuiFallback", "gui/RVP_DircmHitlFilter",
                 "gui/RVP_HitlVideoLossRenderer", "laser/RVP_LaserBlindOverlay", "visual/thermobaric/RVP_ThermobaricScreenFeedback",
                 "compat/distanthorizons/RVP_DhDepthCompositeRenderer", "compat/distanthorizons/RVP_DhDepthCopy",
-                "visual/shake/RVP_ScreenShakeExecutor");
+                "visual/shake/RVP_ScreenShakeExecutor", "resource/vehicle/RVP_VehicleBedrockModel",
+                "shader/RVP_ThermalImagerPass");
         EnumSet<RVP_RenderStage> used = EnumSet.noneOf(RVP_RenderStage.class);
         for (String file : classes) {
             try (var input = getClass().getResourceAsStream("/org/ywzj/rvp/client/" + file + ".class")) {

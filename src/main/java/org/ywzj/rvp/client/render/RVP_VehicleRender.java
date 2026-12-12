@@ -36,7 +36,11 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
                 || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(vehicle)) {
             return;
         }
-        super.render(vehicle, entityYaw, partialTick, poseStack, bufferSource, packedLight);
+        // 本体热重绘使用同帧主画面的实体原点与插值，包含主体、部件及附属模型。
+        try (var frame = RVP_ThermalVehicleFrame.open(vehicle, poseStack, bufferSource, partialTick)) {
+            super.render(vehicle, entityYaw, frame == null ? partialTick : frame.partialTick(),
+                    poseStack, bufferSource, packedLight);
+        }
         // 把提交了原生模型的实体交给本帧图像 HUD。
         RVP_ClientOpticalState.recordNativeVehicle(vehicle);
         // 调用光电干扰机玻片夜间红光：姿势栈已回到实体原点，复用本帧已写入的动画姿态。

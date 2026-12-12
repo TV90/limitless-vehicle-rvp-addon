@@ -115,6 +115,10 @@ public final class RVP_ClientBootstrap {
 
     public static void onLoadComplete(FMLLoadCompleteEvent event) {
         event.enqueueWork(() -> {
+            // 共享网格启用时，在第一次世界渲染前设置 SBM 的闲置条数。
+            if (org.ywzj.rvp.config.RVP_ClientConfig.isSharedOpaqueMeshEnabled()) {
+                org.ywzj.rvp.client.compat.acceleratedrendering.RVP_SbmIdleCache.install();
+            }
             registerVehicleRenderers();
             RVP_SbmProbeDebug.dumpCurrentVehicleState("load-complete-reregister");
         });

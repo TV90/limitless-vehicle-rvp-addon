@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.ywzj.rvp.client.render.RVP_LodModelManager;
+import org.ywzj.rvp.client.render.RVP_ThermalVehicleFrame;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
@@ -28,7 +29,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
  *   <li>{@code getTexture()} → LOD 贴图；</li>
  *   <li>{@code applyAnimationPose(...)} → LOD 激活时跳过。</li>
  * </ul>
- * 未激活时全部回调原方法，行为与基座一致。部件/饰品/弹孔仍走原实例渲染。
+ * 非 LOD 载具仅同帧热重绘复用已求出的动画。部件/饰品/弹孔仍走原实例渲染。
  */
 @OnlyIn(Dist.CLIENT)
 @Mixin(value = VehicleRender.class, remap = false)
@@ -99,7 +100,8 @@ public abstract class VehicleRenderLodMixin {
                                            float pPartialTick,
                                            BakedModelInstance modelInstance,
                                            boolean isCabinView) {
-        if (ywzj_rvp$lodState == null) {
+        // 复用既有动画转发点，热缓冲只读取同车同实例的姿态；缺少主画面记录时仍由本体求姿。
+        if (ywzj_rvp$lodState == null && !RVP_ThermalVehicleFrame.reuseAnimation(vehicle, modelInstance, isCabinView)) {
             VehicleRender.applyAnimationPose(vehicle, pPartialTick, modelInstance, isCabinView);
         }
     }

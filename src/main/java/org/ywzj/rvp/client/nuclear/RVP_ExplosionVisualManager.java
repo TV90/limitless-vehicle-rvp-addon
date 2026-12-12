@@ -57,6 +57,9 @@ import java.util.Random;
  */
 @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_ExplosionVisualManager {
+    /** 即使没有引擎粒子，仍需向热缓冲绘制的独立效果。 */
+    public static boolean hasActiveEffects() { return !EFFECTS.isEmpty(); }
+
 
     private static final ResourceLocation CLOUD_TEXTURE =
             RVP_MOD.modLocation("textures/nuclear/particle_base.png");

@@ -11,6 +11,9 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.performance.RVP_RenderMetric;
+import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
+import org.ywzj.rvp.client.performance.RVP_RenderStage;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ThermalImagerSelection;
 import org.ywzj.rvp.config.RVP_ThermalImagerType;
@@ -28,10 +31,13 @@ public final class RVP_ThermalImagerPass extends PostPass {
     private static WeakReference<PostChain> failedChain = new WeakReference<>(null);
     /** 输出阶段记录已写入的显示类型。 */
     private RVP_ThermalImagerType type = RVP_ThermalImagerType.WHITE_HOT;
+    /** 实际执行的合成或调色阶段，默认不启用计时。 */
+    private final RVP_RenderStage stage;
 
     private RVP_ThermalImagerPass(PostPass original, boolean composeScene, RenderTarget heat) throws IOException {
         super(Minecraft.getInstance().getResourceManager(), "ywzj_rvp:thermal_imager_palette",
                 original.inTarget, original.outTarget);
+        stage = composeScene ? RVP_RenderStage.THERMAL_SCENE : RVP_RenderStage.THERMAL_PALETTE;
         if (composeScene) {
             addAuxAsset("ThermalSampler", heat::getColorTextureId, heat.width, heat.height);
             // 热缓冲保有合成前复制的场景深度，观瞄 CRT 回写主画面时不会清掉它。
@@ -40,6 +46,16 @@ public final class RVP_ThermalImagerPass extends PostPass {
         }
         // 与 PostChain.resize 使用同一投影；本帧已写入的热源和深度不能因安装调色而重建。
         setOrthoMatrix(new Matrix4f().setOrtho(0, outTarget.width, 0, outTarget.height, 0.1F, 1000F));
+    }
+
+    @Override
+    public void process(float time) {
+        // 在本体实际执行时测量，避免把准备 uniform 的时间误记为整屏后处理。
+        try (var ignored = RVP_RenderPerformance.scope(stage)) {
+            RVP_RenderPerformance.add(RVP_RenderMetric.POST_PASSES, 1);
+            RVP_RenderPerformance.add(RVP_RenderMetric.PIXELS, (long) outTarget.width * outTarget.height);
+            super.process(time);
+        }
     }
 
     /** 热缓冲就绪后准备本帧的灰阶、光源与本站显示方式。 */

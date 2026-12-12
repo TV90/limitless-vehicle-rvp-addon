@@ -106,6 +106,9 @@ public final class RVP_ClientVisualEffectDispatcher {
         }
     }
 
+    /** 热粒子为空时仍可能存在自绘几何，供热通道判断是否需要绑定目标。 */
+    public static boolean hasActiveEffects() { return !ACTIVE_EFFECTS.isEmpty(); }
+
     /** 渲染当前世界的全部视觉实例。 */
     public static void render(RenderLevelStageEvent event) {
         for (RVP_ClientVisualEffect effect : ACTIVE_EFFECTS) {

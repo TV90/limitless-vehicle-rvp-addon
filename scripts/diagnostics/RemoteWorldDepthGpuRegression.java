@@ -72,6 +72,7 @@ public final class RemoteWorldDepthGpuRegression {
                     "multiple-transparent-layers", "external-samplers", "cross-stage", "new-world-occluder",
                     "particle-batch-exception", "retained-far", "depth24-stencil", "viewport-offset",
                     "particles-target-switch", "invalid-projection", "state-and-exception", "resize-and-release",
+                    "thermal-depth-replay",
                     "high-ammo-model", "high-ammo-particles", "high-ammo-cross-stage", "particle-only-source")) {
                 try {
                     reset(16);
@@ -128,6 +129,7 @@ public final class RemoteWorldDepthGpuRegression {
                             wall(120); remote(REMOTE, () -> geometry(130, 1, 0, 0, 1, true)); color(.35F, .35F, .35F);
                         }
                         case "particles-target-switch" -> particlesTargetSwitch();
+                        case "thermal-depth-replay" -> thermalDepthReplay();
                         case "invalid-projection" -> {
                             String original = state();
                             try {
@@ -189,6 +191,56 @@ public final class RemoteWorldDepthGpuRegression {
             GL30.glDeleteVertexArrays(geometryVao);
             GLFW.glfwDestroyWindow(window);
             GLFW.glfwTerminate();
+        }
+    }
+
+    /** 模拟本体复制主深度再重画白热斜面；逐像素检查自遮挡和前景遮挡，包含冷启动/缩放。 */
+    private static void thermalDepthReplay() throws Exception {
+        int originalFormat = worldDepthFormat;
+        try {
+            int side = 128;
+            for (int format : List.of(GL11.GL_DEPTH_COMPONENT, GL14.GL_DEPTH_COMPONENT24,
+                    GL30.GL_DEPTH24_STENCIL8, GL30.GL_DEPTH_COMPONENT32F, GL30.GL_DEPTH32F_STENCIL8)) {
+                worldDepthFormat = format;
+                // 每次换尺寸强制重新分配远景附件，覆盖只含深度的绘制端遗留在绑定点的情况。
+                reset(side += 16);
+                geometry(.7F, 1, 1, 1, 1, true, .052F);
+                RVP_GlStateSync.scissor(true);
+                GL11.glScissor(0, 0, size / 4, size);
+                wall(.16F);
+                RVP_GlStateSync.scissor(false);
+                // 调用真实远景播种和合成，远处几何不能改写近景遮挡。
+                remote(REMOTE, () -> {
+                    for (int i = 0; i < 12; ++i) geometry(1990 + i, 0, 1, 0, 1, true);
+                });
+                require(GL11.glGetError() == GL11.GL_NO_ERROR, "remote depth copy failed, format=" + format);
+                int main = worldFramebuffer, color = worldColor, depth = worldDepth;
+                try {
+                    createWorld(size, new float[]{0, 0, 0});
+                    RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main);
+                    GL30.glBlitFramebuffer(0, 0, size, size, 0, 0, size, size, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+                    RVP_GlStateSync.bindFramebuffer(GL30.GL_FRAMEBUFFER, worldFramebuffer);
+                    geometry(.7F, 1, 1, 1, 1, true, .052F);
+                    float[] pixels = new float[size * size];
+                    GL11.glReadPixels(0, 0, size, size, GL11.GL_RED, GL11.GL_FLOAT, pixels);
+                    int missing = 0, throughWall = 0;
+                    for (int i = 0; i < pixels.length; ++i) {
+                        if (i % size < size / 4) {
+                            if (pixels[i] > .5F) ++throughWall;
+                        } else if (pixels[i] < .5F) ++missing;
+                    }
+                    require(missing == 0 && throughWall == 0, "format=" + format
+                            + " missing=" + missing + " throughWall=" + throughWall);
+                } finally {
+                    releaseWorld();
+                    worldFramebuffer = main;
+                    worldColor = color;
+                    worldDepth = depth;
+                    RVP_GlStateSync.bindFramebuffer(GL30.GL_FRAMEBUFFER, main);
+                }
+            }
+        } finally {
+            worldDepthFormat = originalFormat;
         }
     }
 
@@ -395,6 +447,11 @@ public final class RemoteWorldDepthGpuRegression {
 
     /** 只生成片元，深度由当前生产作用域的实际投影编码；不在诊断里实现深度转换。 */
     private static void geometry(float distance, float r, float g, float b, float alpha, boolean writeDepth) {
+        geometry(distance, r, g, b, alpha, writeDepth, 0);
+    }
+
+    /** 热重绘用非零斜率覆盖不同的深度舍入位置，原有场景仍为等深平面。 */
+    private static void geometry(float distance, float r, float g, float b, float alpha, boolean writeDepth, float slope) {
         RVP_GlStateSync.depthTest(true); RVP_GlStateSync.depthFunction(GL11.GL_LEQUAL); RVP_GlStateSync.depthMask(writeDepth);
         RVP_GlStateSync.colorMask(true, true, true, true); RVP_GlStateSync.cull(false); RVP_GlStateSync.blend(alpha < 1);
         // 调用与实际 ParticleRenderType 相同的默认混合，Alpha 为 ONE/ZERO，不能伪造累计覆盖率。
@@ -404,6 +461,7 @@ public final class RemoteWorldDepthGpuRegression {
         RVP_GlStateSync.useProgram(geometryProgram); GL30.glBindVertexArray(geometryVao);
         GL20.glUniform1f(GL20.glGetUniformLocation(geometryProgram, "RawDepth"),
                 RVP_DhProjectionMath.projectViewZToDepth(RenderSystem.getProjectionMatrix(), -distance));
+        GL20.glUniform1f(GL20.glGetUniformLocation(geometryProgram, "Slope"), slope);
         GL20.glUniform4f(GL20.glGetUniformLocation(geometryProgram, "Color"), r, g, b, alpha);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
@@ -449,7 +507,7 @@ public final class RemoteWorldDepthGpuRegression {
     private static Matrix4f perspective(float near, float far) { return new Matrix4f().perspective((float) Math.toRadians(70), 1, near, far); }
     /** 编译只负责片元生成的诊断几何 shader。 */
     private static int program() {
-        int vertex = shader(GL20.GL_VERTEX_SHADER, "#version 150\nuniform float RawDepth;void main(){vec2 p=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);gl_Position=vec4(p,RawDepth*2.0-1.0,1);}");
+        int vertex = shader(GL20.GL_VERTEX_SHADER, "#version 150\nuniform float RawDepth;uniform float Slope;void main(){vec2 p=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);gl_Position=vec4(p,RawDepth*2.0-1.0+Slope*(p.x+.5*p.y),1);}");
         int fragment = shader(GL20.GL_FRAGMENT_SHADER, "#version 150\nuniform vec4 Color;out vec4 fragColor;void main(){fragColor=Color;}");
         int result = GL20.glCreateProgram(); GL20.glAttachShader(result, vertex); GL20.glAttachShader(result, fragment); GL20.glLinkProgram(result);
         require(GL20.glGetProgrami(result, GL20.GL_LINK_STATUS) != 0, GL20.glGetProgramInfoLog(result));

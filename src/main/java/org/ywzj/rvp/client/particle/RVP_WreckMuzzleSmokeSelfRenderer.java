@@ -48,6 +48,9 @@ public final class RVP_WreckMuzzleSmokeSelfRenderer {
 
     /** 自绘炮口烟活动列表；全部只在客户端线程访问。 */
     private static final List<RVP_WreckMuzzleSmokeParticle> ACTIVE = new ArrayList<>();
+
+    /** 自绘烟独立于粒子引擎，热通道不能只按引擎批次判空。 */
+    static boolean hasActiveSmoke() { return !ACTIVE.isEmpty(); }
     /** 按实际炮口对象统计延时白烟，不把殉燃烟和其它炮口混入同一预算。 */
     private static final Map<Object, Integer> DELAYED_SOURCE_COUNTS = new IdentityHashMap<>();
     /** 列表安全上限，防止极端齐射场景客户端状态无限增长（超限丢弃最老粒子）。 */

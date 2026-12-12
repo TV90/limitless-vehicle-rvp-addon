@@ -63,8 +63,9 @@ public final class RVP_DhDepthCopy {
 
     /** 普通世界附件可能为 DEPTH24/带模板格式；用纹理复制做格式转换，避免异格式 depth blit 无效。 */
     public void copyFrom(int sourceFramebuffer, int x, int y) {
-        // 调用双向绑定同步；否则 ShaderInstance 可能以为颜色纹理仍绑定着，实际却采到刚复制的深度。
-        RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFramebuffer);
+        // 首帧/缩放后 ensureSize 留下只含深度的绘制目标。Intel 在此状态只切读端会拒绝复制。
+        // 调用双向绑定同步，让读写端均回到源 FBO；调用方在播种/合成前另行绑定目标。
+        RVP_GlStateSync.bindFramebuffer(GL30.GL_FRAMEBUFFER, sourceFramebuffer);
         RVP_GlStateSync.bindTexture2D(textureId);
         GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height);
         // 调用现有复制统计，不引入 GPU 回读或等待。
