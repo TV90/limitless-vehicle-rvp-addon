@@ -1,6 +1,7 @@
 package org.ywzj.rvp.weapon.core;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -17,14 +18,17 @@ import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.client.state.RVP_ClientHmdState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
+import org.ywzj.rvp.guidance.RVP_MissileDatalinks;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.vehicle.api.custom.sync.SyncDataSerializers;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.vehicle.BaseDisplay;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.custom.sync.PartUnitSyncData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
@@ -47,9 +51,33 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
 
     protected int chargeTick;
     private final RVP_WeaponFireController fireController = new RVP_WeaponFireController(this);
+    /** 本体可能先注册子弹种，再经多弹种槽递归注册一次。每个同步表只追加一次计数。 */
+    private PartUnitSyncData datalinkSync;
+    /** 当前弹种最近收到的服务端剩余数。-1 表示未配置限额或尚未同步，0 表示已用完。 */
+    private int syncedRemainingDatalinks = -1;
 
     protected RVP_WeaponBase(AbstractVehicle vehicle, WeaponUnit weaponUnit, int index, RVP_WeaponData data, String serializeId) {
         super(vehicle, weaponUnit, index, data, serializeId);
+    }
+
+    @Override
+    public void defineSyncData(PartUnitSyncData syncData) {
+        // 保留本体的弹药、装填字段，计数随同一批变更和首次追踪快照同步。
+        super.defineSyncData(syncData);
+        if (syncData == datalinkSync || getData().getGuidanceData().getDatalinkLimit() <= 0) return;
+        datalinkSync = syncData;
+        syncedRemainingDatalinks = -1;
+        syncData.define(SyncDataSerializers.INT, value -> syncedRemainingDatalinks = value,
+                this::getRemainingDatalinks, -1);
+    }
+
+    /** 客户端只读当前叶子武器的同步值，切换车或弹种不会继承上一项的读数。 */
+    public int getRemainingDatalinks() {
+        if (vehicle.level() instanceof ServerLevel level) {
+            // 服务端按本体分配的载具 UUID 和武器数据查询现有计数。
+            return RVP_MissileDatalinks.remaining(level, vehicle.getUUID(), getData());
+        }
+        return syncedRemainingDatalinks;
     }
 
     public RVP_WeaponFireController getFireController() {

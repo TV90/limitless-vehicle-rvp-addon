@@ -25,7 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 弹药栏上方的右侧信息栈：**过热（文案 + 条）→ AHEAD 装订 → 定距空爆装订**，自下往上叠。
+ * 弹药栏上方自下往上依次显示过热、AHEAD 或定距空爆装订、剩余数据链数。
  *
  * <p><b>画风</b>：沿用本体 {@code VehicleHudLayout}（虚拟 480 高坐标系）与武器栏排版语言——
  * 右对齐到武器栏右边距 {@code MARGIN=18}、**正文字号与武器栏弹种行同为 1.0 缩放**、
@@ -121,8 +121,8 @@ public class RVP_RightInfoStackOverlay implements IGuiOverlay {
             heatDisplayed = 0f;
         }
 
-        List<String> texts = new ArrayList<>(3);
-        List<Integer> colors = new ArrayList<>(3);
+        List<String> texts = new ArrayList<>(4);
+        List<Integer> colors = new ArrayList<>(4);
 
         // ① 过热（最贴近弹药栏，正上方跟一条过热条）
         boolean showHeat = weapon.getFireController().hasHeat();
@@ -158,6 +158,13 @@ public class RVP_RightInfoStackOverlay implements IGuiOverlay {
             colors.add(distance > 0 ? WHITE : GRAY);
         }
 
+        // ④ 读取所选弹种的服务端计数。零条仍显示，无上限或未收到快照时不占行。
+        int remaining = weapon.getRemainingDatalinks();
+        if (remaining >= 0) {
+            texts.add(Component.translatable("overlay.ywzj_rvp.datalink.remaining", remaining).getString());
+            colors.add(remaining == 0 ? ORANGE : WHITE);
+        }
+
         if (texts.isEmpty()) {
             return;
         }
@@ -173,7 +180,8 @@ public class RVP_RightInfoStackOverlay implements IGuiOverlay {
             for (int i = 0; i < texts.size(); i++) {
                 drawRightAligned(guiGraphics, font, texts.get(i), right, cursor, colors.get(i));
                 cursor -= ROW_HEIGHT;
-            }        }
+            }
+        }
     }
 
     /** 第一块（过热条）的底边：优先贴在本帧武器栏读出区上沿，抓不到才用回退位置。 */

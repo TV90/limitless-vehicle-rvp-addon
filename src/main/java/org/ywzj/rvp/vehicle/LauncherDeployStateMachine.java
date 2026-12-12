@@ -134,11 +134,9 @@ public final class LauncherDeployStateMachine {
             if (partUnit instanceof RotatableUnit<?> rotatable) {
                 float previousPitch = rotatable.getXRot();
                 driveRotatable(rotatable, config, pitch);
-                // 部件本刻已完成结构更新。进度发生变化时立即刷新，避免收放过程中的 OBB 落后一刻。
-                if (config.obbYawFollow() != null && previousPitch != pitch
-                        && LauncherDeployPoseHelper.applyObbYaw(rotatable, config.obbYawFollow())) {
-                    rotatable.updateRot();
-                    vehicle.updateOBBs();
+                // 收放结束后仍需校验父组偏航，避免最后一帧过后结构盒弹回转台逻辑方向。
+                if (config.obbYawFollow() != null) {
+                    LauncherDeployPoseHelper.syncObbPose(rotatable, config.obbYawFollow(), previousPitch != pitch);
                 }
             }
         });

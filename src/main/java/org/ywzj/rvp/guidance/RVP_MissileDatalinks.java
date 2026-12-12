@@ -11,6 +11,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,6 +28,17 @@ public final class RVP_MissileDatalinks {
     private static final Map<ServerLevel, LevelLinks> LEVELS = new IdentityHashMap<>();
 
     private RVP_MissileDatalinks() {}
+
+    /** 只读查询物理弹与虚拟弹共享的计数。未配置限额时返回 -1，供武器栏隐藏该行。 */
+    public static int remaining(ServerLevel level, UUID source, RVP_WeaponData weapon) {
+        // 与登记时使用相同的载具实例和弹种 ID，查看 HUD 不创建空池。
+        int limit = weapon.getGuidanceData().getDatalinkLimit();
+        if (limit <= 0 || weapon.getWeaponId() == null) return -1;
+        LevelLinks links = LEVELS.get(level);
+        if (links == null || links.pools.isEmpty()) return limit;
+        Pool pool = links.pools.get(new PoolKey(source, weapon.getWeaponId()));
+        return pool == null ? limit : pool.remaining();
+    }
 
     public static void registerLaunch(RVP_BaseBullet missile) {
         register(missile, true);
@@ -149,6 +161,11 @@ public final class RVP_MissileDatalinks {
 
         Pool(int limit) {
             this.limit = limit;
+        }
+
+        /** 等待中的条目排在占用者之后，队列再长也只显示零条空闲。 */
+        int remaining() {
+            return Math.max(0, limit - flights.size());
         }
 
         void add(Flight flight) {

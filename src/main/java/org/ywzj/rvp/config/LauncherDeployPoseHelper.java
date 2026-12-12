@@ -7,6 +7,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RotatableUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB;
 
 import java.lang.reflect.Field;
 
@@ -24,6 +25,48 @@ public final class LauncherDeployPoseHelper {
     private static boolean X_TURN_GROUP_RESOLVED;
 
     private LauncherDeployPoseHelper() {}
+
+    /**
+     * 在部件更新结束后对齐结构盒。客户端的多弹种槽会跳过子项 tick，
+     * 即使俯仰已经到达终点，父组仍会在下一刻恢复到逻辑偏航。
+     */
+    public static void syncObbPose(RotatableUnit<?> pitch, RVP_LauncherDeployConfig.ObbYawFollow follow,
+                                   boolean pitchChanged) {
+        VehicleCubeGroup rack = pitch.getStructureGroup();
+        if (rack == null || rack.parent == null) return;
+        VehicleCubeGroup turn = rack.parent;
+        Quaternionf before = turn.rotation;
+        // 先按当前俯仰重新计算偏航，仅在结构姿态确实变化时刷新关联碰撞盒。
+        if (!applyObbYaw(pitch, follow) || (!pitchChanged && turn.rotation.equals(before, 1e-6f))) return;
+        if (pitchChanged) {
+            // 本体本刻已经记录了上一刻姿态，补写当前俯仰时保留原来的插值起点。
+            VehicleCubeGroup xTurn = pitch instanceof WeaponUnit unit ? unit.xTurnGroup : null;
+            Quaternionf oldRack = rack.rotationO;
+            Quaternionf oldTurn = xTurn == null ? null : xTurn.rotationO;
+            pitch.updateRot();
+            rack.rotationO = oldRack;
+            if (xTurn != null) xTurn.rotationO = oldTurn;
+        }
+        // 只更新转台子树。重复调用整车 updateOBBs 会覆盖车身、车轮及支腿的上一刻位置。
+        AbstractVehicle vehicle = pitch.getVehicle();
+        for (var box : vehicle.getVehicleCubeOBBs()) refreshBox(vehicle, turn, box);
+        for (var part : vehicle.getPartUnits()) {
+            for (var box : part.getPartCubeOBBs()) refreshBox(vehicle, turn, box);
+        }
+    }
+
+    private static void refreshBox(AbstractVehicle vehicle, VehicleCubeGroup root, VehicleCubeOBB box) {
+        for (var group = box.group; group != null; group = group.parent) {
+            if (group != root) continue;
+            // 使用本体的层级变换重算中心和方向，避免把刚被纠正的错误姿态留给渲染插值。
+            var positionO = box.positionO;
+            var rotationO = box.rotationO;
+            box.update(vehicle);
+            box.positionO = positionO;
+            box.rotationO = rotationO;
+            return;
+        }
+    }
 
     /** 实体在部件更新后调用，代理在全部姿态写入后调用。只改本次实例的结构组，不写驾驶员朝向。 */
     public static void applyObbYaw(AbstractVehicle vehicle, @Nullable RotatableUnit<?> currentPart) {

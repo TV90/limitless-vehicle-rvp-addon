@@ -6,6 +6,25 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.guidance.RVP_MissileDatalinks.Role.*;
 
 class RVP_MissileDatalinksTest {
+    @Test void remainingCountsQueuedEntriesOnlyWhenTheyTakeOverAFreedLink() {
+        var pool = new RVP_MissileDatalinks.Pool(2);
+        assertEquals(2, pool.remaining());
+        var first = launch(pool, 1);
+        assertEquals(1, pool.remaining());
+        var second = launch(pool, 2);
+        assertEquals(0, pool.remaining());
+        var third = launch(pool, 3);
+        assertTrue(first.isWaiting());
+        assertEquals(0, pool.remaining());
+        pool.remove(second);
+        assertEquals(RESERVE, first.role);
+        assertEquals(0, pool.remaining());
+        pool.remove(third);
+        assertEquals(1, pool.remaining());
+        pool.remove(first);
+        assertEquals(2, pool.remaining());
+    }
+
     @Test void latestLaunchEvictsRestoredLinkBeforePrimaryLink() {
         var pool = new RVP_MissileDatalinks.Pool(2);
         var a = launch(pool, 1);
@@ -35,6 +54,7 @@ class RVP_MissileDatalinksTest {
         var replacement = new RVP_MissileDatalinks.Flight();
         replacement.launchOrder = second.launchOrder;
         pool.replace(second, replacement, 1);
+        assertEquals(0, pool.remaining());
         assertTrue(first.isWaiting());
         assertEquals(PRIMARY, replacement.role);
         pool.remove(replacement);

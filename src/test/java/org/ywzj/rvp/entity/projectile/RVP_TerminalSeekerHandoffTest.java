@@ -15,11 +15,13 @@ import org.ywzj.rvp.countermeasure.RVP_Decoy;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.guidance.*;
 import org.ywzj.rvp.guidance.runtime.RVP_RuntimeTerminalSeekerHandoff;
+import org.ywzj.rvp.weapon.core.RVP_ProjectileWeapon;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.custom.sync.PartUnitSyncData;
 import org.ywzj.vehicle.custom.weapon.VehicleWeaponIndex;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -120,6 +122,51 @@ class RVP_TerminalSeekerHandoffTest {
         f.guide(41);
         assertTrue(f.m.getTargetPos().x < 0);
         assertSame(RVP_EnumGuidanceType.SACLOS, f.m.resolveEffectiveGuidanceType());
+    }
+
+    @Test void hudFollowsServerPoolAcrossInitialSnapshotOccupancyAndRelease() {
+        var f = new Fixture("SACLOS", "IR", "", 128, 40, 100, 2);
+        var source = f.vehicle(0, 0);
+        var other = f.vehicle(10, 0);
+        // 读数经本体同步表往返。接收端没有服务端世界，不能直接查询服务端的池。
+        var client = RVP_ProjectileSimulationBootstrap.environment(VehicleTarget.class);
+        var serverWeapon = new RVP_ProjectileWeapon(source, f.unit, 0, f.data, "test", RVP_Entities.RVP_MISSILE::get);
+        var clientWeapon = new RVP_ProjectileWeapon(client, f.unit, 0, f.data, "test", RVP_Entities.RVP_MISSILE::get);
+        var tx = new PartUnitSyncData(f.unit);
+        var rx = new PartUnitSyncData(f.unit);
+        serverWeapon.defineSyncData(tx);
+        clientWeapon.defineSyncData(rx);
+        tx.initialize();
+        rx.initialize();
+        assertEquals(-1, clientWeapon.getRemainingDatalinks());
+        rx.onUpdateReceived(tx.packDirty(false));
+        assertEquals(2, clientWeapon.getRemainingDatalinks());
+        assertTrue(tx.packDirty(false).isEmpty());
+
+        var second = new TestMissile(f.level);
+        for (var missile : List.of(f.m, second)) {
+            missile.initFromWeapon(f.data, RVP_EnumWeaponKind.MISSILE, source, null, Vec3.ZERO,
+                    new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, 1));
+            RVP_MissileDatalinks.registerLaunch(missile);
+            rx.onUpdateReceived(tx.packDirty(false));
+            assertEquals(missile == f.m ? 1 : 0, clientWeapon.getRemainingDatalinks());
+        }
+        assertEquals(2, RVP_MissileDatalinks.remaining(f.level, other.getUUID(), f.data));
+        var alternate = new Fixture("SACLOS", "IR", "", 128, 40, 100, 2).data;
+        alternate.setWeaponId(ResourceLocation.tryParse("rvp:other_slot"));
+        assertEquals(2, RVP_MissileDatalinks.remaining(f.level, source.getUUID(), alternate));
+        var unlimited = new Fixture("SACLOS", "IR", "").data;
+        assertEquals(-1, RVP_MissileDatalinks.remaining(f.level, source.getUUID(), unlimited));
+
+        // 释放一条后，迟到的旧快照不能把读数覆盖回 0。
+        var stale = tx.packDirty(true);
+        RVP_MissileDatalinks.releaseToSeeker(f.m);
+        rx.onUpdateReceived(tx.packDirty(false));
+        rx.onUpdateReceived(stale);
+        assertEquals(1, clientWeapon.getRemainingDatalinks());
+        RVP_MissileDatalinks.unregister(second);
+        rx.onUpdateReceived(tx.packDirty(false));
+        assertEquals(2, clientWeapon.getRemainingDatalinks());
     }
 
     @Test void queuedCommandMissileCoastsAndCanStillCaptureWithItsTerminalSeeker() {

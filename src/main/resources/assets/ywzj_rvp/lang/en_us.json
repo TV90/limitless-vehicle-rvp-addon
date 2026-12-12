@@ -247,6 +247,7 @@
   "overlay.ywzj_rvp.heat.loader": "Loader Stamina %s%%",
   "overlay.ywzj_rvp.airburst.range": "[FUZE] Programmed: %s m",
   "overlay.ywzj_rvp.airburst.pending": "[FUZE] Not programmed",
+  "overlay.ywzj_rvp.datalink.remaining": "Remaining data links: %s",
   "overlay.ywzj_rvp.tv_missile.header": "[TV Missile] %s",
   "overlay.ywzj_rvp.tv_missile.mode.color": "Color",
   "overlay.ywzj_rvp.tv_missile.mode.bw": "B&W",
