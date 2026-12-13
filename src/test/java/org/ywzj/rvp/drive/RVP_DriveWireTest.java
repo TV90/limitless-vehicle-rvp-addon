@@ -5,6 +5,48 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_DriveWireTest {
+    @Test void fixedPortRequiresExplicitAgreementAndSecureRemotePeer() {
+        assertTrue(RVP_DriveWire.accepts(true, false, 0, 49152, 0));
+        assertFalse(RVP_DriveWire.accepts(false, true, 0, 49152, 0));
+        assertFalse(RVP_DriveWire.accepts(false, false, 25568, 25568, 1));
+        assertFalse(RVP_DriveWire.accepts(false, true, 25568, 25569, 1));
+        assertFalse(RVP_DriveWire.accepts(false, true, 25568, 25568, 0));
+        assertTrue(RVP_DriveWire.accepts(false, true, 25568, 25568, 1));
+        assertFalse(RVP_DriveWire.accepts(true, true, 0, 0, 0));
+    }
+
+    @Test void remoteClockIgnoresHostEpochAndDoesNotReviveLateInput() {
+        var clock = new RVP_DriveClock();
+        long local = -30_000_000_000L;
+        // 本机单调时钟可以是负数，与专服起点无关。
+        clock.sync(5000, local);
+        assertEquals(5000, clock.estimate(local));
+        // 延迟很大的校准样本不能倒拨，随后更快的下行可以校正初始偏差。
+        clock.sync(5100, local + 1_000_000_000L);
+        assertEquals(5999, clock.estimate(local + 1_000_000_000L));
+        clock.sync(6100, local + 1_000_000_000L);
+        var sent = new RVP_DriveWire.Input(1, clock.estimate(local + 1_000_000_000L), 8, 0, 0);
+        assertTrue(sent.fresh(6449));
+        assertFalse(sent.fresh(6450));
+        clock.sync(8200, local + 3_000_000_000L);
+        assertFalse(sent.fresh(8200));
+    }
+
+    @Test void sharedPortRejectsRetaggedInputAndOldSession() {
+        var a = new RVP_DriveWire(new byte[32]);
+        var key = new byte[32];
+        key[31] = 1;
+        var b = new RVP_DriveWire(key);
+        var bytes = a.encode(new RVP_DriveWire.Input(2, 100, 8, 1, 2));
+        assertEquals(a.session, java.nio.ByteBuffer.wrap(bytes).getLong());
+        assertNotEquals(a.session, b.session);
+        assertNull(b.read(bytes, 0, 101));
+        java.nio.ByteBuffer.wrap(bytes).putLong(b.session);
+        assertNull(b.read(bytes, 0, 101));
+        assertNull(a.read(bytes, 0, 101));
+        assertEquals(0, b.acknowledged(a.ack(2), 0, 2));
+    }
+
     @Test void rejectsLateModifiedAndPreviousRide() {
         // 回环专服的两条物理路径共用同一凭证及序号空间。
         var wire = new RVP_DriveWire(new byte[32]);

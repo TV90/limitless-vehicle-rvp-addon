@@ -5,6 +5,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityMountEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -21,40 +22,46 @@ import org.ywzj.vehicle.network.message.ClientVehicleMoveControl;
 import org.ywzj.vehicle.vehicle.control.ControlUnit;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.security.SecureRandom;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** 单机隔离专服试验。每个驾驶员在本次骑乘期间独占回环端口，只在服务端主线程读写。 */
+/** 隔离专服的驾驶试验。只有服务器主线程读取数据报、复核驾驶权和提交输入。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
 public final class RVP_DriveServer {
-    /** 默认关闭。不使用公网端口、跨机时钟或任何生产密钥。 */
+    /** 默认关闭，双端均须显式开启。 */
     public static final boolean ENABLED = Boolean.getBoolean("rvp.driveTest");
-    /** 同机回环地址，客户端不能指定目标主机。 */
-    public static final String HOST = "127.0.0.1";
+    /** 只有配置相同的固定端口才能跨机，临时端口仅用于同机对照。 */
+    public static final int PORT = Integer.getInteger("rvp.drivePort", 0);
     /** 每次上车重新生成密钥。 */
     private static final SecureRandom RANDOM = new SecureRandom();
     /** 登录实体引用隔离重登和重生。 */
     private static final Map<ServerPlayer, RVP_DriveServer> SESSIONS = new IdentityHashMap<>();
+    /** 共享端口仅按随机会话标记查找，不信任 UDP 来源声明的驾驶身份。 */
+    private static final Map<Long, RVP_DriveServer> ROUTES = new HashMap<>();
+    /** 每个隔离专服共用一个非阻塞数据报端口。 */
+    private static DatagramChannel channel;
+    /** 实际监听地址，回环监听只允许本机试验。 */
+    private static InetSocketAddress endpoint;
+    /** 额外一字节用于检测过长报文。 */
+    private static final ByteBuffer READ = ByteBuffer.allocate(RVP_DriveWire.BYTES + 1);
     /** 仅记录试验状态，不输出授权数据。 */
     private static final Logger LOGGER = LogUtils.getLogger();
     /** 只供回环夹具模拟上行 UDP 中断。 */
     private static boolean drop;
-    /** 绑定异常时整个试验退回原连接，避免每刻重试端口。 */
-    private static boolean unavailable;
     /** 绑定本次驾驶的实际载具，不能通过客户端参数选择其他实体。 */
     private final AbstractVehicle vehicle;
-    /** 非阻塞，首包只经已登录 TCP 会话接受。 */
-    private final DatagramChannel channel;
     /** 本次接管专有认证器。 */
     private final RVP_DriveWire wire;
-    /** 额外一字节用于检测过长报文。 */
-    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveWire.BYTES + 1);
+    /** 周期校准只通过主连接发送，UDP 不承担会话维护。 */
+    private long lastSync;
     /** 持续按键中断时释放旧输入。 */
     private final RVP_DriveGuard guard = new RVP_DriveGuard();
     /** 首个认证 TCP 输入所属的真实 Forge 上下文，仅用其向本体提供当前操作者。 */
@@ -69,30 +76,52 @@ public final class RVP_DriveServer {
     private String route = "tcp";
 
     /** 端口 0 撤销授权。密钥由服务端签发且只在主连接下发。 */
-    public record Offer(UUID vehicle, int port, byte[] key) {}
+    public record Offer(UUID vehicle, int port, long stamp, byte[] key) {}
+    /** 只校准当前驾驶会话，不重发密钥或重置序号。 */
+    public record Sync(long session, long stamp) {}
     /** 主连接试验包与 UDP 使用完全相同的字节格式。 */
     public record Tcp(byte[] bytes) {}
 
-    private RVP_DriveServer(ServerPlayer player, AbstractVehicle vehicle) throws IOException {
+    private RVP_DriveServer(ServerPlayer player, AbstractVehicle vehicle) {
         this.vehicle = vehicle;
         byte[] key = new byte[32];
-        RANDOM.nextBytes(key);
-        wire = new RVP_DriveWire(key);
-        channel = DatagramChannel.open();
+        RVP_DriveWire candidate;
+        do {
+            RANDOM.nextBytes(key);
+            candidate = new RVP_DriveWire(key);
+        } while (ROUTES.containsKey(candidate.session));
+        wire = candidate;
+        lastSync = PORT == 0 ? 0 : RVP_DriveClock.serverNow();
+        // 仅向当前驾驶员签发，不向同车其他乘员广播。
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new Offer(vehicle.getUUID(), endpoint.getPort(), lastSync, key));
+        ROUTES.put(wire.session, this);
+    }
+
+    @SubscribeEvent
+    public static void start(ServerStartedEvent event) {
+        if (!ENABLED || !event.getServer().isDedicatedServer()) return;
         try {
+            var address = InetAddress.getByName(System.getProperty("rvp.driveBind", "127.0.0.1"));
+            if (PORT < 0 || PORT > 65535 || address.isAnyLocalAddress() || address.isMulticastAddress()
+                    || (!address.isLoopbackAddress() && (PORT == 0 || !event.getServer().usesAuthentication()))) {
+                throw new IOException("Use a specific unicast address and a fixed port for remote tests");
+            }
+            channel = DatagramChannel.open();
             channel.configureBlocking(false);
-            channel.bind(new InetSocketAddress(HOST, 0));
-            int port = ((InetSocketAddress) channel.getLocalAddress()).getPort();
-            // 仅向当前驾驶员签发，不向同车其他乘员广播。
-            RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Offer(vehicle.getUUID(), port, key));
-        } catch (IOException | RuntimeException failure) {
-            channel.close();
-            throw failure;
+            channel.bind(new InetSocketAddress(address, PORT));
+            endpoint = (InetSocketAddress) channel.getLocalAddress();
+            LOGGER.info("RVP drive test listening on {}", endpoint);
+        } catch (IOException failure) {
+            closeChannel();
+            LOGGER.warn("RVP drive test disabled for this server run", failure);
         }
     }
 
     /** 测试工具可模拟丢包，不能通过网络消息调用。 */
-    public static void dropTestUdp(boolean value) { if (ENABLED) drop = value; }
+    public static void dropTestUdp(boolean value) {
+        if (endpoint != null && endpoint.getAddress().isLoopbackAddress()) drop = value;
+    }
 
     public static String route(ServerPlayer player) {
         var session = SESSIONS.get(player);
@@ -114,7 +143,7 @@ public final class RVP_DriveServer {
 
     private boolean collect(byte[] bytes, SocketAddress source) {
         // 乱序的两路输入共用序号，旧报文不能延长保护时间。
-        var input = wire.read(bytes, latest, System.currentTimeMillis());
+        var input = wire.read(bytes, latest, nowMs());
         if (input == null) return false;
         pending = input;
         latest = input.sequence();
@@ -122,55 +151,72 @@ public final class RVP_DriveServer {
         return true;
     }
 
+    private static long nowMs() {
+        return PORT == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
+    }
+
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
-        if (!ENABLED || unavailable || event.phase != TickEvent.Phase.START) return;
+        if (endpoint == null || event.phase != TickEvent.Phase.START) return;
         var players = event.getServer().getPlayerList().getPlayers();
         for (var player : java.util.List.copyOf(SESSIONS.keySet())) {
             if (!players.contains(player)) remove(player, false);
         }
+        if (channel != null) {
+            try { receiveDatagrams(); }
+            catch (IOException failure) {
+                // UDP 故障不能撤销正在计时的输入保护，原序号仍可经试验 TCP 恢复。
+                closeChannel();
+                LOGGER.warn("RVP drive UDP receive failed, keeping signed TCP", failure);
+            }
+        }
         for (var player : players) {
-            if (!(player.connection.connection.getRemoteAddress() instanceof InetSocketAddress address)
-                    || address.getAddress() == null || !address.getAddress().isLoopbackAddress()) continue;
             var session = SESSIONS.get(player);
-            if (!player.isAlive() || player.isSpectator() || !(player.getVehicle() instanceof AbstractVehicle vehicle)
+            var connection = player.connection.connection;
+            if (!(connection.getRemoteAddress() instanceof InetSocketAddress address) || address.getAddress() == null
+                    || (endpoint.getAddress().isLoopbackAddress() ? !address.getAddress().isLoopbackAddress() : !connection.isEncrypted())
+                    || !connection.isConnected() || !player.isAlive() || player.isSpectator()
+                    || !(player.getVehicle() instanceof AbstractVehicle vehicle)
                     || !vehicle.isAlive() || vehicle.isDestroyed() || vehicle.level() != player.level()
                     || vehicle.getDriver() != player) {
                 if (session != null) remove(player, true);
                 continue;
             }
-            try {
-                if (session == null || session.vehicle != vehicle) {
-                    remove(player, false);
-                    SESSIONS.put(player, new RVP_DriveServer(player, vehicle));
-                } else {
-                    session.advance(player);
-                }
-            } catch (IOException failure) {
-                remove(player, true);
-                LOGGER.warn("RVP drive test disabled for this server run", failure);
-                unavailable = true;
-                stopAll(true);
-                return;
+            if (session == null || session.vehicle != vehicle) {
+                remove(player, false);
+                SESSIONS.put(player, new RVP_DriveServer(player, vehicle));
+            } else {
+                session.advance(player);
             }
         }
     }
 
-    private void advance(ServerPlayer player) throws IOException {
-        // 固定每刻工作量，不为每个 UDP 数据报提交主线程任务。
-        for (int n = 0; n < 16; n++) {
-            read.clear();
-            SocketAddress source = channel.receive(read);
+    private static void receiveDatagrams() throws IOException {
+        // 全服每刻最多读 128 个包，不为未知会话分配帧或遍历在线玩家。
+        for (int n = 0; n < 128; n++) {
+            READ.clear();
+            SocketAddress source = channel.receive(READ);
             if (source == null) break;
-            if (drop || context == null || read.position() != RVP_DriveWire.BYTES) continue;
-            collect(java.util.Arrays.copyOf(read.array(), read.position()), source);
+            if (drop || READ.position() != RVP_DriveWire.BYTES) continue;
+            var session = ROUTES.get(READ.getLong(0));
+            if (session != null && session.context != null) {
+                session.collect(java.util.Arrays.copyOf(READ.array(), READ.position()), source);
+            }
         }
+    }
+
+    private void advance(ServerPlayer player) {
         // 自动接管仍由已有 ControlUnitMixin 裁决，超时保护不得覆盖其输入。
         boolean locked = locked(vehicle);
         if (locked) guard.reset();
         var input = pending;
         pending = null;
-        long now = System.currentTimeMillis();
+        long now = nowMs();
+        if (PORT != 0 && now - lastSync >= 1000) {
+            // 即使首个授权赶上积压，也允许后续采样恢复，不要求重新上车。
+            RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Sync(wire.session, now));
+            lastSync = now;
+        }
         if (input != null && input.fresh(now) && context.getSender() == player
                 && player.connection.connection == context.getNetworkManager()) {
             // 复用本体驾驶员、换挡及 RVP 自动飞行校验，不复制物理控制逻辑。
@@ -180,7 +226,13 @@ public final class RVP_DriveServer {
             route = reply == null ? "tcp" : "udp";
             LOGGER.info("RVP_DRIVE route={} seq={} sent={} applied={} flags={} locked={}",
                     route, latest, input.sentMs(), now, input.flags(), locked);
-            if (reply != null) channel.send(ByteBuffer.wrap(wire.ack(latest)), reply);
+            if (reply != null && channel != null) {
+                try { channel.send(ByteBuffer.wrap(wire.ack(latest)), reply); }
+                catch (IOException e) {
+                    // 单个回包丢失按客户端进度超时处理，不中断其他驾驶员。
+                    LOGGER.debug("RVP drive UDP reply failed", e);
+                }
+            }
         } else if (!locked && guard.tick(vehicle, System.nanoTime())) {
             LOGGER.info("RVP_DRIVE timeout seq={} at={}", latest, now);
         }
@@ -219,12 +271,11 @@ public final class RVP_DriveServer {
     private static void remove(ServerPlayer player, boolean revoke) {
         var session = SESSIONS.remove(player);
         if (session == null) return;
-        try { session.channel.close(); }
-        catch (IOException e) { LOGGER.warn("Cannot close drive test socket", e); }
+        ROUTES.remove(session.wire.session);
         if (revoke && player.connection.connection.isConnected()) {
             // 主连接按序通知离座，重上同一辆车也会生成独立密钥。
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                    new Offer(session.vehicle.getUUID(), 0, new byte[32]));
+                    new Offer(session.vehicle.getUUID(), 0, 0, new byte[32]));
         }
     }
 
@@ -237,12 +288,18 @@ public final class RVP_DriveServer {
         if (ENABLED && event.getEntity() instanceof ServerPlayer player) remove(player, false);
     }
 
-    private static void stopAll(boolean revoke) {
-        for (var player : java.util.List.copyOf(SESSIONS.keySet())) remove(player, revoke);
+    private static void closeChannel() {
+        if (channel == null) return;
+        try { channel.close(); }
+        catch (IOException e) { LOGGER.warn("Cannot close drive test socket", e); }
+        channel = null;
     }
 
     @SubscribeEvent public static void stop(ServerStoppingEvent event) {
-        stopAll(false);
-        unavailable = drop = false;
+        closeChannel();
+        SESSIONS.clear();
+        ROUTES.clear();
+        endpoint = null;
+        drop = false;
     }
 }

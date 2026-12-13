@@ -7,22 +7,32 @@ import java.util.Arrays;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-/** 同机试验。每次接管单独签发随机密钥，TCP 与 UDP 的序号共用，UDP 只回签负序号。 */
+/** 每次接管单独签发随机密钥，TCP 与 UDP 的序号共用，UDP 只回签负序号。 */
 public final class RVP_DriveWire {
     /** 固定长度，拒绝尾随内容及截断的数据报。 */
-    public static final int BYTES = 8 + 8 + 2 + 4 + 4 + 32;
+    public static final int BYTES = 8 + 8 + 8 + 2 + 4 + 4 + 32;
     /** 回包只有负序号和认证码，不能反射成驾驶输入。 */
     public static final int ACK_BYTES = 8 + 32;
     /** 仅由所属游戏主线程使用。 */
     private final Mac signer;
+    /** 空消息认证码的前八字节只用于共享端口分派，输入仍须逐帧验签。 */
+    public final long session;
 
     public RVP_DriveWire(byte[] secret) {
         try {
             signer = Mac.getInstance("HmacSHA256");
             signer.init(new SecretKeySpec(secret, "HmacSHA256"));
+            session = ByteBuffer.wrap(signer.doFinal()).getLong();
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** 临时端口限本机。跨机只信任加密主连接和本地预选端口，不接受服务端另行指定主机。 */
+    public static boolean accepts(boolean loopback, boolean encrypted, int configured, int offered, long stamp) {
+        if (offered < 1 || offered > 65535) return false;
+        if (configured == 0) return loopback && stamp == 0;
+        return configured == offered && stamp > 0 && (loopback || encrypted);
     }
 
     /** 连续按键位、俯仰及偏航均对应本体同一次采样。 */
@@ -33,13 +43,14 @@ public final class RVP_DriveWire {
     }
 
     public byte[] encode(Input input) {
-        return sign(ByteBuffer.allocate(BYTES).putLong(input.sequence).putLong(input.sentMs)
+        return sign(ByteBuffer.allocate(BYTES).putLong(session).putLong(input.sequence).putLong(input.sentMs)
                 .putShort((short) input.flags).putFloat(input.pitch).putFloat(input.yaw));
     }
 
     public Input read(byte[] bytes, long last, long nowMs) {
         if (bytes.length != BYTES || !valid(bytes)) return null;
         ByteBuffer data = ByteBuffer.wrap(bytes);
+        if (data.getLong() != session) return null;
         Input input = new Input(data.getLong(), data.getLong(), Short.toUnsignedInt(data.getShort()),
                 data.getFloat(), data.getFloat());
         return input.sequence > last && input.fresh(nowMs) && input.flags < (1 << 14)

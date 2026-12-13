@@ -22,6 +22,11 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.driveOffer(connection, offer);
     }
 
+    /** 在物理客户端校准当前驾驶会话。 */
+    public static void driveSync(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Sync sample) {
+        INSTANCE.driveSync(connection, sample);
+    }
+
     /** 返回是否已由当前驾驶会话发出，避免同一帧走两条路径。 */
     public static boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) {
         return INSTANCE.sendDrive(vehicle, input);

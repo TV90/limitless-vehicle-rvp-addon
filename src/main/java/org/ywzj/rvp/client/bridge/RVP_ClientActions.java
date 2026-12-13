@@ -31,6 +31,11 @@ public final class RVP_ClientActions implements RVP_IClientActions {
         org.ywzj.rvp.client.drive.RVP_DriveClient.offer(connection, offer);
     }
 
+    @Override public void driveSync(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Sync sample) {
+        // 仅更新采样时钟，不重置客户端驾驶会话。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.sync(connection, sample);
+    }
+
     @Override public boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) {
         // 由客户端核对当前连接和载具，未接管则走本体。
         return org.ywzj.rvp.client.drive.RVP_DriveClient.send(vehicle, input);

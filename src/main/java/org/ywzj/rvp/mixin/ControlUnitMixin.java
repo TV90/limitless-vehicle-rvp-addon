@@ -34,7 +34,7 @@ public abstract class ControlUnitMixin {
         if (ctx.getSender() == null) {
             return;
         }
-        // 同机试验开始后只允许统一序号校验通过的输入。
+        // 驾驶试验开始后只允许统一序号校验通过的输入。
         if (RVP_DriveServer.discardOriginal(ctx)) {
             ci.cancel();
             return;

@@ -11,7 +11,10 @@ public interface RVP_IClientActions {
     /** 专服不创建客户端测试端点。 */
     default void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {}
 
-    /** 只有同机试验会话接管本体驾驶发包。 */
+    /** 仅对当前连接和当前驾驶会话生效。 */
+    default void driveSync(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Sync sample) {}
+
+    /** 只有试验会话接管本体驾驶发包。 */
     default boolean sendDrive(AbstractVehicle vehicle, org.ywzj.vehicle.vehicle.control.ControlUnit input) { return false; }
 
     /** 仅查询当前观察者的对局快照；专服与独立存档均不接管。 */

@@ -58,7 +58,8 @@ public class RVP_Network {
     /** 协议 66：有数据链限额的武器新增部件同步字段，双端必须使用相同的字段顺序。 */
     /** 协议 67 同步 APS 补给暂停原因，客户端和服务端须同版。 */
     /** 协议 68 增加同机驾驶测试授权和与 UDP 共用序号的主路输入。 */
-    private static final String PROTOCOL = "68";
+    /** 协议 69 为共享驾驶端口增加会话标记和专服时钟校准。 */
+    private static final String PROTOCOL = "69";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -573,13 +574,20 @@ public class RVP_Network {
                 .consumerMainThread(org.ywzj.rvp.network.visual.S2CNapalmArea::handle).add();
         // 只在原有登录连接上签发驾驶授权。TCP 和 UDP 在服务器同一刻择新处理。
         CHANNEL.messageBuilder(RVP_DriveServer.Offer.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((m,b) -> { b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeBytes(m.key()); })
-                .decoder(b -> new RVP_DriveServer.Offer(b.readUUID(), b.readUnsignedShort(), readDriveBytes(b, 32)))
+                .encoder((m,b) -> { b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeLong(m.stamp()); b.writeBytes(m.key()); })
+                .decoder(b -> new RVP_DriveServer.Offer(b.readUUID(), b.readUnsignedShort(), b.readLong(), readDriveBytes(b, 32)))
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveOffer(c.get().getNetworkManager(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveServer.Tcp.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((m,b) -> b.writeBytes(m.bytes()))
                 .decoder(b -> new RVP_DriveServer.Tcp(readDriveBytes(b, RVP_DriveWire.BYTES)))
                 .consumerMainThread((m,c) -> RVP_DriveServer.receive(c.get(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveServer.Sync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((m,b) -> { b.writeLong(m.session()); b.writeLong(m.stamp()); })
+                .decoder(b -> {
+                    if (b.readableBytes() != 16) throw new io.netty.handler.codec.DecoderException("Invalid drive clock");
+                    return new RVP_DriveServer.Sync(b.readLong(), b.readLong());
+                })
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveSync(c.get().getNetworkManager(), m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {
