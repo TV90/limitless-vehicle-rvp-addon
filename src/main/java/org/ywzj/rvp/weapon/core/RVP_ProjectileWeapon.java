@@ -323,7 +323,14 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
 
         Entity lock = null;
         var guidanceType = data.getGuidanceData().getGuidanceType();
-        if (guidanceType == RVP_EnumGuidanceType.TV) {
+        if (guidanceType == RVP_EnumGuidanceType.ATV) {
+            // 服务端独立校验，拒绝空列表，不依赖客户端是否显示过面板。
+            if (!(shooter instanceof net.minecraft.server.level.ServerPlayer player)
+                    || org.ywzj.rvp.guidance.RVP_AtvBindings.read(player, getVehicle().getVehicleId()).isEmpty()) {
+                noteLaunchResult("SHOT_REJECTED", "ATV_NO_MODELS", 0);
+                return null;
+            }
+        } else if (guidanceType == RVP_EnumGuidanceType.TV) {
             if (!(shooter instanceof net.minecraft.server.level.ServerPlayer player)) return null;
             var optical = org.ywzj.rvp.guidance.RVP_OpticalLock.resolve(player, rootUnit, data);
             if (optical == null) {

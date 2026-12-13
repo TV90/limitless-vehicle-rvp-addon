@@ -188,6 +188,8 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
     @OnlyIn(Dist.CLIENT)
     public boolean passesShootLockGates() {
         RVP_WeaponData data = getData();
+        if (data.getGuidanceData().getGuidanceType() == org.ywzj.rvp.guidance.RVP_EnumGuidanceType.ATV)
+            return org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.readyAtv(getVehicle());
         WeaponUnit unit = getWeaponUnit().getRootParentWeaponUnit();
         if (data.getWeaponKind() == RVP_EnumWeaponKind.MISSILE
                 && data.isAntiRadiationMissile()

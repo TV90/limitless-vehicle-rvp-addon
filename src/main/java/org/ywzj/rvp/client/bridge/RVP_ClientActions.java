@@ -26,6 +26,14 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    /** 图鉴同步与未装订时的界面入口。 */
+    @Override public void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {
+        org.ywzj.rvp.client.state.RVP_ClientAtv.receive(message);
+    }
+    @Override public boolean readyAtv(AbstractVehicle vehicle) {
+        return org.ywzj.rvp.client.state.RVP_ClientAtv.readyOrOpen(vehicle);
+    }
+
     @Override public void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
         // 将专服邀请交给本机驾驶试验。
         org.ywzj.rvp.client.drive.RVP_DriveClient.offer(connection, offer);

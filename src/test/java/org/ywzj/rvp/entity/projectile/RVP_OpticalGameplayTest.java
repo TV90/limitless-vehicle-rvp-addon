@@ -17,6 +17,7 @@ import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.guidance.RVP_OpticalTargeting;
+import org.ywzj.rvp.guidance.RVP_AtvBindings;
 import org.ywzj.rvp.hitl.RVP_HitlLockSnapshot;
 import org.ywzj.rvp.server.hitl.RVP_HitlRadioPath;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -253,6 +254,7 @@ class RVP_OpticalGameplayTest {
         var original = vehicle(level, 0, 26, false);
         var replacement = vehicle(level, 6, 35, false);
         var missile = new Missile(level, "ATV");
+        missile.opticalTrack().bindModels(List.of(MODEL));
         missile.guide(5);
         assertSame(original, missile.getTargetEntity());
         applyDircm(original, missile);
@@ -298,6 +300,7 @@ class RVP_OpticalGameplayTest {
         level.setOpticalTestLight(0.5f, 0, 0);
         var target = vehicle(level, 0, 36, false);
         var atv = new Missile(level, "ATV");
+        atv.opticalTrack().bindModels(List.of(MODEL));
         var tv = new Missile(level, "TV");
         var view = new RVP_OpticalTargeting.View(tv.position(), new Vec3(0, 0, 1));
         var range = tv.getRvpData().getGuidanceData().getGuidanceTargetDistanceRange();
@@ -336,10 +339,55 @@ class RVP_OpticalGameplayTest {
         assertNull(tv.getTargetEntity());
     }
 
+    private static final RVP_AtvBindings.Key MODEL =
+            new RVP_AtvBindings.Key(true, ResourceLocation.tryParse("rvp:optical_target"));
+
+    @Test
+    void mobListUsesRegistryTypeAndSkipsVehicle() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var observer = new Missile(level, "ATV");
+        var mob = driver(RVP_EnumGunnerFaction.ENEMY);
+        mob.model = EntityType.PIG;
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, mob, "dimensions", EntityDimensions.scalable(2, 2));
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, mob, "level", level);
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, mob, "position", new Vec3(4, 8, 18));
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, mob, "passengers", com.google.common.collect.ImmutableList.of());
+        mob.setUUID(UUID.randomUUID());
+        mob.setId(1_100_010);
+        mob.setBoundingBox(new AABB(3, 8, 17, 5, 10, 19));
+        level.addObserver(mob);
+        vehicle(level, 0, 35, false);
+        observer.opticalTrack().bindModels(List.of(new RVP_AtvBindings.Key(false, ResourceLocation.tryParse("minecraft:pig"))));
+        observer.guide(5);
+        assertSame(mob, observer.getTargetEntity());
+    }
+
+    @Test
+    void emptyAndOtherModelNeverMatchAndSnapshotSurvivesReload() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var skipped = vehicle(level, 0, 32, false);
+        skipped.model = ResourceLocation.tryParse("rvp:different");
+        var selected = vehicle(level, 8, 40, false);
+        var empty = new Missile(level, "ATV");
+        empty.guide(5);
+        assertNull(empty.getTargetEntity());
+        var list = new java.util.ArrayList<>(List.of(MODEL));
+        empty.opticalTrack().bindModels(list);
+        list.clear();
+        var nbt = new CompoundTag();
+        empty.opticalTrack().save(nbt);
+        var restored = new Missile(level, "ATV");
+        restored.opticalTrack().load(nbt);
+        restored.guide(10);
+        assertSame(selected, restored.getTargetEntity());
+        assertNotSame(skipped, restored.getTargetEntity());
+    }
+
     @Test
     void atvAcquiresAnUnoccupiedVehicleWithoutAPrelaunchLock() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var missile = new Missile(level, "ATV");
+        missile.opticalTrack().bindModels(List.of(MODEL));
         var neutral = vehicle(level, 1, 26, false);
         var tiny = vehicle(level, 0, 24, false);
         // 刚超过 0.2% 的目标可参与评分，但即便无遮挡且明亮也达不到 0.65。
@@ -354,6 +402,7 @@ class RVP_OpticalGameplayTest {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var carrier = vehicle(level, 0, 0, false);
         var missile = new Missile(level, "ATV", carrier);
+        missile.opticalTrack().bindModels(List.of(MODEL));
         var friendly = vehicle(level, 0, 26, false);
         var crew = com.google.common.collect.ImmutableList.of(driver(RVP_EnumGunnerFaction.FRIENDLY));
         RVP_ProjectileSimulationBootstrap.write(Entity.class, friendly, "passengers", crew);
@@ -366,6 +415,7 @@ class RVP_OpticalGameplayTest {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var carrier = vehicle(level, 0, 0, false);
         var missile = new Missile(level, "ATV", carrier);
+        missile.opticalTrack().bindModels(List.of(MODEL));
         carrier.driver = driver(RVP_EnumGunnerFaction.FRIENDLY);
         var friendly = vehicle(level, 0, 26, false);
         friendly.driver = driver(RVP_EnumGunnerFaction.FRIENDLY);
@@ -388,6 +438,7 @@ class RVP_OpticalGameplayTest {
     void recognitionOmitsDetachedPartsAndMountedCrewButShowsDismountedCrew() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var observer = new Missile(level, "ATV");
+        observer.opticalTrack().bindModels(List.of(MODEL));
         var vehicle = vehicle(level, 0, 40, false);
         var crew = driver(RVP_EnumGunnerFaction.ENEMY);
         RVP_ProjectileSimulationBootstrap.write(Entity.class, crew, "level", level);
@@ -465,7 +516,10 @@ class RVP_OpticalGameplayTest {
         @Override public LivingEntity getDriver() { return driver; }
         @Override public net.minecraft.world.scores.Team getTeam() { return null; }
         @Override public boolean isAlive() { return true; }
-        @Override public ResourceLocation getVehicleId() { return ResourceLocation.tryParse("rvp:optical_target"); }
+        private ResourceLocation model;
+        @Override public ResourceLocation getVehicleId() {
+            return model != null ? model : ResourceLocation.tryParse("rvp:optical_target");
+        }
         @Override public List<org.ywzj.vehicle.vehicle.part.PartUnit<?>> getPartUnits() { return List.of(); }
         @Override public List<org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB> getVehicleCubeOBBs() { return List.of(); }
         @Override public boolean isPickable() { return true; }
@@ -474,6 +528,8 @@ class RVP_OpticalGameplayTest {
     private static final class TestGunner extends GunnerEntity {
         private RVP_EnumGunnerFaction faction;
         private TestGunner() { super(null, null); }
+        private EntityType<?> model;
+        @Override public EntityType<?> getType() { return model == null ? super.getType() : model; }
         @Override public RVP_EnumGunnerFaction getProfileFaction() { return faction; }
         @Override public boolean isAlive() { return true; }
         @Override public boolean isPickable() { return true; }

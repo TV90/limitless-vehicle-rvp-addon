@@ -198,6 +198,13 @@ public final class RVP_ProjectileSpawner {
         }
 
         // 将本次已经获准的指示交给弹体，在入世和速度继承前写入发射初值。
+        if (projectile instanceof org.ywzj.rvp.entity.projectile.RVP_MissileEntity missile
+                && context.sourceVehicle() != null && context.owner() instanceof net.minecraft.server.level.ServerPlayer player
+                && missile.isOpticalMissile() && context.weaponData().getGuidanceData().getGuidanceType()
+                        == org.ywzj.rvp.guidance.RVP_EnumGuidanceType.ATV) {
+            missile.opticalTrack().bindModels(org.ywzj.rvp.guidance.RVP_AtvBindings.read(
+                    player, context.sourceVehicle().getVehicleId()));
+        }
         projectile.initializeLaunchTarget(context.lockTarget(), context.designatedTarget(), context.owner());
         Vec3 launchVehicleVelocity = context.inheritVehicleVelocity() && context.sourceVehicle() != null
                 ? context.sourceVehicle().getDeltaMovement()

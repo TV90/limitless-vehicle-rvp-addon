@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
 import org.ywzj.rvp.guidance.RVP_OpticalLock;
+import org.ywzj.rvp.guidance.RVP_AtvBindings;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
@@ -28,6 +29,31 @@ import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*
 
 class RVP_OpticalLaunchTest {
     @BeforeAll static void bootstrap() { initialize(); }
+
+    @Test void atvRequiresSavedModelsAndDoesNotConsumeThem() {
+        var world = RVP_ProjectileSimulationLevel.create(0, null);
+        var gunner = environment(Gunner.class);
+        gunner.setUUID(UUID.randomUUID());
+        write(Entity.class, gunner, "level", world);
+        write(Entity.class, gunner, "position", new Vec3(0, 9, 0));
+        var carrier = vehicle(world, 0, 0, 1001);
+        var unit = environment(Scope.class);
+        write(PartUnit.class, unit, "vehicle", carrier);
+        write(PartUnit.class, unit, "data", environment(WeaponUnitData.class));
+        unit.direction = new Vec3(0, 0, 1);
+        var weapon = new RVP_ProjectileWeapon(carrier, unit, 0, opticalWeapon("ATV"), "atv_probe", null);
+        var aim = List.of(new AimContext());
+        assertNull(weapon.prepareShot(aim, gunner));
+        var pig = new RVP_AtvBindings.Key(false, ResourceLocation.tryParse("minecraft:pig"));
+        RVP_AtvBindings.write(gunner, carrier.getVehicleId(), List.of(pig));
+        assertNotNull(weapon.prepareShot(aim, gunner));
+        assertNotNull(weapon.prepareShot(aim, gunner));
+        assertEquals(List.of(pig), RVP_AtvBindings.read(gunner, carrier.getVehicleId()));
+        assertTrue(RVP_AtvBindings.read(gunner, ResourceLocation.tryParse("rvp:other")).isEmpty());
+        assertTrue(RVP_AtvBindings.read(environment(Gunner.class), carrier.getVehicleId()).isEmpty());
+        RVP_AtvBindings.write(gunner, carrier.getVehicleId(), List.of());
+        assertNull(weapon.prepareShot(aim, gunner));
+    }
 
     @Test void realTvLaunchGateUsesTheExplicitLockUntilItIsReplaced() throws Exception {
         var world = RVP_ProjectileSimulationLevel.create(0, null);

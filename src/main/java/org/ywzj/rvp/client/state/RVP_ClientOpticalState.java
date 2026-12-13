@@ -103,7 +103,10 @@ public final class RVP_ClientOpticalState {
 
     public static boolean isOpticalSelected() {
         var local = LocalVehiclePlayer.instance;
-        return local != null && local.onVehicle() && isOpticalWeapon(local.getWeaponUnit());
+        // 只有 TV 接管观瞄准星，ATV 保留载具本身的准星。
+        var weapon = local != null && local.onVehicle() && local.getWeaponUnit() != null
+                ? RVP_WeaponResolveHelper.currentPrimaryRvp(local.getWeaponUnit()) : null;
+        return weapon != null && weapon.getData().getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.TV;
     }
 
     public static boolean isViewing(int missileId) {
@@ -135,7 +138,7 @@ public final class RVP_ClientOpticalState {
         }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onKey(InputEvent.Key event) {
         handleInput(InputConstants.getKey(event.getKey(), event.getScanCode()), event.getAction());
     }
@@ -143,6 +146,8 @@ public final class RVP_ClientOpticalState {
     private static boolean handleInput(InputConstants.Key key, int action) {
         Minecraft mc = Minecraft.getInstance();
         boolean inVehicle = mc.screen == null && mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle;
+        if (inVehicle && action == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.isActiveAndMatches(key)
+                && RVP_ClientAtv.open()) return true;
         int active = RVP_ClientHitlState.getActiveMissileId();
         boolean opticalView = isViewing(active);
         if (RVP_Keys.OPTICAL_MISSILE_VIEW.getKey().equals(key)) {
@@ -243,6 +248,7 @@ public final class RVP_ClientOpticalState {
         var unit = local != null && mc.player != null && local.onVehicle() ? local.getWeaponUnit() : null;
         var selected = unit == null ? null : RVP_WeaponResolveHelper.currentPrimaryRvp(unit);
         RVP_WeaponData data = selected == null ? null : selected.getData();
+        RVP_ClientAtv.tick(data != null && data.getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.ATV ? unit : null);
         boolean tv = data != null && data.getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.TV;
         if (!RVP_ClientHitlState.isActive() && (tvWeapon != (tv ? data : null) || tv && tvUnit != unit)) {
             if (tvUnit != null && tvUnit == unit && local.viewType == LocalVehiclePlayer.ViewType.SCOPE

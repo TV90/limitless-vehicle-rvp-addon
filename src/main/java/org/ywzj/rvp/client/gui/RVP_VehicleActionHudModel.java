@@ -64,7 +64,8 @@ public final class RVP_VehicleActionHudModel {
         /** 激光测距装表，沿用本体导引头键。 */
         LASER_RANGEFINDER,
         VISION_EODAS,
-        RADAR_FRIENDLY_FILTER
+        RADAR_FRIENDLY_FILTER,
+        ATV_MODELS
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
@@ -178,7 +179,7 @@ public final class RVP_VehicleActionHudModel {
         return switch (action) {
             case HITL_REDESIGNATE, OPTICAL_LOCK -> 10;
             case HITL_EXIT, HITL_DETONATE, HITL_VIEW, OPTICAL_EXIT -> 20;
-            case SEEKER, LASER_RANGEFINDER -> 10;
+            case SEEKER, LASER_RANGEFINDER, ATV_MODELS -> 10;
             case QUICK_LOCK -> 20;
             case FOCUS_LOCK -> 30;
             case DEPLOY -> 40;

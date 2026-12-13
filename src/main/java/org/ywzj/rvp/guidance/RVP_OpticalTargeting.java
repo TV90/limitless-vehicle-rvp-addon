@@ -79,25 +79,35 @@ public final class RVP_OpticalTargeting {
         if (!automatic) return true;
         // 手动操作已在上方放行；局内自动行为仅接受已确认敌方。
         var relation = RVP_IffApi.managedRelation(seeker instanceof RVP_BaseBullet || carrier == null ? seeker : carrier, target);
+        if (target instanceof LivingEntity && !(target instanceof AbstractVehicle)) {
+            // 生物页不包含玩家和盔甲架，保留对局关系和原版队伍/驯服关系。
+            if (RVP_AtvBindings.key(target) == null) return false;
+            if (relation != null) return relation == RVP_EnumIffRelation.HOSTILE;
+            Entity owner = seeker instanceof RVP_BaseBullet bullet ? bullet.getOwner() : seeker;
+            return (carrier == null || !carrier.isAlliedTo(target))
+                    && (owner == null || owner != target && !target.isAlliedTo(owner) && !owner.isAlliedTo(target)
+                        && (!(target instanceof net.minecraft.world.entity.OwnableEntity pet)
+                            || !owner.getUUID().equals(pet.getOwnerUUID())));
+        }
         if (relation != null) return target instanceof AbstractVehicle && relation == RVP_EnumIffRelation.HOSTILE;
         // 独立存档仍可识别中立和空载车辆。
         return target instanceof AbstractVehicle other && !RVP_EcmIff.isFriendlyOpticalTarget(carrier, other);
     }
 
     public static List<Contact> scan(Entity seeker, @Nullable AbstractVehicle carrier, View view,
-            RVP_Range<Float> distance, double angle, boolean automatic) {
-        return scan(seeker, carrier, view, distance, angle, automatic,
+            RVP_Range<Float> distance, double angle, boolean automatic, java.util.function.Predicate<Entity> allowed) {
+        return scan(seeker, carrier, view, distance, angle, automatic, allowed,
                 target -> -alignment(view, target.getBoundingBox().getCenter()), MAX_CANDIDATES, false, false);
     }
 
     /** 画面候选按距屏幕准星的平方距离排序，无投影的实体返回正无穷并跳过。 */
     public static List<Contact> scanDisplayed(Entity seeker, @Nullable AbstractVehicle carrier, View view,
             RVP_Range<Float> distance, double angle, boolean thermal, ToDoubleFunction<Entity> screenDistance) {
-        return scan(seeker, carrier, view, distance, angle, false, screenDistance, MAX_DISPLAY_CANDIDATES, true, thermal);
+        return scan(seeker, carrier, view, distance, angle, false, entity -> true, screenDistance, MAX_DISPLAY_CANDIDATES, true, thermal);
     }
 
     private static List<Contact> scan(Entity seeker, @Nullable AbstractVehicle carrier, View view,
-            RVP_Range<Float> distance, double angle, boolean automatic, ToDoubleFunction<Entity> priority,
+            RVP_Range<Float> distance, double angle, boolean automatic, java.util.function.Predicate<Entity> allowed, ToDoubleFunction<Entity> priority,
             int limit, boolean displayScan, boolean thermal) {
         double radius = RVP_GuidanceRuntimeGeometry.resolveScanRadius(distance);
         Vec3 end = view.origin().add(view.forward().scale(radius));
@@ -110,7 +120,7 @@ public final class RVP_OpticalTargeting {
                         .stream().map(AbstractVehicle.class::cast).toList()
                 : List.of();
         // 先按视场收窄并排序，仅给最靠近准星的有限候选计算可见度。
-        return seeker.level().getEntities(seeker, region, target -> isCandidate(seeker, carrier, target, automatic))
+        return seeker.level().getEntities(seeker, region, target -> allowed.test(target) && isCandidate(seeker, carrier, target, automatic))
                 .stream().filter(target -> inView(view, target.getBoundingBox().getCenter(), distance, angle))
                 // 过小的目标不占用 ATV 的射线预算。
                 .filter(target -> !automatic || scopeApparentSize(target, view, 1f) >= MIN_APPARENT_SIZE)

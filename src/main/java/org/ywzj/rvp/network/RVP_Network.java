@@ -59,7 +59,8 @@ public class RVP_Network {
     /** 协议 67 同步 APS 补给暂停原因，客户端和服务端须同版。 */
     /** 协议 68 增加同机驾驶测试授权和与 UDP 共用序号的主路输入。 */
     /** 协议 70 用零端口和正时间戳签发独立增强 TCP 驾驶授权。 */
-    private static final String PROTOCOL = "70";
+    /** 协议 71 追加 ATV 图鉴请求和服务端装订快照。 */
+    private static final String PROTOCOL = "71";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -588,6 +589,7 @@ public class RVP_Network {
                     return new RVP_DriveServer.Sync(b.readLong(), b.readLong());
                 })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveSync(c.get().getNetworkManager(), m)).add();
+        id = RVP_AtvPacket.register(id, org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess::acceptAtv);
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

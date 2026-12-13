@@ -11,6 +11,18 @@ import java.util.UUID;
 
 /** 每发弹独立保存目标。视频状态不参与识别和转向。 */
 public final class RVP_OpticalTrack {
+    /** 每次生成游戏实体时冻结，后续编辑和短暂失锁都不改写本次快照。 */
+    private java.util.List<RVP_AtvBindings.Key> models = java.util.List.of();
+
+    public void bindModels(java.util.List<RVP_AtvBindings.Key> keys) {
+        models = java.util.List.copyOf(keys);
+    }
+
+    boolean includes(Entity entity) {
+        var key = RVP_AtvBindings.key(entity);
+        return key != null && models.contains(key);
+    }
+
     private UUID target;
     private Vec3 ground;
     private Vec3 lastSeen;
@@ -52,7 +64,7 @@ public final class RVP_OpticalTrack {
             return track(missile, type, null, ground);
         }
         Entity entity = target == null ? null : level.getEntity(target);
-        if (entity != null && RVP_OpticalTargeting.isCandidate(missile, missile.getShooterVehicle(), entity, automatic)) {
+        if (entity != null && (!automatic || includes(entity)) && RVP_OpticalTargeting.isCandidate(missile, missile.getShooterVehicle(), entity, automatic)) {
             // 导引头按自身视点和 1 倍参考视场重算实体跟踪分。
             var visible = RVP_OpticalTargeting.sample(missile, view, entity, distance, angle);
             if (RVP_OpticalTargeting.scopeConfidence(visible, view, 1f, thermal) >= data.getRecognitionLockThreshold()) {
@@ -60,11 +72,11 @@ public final class RVP_OpticalTrack {
             }
         }
         boolean holding = lastSeen != null && missile.tickCount - lastSeenTick <= data.getRecognitionHoldTicks();
-        if (contact == null && automatic && !holding && missile.tickCount >= nextScan) {
+        if (contact == null && automatic && !models.isEmpty() && !holding && missile.tickCount >= nextScan) {
             nextScan = missile.tickCount + context.data().resolveGuidanceScanIntervalTick();
             var search = data.getSeekerSearchDistanceRange();
             contact = RVP_OpticalTargeting.scan(missile, missile.getShooterVehicle(), view,
-                            search == null ? distance : search, angle, true).stream()
+                            search == null ? distance : search, angle, true, this::includes).stream()
                     .filter(candidate -> candidate.confidence() >= data.getRecognitionLockThreshold())
                     .findFirst().orElse(null);
         }
@@ -95,6 +107,7 @@ public final class RVP_OpticalTrack {
     }
 
     public void save(CompoundTag tag) {
+        if (!models.isEmpty()) tag.put("rvp_atv_models", RVP_AtvBindings.encode(models));
         if (thermal) tag.putBoolean("rvp_optical_thermal", true);
         if (target != null) tag.putUUID("rvp_optical_target", target);
         if (ground != null) {
@@ -105,6 +118,7 @@ public final class RVP_OpticalTrack {
     }
 
     public void load(CompoundTag tag) {
+        models = RVP_AtvBindings.decode(tag.getList("rvp_atv_models", net.minecraft.nbt.Tag.TAG_COMPOUND));
         thermal = tag.getBoolean("rvp_optical_thermal");
         if (tag.hasUUID("rvp_optical_target")) target = tag.getUUID("rvp_optical_target");
         if (tag.contains("rvp_optical_ground_x")) {

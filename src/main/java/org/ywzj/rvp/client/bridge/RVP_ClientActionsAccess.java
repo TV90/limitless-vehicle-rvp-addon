@@ -9,6 +9,10 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 双端安全的客户端动作入口；专用服务端始终使用 NOOP 实现。 */
 public final class RVP_ClientActionsAccess {
+    /** 图鉴同步与未装订时的界面入口。 */
+    public static void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) { INSTANCE.acceptAtv(message); }
+    public static boolean readyAtv(AbstractVehicle vehicle) { return INSTANCE.readyAtv(vehicle); }
+
 
     /** 按物理端选择的动作实现，服务端对象不加载客户端粒子类。 */
     private static final RVP_IClientActions INSTANCE = DistExecutor.safeRunForDist(

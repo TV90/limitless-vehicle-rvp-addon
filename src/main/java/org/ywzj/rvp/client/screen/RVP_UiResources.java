@@ -76,6 +76,8 @@ public final class RVP_UiResources extends SimplePreparableReloadListener<Native
     public static void onFrame(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
+        // 在帧末异步取回图鉴快照，允许空闲时逐张预热模型。
+        RVP_AtvThumbnails.SHARED.onFrame(mc);
         if (mc.getOverlay() != null) return;
         if (mc.level == null || mc.screen instanceof ReceivingLevelScreen) {
             prepareTemplate();
@@ -143,6 +145,8 @@ public final class RVP_UiResources extends SimplePreparableReloadListener<Native
 
     /** 换世界与资源重载释放显存；下一帧重新捕获当前画面，不保留旧场景。 */
     private static void clearWorldResources() {
+        // 图鉴关闭后保留可复用的快照，退出世界或重载资源时统一释放。
+        RVP_AtvThumbnails.SHARED.close();
         RVP_MapFrost.release();
         RVP_HitIndicatorOverlay.releaseGlassBuffers();
         icons.clear();

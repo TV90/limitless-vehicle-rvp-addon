@@ -13,6 +13,7 @@ import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.client.lead.RVP_MachinegunLeadSolver;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
+import org.ywzj.rvp.client.state.RVP_ClientAtv;
 import org.ywzj.rvp.client.state.RVP_ClientAuxiliaryHudState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
@@ -59,7 +60,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             // HITL 复用已有锁点、切换和空爆图标，不覆盖美术资源。
             texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
             texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal"),
-            texture("radar_friendly_filter")};
+            texture("radar_friendly_filter"), texture("focus_lock")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
@@ -67,7 +68,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             "gps_mark", "gps_single", "gps_multi", "gps_fast", "gps_radar", "airburst",
             "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
             "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock",
-            "laser_rangefinder", "vision_eodas", "radar_friendly_filter"};
+            "laser_rangefinder", "vision_eodas", "radar_friendly_filter", "atv_models"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -85,7 +86,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             RVP_Keys.HITL_REDESIGNATE, RVP_Keys.HITL_EXIT, RVP_Keys.HITL_EXIT, RVP_Keys.OPTICAL_MISSILE_VIEW,
             // TV 发射前锁定显示导引头键，弹上重新指定仍显示原人在回路键位。
             RVP_Keys.OPTICAL_MISSILE_VIEW, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_SEEKER,
-            AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER};
+            AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER, AllKeys.TOGGLE_SEEKER};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -102,7 +103,10 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         Action seekerKeyAction = null;
         boolean seekerKeyActive = false;
         if (unit != null) {
-            if (unit.rotByAim && mc.options.getCameraType().isFirstPerson()
+            if (RVP_ClientAtv.selected(unit)) {
+                seekerKeyAction = Action.ATV_MODELS;
+                seekerKeyActive = !RVP_ClientAtv.keys().isEmpty();
+            } else if (unit.rotByAim && mc.options.getCameraType().isFirstPerson()
                     && RVP_LaserRangefinderClient.usesMode(unit)) {
                 seekerKeyAction = Action.LASER_RANGEFINDER;
                 seekerKeyActive = RVP_LaserRangefinderClient.hasMeasurement(unit);
@@ -131,7 +135,8 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             }
         }
         boolean optical = RVP_ClientOpticalState.isOpticalWeapon(unit);
-        boolean quickLock = !optical && unit != null && RVP_ClientHmdState.supportsQuickLock(unit);
+        boolean manualTv = optical && seekerKeyAction != Action.ATV_MODELS;
+        boolean quickLock = !manualTv && unit != null && RVP_ClientHmdState.supportsQuickLock(unit);
         RVP_ClientHmdState quickLockHmd = RVP_ClientHmdState.getInstance();
         // 只有 EO 快速搜索受 FCS 影响；雷达头瞄仍走雷达自身状态。
         boolean eoQuickLock = quickLock && quickLockHmd.getRadarHmdUnit(unit) == null;
@@ -211,7 +216,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         Action mapAction = RVP_VehicleActionHudModel.mapAction(fireSupportBind, artilleryMap);
         // 焦点锁定卡只在观瞄站带焦点锁定器且处于观瞄视角时出现；焦点锁住或已吸附载具时常亮
         boolean scopeView = operator != null && operator.viewType == LocalVehiclePlayer.ViewType.SCOPE;
-        boolean focusLock = !optical && unit != null && unit.withFocusLocker() && scopeView;
+        boolean focusLock = !manualTv && unit != null && unit.withFocusLocker() && scopeView;
         boolean focusLockActive = focusLock && !fcsDamaged && (unit.getFocusLockPos() != null
                 || RVP_FocusLockSnapState.isSnapped(unit));
         List<Card> cards = RVP_VehicleActionHudModel.markFcsDamaged(
@@ -344,7 +349,16 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         var pose = graphics.pose(); pose.pushPose();
         pose.translate((CARD_WIDTH - iconSize) / 2F, 22F, 0);
         pose.scale(iconSize / 32F, iconSize / 32F, 1);
-        graphics.blit(deployed ? DEPLOYED_TEXTURE : TEXTURES[card.action().ordinal()], 0, 0, 0, 0, 32, 32, 32, 32);
+        if (card.action() == Action.ATV_MODELS) {
+            graphics.renderOutline(3, 8, 22, 17, 0xFF8DAAAF);
+            graphics.fill(6, 5, 29, 22, 0xFF1B3039);
+            graphics.renderOutline(6, 5, 23, 17, 0xFFE6F7FB);
+            graphics.fill(10, 9, 13, 12, 0xFFFFCD69);
+            for (int i = 0; i < 16; i++)
+                graphics.fill(10 + i, 13 + Math.min(Math.abs(i - 10), Math.abs(i - 4) + 2), 11 + i, 19, 0xFFBFE6EB);
+            text(graphics, RVP_ClientAtv.synced() ? RVP_ClientAtv.keys().size() + "/" + RVP_ClientAtv.capacity() : "...",
+                    16, 24, .82F, 0xFFFFFFFF, 31);
+        } else graphics.blit(deployed ? DEPLOYED_TEXTURE : TEXTURES[card.action().ordinal()], 0, 0, 0, 0, 32, 32, 32, 32);
         pose.popPose(); graphics.setColor(1F, 1F, 1F, 1F);
         if (card.phase() == Phase.COOLING)
             text(graphics, card.cooldownSeconds() + "s", CARD_WIDTH / 2F, 49, 2F, 0xFFFF6060, CARD_WIDTH - 6);
@@ -366,6 +380,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             case "hitl_detonate" -> chinese ? "空爆" : "Airburst";
             case "hitl_view" -> chinese ? "弹头视角" : "Missile view";
             case "optical_exit" -> chinese ? "退出视角" : "Exit view";
+            case "atv_models" -> chinese ? "图像装订" : "Models";
             case "optical_lock" -> chinese ? "锁定目标" : "Lock target";
             default -> null;
         };
