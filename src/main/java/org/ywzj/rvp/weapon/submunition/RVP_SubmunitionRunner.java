@@ -125,7 +125,7 @@ public final class RVP_SubmunitionRunner {
                 wave.sprinkleTimer--;
                 continue;
             }
-            if (!gpsRangeAllowed) {
+            if (!gpsRangeAllowed && !wave.config.usesIndependentAnimationTimer()) {
                 continue;
             }
             int perTick = wave.config.getPerTick();

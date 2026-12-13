@@ -86,6 +86,14 @@ public class RVP_SubmunitionReleaseData {
     private RVP_SubmunitionReleaseCloudRadiusData releaseCloudRadius =
             new RVP_SubmunitionReleaseCloudRadiusData();
 
+    /** 独立计时的外观附件（例如抛离模型）不跟随整组的 GPS 触发范围。默认沿用整组设置。 */
+    @SerializedName("independent_animation_timer")
+    private boolean independentAnimationTimer;
+
+    public boolean usesIndependentAnimationTimer() {
+        return independentAnimationTimer;
+    }
+
     public Set<RVP_EnumSubmunitionTrigger> getTriggers() {
         if (triggers == null || triggers.isEmpty()) {
             return EnumSet.of(RVP_EnumSubmunitionTrigger.IN_FLIGHT);

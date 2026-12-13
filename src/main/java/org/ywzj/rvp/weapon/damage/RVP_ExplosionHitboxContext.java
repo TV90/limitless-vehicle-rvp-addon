@@ -12,14 +12,28 @@ public final class RVP_ExplosionHitboxContext {
     /** @param vehicle 被直击载具 UUID @param key 被直击 OBB @param tick 碰撞发生的游戏 tick */
     public record Impact(UUID vehicle, RVP_NamedVehicleObbs.Key key, long tick) {}
     /** 只存在于当前线程本次同步爆炸调用中，离开窗口立即恢复外层上下文。 */
-    private static final ThreadLocal<Impact> CURRENT = new ThreadLocal<>();
+    private record Frame(@Nullable Impact impact, @Nullable UUID directVehicle) {}
+    private static final ThreadLocal<Frame> CURRENT = new ThreadLocal<>();
     private RVP_ExplosionHitboxContext() {}
 
-    @Nullable public static Impact current() { return CURRENT.get(); }
+    @Nullable public static Impact current() {
+        Frame frame = CURRENT.get();
+        return frame == null ? null : frame.impact();
+    }
+
+    public static boolean isDirectVehicle(UUID vehicle) {
+        Frame frame = CURRENT.get();
+        return frame != null && vehicle.equals(frame.directVehicle());
+    }
 
     public static void run(@Nullable Impact impact, Runnable action) {
-        Impact previous = CURRENT.get();
-        if (impact == null) CURRENT.remove(); else CURRENT.set(impact);
+        run(impact, impact == null ? null : impact.vehicle(), action);
+    }
+
+    // 直接碰撞身份独立于可选的命中箱倍率配置。嵌套近炸必须遮蔽外层直击。
+    public static void run(@Nullable Impact impact, @Nullable UUID directVehicle, Runnable action) {
+        Frame previous = CURRENT.get();
+        CURRENT.set(new Frame(impact, directVehicle));
         try { action.run(); }
         finally { if (previous == null) CURRENT.remove(); else CURRENT.set(previous); }
     }

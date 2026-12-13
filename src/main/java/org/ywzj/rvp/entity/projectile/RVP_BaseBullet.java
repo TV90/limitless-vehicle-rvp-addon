@@ -5830,7 +5830,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && directExplosionHitbox.vehicle().equals(impactTarget.getUUID())
                 && directExplosionHitbox.tick() == level().getGameTime() ? directExplosionHitbox : null;
         // 调用可嵌套的直击爆炸窗口；外层载具身份不得泄漏给波及载具或下次近炸。
-        Runnable explosionAction = () -> org.ywzj.rvp.weapon.damage.RVP_ExplosionHitboxContext.run(directObb, baseExplosionAction);
+        var directVehicle = kind == FuseDetonation.NORMAL && impactTarget instanceof AbstractVehicle
+                && directHitIds.contains(impactTarget.getId()) ? impactTarget.getUUID() : null;
+        Runnable explosionAction = () -> org.ywzj.rvp.weapon.damage.RVP_ExplosionHitboxContext.run(
+                directObb, directVehicle, baseExplosionAction);
         Runnable terrainExplosionAction = terrainExplosionFinal == null ? null
                 : wrapImmediatePath(wrapExplosionDamageFactor(!excludedSnapshot.isEmpty()
                         ? () -> terrainExplosionFinal.explode(List.copyOf(excludedSnapshot))

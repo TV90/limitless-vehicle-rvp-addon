@@ -1318,6 +1318,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     private static final double LOS_MIN_ENTRY_FRACTION = 0.05;
 
     /** [RVP] 部件虚拟血量爆炸伤害距离衰减下限（2026-09-29 用户定版"最远处衰减到 5%"）。 */
+    private static final float OVERPRESSURE_RADIUS_RATIO = 0.1f;
     private static final float DEVICE_FALLOFF_MIN = 0.05f;
     /** [RVP] 外源 mod 爆炸半径未知时的距离衰减参考半径（格，可调）；≤0 = 外源爆炸不衰减。 */
     private static final float FALLOFF_DEFAULT_RADIUS = 24f;
@@ -1402,10 +1403,23 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
      */
     static List<String> filterBonesByLineOfSight(
             Vec3 blastCenter, Map<String, List<OBB>> obbsByBone, Collection<String> candidates) {
+        return filterExplosionBones(blastCenter, obbsByBone, candidates, 0f);
+    }
+
+    // 只放宽直击车的模块可见性。球与任一 OBB 相交即放行一次，伤害仍按原中心距衰减。
+    static List<String> filterExplosionBones(Vec3 blastCenter, Map<String, List<OBB>> obbsByBone,
+                                             Collection<String> candidates, float directBlastRadius) {
+        double radius = Float.isFinite(directBlastRadius) ? directBlastRadius * OVERPRESSURE_RADIUS_RATIO : 0;
+        Vector3f origin = radius > 0 ? blastCenter.toVector3f() : null;
         List<String> visible = new ArrayList<>();
         for (String bone : candidates) {
             List<OBB> own = obbsByBone.get(bone);
             if (own == null || own.isEmpty()) {
+                visible.add(bone);
+                continue;
+            }
+            if (origin != null && own.stream().anyMatch(box ->
+                    OBB.getClosestPointOBB(origin, box).distanceSquared(origin) <= radius * radius)) {
                 visible.add(bone);
                 continue;
             }
@@ -1587,7 +1601,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                 // 保守回退（§36 定版）：OBB 全部解析失败 → 视为全部可见，全额入账不衰减
                 visible = realBones;
             } else {
-                visible = filterBonesByLineOfSight(blastCenter, obbsByBone, realBones);
+                visible = filterExplosionBones(blastCenter, obbsByBone, realBones,
+                        RVP_ExplosionHitboxContext.isDirectVehicle(vehicleId) ? explosionRadius : 0f);
             }
         }
         if (visible.isEmpty()) {

@@ -32,6 +32,34 @@ class RVP_EraLineOfSightTest {
     }
 
     /** X 轴正向为车首：爆心在车前 -10，正面装甲板竖在 x=-1（薄板 0.2 厚），ERA 在 x=+2。 */
+    @Test
+    void directModuleSphereOnlyBypassesOcclusionOnce() {
+        var boxes = Map.of(
+                "wall", List.of(aabb(.5f,0,0,.05f,2,2)),
+                "long", List.of(rotated(3,0,0,.25f,2.1f,.25f), aabb(1,0,0,.2f,.2f,.2f)),
+                "far", List.of(aabb(2,0,0,.9f,.2f,.2f)),
+                "edge", List.of(aabb(2,0,0,1,.2f,.2f)));
+        var names = List.of("long","far","edge");
+        assertTrue(RVP_VehicleHitboxFactorManager.filterBonesByLineOfSight(Vec3.ZERO, boxes, names).isEmpty());
+        var hit = RVP_VehicleHitboxFactorManager.filterExplosionBones(Vec3.ZERO, boxes, names, 10f);
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("long", "edge"), hit);
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("long"),
+                RVP_VehicleHitboxFactorManager.filterExplosionBones(Vec3.ZERO, Map.of("long",boxes.get("long")),
+                        List.of("long"), 10f));
+    }
+
+    @Test
+    void nestedSplashAndOtherVehiclesDoNotInheritDirectHit() {
+        var id = java.util.UUID.randomUUID();
+        RVP_ExplosionHitboxContext.run(null, id, () -> {
+            assertTrue(RVP_ExplosionHitboxContext.isDirectVehicle(id));
+            assertFalse(RVP_ExplosionHitboxContext.isDirectVehicle(java.util.UUID.randomUUID()));
+            RVP_ExplosionHitboxContext.run(null, () -> assertFalse(RVP_ExplosionHitboxContext.isDirectVehicle(id)));
+            assertTrue(RVP_ExplosionHitboxContext.isDirectVehicle(id));
+        });
+        assertFalse(RVP_ExplosionHitboxContext.isDirectVehicle(id));
+    }
+
     private static final Vec3 BLAST_FRONT = new Vec3(-10, 0, 0);
 
     @Test

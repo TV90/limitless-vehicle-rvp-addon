@@ -35,6 +35,18 @@ class RVP_SubmunitionGPSRangeTest {
                 """).gpsRangeAllows(null, Vec3.ZERO));
     }
 
+    @Test
+    void animationTimerIsOptInAndLeavesGroupRangeIntact() {
+        var data = GSON.fromJson("""
+                {"gps_release_max_distance":150,"releases":[{"independent_animation_timer":true},{}]}
+                """, RVP_SubmunitionData.class);
+        assertTrue(data.getReleases().get(0).usesIndependentAnimationTimer());
+        assertFalse(data.getReleases().get(1).usesIndependentAnimationTimer());
+        var runner = RVP_SubmunitionRunner.create(data, 0);
+        assertFalse(runner.gpsRangeAllows(GPS_POINT, GPS_POINT.add(151,0,0)));
+        assertTrue(runner.gpsRangeAllows(GPS_POINT, GPS_POINT.add(150,0,0)));
+    }
+
     private static RVP_SubmunitionRunner runner(String json) {
         return RVP_SubmunitionRunner.create(GSON.fromJson(json, RVP_SubmunitionData.class), 0);
     }
