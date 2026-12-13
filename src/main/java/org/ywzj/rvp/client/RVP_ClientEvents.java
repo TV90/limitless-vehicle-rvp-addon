@@ -542,7 +542,7 @@ public class RVP_ClientEvents {
                         }
                     }
                 } else if (hmd.toggleEoHmd()) {
-                    // [RVP] 光电头瞄：EO 武器站且载具无雷达的载具，5 键进入（雷达优先，无雷达才走此分支）。
+                    // [RVP] 光电头瞄：当前 EO 武器站未挂载雷达时，5 键进入（雷达优先，无雷达才走此分支）。
                     player.displayClientMessage(
                             Component.translatable("message.ywzj_rvp.hmd.eo_on"), true);
                 }

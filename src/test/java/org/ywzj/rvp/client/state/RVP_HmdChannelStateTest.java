@@ -8,6 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RVP_HmdChannelStateTest {
 
     @Test
+    void quickLockFollowsCurrentStationOnly() {
+        // VT4B1 在炮手和车长之间切换，车长独有的雷达不影响炮手。
+        assertTrue(RVP_HmdChannelState.allowsEo(true, false));
+        assertFalse(RVP_HmdChannelState.allowsEo(false, true));
+        assertFalse(RVP_HmdChannelState.allowsEo(true, true));
+        assertFalse(RVP_HmdChannelState.allowsEo(false, false));
+    }
+
+    @Test
     void radarAndIrChannelsCanCoexist() {
         RVP_HmdChannelState state = new RVP_HmdChannelState();
 

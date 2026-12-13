@@ -26,7 +26,6 @@ import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
-import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
@@ -414,7 +413,7 @@ public class RVP_ClientHmdState {
 
     /**
      * 切换光电（EO）头瞄通道（与雷达头瞄共用 5 键，雷达优先）：仅当前武器站为 EO 传感器
-     * 且载具无任何雷达部件时可用。进入时清空当前武器站锁，避免 R 键旧锁（视距级距离）
+     * 且本站未挂载雷达时可用。进入时清空当前武器站锁，避免 R 键旧锁（视距级距离）
      * 与 EO 头瞄 512 米捕获/脱锁语义不一致。
      */
     public boolean toggleEoHmd() {
@@ -444,29 +443,11 @@ public class RVP_ClientHmdState {
     }
 
     private static boolean supportsEoHmd(@Nullable WeaponUnit weaponUnit) {
-        return weaponUnit != null
-                && weaponUnit.getFireControlSensorType() == WeaponUnitData.FireControlSensorType.EO
-                && vehicleHasNoRadar(weaponUnit);
-    }
-
-    /**
-     * 判断载具是否完全没有雷达部件（含武器站 sub_part 挂载的雷达）：
-     * EO 头瞄仅限"EO 武器站且无雷达"的载具，有雷达载具按 5 仍走雷达头瞄。
-     */
-    private static boolean vehicleHasNoRadar(WeaponUnit weaponUnit) {
-        AbstractVehicle vehicle = weaponUnit.getVehicle();
-        if (vehicle == null) {
-            return false;
-        }
-        for (PartUnit<?> partUnit : vehicle.getPartUnits()) {
-            if (partUnit instanceof RadarUnit) {
-                return false;
-            }
-            if (partUnit instanceof WeaponUnit unit && !unit.getRadarUnits().isEmpty()) {
-                return false;
-            }
-        }
-        return true;
+        // 只读当前座位绑定的传感器和子部件。VT4B1 的车长雷达不占用炮手的光电通道。
+        return weaponUnit != null && weaponUnit.getVehicle() != null
+                && RVP_HmdChannelState.allowsEo(
+                        weaponUnit.getFireControlSensorType() == WeaponUnitData.FireControlSensorType.EO,
+                        !weaponUnit.getRadarUnits().isEmpty());
     }
 
     /** 离开有效载具上下文时关闭所有 HMD 通道。 */
@@ -588,6 +569,10 @@ public class RVP_ClientHmdState {
         if (weaponUnit == null) {
             disableAll();
             return;
+        }
+        // 切换座位后及时关闭不再适用的光电通道，雷达与红外状态独立维护。
+        if (channels.isEoActive() && !supportsEoHmd(weaponUnit)) {
+            disableEoHmd();
         }
         if (RVP_ClientFcsState.isDestroyed(weaponUnit)) {
             disableEoHmd();
@@ -810,7 +795,8 @@ public class RVP_ClientHmdState {
             return;
         }
         WeaponUnit weaponUnit = LocalVehiclePlayer.instance.getWeaponUnit();
-        if (weaponUnit == null) {
+        // 换到 RF 座位后丢弃旧的光电记录，不修改新座位的锁定。
+        if (!supportsEoHmd(weaponUnit)) {
             eoLockedEntityId = -1;
             return;
         }

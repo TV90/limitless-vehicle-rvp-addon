@@ -4,7 +4,7 @@ package org.ywzj.rvp.client.state;
  * 雷达 HMD、IR HMD 与 EO HMD 的独立通道开关。
  *
  * <p>三类 HMD 可以同时工作：雷达通道由按键切换（雷达优先），IR 通道由当前武器与导引头状态
- * 自动驱动，EO 通道由按键切换（仅 EO 武器站且载具无雷达时可用）。</p>
+ * 自动驱动，EO 通道由按键切换（仅 EO 武器站且本站无雷达时可用）。</p>
  */
 final class RVP_HmdChannelState {
 
@@ -16,6 +16,11 @@ final class RVP_HmdChannelState {
 
     /** 光电（EO）头瞄通道是否开启。 */
     private boolean eoActive;
+
+    /** 当前武器站有雷达时保留雷达通道的优先级。 */
+    static boolean allowsEo(boolean eoSensor, boolean stationHasRadar) {
+        return eoSensor && !stationHasRadar;
+    }
 
     /** @return 任一 HMD 通道是否开启。 */
     boolean isAnyActive() {
