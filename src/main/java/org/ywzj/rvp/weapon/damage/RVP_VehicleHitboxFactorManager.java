@@ -171,7 +171,14 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         return cfg.resolve(model, vehicle, explosionPos, targetCenter, true).factor();
     }
 
-    /** 无受爆弱点配置时跳过命中射线扫描，避免普通动能弹增加整车几何开销。 */
+    /** 未设置爆炸弱点倍率的载具也可能带有独立部件血量。 */
+    public boolean needsExplosionHitbox(AbstractVehicle vehicle) {
+        VehicleHitboxConfig cfg = configs.get(vehicle.getVehicleId());
+        return cfg != null && (!cfg.hitboxExplosionFactorByBoneName().isEmpty()
+                || (cfg.moduleByBoneName() != null && !cfg.moduleByBoneName().isEmpty()));
+    }
+
+    /** 是否有额外的爆炸弱点倍率。 */
     public boolean hasHitboxExplosionDamageFactors(AbstractVehicle vehicle) {
         VehicleHitboxConfig cfg = configs.get(vehicle.getVehicleId());
         return cfg != null && !cfg.hitboxExplosionFactorByBoneName().isEmpty();
@@ -1317,8 +1324,13 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     /** 遮挡入射判定 ε：命中点至少位于线段 5% 处（与上条取与，双条件同满足才算遮挡）。 */
     private static final double LOS_MIN_ENTRY_FRACTION = 0.05;
 
-    /** [RVP] 部件虚拟血量爆炸伤害距离衰减下限（2026-09-29 用户定版"最远处衰减到 5%"）。 */
+    /** 直击车近距部件忽略遮挡的半径比例，只决定可见性。 */
     private static final float OVERPRESSURE_RADIUS_RATIO = 0.1f;
+    /** 同车未直接命中的部件按实收伤害的比例入账。 */
+    private static final float INDIRECT_MODULE_RATIO = 0.8f;
+    /** 在距离衰减前封顶，介于常见火控失效值 100 和炮管轻损值 150 之间。 */
+    private static final float INDIRECT_MODULE_CAP = 120f;
+    /** 部件虚拟血量的距离衰减下限。 */
     private static final float DEVICE_FALLOFF_MIN = 0.05f;
     /** [RVP] 外源 mod 爆炸半径未知时的距离衰减参考半径（格，可调）；≤0 = 外源爆炸不衰减。 */
     private static final float FALLOFF_DEFAULT_RADIUS = 24f;
@@ -1409,12 +1421,19 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     // 只放宽直击车的模块可见性。球与任一 OBB 相交即放行一次，伤害仍按原中心距衰减。
     static List<String> filterExplosionBones(Vec3 blastCenter, Map<String, List<OBB>> obbsByBone,
                                              Collection<String> candidates, float directBlastRadius) {
+        return filterExplosionBones(blastCenter, obbsByBone, candidates, directBlastRadius, null);
+    }
+
+    /** 直接命中的骨即使中心被遮挡也计入，所有路径共用一次候选遍历。 */
+    static List<String> filterExplosionBones(Vec3 blastCenter, Map<String, List<OBB>> obbsByBone,
+                                             Collection<String> candidates, float directBlastRadius,
+                                             @Nullable String directBone) {
         double radius = Float.isFinite(directBlastRadius) ? directBlastRadius * OVERPRESSURE_RADIUS_RATIO : 0;
         Vector3f origin = radius > 0 ? blastCenter.toVector3f() : null;
         List<String> visible = new ArrayList<>();
         for (String bone : candidates) {
             List<OBB> own = obbsByBone.get(bone);
-            if (own == null || own.isEmpty()) {
+            if (bone.equals(directBone) || own == null || own.isEmpty()) {
                 visible.add(bone);
                 continue;
             }
@@ -1468,12 +1487,22 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         return true;
     }
 
+    /** 仅分配部件虚拟血量。直击骨全额，同车其它部件限额，旁车和近炸沿用原衰减。 */
+    static float moduleExplosionCredit(float damage, float radius, Vec3 center, @Nullable List<OBB> boxes,
+                                       boolean directVehicle, boolean directBone) {
+        if (directVehicle && directBone) return damage;
+        float base = directVehicle ? Math.min(INDIRECT_MODULE_CAP, damage * INDIRECT_MODULE_RATIO) : damage;
+        if (!(radius > 0f) || boxes == null || boxes.isEmpty()) return base;
+        double nearestSq = Double.MAX_VALUE;
+        for (OBB box : boxes) {
+            Vector3f c = box.center();
+            nearestSq = Math.min(nearestSq, center.distanceToSqr(c.x, c.y, c.z));
+        }
+        return base * (float) Math.max(DEVICE_FALLOFF_MIN, 1.0 - 0.95 * Math.sqrt(nearestSq) / radius);
+    }
+
     /**
-     * [RVP] 部件爆炸损伤（2026-09-29 用户定版，§38.4 修订）：爆炸实收伤害**全额**等额扣除
-     * 视距内部件骨虚拟血量——爆心与骨 OBB 中心连线未被本车其它骨骼 OBB 阻挡（复用 §36
-     * 视距过滤，同一套防误挡三则）。范围（2026-09-29 用户定版扩大）：**辅助设备 + 炮管 +
-     * 引擎**三类全部参与；ERA 不参与（保留机制二半径百分比破坏，不双计）。
-     *
+     * 每个部件骨只结算一次，ERA 保留原有独立流程。
      * <p>设备骨：累计 ≥ min_damage → 逐模块失效；引擎骨：累计走专属两档（重创 ENGINE_DAMAGED
      * /瘫痪 ENGINE，与直击同构）；炮管骨：累计走专属两档（受损 BARREL_DAMAGED/损坏 BARREL）。
      * <b>虚拟骨排除</b>（2026-09-29 用户实测反馈）：结构模型中不存在的配置骨（如 {@code
@@ -1484,10 +1513,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
      * 本体武器重放路 desiredFinal，REAPPLY_GUARD 防双计）。面板虚拟血量经
      * syncBoneDamageProgress 自动更新，失效三态随失效表自动刷新。</p>
      *
-     * <p>距离衰减（2026-09-29 用户定版 §41.9）：入账量 = damage × mult，
-     * {@code mult = clamp(1 − 0.95 × (骨最近OBB中心距爆心 / 爆炸半径), 0.05, 1)}——
-     * 爆心贴脸全额、半径处 5%、更远维持 5% 保底。explosionRadius ≤0（外源 mod 爆炸
-     * 半径未知）不衰减（全额）。设备/炮管/引擎三类统一。</p>
+     * <p>直击骨不按中心距离打折。其余部件按最近 OBB 中心距离线性衰减，最低 5%。
+     * 未知半径或无几何时只跳过距离衰减，仍执行同车分担上限。</p>
      */
     public void accumulateExplosionEquipmentDamage(
             AbstractVehicle vehicle, Vec3 blastCenter, float damage,
@@ -1557,15 +1584,16 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         }
         // 视距过滤（§36 同款：爆心连线被本车其它骨骼 OBB 挡住即剔除；虚拟骨在此一并剔除）——
         // 遮挡映射在方法内构建一次（§41.9），视距过滤与逐骨距离衰减共用。
-        // [RVP] §43 恢复 §36 定版保守回退：模型/OBB 解析失败不过滤、不清零，全候选全额入账
-        // （§41.9 内联改造时曾误改为直接 return，解析异常会静默吞掉全部设备损伤）
+        // 读取本次同步爆炸的直击身份。只有车级信息时仍限制分担，不猜测全额部件。
+        boolean directVehicle = RVP_ExplosionHitboxContext.isDirectVehicle(vehicleId);
+        String directBone = RVP_ExplosionHitboxContext.directBone(vehicleId);
         ResourceLocation structureId = cfg.structureModel;
         BedrockModel model = structureId == null ? null
                 : CommonAssetsManager.structureModelManager().getStructureModel(structureId).orElse(null);
         Map<String, List<OBB>> obbsByBone = new HashMap<>();
         List<String> visible;
         if (model == null) {
-            // 保守回退（§36 定版）：结构模型解析失败 → 不过滤虚拟骨、不衰减，全候选全额
+            // 保守回退（§36 定版）：结构模型解析失败时跳过遮挡和距离衰减
             visible = candidates;
         } else {
             Map<String, BedrockBone> boneMap = model.getBoneMap();
@@ -1598,43 +1626,27 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                 obbsByBone.put(boneName, obbs);
             }
             if (obbsByBone.isEmpty()) {
-                // 保守回退（§36 定版）：OBB 全部解析失败 → 视为全部可见，全额入账不衰减
+                // 保守回退（§36 定版）：OBB 全部解析失败时跳过遮挡和距离衰减
                 visible = realBones;
             } else {
                 visible = filterExplosionBones(blastCenter, obbsByBone, realBones,
-                        RVP_ExplosionHitboxContext.isDirectVehicle(vehicleId) ? explosionRadius : 0f);
+                        directVehicle ? explosionRadius : 0f, directBone);
             }
         }
         if (visible.isEmpty()) {
             return;
         }
-        // [RVP] 距离衰减（§41.9 用户定版）：逐骨按最近 OBB 中心距爆心的距离线性衰减，
-        // 半径处及以远保底 5%；explosionRadius ≤0 不衰减（外源 mod 半径未知时维持全额）
-        float falloffRadius = explosionRadius;
         boolean anyAccumulated = false;
         boolean anyDestroyed = false;
         for (String boneName : visible) {
-            float credit = damage;
-            if (falloffRadius > 0f) {
-                List<OBB> ownObbs = obbsByBone.get(boneName);
-                if (ownObbs != null && !ownObbs.isEmpty()) {
-                    double nearest = Double.MAX_VALUE;
-                    for (OBB obb : ownObbs) {
-                        Vector3f c = obb.center();
-                        double d = new Vec3(c.x, c.y, c.z).distanceToSqr(blastCenter);
-                        nearest = Math.min(nearest, d);
-                    }
-                    nearest = Math.sqrt(nearest);
-                    float mult = (float) Math.max(DEVICE_FALLOFF_MIN,
-                            1.0 - 0.95 * (nearest / falloffRadius));
-                    credit = damage * mult;
-                }
-            }
+            // 所有虚拟血量共用一次结算，多个 OBB 不会重复扣血。
+            float credit = moduleExplosionCredit(damage, explosionRadius, blastCenter, obbsByBone.get(boneName),
+                    directVehicle, boneName.equals(directBone));
             if (credit <= 0f) {
                 continue;
             }
             if (engineBones.contains(boneName)) {
-                // 引擎骨：爆炸全额入账专属两档（重创/瘫痪判定与直击 accumulateEngineDamage 同构）
+                // 引擎骨：分配后入账专属两档（重创/瘫痪判定与直击 accumulateEngineDamage 同构）
                 BoneEngineConfig engineConfig = resolveEngineConfig(vehicle, boneName);
                 if (engineConfig == null) {
                     continue;
@@ -1659,7 +1671,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     }
                 }
             } else if (barrelBones.contains(boneName)) {
-                // 炮管骨：爆炸全额入账专属两档（受损/损坏判定与直击 accumulateBarrelDamage 同构）
+                // 炮管骨：分配后入账专属两档（受损/损坏判定与直击 accumulateBarrelDamage 同构）
                 BoneBarrelConfig barrelConfig = resolveBarrelConfig(vehicle, boneName);
                 if (barrelConfig == null) {
                     continue;

@@ -26,6 +26,14 @@ public final class RVP_ExplosionHitboxContext {
         return frame != null && vehicle.equals(frame.directVehicle());
     }
 
+    /** 只认同一次直击留下的骨名，不能用离爆心最近的部件代替。 */
+    @Nullable static String directBone(UUID vehicle) {
+        Frame frame = CURRENT.get();
+        if (frame == null || !vehicle.equals(frame.directVehicle())) return null;
+        Impact hit = frame.impact();
+        return hit != null && vehicle.equals(hit.vehicle()) && hit.key() != null ? hit.key().bone() : null;
+    }
+
     public static void run(@Nullable Impact impact, Runnable action) {
         run(impact, impact == null ? null : impact.vehicle(), action);
     }

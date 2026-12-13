@@ -4848,8 +4848,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             return;
         }
         if (impactTarget instanceof AbstractVehicle vehicle && explosion != null && explosion.explode
-                && RVP_VehicleHitboxFactorManager.INSTANCE.hasHitboxExplosionDamageFactors(vehicle)) {
-            // 调用真实射线选骨，零直击伤害的 HE 弹也记录 OBB；跳弹在此之前已经返回。
+                && RVP_VehicleHitboxFactorManager.INSTANCE.needsExplosionHitbox(vehicle)) {
+            // 弱点倍率与部件虚拟血量共用同一条碰撞射线，即使直击伤害为零也记录实际命中的骨。
             var selected = org.ywzj.rvp.util.RVP_NamedVehicleObbs.raycast(
                     org.ywzj.rvp.util.RVP_NamedVehicleObbs.collect(vehicle), collisionSegmentStart(), collisionSegmentEnd());
             directExplosionHitbox = selected == null ? null

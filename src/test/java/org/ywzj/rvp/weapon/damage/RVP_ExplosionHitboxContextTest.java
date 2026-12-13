@@ -59,4 +59,44 @@ class RVP_ExplosionHitboxContextTest {
         });
         assertNull(RVP_ExplosionHitboxContext.current());
     }
+
+    @Test void onlyConfirmedBoneGetsFullCredit() {
+        UUID vehicle = UUID.randomUUID();
+        var hit = box("hit", 5, 0, 0, .2f, .2f, .2f);
+        var wall = box("wall", 1, 0, 0, .1f, 1, 1);
+        var boxes = Map.of("hit", List.of(hit.obb(), hit.obb()), "wall", List.of(wall.obb()));
+        // 实际命中骨的中心即使被挡，也只结算一次。
+        var impact = new RVP_ExplosionHitboxContext.Impact(vehicle, hit.key(), 1);
+        RVP_ExplosionHitboxContext.run(impact, () -> {
+            String bone = RVP_ExplosionHitboxContext.directBone(vehicle);
+            assertEquals("hit", bone);
+            assertNull(RVP_ExplosionHitboxContext.directBone(UUID.randomUUID()));
+            assertEquals(List.of("hit"), RVP_VehicleHitboxFactorManager.filterExplosionBones(
+                    Vec3.ZERO, boxes, List.of("hit"), 10f, bone));
+            assertEquals(600f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                    600f, 10f, Vec3.ZERO, boxes.get("hit"), true, true));
+            RVP_ExplosionHitboxContext.run(null, vehicle, () -> {
+                assertNull(RVP_ExplosionHitboxContext.directBone(vehicle));
+                assertEquals(120f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                        600f, 0, Vec3.ZERO, null, true, false));
+            });
+            assertEquals("hit", RVP_ExplosionHitboxContext.directBone(vehicle));
+        });
+        assertNull(RVP_ExplosionHitboxContext.directBone(vehicle));
+    }
+
+    @Test void splashCapPrecedesFalloffAndLeavesNearbyVehiclesAlone() {
+        var near = box("device", 1, 0, 0, .1f, .1f, .1f).obb();
+        var far = box("device", 5, 0, 0, .1f, .1f, .1f).obb();
+        // 近距分担足够扣完 100 点，但低于常见的 150 和 200 点轻损阈值。
+        assertEquals(108.6f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                600f, 10f, Vec3.ZERO, List.of(far, near), true, false), .001f);
+        assertEquals(63f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                600f, 10f, Vec3.ZERO, List.of(far), true, false), .001f);
+        assertEquals(40f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                50f, 10f, Vec3.ZERO, List.of(), true, false), .001f);
+        // 非直击车与普通近炸保持原衰减。
+        assertEquals(315f, RVP_VehicleHitboxFactorManager.moduleExplosionCredit(
+                600f, 10f, Vec3.ZERO, List.of(far), false, false), .001f);
+    }
 }
