@@ -220,6 +220,25 @@ public final class RVP_ExternalRadarLinkHelper {
         if (root == null) {
             return false;
         }
+        // 带本车跟踪站的地面载具（如山毛榉）从外置搜索标记进入本车的手选流程。
+        // 两个入口共用此分支，地图连续重发时也不会逐帧清掉刚建立的本车等待状态。
+        if (RVP_RadarRoleHelper.isGroundRfStation(root) && RVP_RadarRoleHelper.getPreferredLockRadar(root) != null) {
+            if (RVP_WeaponLockStateTable.getExternalRadarRequestedEntityId(root) != Integer.MIN_VALUE) {
+                clearClientLockRequest(root);
+            }
+            if (target != null) {
+                return RVP_RadarRoleHelper.applyRequestedLock(root, target);
+            }
+            // 远距键盘点选可能只有当前载具的快照条目，在实体到达前仅传递显示位置。
+            var entry = getClientEntry(root.getVehicle(), root.getVehicle().level().dimension().location(), targetEntityId);
+            if (entry == null) {
+                return false;
+            }
+            root.setFocusLockPos(null);
+            root.setLockedEntity(null);
+            RVP_RadarRoleHelper.beginPendingSelection(root, targetEntityId, entry.position());
+            return true;
+        }
         RVP_RadarRoleHelper.clearAllRadarLocks(root);
         root.setFocusLockPos(null);
         if (target != null && target.isAlive()) {

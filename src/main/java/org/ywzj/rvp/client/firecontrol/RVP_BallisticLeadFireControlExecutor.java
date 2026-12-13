@@ -56,9 +56,18 @@ public final class RVP_BallisticLeadFireControlExecutor {
      * @return {@code true} 表示本次瞄准已由RVP处理；{@code false} 表示应调用本体 {@code aim}
      */
     public static boolean tryApply(WeaponUnit weaponUnit, Vec3 trackedTargetWorldPos) {
-        // 火控系统失效：不再驱动炮塔追提前量，保留玩家手动瞄准。
+        // 第三人称本车正式锁定推迟到自由视角写入后执行，避免同一刻重复更新微调。
+        if (!RVP_ManualRadarSelection.pending(weaponUnit) && RVP_ManualRadarSelection.deferredTarget(weaponUnit) != null) {
+            return true;
+        }
+        return applyNow(weaponUnit, trackedTargetWorldPos);
+    }
+
+    static boolean applyNow(WeaponUnit weaponUnit, Vec3 trackedTargetWorldPos) {
+        // 等待中的手选标记由客户端刻末处理，此处不能重复写入旧目标或旧微调。
         if (weaponUnit != null && (RVP_ClientFcsState.isDestroyed(weaponUnit)
-                || RVP_LaserRangefinderClient.usesMode(weaponUnit))) {
+                || RVP_ManualRadarSelection.pending(weaponUnit)
+                || RVP_LaserRangefinderClient.controlsSight(weaponUnit))) {
             clearAimAssist(weaponUnit);
             RVP_SemiAutoLeadTrimState.clear(weaponUnit);
             return true;
@@ -101,6 +110,14 @@ public final class RVP_BallisticLeadFireControlExecutor {
         }
 
         try {
+            // 关闭模式优先于零偏角回退，防止已锁定时仍被强制转向。
+            RVP_FireControlStabilizerState.Mode stabilizerMode = RVP_FireControlStabilizerState.getMode(weaponUnit);
+            if (stabilizerMode == RVP_FireControlStabilizerState.Mode.OFF) {
+                clearAimAssist(weaponUnit);
+                RVP_SemiAutoLeadTrimState.clear(weaponUnit);
+                RVP_LeadFcDebug.logDecision(weaponUnit, "OFF_不驱动", false, null, null, null);
+                return true;
+            }
             float offAxisDeg = resolveOffAxisDeg(profile, ext);
             // 调用本项目硬锁解析器，只允许本车/外置雷达正式锁定驱动导弹视线。
             Entity radarLockedTarget = radarMissileTrackMode
@@ -135,15 +152,17 @@ public final class RVP_BallisticLeadFireControlExecutor {
                 trackedTargetWorldPos = leadSolution.leadWorldPos();
             }
 
-            // 调用本项目稳定器状态，决定本Tick采用全自动、软限位或完全手动控制。
-            RVP_FireControlStabilizerState.Mode stabilizerMode = RVP_FireControlStabilizerState.getMode(weaponUnit);
-            Vec3 aimFrom = leadSolution != null ? aimOrigin(weaponUnit) : weaponUnit.worldPivotPosition();
-            if (stabilizerMode == RVP_FireControlStabilizerState.Mode.OFF) {
-                clearAimAssist(weaponUnit);
-                RVP_SemiAutoLeadTrimState.clear(weaponUnit);
-                RVP_LeadFcDebug.logDecision(weaponUnit, "OFF_不驱动", false, null, null, null);
-                return true;
+            // 正式锁定后预瞄圈可能尚未生成，仍沿用已确认的实体，不能回退到站级自动航迹。
+            if (machinegunLeadMode && leadSolution == null && RVP_ManualRadarSelection.takesPriority(weaponUnit)) {
+                Entity confirmed = RVP_RadarMissileTrackHelper.resolveHardLockedTarget(weaponUnit);
+                if (confirmed != null) {
+                    clearAimAssist(weaponUnit);
+                    RVP_SemiAutoLeadTrimState.clear(weaponUnit);
+                    weaponUnit.aim(confirmed.getBoundingBox().getCenter());
+                    return true;
+                }
             }
+            Vec3 aimFrom = leadSolution != null ? aimOrigin(weaponUnit) : weaponUnit.worldPivotPosition();
             if (stabilizerMode == RVP_FireControlStabilizerState.Mode.STABLE) {
                 clearAimAssist(weaponUnit);
                 RVP_SemiAutoLeadTrimState.clear(weaponUnit);

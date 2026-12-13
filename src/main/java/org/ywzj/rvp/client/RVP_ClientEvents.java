@@ -414,6 +414,10 @@ public class RVP_ClientEvents {
         RVP_ClientHbmMissileState.clientTick();
         RVP_ClientRemoteAmmoState.clientTick();
         RVP_ClientExternalRadarState.clientTick();
+        // 本体第三人称已写完鼠标方向；战术地图打开时也必须先接续本地手选标记。
+        if (mc.level != null && !mc.isPaused() && !RVP_ClientHitlState.isActive()) {
+            org.ywzj.rvp.client.firecontrol.RVP_ManualRadarSelection.endTick();
+        }
         // 调用本项目广播载具插值器，按本体 serverEntities 生命周期淘汰过期 HUD/火控轨迹。
         RVP_ClientBroadcastVehicleInterpolator.clientTick();
         RVP_ClientTacticalRevealState.clientTick();

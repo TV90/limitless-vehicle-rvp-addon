@@ -105,7 +105,9 @@ public abstract class WeaponUnitFireControlLockMixin {
         // 建立雷达硬锁。此时继续走下方手动候选流程，目的为调用 RVP_RadarRoleHelper
         // 的 applyRequestedLock，把软跟踪升级为 RadarUnit 硬锁；pending/外置/普通本地锁
         // 仍保持再次按 R 解锁的原语义。
-        if (self.getLockedEntity() != null && !RVP_RadarRoleHelper.isAutomaticRfSeekerTrack(self)) {
+        // 快照标记尚无本地实体时，第二次按键也必须能够取消等待。
+        if (org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable.getPendingRadarLockEntityId(self) != Integer.MIN_VALUE
+                || (self.getLockedEntity() != null && !RVP_RadarRoleHelper.isAutomaticRfSeekerTrack(self))) {
             RVP_RadarRoleHelper.clearPendingRadarLock(self);
             self.setLockedEntity(null);
             ci.cancel();

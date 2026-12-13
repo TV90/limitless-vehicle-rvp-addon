@@ -58,6 +58,11 @@ public final class RVP_LaserRangefinderClient {
         return isActiveScope(station) && RVP_LaserRangefinder.selectedWeapon(station) != null;
     }
 
+    /** 区分观瞄界面的测距能力与当前是否可以写入方向。 */
+    public static boolean controlsSight(@Nullable WeaponUnit station) {
+        return usesMode(station) && !RVP_ManualRadarSelection.takesPriority(station);
+    }
+
     /** 同时检查载具观瞄模式和实际第一人称相机，切换相机后交还自动火控。 */
     static boolean isOpticalView(LocalVehiclePlayer.ViewType viewType, CameraType cameraType) {
         return viewType == LocalVehiclePlayer.ViewType.SCOPE && cameraType.isFirstPerson();
@@ -86,7 +91,7 @@ public final class RVP_LaserRangefinderClient {
     @Nullable
     private static Session currentSession(WeaponUnit station) {
         Session active = session;
-        return active != null && active.station == station && isActiveScope(station)
+        return active != null && active.station == station && controlsSight(station)
                 && active.weapon == RVP_LaserRangefinder.selectedWeapon(station) ? active : null;
     }
 
@@ -126,7 +131,7 @@ public final class RVP_LaserRangefinderClient {
         if (active == null) {
             return;
         }
-        if (active.station != station || !isActiveScope(station)) {
+        if (active.station != station || !isActiveScope(station) || RVP_ManualRadarSelection.takesPriority(station)) {
             // 此刻常规瞄准可能已经更新炮管指令，退出观瞄时只清装表会话。
             session = null;
             return;
@@ -156,7 +161,7 @@ public final class RVP_LaserRangefinderClient {
             return;
         }
         WeaponUnit station = local.getWeaponUnit();
-        if (!isActiveScope(station)) {
+        if (!controlsSight(station)) {
             return;
         }
         AbstractVehicleWeapon<?> weapon = RVP_LaserRangefinder.selectedWeapon(station);

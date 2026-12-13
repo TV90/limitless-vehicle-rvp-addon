@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamState;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
+import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.mixin.PartUnitAccessorMixin;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
@@ -16,6 +17,8 @@ import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.weapon.core.RVP_WeaponSensorHelper;
 import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
+import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.network.Channel;
 import org.ywzj.vehicle.network.message.ClientRadarAction;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -264,6 +267,26 @@ public final class RVP_RadarRoleHelper {
         syncRadarLockClearToServer(weaponUnit);
     }
 
+    /** 只有地面载具的 RVP RF 主控站接管手选等待期，普通站仍使用本体逻辑。 */
+    public static boolean isGroundRfStation(WeaponUnit unit) {
+        return unit != null && (unit.getVehicle() instanceof TrackedVehicle || unit.getVehicle() instanceof WheeledVehicle)
+                && unit.getData() instanceof WeaponUnitDataExt ext
+                && "rvp_rf".equalsIgnoreCase(ext.ywzj_rvp$getFireControlMode())
+                && unit.getFireControlSensorType() == WeaponUnitData.FireControlSensorType.RF
+                && unit.getRootParentWeaponUnit() == unit;
+    }
+
+    /** 地图和按键可在本地尚无对应实体时点选同一个标记。 */
+    static void beginPendingSelection(WeaponUnit unit, int id, Vec3 position) {
+        // 切换目标时清掉旧硬锁，避免下一帧本体恢复旧实体或按取消时只清掉旧锁。
+        if (isGroundRfStation(unit) && getLockedRadarEntity(unit) != null) {
+            clearAllRadarLocks(unit);
+        }
+        setPendingRadarLock(unit, id);
+        RVP_WeaponLockStateTable.markPendingRadarLockGrace(unit,
+                unit.getVehicle().level().getGameTime() + PENDING_RADAR_LOCK_GRACE_TICKS, position);
+    }
+
     public static boolean applyRequestedLock(WeaponUnit weaponUnit, Entity target) {
         if (weaponUnit == null || target == null || !target.isAlive()) {
             return false;
@@ -289,11 +312,8 @@ public final class RVP_RadarRoleHelper {
             }
             clearPendingRadarLock(weaponUnit);
         } else {
-            setPendingRadarLock(weaponUnit, target.getId());
-            // 宽限标记：BVR 目标后续解析不到时保留 pending 并维持转塔（assist 重发会刷新此标记）
-            RVP_WeaponLockStateTable.markPendingRadarLockGrace(weaponUnit,
-                    weaponUnit.getVehicle().level().getGameTime() + PENDING_RADAR_LOCK_GRACE_TICKS,
-                    target.position());
+            // 重复点选刷新同一标记的宽限时间。
+            beginPendingSelection(weaponUnit, target.getId(), target.getBoundingBox().getCenter());
         }
         return true;
     }
@@ -312,7 +332,7 @@ public final class RVP_RadarRoleHelper {
             // 2026-10-08 宽限（修复"点击 BVR 目标不转塔不等待"）：目标在客户端原生跟踪范围外
             // （level().getEntity 查不到广播克隆）时不再同 tick 清 pending——宽限期内按 id 从整车
             // 雷达探测表尝试捕获（radarCurrentlyDetects 按 id 判，克隆/原生引用均可命中），
-            // 未捕获则用 focusLockPos 维持炮塔指向最后已知位置；等战术地图 assist 重发
+            // 未捕获时地面 RF 仅保留点选标记，其他站沿用 focusLockPos；等战术地图 assist 重发
             // （刷新宽限）或目标进入跟踪雷达探测表即落锁。宽限过期才放弃。
             if (target == null) {
                 RVP_WeaponLockStateTable.PendingLockGrace grace =
@@ -322,7 +342,8 @@ public final class RVP_RadarRoleHelper {
                     WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
                     if (root != null && root.getRadarUnits() != null) {
                         for (RadarUnit radarUnit : root.getRadarUnits()) {
-                            if (radarUnit == null || !radarUnit.isOn()) {
+                            // 远距显示实体与近距实体遵守同一角色约束，搜索标记不能直接成为正式锁。
+                            if (radarUnit == null || !radarUnit.isOn() || !canLock(radarUnit)) {
                                 continue;
                             }
                             RadarUnit.DetectedObject detected = radarUnit.getDetectedEntities().get(pendingId);
@@ -343,8 +364,10 @@ public final class RVP_RadarRoleHelper {
                             return;
                         }
                     }
-                    // 未捕获：focusLockPos 独立于 lockedEntity 驱动炮塔指向（本体 withFocusLocker 分支）
-                    weaponUnit.setFocusLockPos(grace.lastPos());
+                    // 地面 RF 由客户端接续手选标记，不能遗留一个绕过关闭模式的本体焦点。
+                    if (!isGroundRfStation(weaponUnit)) {
+                        weaponUnit.setFocusLockPos(grace.lastPos());
+                    }
                     return;
                 }
             }

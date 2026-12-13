@@ -136,6 +136,9 @@ public final class RVP_ClientRadarLockState {
 
     private static int resolveCurrentLockedEntityId(WeaponUnit weaponUnit, boolean externalContacts) {
         WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
+        // 外置搜索标记也可能正在本车等待，循环选择时沿用玩家刚点选的行。
+        int pending = RVP_WeaponLockStateTable.getPendingRadarLockEntityId(root);
+        if (pending != Integer.MIN_VALUE) return pending;
         if (externalContacts) {
             Minecraft mc = Minecraft.getInstance();
             AbstractVehicle launcher = LocalVehiclePlayer.instance.vehicle;
