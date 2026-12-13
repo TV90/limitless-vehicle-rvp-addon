@@ -56,22 +56,10 @@ final class RVP_WorkshopPreview {
     private final Frame frame;
 
     RVP_WorkshopPreview(AbstractVehicle vehicle, boolean auxiliary) {
-        this(vehicle, auxiliary, false);
-    }
-
-    /** 图鉴只绘制一次固定视角，不加载改造台的场景背景。 */
-    static void thumbnail(GuiGraphics graphics, AbstractVehicle vehicle, int width, int height) {
-        var preview = new RVP_WorkshopPreview(vehicle, true, true);
-        preview.drawModel(graphics, vehicle, width, height, true);
-    }
-
-    private RVP_WorkshopPreview(AbstractVehicle vehicle, boolean auxiliary, boolean thumbnail) {
         fixedWing = vehicle instanceof FixedWingVehicle;
         this.auxiliary = auxiliary;
         reset();
-        if (thumbnail && !fixedWing) pitch = -16f;
         frame = auxiliary && vehicle != null ? measureFrame(vehicle, yaw, pitch) : null;
-        if (thumbnail) return;
         var textures = Minecraft.getInstance().getTextureManager();
         if (textures.getTexture(RAIN, null) == null) textures.register(RAIN, new SimpleTexture(RAIN));
         if (!(textures.getTexture(ATMOSPHERE, null) instanceof Atmosphere)) textures.register(ATMOSPHERE, new Atmosphere());
@@ -176,7 +164,7 @@ final class RVP_WorkshopPreview {
         gui.blit(RAIN, (width - bgW) / 2, (height - bgH) / 2, 0f, 0f, bgW, bgH, bgW, bgH);
         gui.fillGradient(0, 0, width, height, 0x08191b2b, 0x3a241c2a);
         gui.flush();
-        if (vehicle != null) drawModel(gui, vehicle, width, height, false);
+        if (vehicle != null) drawModel(gui, vehicle, width, height);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         gui.blit(ATMOSPHERE, 0, 0, 0f, 0f, width, height, width, height);
@@ -219,15 +207,15 @@ final class RVP_WorkshopPreview {
         return new Frame(new Vec3(center.x, center.y, center.z), width, height);
     }
 
-    private void drawModel(GuiGraphics gui, AbstractVehicle vehicle, int width, int height, boolean thumbnail) {
+    private void drawModel(GuiGraphics gui, AbstractVehicle vehicle, int width, int height) {
         var body = vehicle.getMainCubeOBB();
         double length = Math.max(1.5, vehicle.getStructureLength());
         double bodyHeight = body == null ? vehicle.getBbHeight() : body.getHeight();
         double fitWidth = frame == null ? length : frame.width();
         double fitHeight = frame == null ? Math.max(bodyHeight + length * 0.23, 1) : frame.height();
         // 辅助载具上下留出候选列表和底栏的空间，横向较宽的机翼按屏宽约束。
-        double scale = Math.min(width * (auxiliary && !thumbnail ? 0.32 : 0.85) / fitWidth,
-                height * (auxiliary && !thumbnail ? 0.27 : 0.75) / fitHeight);
+        double scale = Math.min(width * (auxiliary ? 0.32 : 0.85) / fitWidth,
+                height * (auxiliary ? 0.27 : 0.75) / fitHeight);
         float pixels = (float) scale * zoom;
         var pivot = vehicle.centerOffset;
         var center = body == null ? pivot : body.offset();

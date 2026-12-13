@@ -11,19 +11,14 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.ywzj.rvp.guidance.RVP_AtvBindings.Key;
-import org.ywzj.rvp.client.resource.vehicle.RVP_DeferredDisplay;
-import org.ywzj.vehicle.client.resource.ClientAssetsManager;
-import org.ywzj.vehicle.custom.CommonAssetsManager;
 
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.concurrent.CompletableFuture;
 
-/** 固定角度的离屏图鉴。当前页优先，空闲时预热载具，只保留像素。 */
+/** 仅为生物页生成固定视角快照。载具使用资源包图标，不进入快照缓存。 */
 final class RVP_AtvThumbnails implements AutoCloseable {
     /** 图像固定分辨率，缩放窗口不需要重新生成已缓存的模型。 */
     private static final int W = 192, H = 112;
@@ -36,23 +31,16 @@ final class RVP_AtvThumbnails implements AutoCloseable {
     /** 最近访问的快照排到队尾，空值标记无法独立展示的模型。 */
     private final LinkedHashMap<Key, TextureTarget> tiles = new LinkedHashMap<>(CAPACITY, .75f, true);
 
-    /** 磁盘索引与后台预热列表跟随本次世界会话。 */
+    /** 首次浏览生物时才初始化磁盘缓存。 */
     private RVP_AtvDiskCache disk;
-    private final LinkedHashSet<Key> warm = new LinkedHashSet<>();
-    /** 读盘队列完成后停止逐帧扫描所有缺失项。 */
-    private boolean restoring;
     /** 异步读请求，不从渲染线程等待结果。 */
     private final LinkedHashMap<Key, CompletableFuture<byte[]>> reads = new LinkedHashMap<>(64, .75f, true);
     /** 每次只允许一张快照等待 GPU 异步复制。 */
     private final RVP_AtvPixelTransfer transfer = new RVP_AtvPixelTransfer();
-    /** 后台任务截止时间、上一帧时间和玩家静止起点，单位纳秒。 */
-    private long nextWarm, previousFrame, idleSince;
-    /** 上一次检查的视角，用于转动镜头时推迟后台建模。 */
-    private float yaw, pitch;
 
     long revision() { return revision; }
 
-    private static String id(Key key) { return (key.vehicle() ? "vehicle/" : "mob/") + key.id(); }
+    private static String id(Key key) { return "mob/" + key.id(); }
 
     private void openDisk(Minecraft mc) {
         if (disk == null) {
@@ -61,12 +49,15 @@ final class RVP_AtvThumbnails implements AutoCloseable {
         }
     }
 
-    void request(Key key) {
-        if (has(key) || reads.containsKey(key)) return;
+    /** 仅待生成或待读盘的生物入队，载具即使缺图也不能回退到实体渲染。 */
+    boolean request(Key key) {
+        if (key.vehicle() || has(key)) return false;
+        if (reads.containsKey(key)) return true;
         openDisk(Minecraft.getInstance());
-        // 当前页和预热各保留最多一页读取结果，快速翻页不会无限持有像素。
+        // 最多保留两页生物读取结果，限制快速翻页时的内存占用。
         if (reads.size() >= 2 * CAPACITY) reads.remove(reads.keySet().iterator().next());
         reads.put(key, disk.read(id(key)));
+        return true;
     }
 
     boolean onDisk(Key key) {
@@ -76,7 +67,7 @@ final class RVP_AtvThumbnails implements AutoCloseable {
 
     /** 等待磁盘结果而不阻塞。只有确认缺图后才允许走建模路径。 */
     boolean canBuild(Key key) {
-        request(key);
+        if (!request(key)) return false;
         var read = reads.get(key);
         return read != null && read.isDone() && read.getNow(null) == null && !transfer.busy();
     }
@@ -98,88 +89,22 @@ final class RVP_AtvThumbnails implements AutoCloseable {
             var tile = allocate();
             transfer.upload(tile, pixels);
             tiles.put(key, tile);
-            warm.remove(key);
         } finally {
             Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
         }
     }
 
-    /** 帧末轮询回读。进世界先异步读磁盘，已有图片每帧最多上传一张。 */
-    void onFrame(Minecraft mc) {
+    /** 只收尾生物页已经提交的读回，不在游戏帧中启动新任务。 */
+    void drain() {
         if (disk != null) transfer.drain(disk);
-        if (mc.level == null || mc.player == null || mc.getOverlay() != null) return;
-        long now = System.nanoTime();
-        long interval = now - previousFrame;
-        previousFrame = now;
-        if (nextWarm == 0) {
-            var ids = CommonAssetsManager.vehicleDataManager().getVehicleData().keySet();
-            if (ids.isEmpty()) return;
-            openDisk(mc);
-            for (var name : ids) {
-                var key = new Key(true, name);
-                if (!has(key)) {
-                    request(key);
-                    warm.add(key);
-                }
-                if (warm.size() == CAPACITY) break;
-            }
-            restoring = true;
-            nextWarm = now + 5_000_000_000L;
-            idleSince = now;
-        }
-        if (warm.isEmpty() || mc.screen != null || mc.isPaused()) {
-            idleSince = now;
-            return;
-        }
-        var player = mc.player;
-        if (interval > 25_000_000L || player.getX() != player.xo || player.getY() != player.yo
-                || player.getZ() != player.zo || yaw != player.getYRot() || pitch != player.getXRot()) {
-            idleSince = now;
-        }
-        yaw = player.getYRot();
-        pitch = player.getXRot();
-        // 文件命中时只还原纹理，不初始化实体或延迟加载的模型。
-        if (restoring) {
-            boolean waiting = false;
-            for (var key : warm) {
-                var read = reads.get(key);
-                if (read == null) continue;
-                if (!read.isDone()) waiting = true;
-                else if (read.getNow(null) != null) {
-                    restore(key);
-                    return;
-                }
-            }
-            restoring = waiting;
-        }
-        if (now < nextWarm || now - idleSince < 1_500_000_000L || transfer.busy()) return;
-        nextWarm = now + 1_000_000_000L;
-        var runtime = Runtime.getRuntime();
-        if (runtime.totalMemory() - runtime.freeMemory() > runtime.maxMemory() * .75) return;
-        Key cold = null;
-        // 优先预热本体已加载的模型，冷模型放慢到每三秒最多一个。
-        for (var key : warm) {
-            if (!canBuild(key)) continue;
-            var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(key.id()).orElse(null);
-            if (display == null) continue;
-            if (RVP_DeferredDisplay.loadedModel(display) != null) {
-                build(key);
-                return;
-            }
-            if (cold == null) cold = key;
-        }
-        if (cold != null) {
-            build(cold);
-            nextWarm = System.nanoTime() + 3_000_000_000L;
-        }
     }
 
     boolean has(Key key) { return tiles.containsKey(key); }
 
     void build(Key key) {
+        if (key.vehicle()) return;
         var mc = Minecraft.getInstance();
         if (mc.level == null || has(key)) return;
-        warm.remove(key);
         reads.remove(key);
         TextureTarget tile = null;
         var projection = new Matrix4f(RenderSystem.getProjectionMatrix());
@@ -198,26 +123,16 @@ final class RVP_AtvThumbnails implements AutoCloseable {
             RenderSystem.setShaderColor(1, 1, 1, 1);
             RenderSystem.enableDepthTest();
             var gui = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
-            if (key.vehicle()) {
-                var data = CommonAssetsManager.vehicleDataManager().getVehicleData(key.id()).orElseThrow();
-                var model = data.construct(mc.level, Vec3.ZERO, 0, 0);
-                model.initData();
-                model.initDisplayData();
-                // 延迟加载失败时继续显示原缩略图，不将透明画面持久化。
-                if (model.getVehicleModelInstance() == null) throw new IllegalStateException("Missing vehicle model");
-                RVP_WorkshopPreview.thumbnail(gui, model, W, H);
-            } else {
-                var entity = BuiltInRegistries.ENTITY_TYPE.get(key.id()).create(mc.level);
-                if (!(entity instanceof LivingEntity mob)) throw new IllegalStateException("Missing preview");
-                var pose = gui.pose();
-                float size = Math.min(W * .65f / Math.max(.2f, mob.getBbWidth()), H * .78f / Math.max(.2f, mob.getBbHeight()));
-                pose.translate(W / 2f, H / 2f + size * mob.getBbHeight() / 2, 400);
-                pose.mulPoseMatrix(new Matrix4f().scaling(size, -size, size));
-                pose.mulPose(Axis.YP.rotationDegrees(-28));
-                Lighting.setupForEntityInInventory();
-                mc.getEntityRenderDispatcher().getRenderer(mob).render(mob, 0, 1f, pose, gui.bufferSource(), LightTexture.FULL_BRIGHT);
-                gui.flush();
-            }
+            var entity = BuiltInRegistries.ENTITY_TYPE.get(key.id()).create(mc.level);
+            if (!(entity instanceof LivingEntity mob)) throw new IllegalStateException("Missing preview");
+            var pose = gui.pose();
+            float size = Math.min(W * .65f / Math.max(.2f, mob.getBbWidth()), H * .78f / Math.max(.2f, mob.getBbHeight()));
+            pose.translate(W / 2f, H / 2f + size * mob.getBbHeight() / 2, 400);
+            pose.mulPoseMatrix(new Matrix4f().scaling(size, -size, size));
+            pose.mulPose(Axis.YP.rotationDegrees(-28));
+            Lighting.setupForEntityInInventory();
+            mc.getEntityRenderDispatcher().getRenderer(mob).render(mob, 0, 1f, pose, gui.bufferSource(), LightTexture.FULL_BRIGHT);
+            gui.flush();
             // 发起像素复制后立刻展示；文件写入由后续帧交给后台线程。
             transfer.capture(id(key), tile);
             tiles.put(key, tile);
@@ -278,11 +193,9 @@ final class RVP_AtvThumbnails implements AutoCloseable {
     @Override public void close() {
         for (var tile : tiles.values()) if (tile != null) tile.destroyBuffers();
         tiles.clear();
-        warm.clear();
         reads.clear();
         transfer.close();
         disk = null;
-        nextWarm = previousFrame = idleSince = 0;
         revision++;
     }
 }

@@ -76,8 +76,8 @@ public final class RVP_UiResources extends SimplePreparableReloadListener<Native
     public static void onFrame(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
-        // 在帧末异步取回图鉴快照，允许空闲时逐张预热模型。
-        RVP_AtvThumbnails.SHARED.onFrame(mc);
+        // 收尾生物图鉴已发起的异步读回，关闭面板后仍能保存最后一张。
+        RVP_AtvThumbnails.SHARED.drain();
         if (mc.getOverlay() != null) return;
         if (mc.level == null || mc.screen instanceof ReceivingLevelScreen) {
             prepareTemplate();

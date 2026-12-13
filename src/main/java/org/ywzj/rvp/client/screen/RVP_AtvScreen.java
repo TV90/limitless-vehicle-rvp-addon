@@ -5,6 +5,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.render.Base;
 import com.sighs.apricityui.screen.ApricityScreen;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import org.ywzj.rvp.client.state.RVP_ClientAtv;
@@ -213,25 +214,8 @@ public final class RVP_AtvScreen extends ApricityScreen {
             over = cell;
             break;
         }
-        // 当前页优先恢复磁盘命中项，限制单帧上传量。实体创建与合成互不嵌套。
-        int uploaded = 0;
-        while (uploaded < 4 && (uploaded == 0 || System.nanoTime() - now < 1_500_000L)) {
-            var cached = queue.takeCached(cell -> previews.onDisk(cell.key));
-            if (cached == null) break;
-            previews.restore(cached.key);
-            repaint(layout, cached);
-            uploaded++;
-        }
-        if (uploaded == 0) {
-            var next = queue.poll(now, over);
-            if (next != null) {
-                if (previews.canBuild(next.key)) {
-                    previews.build(next.key);
-                    repaint(layout, next);
-                    queue.completed(now, System.nanoTime());
-                } else queue.add(next);
-            }
-        }
+        // 载具页全程只画物品栏图标，旧快照不会覆盖图标。
+        if (!vehicles) updateMobPreviews(layout, now, over);
         // AUI 在正 Z 绘制文档并写深度，保留其前景层坐标。
         var pose = g.pose();
         pose.pushPose();
@@ -260,6 +244,28 @@ public final class RVP_AtvScreen extends ApricityScreen {
         }
     }
 
+    private void updateMobPreviews(RVP_AtvGrid layout, long now, Cell over) {
+        // 当前页优先恢复磁盘命中项，限制单帧上传量。实体创建与合成互不嵌套。
+        int uploaded = 0;
+        while (uploaded < 4 && (uploaded == 0 || System.nanoTime() - now < 1_500_000L)) {
+            var cached = queue.takeCached(cell -> previews.onDisk(cell.key));
+            if (cached == null) break;
+            previews.restore(cached.key);
+            repaint(layout, cached);
+            uploaded++;
+        }
+        if (uploaded == 0) {
+            var next = queue.poll(now, over);
+            if (next != null) {
+                if (previews.canBuild(next.key)) {
+                    previews.build(next.key);
+                    repaint(layout, next);
+                    queue.completed(now, System.nanoTime());
+                } else queue.add(next);
+            }
+        }
+    }
+
     private void repaint(RVP_AtvGrid layout, Cell cell) {
         sheet.paint(layout, false, canvas -> {
             // 先擦除整张占位图，防止不同角度的模型叠在一起。
@@ -282,11 +288,8 @@ public final class RVP_AtvScreen extends ApricityScreen {
             int x = layout.x(col), y = layout.y(row);
             var cell = new Cell(key, x, y, layout.x(col + 1) - x - 2, layout.y(row + 1) - y - 2);
             cells.add(cell);
-            // 已有快照或已知不可独立渲染的条目都不再入队。
-            if (!previews.has(key)) {
-                previews.request(key);
-                queue.add(cell);
-            }
+            // 生物按需生成预览，载具不查磁盘、不创建临时实体。
+            if (!key.vehicle() && previews.request(key)) queue.add(cell);
         }
         sheet.paint(layout, true, canvas -> {
             if (cells.isEmpty()) {
@@ -313,20 +316,26 @@ public final class RVP_AtvScreen extends ApricityScreen {
 
     private void drawPicture(GuiGraphics g, Cell cell) {
         int x = cell.x, y = cell.y, w = cell.w, h = cell.h;
-        if (previews.draw(g, cell.key, x+1, y+1, w-2, h-14)) return;
         if (cell.key.vehicle()) {
             // 直接用本体资源管理器已加载的物品栏图片，无需创建载具或解码文件。
             var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(cell.key.id()).orElse(null);
             var slot = display == null ? null : display.getSlotTexture();
-            if (slot != null) {
+            if (slot != null && minecraft.getTextureManager().getTexture(slot) != MissingTextureAtlasSprite.getTexture()) {
                 int side = Math.min(w-2, h-14);
                 RenderSystem.enableBlend();
                 RenderSystem.defaultBlendFunc();
-                g.blit(slot, x+(w-side)/2, y+1+(h-14-side)/2, 0f, 0f, side, side, side, side);
-                RenderSystem.disableBlend();
-                return;
+                try {
+                    g.blit(slot, x+(w-side)/2, y+1+(h-14-side)/2, 0f, 0f, side, side, side, side);
+                } finally {
+                    RenderSystem.disableBlend();
+                }
+            } else {
+                // 缺图条目保留名称、悬停提示及完整点击区域。
+                g.drawCenteredString(font, "—", x+w/2, y+h/2-10, 0xFFA2ADB5);
             }
+            return;
         }
+        if (previews.draw(g, cell.key, x+1, y+1, w-2, h-14)) return;
         g.drawCenteredString(font, previews.has(cell.key) ? "—" : "···", x+w/2, y+h/2-10, 0xFFA2ADB5);
     }
 

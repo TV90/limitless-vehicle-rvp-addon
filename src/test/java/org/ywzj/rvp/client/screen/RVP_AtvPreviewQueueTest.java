@@ -1,12 +1,26 @@
 package org.ywzj.rvp.client.screen;
 
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.guidance.RVP_AtvBindings.Key;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_AtvPreviewQueueTest {
     private static final long MS = 1_000_000;
     private final RVP_AtvPreviewQueue<Integer> queue = new RVP_AtvPreviewQueue<>();
+
+    @Test void vehicleIconsNeverRequestCacheOrBuildEntities() {
+        // 无游戏实例、世界和图形上下文时也必须安全跳过，包含缺少图标的第三方载具。
+        var vehicle = new Key(true, ResourceLocation.tryParse("test:no_icon"));
+        try (var previews = new RVP_AtvThumbnails()) {
+            assertFalse(previews.request(vehicle));
+            assertFalse(previews.canBuild(vehicle));
+            assertFalse(previews.onDisk(vehicle));
+            previews.build(vehicle);
+            assertFalse(previews.has(vehicle));
+        }
+    }
 
     @Test void hoverFirstAndNoDuplicates() {
         queue.reset(0);
