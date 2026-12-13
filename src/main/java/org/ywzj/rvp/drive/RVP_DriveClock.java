@@ -1,6 +1,6 @@
 package org.ywzj.rvp.drive;
 
-/** 固定端口试验使用专服的单调时间。在同机临时端口下保留原有毫秒采样口径。 */
+/** 增强 TCP 与固定端口试验使用专服的单调时间。同机临时端口保留原有毫秒采样口径。 */
 public final class RVP_DriveClock {
     /** 专服启动时的毫秒标尺，之后不受系统校时影响。 */
     private static final long ORIGIN = System.currentTimeMillis() - System.nanoTime() / 1_000_000L;

@@ -58,8 +58,8 @@ public class RVP_Network {
     /** 协议 66：有数据链限额的武器新增部件同步字段，双端必须使用相同的字段顺序。 */
     /** 协议 67 同步 APS 补给暂停原因，客户端和服务端须同版。 */
     /** 协议 68 增加同机驾驶测试授权和与 UDP 共用序号的主路输入。 */
-    /** 协议 69 为共享驾驶端口增加会话标记和专服时钟校准。 */
-    private static final String PROTOCOL = "69";
+    /** 协议 70 用零端口和正时间戳签发独立增强 TCP 驾驶授权。 */
+    private static final String PROTOCOL = "70";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))

@@ -2,17 +2,42 @@ package org.ywzj.rvp.drive;
 
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.drive.RVP_DriveWire.Mode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_DriveWireTest {
+    @Test void tcpOnlyNeedsAnExplicitMatchingGrantAndNeverAllowsDatagrams() {
+        // 双开优先禁用 UDP，单独设置端口也不能把纯 TCP 变为 UDP 试验。
+        assertEquals(Mode.NATIVE, Mode.select(false, false));
+        assertEquals(Mode.UDP_TEST, Mode.select(false, true));
+        assertEquals(Mode.TCP_ONLY, Mode.select(true, false));
+        assertEquals(Mode.TCP_ONLY, Mode.select(true, true));
+        assertTrue(Mode.TCP_ONLY.accepts(true, false, 0, 0, 5000));
+        assertTrue(Mode.TCP_ONLY.accepts(false, true, 25568, 0, 5000));
+        assertFalse(Mode.TCP_ONLY.accepts(false, false, 0, 0, 5000));
+        assertFalse(Mode.TCP_ONLY.accepts(true, false, 0, 49152, 0));
+        assertFalse(Mode.TCP_ONLY.accepts(false, true, 25568, 25568, 5000));
+        assertFalse(Mode.UDP_TEST.accepts(true, false, 0, 0, 5000));
+        assertFalse(Mode.NATIVE.accepts(true, false, 0, 0, 5000));
+        assertFalse(Mode.NATIVE.accepts(true, false, 0, 49152, 0));
+    }
+
+    @Test void aRevokeCannotGrantTcpEvenWithBothSwitchesSet() {
+        for (var mode : Mode.values()) {
+            // 所有模式都须拒绝撤销包和异常时间戳。
+            assertFalse(mode.accepts(true, false, 0, 0, 0));
+            assertFalse(mode.accepts(false, true, 25568, 0, 0));
+            assertFalse(mode.accepts(true, false, 0, 0, -1));
+        }
+    }
+
     @Test void fixedPortRequiresExplicitAgreementAndSecureRemotePeer() {
-        assertTrue(RVP_DriveWire.accepts(true, false, 0, 49152, 0));
-        assertFalse(RVP_DriveWire.accepts(false, true, 0, 49152, 0));
-        assertFalse(RVP_DriveWire.accepts(false, false, 25568, 25568, 1));
-        assertFalse(RVP_DriveWire.accepts(false, true, 25568, 25569, 1));
-        assertFalse(RVP_DriveWire.accepts(false, true, 25568, 25568, 0));
-        assertTrue(RVP_DriveWire.accepts(false, true, 25568, 25568, 1));
-        assertFalse(RVP_DriveWire.accepts(true, true, 0, 0, 0));
+        assertTrue(Mode.UDP_TEST.accepts(true, false, 0, 49152, 0));
+        assertFalse(Mode.UDP_TEST.accepts(false, true, 0, 49152, 0));
+        assertFalse(Mode.UDP_TEST.accepts(false, false, 25568, 25568, 1));
+        assertFalse(Mode.UDP_TEST.accepts(false, true, 25568, 25569, 1));
+        assertFalse(Mode.UDP_TEST.accepts(false, true, 25568, 25568, 0));
+        assertTrue(Mode.UDP_TEST.accepts(false, true, 25568, 25568, 1));
     }
 
     @Test void remoteClockIgnoresHostEpochAndDoesNotReviveLateInput() {

@@ -33,12 +33,17 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** 隔离专服的驾驶试验。只有服务器主线程读取数据报、复核驾驶权和提交输入。 */
+/** 专服增强 TCP 和可选 UDP 对照。服务器主线程复核驾驶权并提交每刻最新输入。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
 public final class RVP_DriveServer {
-    /** 默认关闭，双端均须显式开启。 */
-    public static final boolean ENABLED = Boolean.getBoolean("rvp.driveTest");
-    /** 只有配置相同的固定端口才能跨机，临时端口仅用于同机对照。 */
+    /** 双端独立读取开关。若同时指定两种模式，优先纯 TCP，防止意外开放数据报端口。 */
+    public static final RVP_DriveWire.Mode MODE = RVP_DriveWire.Mode.select(
+            Boolean.getBoolean("rvp.driveTcp"), Boolean.getBoolean("rvp.driveTest"));
+    /** 默认不接管本体输入。 */
+    public static final boolean ENABLED = MODE != RVP_DriveWire.Mode.NATIVE;
+    /** 纯 TCP 不默认记录高频输入，保留 UDP 对照的逐帧日志。 */
+    private static final boolean TRACE = MODE == RVP_DriveWire.Mode.UDP_TEST || Boolean.getBoolean("rvp.driveTrace");
+    /** 仅在 UDP 对照中使用。跨机必须配置相同的固定端口，临时端口限本机。 */
     public static final int PORT = Integer.getInteger("rvp.drivePort", 0);
     /** 每次上车重新生成密钥。 */
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -75,7 +80,7 @@ public final class RVP_DriveServer {
     /** 服务端探针记录最近实际应用的路径。 */
     private String route = "tcp";
 
-    /** 端口 0 撤销授权。密钥由服务端签发且只在主连接下发。 */
+    /** 端口 0 配合正时间戳签发纯 TCP 授权，两者同时为 0 撤销。密钥只在主连接下发。 */
     public record Offer(UUID vehicle, int port, long stamp, byte[] key) {}
     /** 只校准当前驾驶会话，不重发密钥或重置序号。 */
     public record Sync(long session, long stamp) {}
@@ -91,16 +96,21 @@ public final class RVP_DriveServer {
             candidate = new RVP_DriveWire(key);
         } while (ROUTES.containsKey(candidate.session));
         wire = candidate;
-        lastSync = PORT == 0 ? 0 : RVP_DriveClock.serverNow();
+        // 纯 TCP 和固定端口试验统一按专服单调时钟计算有效期。
+        lastSync = MODE == RVP_DriveWire.Mode.UDP_TEST && PORT == 0 ? 0 : RVP_DriveClock.serverNow();
         // 仅向当前驾驶员签发，不向同车其他乘员广播。
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new Offer(vehicle.getUUID(), endpoint.getPort(), lastSync, key));
-        ROUTES.put(wire.session, this);
+                new Offer(vehicle.getUUID(), endpoint == null ? 0 : endpoint.getPort(), lastSync, key));
+        if (endpoint != null) ROUTES.put(wire.session, this);
     }
 
     @SubscribeEvent
     public static void start(ServerStartedEvent event) {
         if (!ENABLED || !event.getServer().isDedicatedServer()) return;
+        if (MODE == RVP_DriveWire.Mode.TCP_ONLY) {
+            LOGGER.info("RVP_DRIVE tcp_only=true udp=false");
+            return;
+        }
         try {
             var address = InetAddress.getByName(System.getProperty("rvp.driveBind", "127.0.0.1"));
             if (PORT < 0 || PORT > 65535 || address.isAnyLocalAddress() || address.isMulticastAddress()
@@ -128,7 +138,7 @@ public final class RVP_DriveServer {
         return session == null ? "tcp" : session.route;
     }
 
-    /** 试验已接管后，迟到的原通道包不得越过统一序号。 */
+    /** 增强输入已接管后，迟到的原通道包不得越过统一序号。 */
     public static boolean discardOriginal(NetworkEvent.Context incoming) {
         if (!ENABLED) return false;
         var session = SESSIONS.get(incoming.getSender());
@@ -151,13 +161,15 @@ public final class RVP_DriveServer {
         return true;
     }
 
-    private static long nowMs() {
-        return PORT == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
+    private long nowMs() {
+        // 非零表示签发过校时样本，临时 UDP 端口保留原回环采样口径。
+        return lastSync == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
     }
 
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
-        if (endpoint == null || event.phase != TickEvent.Phase.START) return;
+        if (!ENABLED || event.phase != TickEvent.Phase.START || !event.getServer().isDedicatedServer()
+                || (MODE == RVP_DriveWire.Mode.UDP_TEST && endpoint == null)) return;
         var players = event.getServer().getPlayerList().getPlayers();
         for (var player : java.util.List.copyOf(SESSIONS.keySet())) {
             if (!players.contains(player)) remove(player, false);
@@ -174,7 +186,7 @@ public final class RVP_DriveServer {
             var session = SESSIONS.get(player);
             var connection = player.connection.connection;
             if (!(connection.getRemoteAddress() instanceof InetSocketAddress address) || address.getAddress() == null
-                    || (endpoint.getAddress().isLoopbackAddress() ? !address.getAddress().isLoopbackAddress() : !connection.isEncrypted())
+                    || !allowsPeer(address.getAddress().isLoopbackAddress(), event.getServer().usesAuthentication(), connection.isEncrypted())
                     || !connection.isConnected() || !player.isAlive() || player.isSpectator()
                     || !(player.getVehicle() instanceof AbstractVehicle vehicle)
                     || !vehicle.isAlive() || vehicle.isDestroyed() || vehicle.level() != player.level()
@@ -189,6 +201,12 @@ public final class RVP_DriveServer {
                 session.advance(player);
             }
         }
+    }
+
+    private static boolean allowsPeer(boolean loopback, boolean authenticated, boolean encrypted) {
+        // 纯 TCP 跨机要求认证专服及加密连接。只有回环 QA 可以离线运行。
+        if (MODE == RVP_DriveWire.Mode.TCP_ONLY) return loopback || (authenticated && encrypted);
+        return endpoint.getAddress().isLoopbackAddress() ? loopback : authenticated && encrypted;
     }
 
     private static void receiveDatagrams() throws IOException {
@@ -212,7 +230,7 @@ public final class RVP_DriveServer {
         var input = pending;
         pending = null;
         long now = nowMs();
-        if (PORT != 0 && now - lastSync >= 1000) {
+        if (lastSync != 0 && now - lastSync >= 1000) {
             // 即使首个授权赶上积压，也允许后续采样恢复，不要求重新上车。
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Sync(wire.session, now));
             lastSync = now;
@@ -224,7 +242,7 @@ public final class RVP_DriveServer {
             // 已在主路排队的时间必须计入超时，不能因旧消息刚到而再延长一个完整窗口。
             if (!locked) guard.accepted(System.nanoTime() - (now - input.sentMs()) * 1_000_000L);
             route = reply == null ? "tcp" : "udp";
-            LOGGER.info("RVP_DRIVE route={} seq={} sent={} applied={} flags={} locked={}",
+            if (TRACE) LOGGER.info("RVP_DRIVE route={} seq={} sent={} applied={} flags={} locked={}",
                     route, latest, input.sentMs(), now, input.flags(), locked);
             if (reply != null && channel != null) {
                 try { channel.send(ByteBuffer.wrap(wire.ack(latest)), reply); }
@@ -234,7 +252,7 @@ public final class RVP_DriveServer {
                 }
             }
         } else if (!locked && guard.tick(vehicle, System.nanoTime())) {
-            LOGGER.info("RVP_DRIVE timeout seq={} at={}", latest, now);
+            if (TRACE) LOGGER.info("RVP_DRIVE timeout seq={} at={}", latest, now);
         }
     }
 

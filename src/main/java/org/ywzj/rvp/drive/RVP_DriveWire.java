@@ -28,11 +28,28 @@ public final class RVP_DriveWire {
         }
     }
 
-    /** 临时端口限本机。跨机只信任加密主连接和本地预选端口，不接受服务端另行指定主机。 */
-    public static boolean accepts(boolean loopback, boolean encrypted, int configured, int offered, long stamp) {
-        if (offered < 1 || offered > 65535) return false;
-        if (configured == 0) return loopback && stamp == 0;
-        return configured == offered && stamp > 0 && (loopback || encrypted);
+    /** 只接受本机明确开启的驾驶模式。纯 TCP 不解释任何 UDP 地址或端口设置。 */
+    public enum Mode {
+        /** 本体原生 TCP，无额外授权。 */
+        NATIVE,
+        /** 主连接增强输入，禁止数据报。 */
+        TCP_ONLY,
+        /** 允许用户在主连接与试验数据报之间切换。 */
+        UDP_TEST;
+
+        public static Mode select(boolean tcpOnly, boolean udpTest) {
+            return tcpOnly ? TCP_ONLY : udpTest ? UDP_TEST : NATIVE;
+        }
+
+        /** 回环允许离线夹具。跨机必须通过加密主连接，专服另查在线认证。 */
+        public boolean accepts(boolean loopback, boolean encrypted, int configured, int offered, long stamp) {
+            if (!loopback && !encrypted) return false;
+            // 端口、时间戳同时为零始终表示撤销。纯 TCP 必须收到正的专服时间戳。
+            if (this == TCP_ONLY) return offered == 0 && stamp > 0;
+            if (this != UDP_TEST || offered < 1 || offered > 65535) return false;
+            if (configured == 0) return loopback && stamp == 0;
+            return configured == offered && stamp > 0;
+        }
     }
 
     /** 连续按键位、俯仰及偏航均对应本体同一次采样。 */

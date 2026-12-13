@@ -15,7 +15,7 @@
 | 配置炮火支援 | [炮火支援现行指南](配置/炮火支援.md) | schema v3、字段、运行链、示例、调参和验证入口 |
 | 修改载具、挂架、骨骼模块或显示 | [参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 原有各节仍为字段查询入口；具体条款需与生产读取方一起核对 |
 | 修改履带或悬挂配置 | [强制前置文档及 §6 自检](现状/载具与部件/履带悬挂左右映射及自检.md) | 必须完整阅读并执行自检；编号不能替代逐车几何配对 |
-| 比较驾驶输入的 TCP 和 UDP | [驾驶通道试验](现状/开发与验证/调试与验证.md#驾驶通道试验) | 默认关闭，支持回环对照与受限的跨机试验 |
+| 比较驾驶输入的 TCP 和 UDP | [驾驶通道试验](现状/开发与验证/调试与验证.md#驾驶通道试验) | 默认沿用本体输入，可单独启用增强 TCP 或进行 UDP 对照 |
 | 修改 Gunner、飞控、渲染或声音 | [专题入口与核对范围](#专题入口与核对范围) | 按当前代码、权威包和明确验证边界阅读 |
 | 仿真、回放或添加测试场景 | [Three.js 工作台](../tools/three-test-workbench/README.md)、[弹体插件](../tools/three-test-workbench/plugins/projectile/README.md)、[用例生成器](../tools/three-test-workbench/plugins/projectile-scenario/README.md) | 仿真与回放的环境边界按工具说明，不代替实机锁定、伤害或画面验收 |
 
@@ -25,7 +25,7 @@
 - 下文“根权威包”均指上述联接目标。旧配置快照和自动验收仅适用于原资产基线，不能因目录接入而认定在新基线上重新通过。旧目录归档、`run/**` 沙盒及游戏安装副本都不能代替权威资产提供开发依据。
 - 当前配置按对应数据类、手动解析器和权威包核对；文档与已确认规则不一致时按规则修正文档，实现与规则不一致时登记下表核验。
 - [炮火支援 Schema](schemas/fire_support/fire_support_profile.schema.json)与[作者示例](examples/fire_support_profiles/default.json)已有测试读取；保留这些输入路径。样例不是权威包当前配置清单。
-- 联机时客户端与服务端须使用同版 RVP 模组。当前源码的 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `69`，两端均按协议号严格相等校验。配套 BFMC 的房间协议为 `20`。
+- 联机时客户端与服务端须使用同版 RVP 模组。当前源码的 [RVP_Network](../src/main/java/org/ywzj/rvp/network/RVP_Network.java) 通道协议为 `70`，两端均按协议号严格相等校验。配套 BFMC 的房间协议为 `20`。
 - 历史记录中的版本号、协议号、数量、默认值和验证结果只适用于原条件。使用前核对当前代码与配置，不能据文件标题判定功能状态。
 
 构建入口在项目根执行，Java 17 要求见 [build.gradle](../build.gradle) 的工具链配置。以下为 Windows 本机环境示例，JDK 安装路径和短临时目录按实际环境调整：

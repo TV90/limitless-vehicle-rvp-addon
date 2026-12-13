@@ -25,9 +25,13 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.util.UUID;
 
-/** 只替换试验中已有的连续驾驶输入。主线程非阻塞收发，丢包不等待重传。 */
+/** 通过原版主连接维持驾驶员观察中心。连续驾驶输入仅在试验中接管。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT)
 public final class RVP_DriveClient {
+    /** 独立于试验通道，客户端可关闭补发以对照原版行为。 */
+    private static final boolean PASSENGER_VIEW = Boolean.parseBoolean(System.getProperty("rvp.passengerView", "true"));
+    /** 每个客户端只有一名本机驾驶员。 */
+    private static final PassengerView view = new PassengerView();
     /** 试验默认走主连接，手动选择 UDP 后才发数据报。 */
     private static boolean udp;
     /** 当前物理登录和驾驶关系，离座撤销。 */
@@ -52,15 +56,12 @@ public final class RVP_DriveClient {
     private long acknowledged;
     /** 首个 UDP 包或最近一次确认的单调时间。 */
     private long progress;
-    /** 同一驾驶会话内最近观察到的玩家刻，避免乘客仍正常更新时重复发包。 */
-    private int passengerTick = Integer.MIN_VALUE;
-    /** 隔离试验记录实际补发次数，不包含玩家位置或凭证。 */
-    private int viewPackets;
 
     private RVP_DriveClient(Connection connection, InetSocketAddress peer, RVP_DriveServer.Offer offer) {
         main = connection;
         vehicle = offer.vehicle();
-        endpoint = new InetSocketAddress(peer.getAddress(), offer.port());
+        endpoint = offer.port() == 0 ? null : new InetSocketAddress(peer.getAddress(), offer.port());
+        // 以当前主连接签发的专服时间为准，跨机器时不依赖两台主机的系统时间一致。
         clock.sync(offer.stamp(), System.nanoTime());
         wire = new RVP_DriveWire(offer.key());
     }
@@ -72,7 +73,8 @@ public final class RVP_DriveClient {
                 || address.getAddress() == null) return;
         if (active != null) active.close();
         active = null;
-        if (!RVP_DriveWire.accepts(address.getAddress().isLoopbackAddress(), connection.isEncrypted(),
+        // 校验两端模式、主连接和可选数据报端口，未达成一致时不接管本体输入。
+        if (!RVP_DriveServer.MODE.accepts(address.getAddress().isLoopbackAddress(), connection.isEncrypted(),
                 RVP_DriveServer.PORT, offer.port(), offer.stamp())) return;
         active = new RVP_DriveClient(connection, address, offer);
     }
@@ -85,13 +87,14 @@ public final class RVP_DriveClient {
     }
 
     public static void clear() {
+        view.clear();
         if (active != null) active.close();
         active = null;
         udp = false;
     }
 
     public static void selectUdp(boolean value) {
-        udp = value && RVP_DriveServer.ENABLED;
+        udp = value && RVP_DriveServer.MODE == RVP_DriveWire.Mode.UDP_TEST;
         if (!udp && active != null) active.close();
     }
 
@@ -101,15 +104,19 @@ public final class RVP_DriveClient {
 
     @SubscribeEvent
     public static void passengerView(TickEvent.ClientTickEvent event) {
-        if (active == null || event.phase != TickEvent.Phase.END) return;
+        if (!PASSENGER_VIEW || event.phase != TickEvent.Phase.END) return;
         var game = Minecraft.getInstance();
         var player = game.player;
-        if (player == null || player.connection.getConnection() != active.main || !active.main.isConnected()
-                || !player.isAlive() || player.isSpectator() || !(player.getVehicle() instanceof AbstractVehicle vehicle)
-                || !vehicle.getUUID().equals(active.vehicle) || vehicle.getDriver() != player) return;
-        int prior = active.passengerTick;
-        active.passengerTick = player.tickCount;
-        if (prior != player.tickCount) return;
+        // 只采样本机存活的实际驾驶员，换座、销毁或失去当前连接时丢弃旧基线。
+        if (player == null || !(player.getVehicle() instanceof AbstractVehicle vehicle)
+                || game.isPaused() || game.level == null || game.level != player.level() || game.level != vehicle.level()
+                || player.connection != game.getConnection() || !player.connection.getConnection().isConnected()
+                || !player.isAlive() || player.isSpectator() || !vehicle.isAlive()
+                || vehicle.isDestroyed() || vehicle.getDriver() != player) {
+            view.clear();
+            return;
+        }
+        if (!view.stalled(player, vehicle, player.tickCount)) return;
         // ClientLevel.hasChunk 恒真。载具失去客户端刻时乘客也会停更，只查真实缓存，不创建空区块。
         var chunks = game.level.getChunkSource();
         var body = player.chunkPosition();
@@ -117,11 +124,41 @@ public final class RVP_DriveClient {
         if (chunks.getChunk(body.x, body.z, false) != null && chunks.getChunk(mount.x, mount.z, false) != null) return;
         // 只补朝向，服务端仍按实际乘坐位置和传送确认更新观察中心。
         player.connection.send(new ServerboundMovePlayerPacket.Rot(player.getYRot(), player.getXRot(), player.onGround()));
-        if (++active.viewPackets == 1) LogUtils.getLogger().info("RVP_DRIVE passenger_view=resume");
+        if (!view.reported) {
+            view.reported = true;
+            LogUtils.getLogger().info("RVP_DRIVE passenger_view=resume");
+        }
+    }
+
+    /** 只比较对象身份，重生和换车时即使实体编号与玩家刻相同也须重新采样。 */
+    static final class PassengerView {
+        /** 上一刻驾驶员实例。 */
+        private Object driver;
+        /** 上一刻坐骑实例。 */
+        private Object mount;
+        /** 上次采样的玩家刻。 */
+        private int tick;
+        /** 同一次驾驶只记录首次实际补发。 */
+        private boolean reported;
+
+        boolean stalled(Object player, Object vehicle, int currentTick) {
+            boolean sameRide = driver == player && mount == vehicle;
+            boolean stopped = sameRide && tick == currentTick;
+            if (!sameRide) reported = false;
+            driver = player;
+            mount = vehicle;
+            tick = currentTick;
+            return stopped;
+        }
+
+        void clear() {
+            driver = null;
+            mount = null;
+        }
     }
 
     @SubscribeEvent public static void commands(RegisterClientCommandsEvent event) {
-        if (!RVP_DriveServer.ENABLED) return;
+        if (RVP_DriveServer.MODE != RVP_DriveWire.Mode.UDP_TEST) return;
         var command = Commands.literal("rvpdrive");
         for (String path : new String[]{"tcp", "udp"}) {
             command.then(Commands.literal(path).executes(c -> {
@@ -152,7 +189,7 @@ public final class RVP_DriveClient {
     private void write(int flags, float pitch, float yaw) {
         // 首包绑定真实 TCP 上下文，之后的回执只做连通性判断。
         byte[] data = wire.encode(new RVP_DriveWire.Input(++sequence, clock.estimate(System.nanoTime()), flags, pitch, yaw));
-        if (udp && sequence > 1) {
+        if (udp && endpoint != null && sequence > 1) {
             try {
                 if (transmit(data)) return;
             } catch (IOException failure) {
