@@ -103,9 +103,14 @@ public class RVP_ArmOverlay {
      * 客户端：vehicleId → 实体 → 部件表按 radarIndex 找 {@link RadarUnit} → {@link RadarUnitData}。
      * 超视距目标不在 ClientLevel 里，而是本体广播克隆（{@link LocalVehiclePlayer#serverEntities}），
      * 与雷达/ARM 预选扫描同源，这里一并回退，否则 BVR 锁定不显示型号。
-     * 解析失败 / 未配置 / ECM 伪脉冲（radarIndex=-1，无真实雷达）返回空串（不渲染文案）。
+     * APS 伪辐射源（radarIndex=-2）统一显示 APS；解析失败 / 未配置 / ECM 伪脉冲返回空串。
      */
     private static String resolveRadarType(int vehicleId, int radarIndex) {
+        // 调用 APS 辐射源索引常量：APS 伪辐射源统一显示名称 APS（不读取雷达部件型号）。
+        if (org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper.isEmitterIndex(radarIndex)) {
+            return org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper.DISPLAY_NAME;
+        }
+        // 主动 ECM 伪脉冲（radarIndex=-1）无真实雷达，不渲染文案。
         if (radarIndex < 0) {
             return "";
         }

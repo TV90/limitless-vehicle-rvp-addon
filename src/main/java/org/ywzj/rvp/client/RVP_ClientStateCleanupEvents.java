@@ -65,5 +65,9 @@ public final class RVP_ClientStateCleanupEvents {
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。
         RVP_ClientEvents.clearRadarSnapshots();
         org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.clear();
+        // APS 总开关镜像按实体 ID 记录，换世界/断线后不能遗留到下一局。
+        org.ywzj.rvp.client.state.RVP_ClientApsPowerState.clear();
+        // 部署式车载无人机干扰镜像按实体 ID 记录，换世界/断线必须清空。
+        org.ywzj.rvp.ecm.RVP_UavJamManager.clearClientState();
     }
 }

@@ -823,5 +823,6 @@
   "ui.rvp.optical.class.vehicle": "Vehicle",
   "ui.rvp.optical.class.helicopter": "Helicopter",
   "ui.rvp.optical.class.aircraft": "Aircraft",
-  "hud.ywzj_rvp.action.hitl_view": "Missile view"
+  "hud.ywzj_rvp.action.hitl_view": "Missile view",
+  "hud.ywzj_rvp.action.aps_toggle": "APS"
 }

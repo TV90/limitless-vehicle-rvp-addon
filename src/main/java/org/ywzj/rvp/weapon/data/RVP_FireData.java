@@ -21,6 +21,22 @@ public class RVP_FireData {
     @SerializedName("spread")
     private Float spread;
 
+    /** 机枪动态散布起始值，单位度，默认 null（按 spread 上限的十分之一解析）；仅 rvp:machinegun 生效，有值时限制在 0 与 spread 上限之间。 */
+    @SerializedName("spread_min")
+    private Float spreadMin;
+
+    /** 机枪每次成功出弹增加的散布比例，单位为 spread 与 spread_min 差值的百分比/发，默认 10，负值按 0；仅 rvp:machinegun 生效，10 表示连射 10 发涨到 spread 上限。 */
+    @SerializedName("spread_growth")
+    private float spreadGrowth = 10f;
+
+    /** 机枪停火后每秒恢复的散布比例，单位为 spread 与 spread_min 差值的百分比/秒，默认 30，负值按 0；仅 rvp:machinegun 生效，恢复期间保留中间精度供下一发使用。 */
+    @SerializedName("spread_recovery")
+    private float spreadRecovery = 30f;
+
+    /** 机枪停火后开始恢复精度前的延迟，单位 Tick，默认 6，负值按 0；仅 rvp:machinegun 生效，停火超过该延迟才按 spread_recovery 逐步恢复。 */
+    @SerializedName("spread_recovery_delay")
+    private int spreadRecoveryDelay = 6;
+
     /** 每轮点射发数，无单位，默认 1，读取时至少为 1；仅 BURST 模式生效，轮内仍按 shoot_interval 间隔发射。 */
     @SerializedName("burst_count")
     private int burstCount = 1;
@@ -180,6 +196,27 @@ public class RVP_FireData {
 
     public boolean hasSpreadOverride() {
         return spread != null;
+    }
+
+    /** 解析机枪动态散布下限：spread_min 为空时取散布上限的十分之一，有值时限制在 0 与上限之间。 */
+    public float resolveSpreadMin(float spreadUpper) {
+        float upper = Math.max(spreadUpper, 0f);
+        if (spreadMin == null) {
+            return upper * 0.1f;
+        }
+        return Math.max(0f, Math.min(spreadMin, upper));
+    }
+
+    public float getSpreadGrowth() {
+        return Math.max(spreadGrowth, 0f);
+    }
+
+    public float getSpreadRecovery() {
+        return Math.max(spreadRecovery, 0f);
+    }
+
+    public int getSpreadRecoveryDelay() {
+        return Math.max(spreadRecoveryDelay, 0);
     }
 
     public boolean isCanister() {

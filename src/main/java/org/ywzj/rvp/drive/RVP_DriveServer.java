@@ -260,7 +260,8 @@ public final class RVP_DriveServer {
         // 原通道和试验通道必须共用同一组接管条件。
         return RVP_UavLoiterManager.isControlLocked(vehicle.getUUID())
                 || RVP_HeliDockManager.isControlLocked(vehicle.getUUID())
-                || RVP_FlightTickService.isControlLocked(vehicle);
+                || RVP_FlightTickService.isControlLocked(vehicle)
+                || org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle);
     }
 
     private ClientVehicleMoveControl message(RVP_DriveWire.Input input) {

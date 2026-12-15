@@ -118,12 +118,6 @@ public final class RVP_ClientActionsAccess {
         return INSTANCE.resolveRemoteRadarTarget(entityId);
     }
 
-    /** 经双端安全桥转交载具声音消息，公共网络类不直接引用客户端声音类型。 */
-    public static void acceptVehicleSound(org.ywzj.rvp.network.S2CVehicleSound message) {
-        // 调用按物理端选择的实现；专用服务端为空操作。
-        INSTANCE.acceptVehicleSound(message);
-    }
-
     /** 转交已确认的客户端装填完成事件，避免双端武器直接载入音频类。 */
     public static void playVehicleReloadSound(org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon<?> weapon) {
         INSTANCE.playVehicleReloadSound(weapon);
@@ -306,11 +300,6 @@ public final class RVP_ClientActionsAccess {
 
         @Override
         public net.minecraft.world.entity.Entity resolveRemoteRadarTarget(int entityId) { return null; }
-
-        @Override
-        public void acceptVehicleSound(org.ywzj.rvp.network.S2CVehicleSound message) {
-            // 专用服务端不播放客户端声音。
-        }
 
         @Override
         public void playVehicleReloadSound(org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon<?> weapon) {

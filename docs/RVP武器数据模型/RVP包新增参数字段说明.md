@@ -131,6 +131,10 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `require_lock` | 是否要求发射前已有锁定。默认 `true`。GPS、ARM、TV、MCLOS 等通常会手动设为 `false`。 |
 | `fire_mode` | 开火模式枚举 `RVP_EnumFireMode`。JSON 须写枚举名，如 `FULL_AUTO`，大小写不敏感；无法识别时默认为 `FULL_AUTO`。 |
 | `spread` | 发射角度散布（度）。为空时回退使用武器顶层 `inaccuracy`（经 `RVP_WeaponData#getInaccuracy()` 读取）。 |
+| `spread_min` | 机枪动态散布起始值（度）。仅 `rvp:machinegun` 生效，默认 `null`（按 `spread` 上限的十分之一解析）；有值时限制在 `0` 与 `spread` 上限之间。 |
+| `spread_growth` | 机枪每次成功出弹增加的散布比例（`spread` 与 `spread_min` 差值的百分比/发）。仅 `rvp:machinegun` 生效，默认 `10`，负值按 `0`；默认值表示连射 10 发从起始值涨到上限。 |
+| `spread_recovery` | 机枪停火后每秒恢复的散布比例（差值的百分比/秒）。仅 `rvp:machinegun` 生效，默认 `30`，负值按 `0`；持续恢复并保留中间精度给下一发。 |
+| `spread_recovery_delay` | 机枪停火后开始恢复精度前的延迟（Tick）。仅 `rvp:machinegun` 生效，默认 `6`（0.3 秒），负值按 `0`。 |
 | `burst_count` | 点射模式每轮发射数量。默认 `1`。 |
 | `burst_delay` | 点射模式轮间间隔（毫秒）。默认 `0`。 |
 | `charge_tick` | `CHARGE`/`RAILGUN` 的蓄满时间，或 `MINIGUN` 的转速爬升时间（tick）。默认 `10`。 |
@@ -828,6 +832,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | `explode` | 是否产生爆炸效果。 |
 | `damage` | 爆炸伤害。 |
 | `radius` | 爆炸半径（杀伤半径，同时决定客户端视觉档位）。 |
+| `rvp_nuclear_visual` | 布尔值，默认 `false`。设为 `true` 后，用本体风格蘑菇云和 HBM 折射冲击波作为主爆炸视觉，优先于 `hbm_effect_data`、`visual_effect_data` 和自动冲击波。蘑菇云按引信、水下覆盖后的杀伤半径缩放，160 格后尺寸封顶。实体伤害照常取 `damage` 等爆炸字段，方块按 `destroy_block`、`destroy_radius` 等字段走普通爆破。 |
 | `proximity_fuze` / `proximity_radius` | 近炸回退开关和半径；`fuse_data.proximity_radius` 为正时优先，否则开关为真且此处半径为正时生效。 |
 | `proximity_radius_ammo_factor` | （`fuse_data.proximity_radius_ammo_factor`，2026-10-05）对**弹药目标**的近炸触发窗口倍率：载具 AABB 动辄数格半轴而弹药 AABB 仅 1/16 格，等效触发距离几乎就是 `proximity_radius` 本身，高速交汇拦截窗口太小；弹药目标触发即无条件强制引爆（无伤害结算），本倍率只放大拦截触发窗口、不影响伤害。 | `1.0` |
 | `damage_in_water` | 水下爆炸伤害（2026-10-06 鱼雷批）：水中结算时替换 `damage`，**不受水衰减**；`explosion_damage_factor` 在水下组同样生效。未写 = 复用 `damage`。 |
@@ -2348,16 +2353,9 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `max_progress_s` | `0` | 允许扫描的最大基座收拢进度，单位秒。0 表示基座完全展开。 |
 | `sweep_return_s` | `0` | 扫描首尾同姿态时的最远归位时间，单位秒。0 使用动画原回放速度。 |
 
-#### 武器开火声音 `fire_sound`
+#### 武器开火声音 `sounds.fire`
 
-写在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 顶层，近、远音轨使用同一文件的 `sounds.fire` 与 `sounds.fire_far`。有效配置需包含近音轨，范围、音量与音调都必须为有限正数。
-
-| 字段 | 默认值 | 说明 |
-| --- | --- | --- |
-| `max_distance` | `0` | 开火声音最远通知距离，单位格。0 使用原生播放。 |
-| `far_distance` | `0` | 启用远音轨时的切换距离，单位格，须大于 0 且小于 `max_distance`。 |
-| `volume` | `1` | 播放音量倍率。样本距离衰减由 `sounds.json` 配置。 |
-| `pitch` | `1` | 播放音调倍率。 |
+在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 的 `sounds.fire` 中指定本体播放的声音事件。样本和衰减由 `sounds.json` 配置。已取消按距离切换音轨和跟踪范围外的额外通知。观瞄双音轨、机枪居中、相机相对播放及原有衰减逻辑继续生效。
 
 #### `state_hidden_bones[]`（`RVP_StateHiddenBone`）
 
@@ -2774,6 +2772,31 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `part_id` | 必填 | 本车武器站的 `parts[].id`。 |
 | `threshold_light` | `200` | 一级受损阈值，须为有限正数。 |
 | `threshold_heavy` | `600` | 二级损坏阈值，正值须大于一级阈值。填写 0 仅启用一级。 |
+
+### 2.22 主动电子战（`bone_modules.<骨>.ecm_active`，模块 `ECM_ACTIVE`）
+
+写在 `bone_modules.<骨块名>` 条目的 `ecm_active` 子对象（`modules` 数组需含 `"ecm_active"`）。释放后进入主动干扰状态并在冷却结束后恢复，状态按载具运行；加入/离开世界有独立存取。部署式车载无人机干扰对部署子车生效，目标须为当前局敌对/非同阵营（BFMC 等提供器优先，局外按同 team 玩家/同 faction gunner 判定），已干扰目标不刷新剩余时长。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `active_duration_ticks` | `200` | 主动干扰持续时长（tick），≥1。 |
+| `cooldown_ticks` | `600` | 冷却时长（tick），≥0；与持续时间并行计时，不叠加。 |
+| `decoy_count` | `4` | 释放时生成的假目标数量，钳制到 0～20。 |
+| `decoy_lifetime_ticks` | `200` | 假目标存活时长（tick），≥1。 |
+| `ammo_jam_radius` | `300.0` | 弹药干扰半径（格），≥0。 |
+| `vehicle_jam_radius` | `400.0` | 载具干扰半径（格），≥0。 |
+| `gps_offset_meters` | `20.0` | GPS 制导弹药落点随机偏移半径（米），≥0。 |
+| `fake_lock_min` | `5` | RWR 伪造锁定源数量下限，≥1。 |
+| `fake_lock_max` | `10` | RWR 伪造锁定源数量上限，≥下限。 |
+| `fake_lock_duration_ticks` | `120` | 伪造锁定持续时长（tick），≥1。 |
+| `fake_lock_sources` | 内置 10 种 | 伪造锁定 `radartype` 文案池，空/缺省使用默认池。 |
+| `radar_unlock` | `true` | 是否对被干扰载具执行雷达脱锁（清雷达/武器站锁与待定锁）。 |
+| `arm_priority_ticks` | `100` | 反辐射导弹高优先级窗口（tick），≥0。 |
+| `arm_memory_jitter_meters` | `7.0` | 反辐射导弹记忆落点随机抖动半径（米），≥0。 |
+| `nctr_names` | 内置 9 种 | 假目标 NCTR 假标识池，可单独覆盖。 |
+| `allowed_seat_indexes` | `[]`（仅一号位） | 允许手动触发主动 ECM 的座位索引数组；空/缺省仅驾驶位（0），gunner 自动触发不受此限。 |
+| `uav_jam_duration_ticks` | `100` | 对部署式车载无人机的单次干扰时长（tick，100 tick = 5 秒），≥0；0 关闭无人机干扰。 |
+| `uav_jam_radius` | `20.0` | 对部署式车载无人机的干扰球半径（格/米，以 ECM 载具为球心），≥0；0 关闭；Gunner 自动 ECM 也按该半径检测敌对部署式子车。 |
 
 ## 3 部件 JSON 扩展
 

@@ -7,6 +7,7 @@ import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.client.state.RVP_ApsHudState;
+import org.ywzj.rvp.client.state.RVP_ClientApsPowerState;
 import org.ywzj.rvp.client.state.RVP_ClientBoneModuleState;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.RVP_Keys;
@@ -96,7 +97,7 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
         // 地面载具速度行始终显示（用户 2026-09-27），故地面载具不因"无干扰物/ECM/维修"而跳过渲染
         boolean groundVehicle = !(vehicle instanceof RotaryWingVehicle)
                 && !(vehicle instanceof FixedWingVehicle);
-        List<DefenseRow> defenseRows = defenseRows(vehicle.getId());
+        List<DefenseRow> defenseRows = defenseRows(vehicle);
         if (!groundVehicle && !hasFlare && !hasChaff && !hasSmoke && !hasEcm && maintenanceState == null
                 && !flareDestroyed && !chaffDestroyed && !smokeDestroyed && defenseRows.isEmpty()) {
             return;
@@ -190,12 +191,16 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
     }
 
     /** 从已同步的防护状态构建共同遥测列中的行。 */
-    private static List<DefenseRow> defenseRows(int vehicleId) {
+    private static List<DefenseRow> defenseRows(AbstractVehicle vehicle) {
+        int vehicleId = vehicle.getId();
         List<DefenseRow> rows = new ArrayList<>();
         // 只显示服务端确认的本车进度及暂停原因。
         var aps = RVP_ApsHudState.get(vehicleId);
         if (aps != null && aps.ammoMax() > 0) {
-            rows.add(new DefenseRow(Component.literal("APS: " + aps.ammoCurrent() + "/" + aps.ammoMax()),
+            // 调用客户端 APS 总开关镜像：关闭时在 APS 数量文案后追加 [关闭] 提示。
+            boolean apsEnabled = RVP_ClientApsPowerState.isEnabled(vehicle);
+            String apsText = "APS: " + aps.ammoCurrent() + "/" + aps.ammoMax() + (apsEnabled ? "" : "[关闭]");
+            rows.add(new DefenseRow(Component.literal(apsText),
                     aps.ammoCurrent() > 0 ? Color.GREEN : Color.RED));
             int reloadTicks = Math.max(0, aps.reloadOneTick() - aps.reloadProgressTick());
             if (aps.ammoCurrent() >= aps.ammoMax()) {

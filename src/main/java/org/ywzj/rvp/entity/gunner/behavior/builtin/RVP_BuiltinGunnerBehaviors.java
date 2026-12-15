@@ -1566,8 +1566,33 @@ public final class RVP_BuiltinGunnerBehaviors {
             rvpEcmDbg(vehicle, "ECM模块未激活(已损毁或未通电)");
             return;
         }
-        // 触发条件：被锁定或导弹来袭
+        // 触发条件：被锁定、导弹来袭，或 20 米（配置 uav_jam_radius）内出现可干扰的部署式车载无人机
         boolean shouldFire = false;
+        // 部署式车载无人机检测：敌我识别与主动 ECM 干扰门同源，同队/同阵营不会被自动触发。
+        if (!shouldFire) {
+            double uavRadius = 0.0;
+            for (Map.Entry<String, BoneEcmActiveConfig> device : devices.entrySet()) {
+                if (RVP_BoneModuleStateTable.isModuleActive(
+                        vehicle.getUUID(), device.getKey(), BoneModuleType.ECM_ACTIVE)) {
+                    uavRadius = Math.max(uavRadius, device.getValue().uavJamRadius());
+                }
+            }
+            if (uavRadius > 0.0) {
+                double uavRadiusSqr = uavRadius * uavRadius;
+                var center = vehicle.position();
+                var box = vehicle.getBoundingBox().inflate(uavRadius);
+                for (AbstractVehicle candidate : vehicle.level().getEntitiesOfClass(AbstractVehicle.class, box,
+                        entity -> entity != vehicle && entity.isAlive() && !entity.isDestroyed()
+                                && entity.position().distanceToSqr(center) <= uavRadiusSqr
+                                && org.ywzj.rvp.uav.RVP_LinkedUavStateTable.isDeployableUavInstance(entity))) {
+                    if (org.ywzj.rvp.ecm.RVP_UavJamIff.canJam(vehicle, gunner, candidate)) {
+                        shouldFire = true;
+                        rvpEcmDbg(vehicle, "检测到" + (int) uavRadius + "米内敌对无人机 target=" + candidate.getId());
+                        break;
+                    }
+                }
+            }
+        }
         // RWR 锁定检查
         if (vehicle.warningReceiver != null) {
             for (var entry : vehicle.warningReceiver.targets.entrySet()) {

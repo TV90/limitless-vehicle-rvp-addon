@@ -66,9 +66,6 @@ public interface RVP_IClientActions {
     @org.jetbrains.annotations.Nullable
     net.minecraft.world.entity.Entity resolveRemoteRadarTarget(int entityId);
 
-    /** 接收未追踪载具的导弹发射声兜底消息；专用服务端实现为空操作。 */
-    void acceptVehicleSound(org.ywzj.rvp.network.S2CVehicleSound message);
-
     /** 播放客户端确认的武器装填完成音。 */
     void playVehicleReloadSound(org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon<?> weapon);
 

@@ -249,6 +249,7 @@ public final class RVP_WeaponFireController {
         }
         // 仅成功出弹才增加热量和推进剩余发数。
         recordHeatForShot();
+        RVP_WeaponSpreadManager.onShotFired(weapon);
         burstVolleyShotsRemaining--;
         burstVolleyCooldownTicks = burstVolleyIntervalTicks;
         if (burstVolleyShotsRemaining <= 0) {
@@ -260,6 +261,7 @@ public final class RVP_WeaponFireController {
     public void tick(boolean fireDown) {
         RVP_FireData fire = weapon.getData().getFireData();
         RVP_WeaponHeatManager.tick(weapon);
+        RVP_WeaponSpreadManager.tick(weapon);
         tickSpinServer(fireDown);
         if (weapon.isReloading() || !weapon.hasAmmo()) {
             clearChargeState();
@@ -349,6 +351,7 @@ public final class RVP_WeaponFireController {
 
     public void onShotFired() {
         recordHeatForShot();
+        RVP_WeaponSpreadManager.onShotFired(weapon);
         resetStateAfterShot();
     }
 

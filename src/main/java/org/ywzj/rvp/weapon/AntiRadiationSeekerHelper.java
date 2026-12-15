@@ -6,6 +6,12 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.rvp.mixin.PartUnitAccessorMixin;
+import org.ywzj.rvp.vehicle.BoneApsConfig;
+import org.ywzj.rvp.vehicle.BoneModuleType;
+import org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper;
+import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
+import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
+import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.MissileEntity;
@@ -19,11 +25,27 @@ import java.util.Map;
 
 public final class AntiRadiationSeekerHelper {
 
+    /** 主动 ECM 伪脉冲使用的导引头索引（真实雷达索引 >=0；APS 伪辐射源使用 -2）。 */
+    public static final int ECM_EMITTER_INDEX = -1;
+
+    /**
+     * 预选辐射源索引匹配：ECM 伪脉冲（-1）沿用通配语义；APS（-2）与真实雷达索引必须精确匹配，
+     * 避免同一目标上 APS 与雷达互相冒充预选对象。
+     */
+    public static boolean matchesPreselectedRadar(int emitterRadarIndex, int preselectedRadarIndex) {
+        return preselectedRadarIndex == ECM_EMITTER_INDEX || emitterRadarIndex == preselectedRadarIndex;
+    }
+
+    /** 预选/HUD 可选择的辐射源索引：真实雷达索引（>=0）或 APS 伪辐射源（-2）。 */
+    public static boolean isSelectableEmitterIndex(int radarIndex) {
+        return radarIndex >= 0 || RVP_ApsRadiationHelper.isEmitterIndex(radarIndex);
+    }
+
     private AntiRadiationSeekerHelper() {}
 
     @Nullable
     public static AntiRadiationTarget findBestRadiationSource(MissileEntity missile, float seekerFov, float seekRange, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, float lockedBonus) {
-        List<AntiRadiationEmitter> emitters = scanVisibleEmitters(missile.level(), missile.position(), missile.getLookAngle(), seekerFov, seekRange, missile.vehicle, tickCount, pulseTickMap, pulseMemoryTick);
+        List<AntiRadiationEmitter> emitters = scanVisibleEmitters(missile.level(), missile.position(), missile.getLookAngle(), seekerFov, seekRange, missile.vehicle, tickCount, pulseTickMap, pulseMemoryTick, missile.vehicle);
         AntiRadiationEmitter best = null;
         double bestScore = Double.MAX_VALUE;
         for (AntiRadiationEmitter emitter : emitters) {
@@ -39,15 +61,15 @@ public final class AntiRadiationSeekerHelper {
         return new AntiRadiationTarget(best.vehicleId(), best.radarIndex(), best.vehicle(), best.position(), getDefaultMemoryTick(best.radarUnit()));
     }
 
-    public static List<AntiRadiationEmitter> scanVisibleEmitters(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick) {
+    public static List<AntiRadiationEmitter> scanVisibleEmitters(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier) {
         List<RVP_RadarPulseDescriptor> pulses = collectPulseDescriptors(level, seekerPos, seekerLook, seekerFov,
-                seekRange, excludeVehicle, tickCount, pulseTickMap, pulseMemoryTick);
+                seekRange, excludeVehicle, tickCount, pulseTickMap, pulseMemoryTick, armCarrier);
         List<AntiRadiationEmitter> out = new ArrayList<>();
         for (RVP_RadarPulseDescriptor pulse : pulses) {
             if (!(level.getEntity(pulse.emitterVehicleId()) instanceof AbstractVehicle vehicle)) {
                 continue;
             }
-            // 主动ECM伪脉冲哨兵：radarIndex=-1 时跳过 radarUnit 解析，构造 radarUnit=null 的 emitter
+            // 主动ECM/APS 伪辐射源哨兵：索引为负时跳过 radarUnit 解析，构造 radarUnit=null 的 emitter
             if (pulse.emitterRadarIndex() < 0) {
                 out.add(new AntiRadiationEmitter(vehicle.getId(), pulse.emitterRadarIndex(), vehicle, null,
                         pulse.emitterPosition(), pulse.lockedEmission(), pulse));
@@ -96,11 +118,11 @@ public final class AntiRadiationSeekerHelper {
             double amplitude = 4.0 * rcs / (Math.max(dist, 1.0) * Math.max(dist, 1.0));
             out.add(new RVP_RadarPulseDescriptor(
                     tickCount, 4.0, angle, 9000.0 + Math.floorMod(ecmVehicle.getId(), 1000),
-                    amplitude, ecmVehicle.getId(), -1, jamPos, true));
+                    amplitude, ecmVehicle.getId(), ECM_EMITTER_INDEX, jamPos, true));
         }
     }
 
-    public static List<RVP_RadarPulseDescriptor> collectPulseDescriptors(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick) {
+    public static List<RVP_RadarPulseDescriptor> collectPulseDescriptors(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier) {
         // O(实体) 遍历已加载载具，替代 getEntitiesOfClass(±seekRange 立方体) 的 O(箱子截面) 扫描
         // （ARM 射程可达上千格，大箱子每次遍历百万级截面，严重掉 TPS）。ARM 导引头只在服务端跑。
         if (!(level instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
@@ -116,6 +138,11 @@ public final class AntiRadiationSeekerHelper {
                     continue;
                 }
                 if (!radarUnit.isOn()) {
+                    continue;
+                }
+                // 雷达骨模块损坏视为雷达失效，不再作为辐射源；APS 等其它源才可补位显示。
+                if (!RVP_BoneModuleStateTable.isModuleActive(
+                        vehicle.getUUID(), radarUnit.getId(), BoneModuleType.RADAR)) {
                     continue;
                 }
                 Vec3 radarPos = radarUnit.worldRadarPosition();
@@ -155,7 +182,76 @@ public final class AntiRadiationSeekerHelper {
         }
         // 主动ECM伪脉冲（ARM-only）：活动中的干扰机作为辐射源（哨兵 radarIndex=-1）
         injectActiveEcmPseudoPulses(out, level, seekerPos, seekerLook, seekerFov, seekRange, excludeVehicle, tickCount);
+        // APS 弱辐射仅在视场内没有常规雷达辐射源时参与：常规雷达出现时反辐射弹优先攻击常规雷达源。
+        boolean hasRegularRadarSource = false;
+        for (RVP_RadarPulseDescriptor pulse : out) {
+            if (pulse.emitterRadarIndex() >= 0) {
+                hasRegularRadarSource = true;
+                break;
+            }
+        }
+        if (!hasRegularRadarSource) {
+            injectApsPseudoPulses(out, serverLevel, seekerPos, seekerLook, seekerFov, seekRange,
+                    excludeVehicle, armCarrier, tickCount);
+        }
         return out;
+    }
+
+    /**
+     * APS 伪辐射源（ARM-only）：APS 开启且存在完好探测器时持续辐射。
+     * 目标车有开机完好雷达时不生成 APS 源（辐射源只显示雷达名称）；损坏/关闭雷达后才显示 APS。
+     * 导引头距离门 = 20 × APS 探测半径，并要求运载机处于覆盖它的完好 APS 探测锥与距离内。
+     */
+    private static void injectApsPseudoPulses(List<RVP_RadarPulseDescriptor> out,
+                                              net.minecraft.server.level.ServerLevel serverLevel,
+                                              Vec3 seekerPos, Vec3 seekerLook,
+                                              float seekerFov, float seekRange,
+                                              @Nullable AbstractVehicle excludeVehicle,
+                                              @Nullable AbstractVehicle armCarrier,
+                                              int tickCount) {
+        if (armCarrier == null) {
+            return;
+        }
+        for (net.minecraft.world.entity.Entity entity : serverLevel.getEntities().getAll()) {
+            if (!(entity instanceof AbstractVehicle vehicle) || vehicle == excludeVehicle) {
+                continue;
+            }
+            if (!vehicle.isAlive() || vehicle.isRemoved() || vehicle.isDestroyed()) {
+                continue;
+            }
+            // 调用 APS 运行时开关：关闭的 APS 不辐射，反辐射导弹无法锁定。
+            if (!RVP_ApsRuntimeManager.isEnabled(vehicle)) {
+                continue;
+            }
+            // 同目标有开机且完好的雷达时只保留雷达辐射源，不显示/生成 APS 源。
+            if (RVP_ApsRadiationHelper.hasWorkingRadarOn(vehicle,
+                    bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.RADAR))) {
+                continue;
+            }
+            java.util.Map<String, BoneApsConfig> devices =
+                    RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
+            if (devices == null || devices.isEmpty()) {
+                continue;
+            }
+            // 调用共享 APS 辐射几何：任一完好扇区覆盖运载机 + 辐射源在导引头视场与 20×探测半径内。
+            RVP_ApsRadiationHelper.ApsRadiationSource source = RVP_ApsRadiationHelper.resolveVisibleEmitter(
+                    vehicle, devices,
+                    bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.APS),
+                    armCarrier, seekerPos, seekerLook, seekerFov, seekRange);
+            if (source == null) {
+                continue;
+            }
+            Vec3 apsPos = source.position();
+            double distance = Math.max(apsPos.distanceTo(seekerPos), 1.0);
+            double angle = Math.toDegrees(VectorUtil.angleBetween(seekerLook, apsPos.subtract(seekerPos)));
+            double rcs = Math.max(vehicle.physicsEngine.physicsInfo.radarCrossSection, 0.1f);
+            // 弱辐射：脉冲幅度显著低于常规雷达（雷达为 1.0/2.0 倍系数），且不作为锁定级强辐射。
+            double amplitude = 0.05 * rcs / (distance * distance);
+            long key = emitterKey(vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX);
+            out.add(new RVP_RadarPulseDescriptor(tickCount, 0.4, angle,
+                    13000.0 + Math.floorMod(key, 3000), amplitude,
+                    vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX, apsPos, false));
+        }
     }
 
     private static RVP_RadarPulseDescriptor createPdw(Vec3 seekerPos, Vec3 seekerLook, int tickCount,

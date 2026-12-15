@@ -147,6 +147,13 @@ public final class RVP_DeployableUavService {
         if (child == null) {
             return DeployResult.SPAWN_FAILED;
         }
+        // 部署涂装继承：母车当前涂装后缀在子载具同组涂装中存在时沿用，否则保持子载具普通涂装。
+        ResourceLocation inheritedDisplay = RVP_DeployablePaintInheritance.resolveChildDisplayId(
+                parent.getDisplayId(), childVehicleId);
+        if (inheritedDisplay != null) {
+            // 调用本体显示切换：写入子车 displayId，生成包会同步该显示给客户端。
+            child.setDisplayId(inheritedDisplay);
+        }
         if (!serverLevel.addFreshEntity(child)) {
             return DeployResult.SPAWN_FAILED;
         }

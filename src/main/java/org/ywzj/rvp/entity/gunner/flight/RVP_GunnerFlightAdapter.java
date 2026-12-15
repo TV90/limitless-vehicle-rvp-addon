@@ -76,6 +76,8 @@ public final class RVP_GunnerFlightAdapter {
     private static RVP_GunnerActionResult applyChecked(GunnerEntity gunner, FixedWingVehicle vehicle, Directive directive) {
         Runtime state = runtime(gunner);
         if (!enabled(gunner, vehicle) || RVP_UavLoiterManager.isControlLocked(vehicle.getUUID())) return RVP_GunnerActionResult.OCCUPIED;
+        // 调用 UAV 干扰状态：受干扰的部署式子车暂停自动飞行请求。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) return RVP_GunnerActionResult.GATED;
         GunnerProfile profile = directive.seadMode() != 0 && state.profile != null ? state.profile : directive.profile();
         if (state.session == null || !state.session.valid()) {
             WeakReference<GunnerEntity> reference = new WeakReference<>(gunner);

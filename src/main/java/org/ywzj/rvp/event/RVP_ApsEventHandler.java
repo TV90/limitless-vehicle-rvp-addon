@@ -2,9 +2,11 @@ package org.ywzj.rvp.event;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
@@ -49,6 +51,15 @@ public class RVP_ApsEventHandler {
             return;
         }
         RVP_ApsRuntimeManager.onVehicleLeave(vehicle, serverLevel);
+    }
+
+    /** 玩家开始追踪载具时补发该车 APS 总开关，保证关闭态对反辐射 HUD 立即生效。 */
+    @SubscribeEvent
+    public static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (event.getTarget() instanceof AbstractVehicle vehicle
+                && event.getEntity() instanceof ServerPlayer player) {
+            RVP_ApsRuntimeManager.sendPowerSync(vehicle, player);
+        }
     }
 
     @SubscribeEvent

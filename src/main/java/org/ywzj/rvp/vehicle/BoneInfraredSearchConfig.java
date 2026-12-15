@@ -52,6 +52,12 @@ public record BoneInfraredSearchConfig(
     public boolean contains(Vec3 offset, Quaternionf inverseRotation) {
         double distanceSquared = offset.lengthSqr();
         if (distanceSquared > range * range) return false;
+        return containsDirection(offset, inverseRotation);
+    }
+
+    /** 仅按水平/俯仰角判定方向是否落入扇区角度，不检查 range；供 APS 弱辐射扇区判定使用。 */
+    public boolean containsDirection(Vec3 offset, Quaternionf inverseRotation) {
+        double distanceSquared = offset.lengthSqr();
         if (isOmnidirectional() || distanceSquared == 0) return true;
         var local = inverseRotation.transform(offset.toVector3f());
         double yaw = Math.toDegrees(Math.atan2(local.x, local.z));

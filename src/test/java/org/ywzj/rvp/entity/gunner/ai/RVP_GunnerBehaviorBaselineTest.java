@@ -394,7 +394,7 @@ class RVP_GunnerBehaviorBaselineTest {
         assertContainsAll(defense,
                 "weapons.fireCountermeasure",
                 "RVP_CountermeasureRuntimeManager.fire(vehicle, type);",
-                "RVP_EcmActiveManager.tryFireForVehicle(vehicle)");
+                "RVP_EcmActiveManager.tryFireForVehicle(vehicle, gunner)");
 
         assertOrdered(guidance,
                 "updateDesignation(gunner, vehicle, weaponUnit, targetPoint, barrelPoint, observations);",

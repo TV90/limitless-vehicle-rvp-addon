@@ -70,6 +70,16 @@ public record BoneApsConfig(
                 : RVP_GuidanceRuntimeGeometry.withinAngle(facing, offset, halfAngleDeg());
     }
 
+    /**
+     * 仅判定方向是否落在探测扇区角度内，不应用 detectRadius 距离门。
+     * 反辐射导引头对 APS 弱辐射的锁定距离由 20 × detectRadius 包线单独约束。
+     */
+    public boolean coversDirection(Vec3 facing, Vec3 offset) {
+        if (offset.lengthSqr() <= 1.0E-8) return false;
+        return angularCoverage != null ? angularCoverage.containsDirection(offset, coverageRotation(facing).invert())
+                : RVP_GuidanceRuntimeGeometry.withinAngle(facing, offset, halfAngleDeg());
+    }
+
     /** 模块是否启用：发射器部件与弹药上限均须有效。 */
     public boolean isEnabled() {
         return launcherPart != null && !launcherPart.isBlank() && ammoMax > 0;

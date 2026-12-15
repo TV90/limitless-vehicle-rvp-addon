@@ -29,6 +29,7 @@ public final class RVP_VehicleSelfDestructService {
     public static boolean detonate(AbstractVehicle carrier, LivingEntity shooter, RVP_WeaponData data,
                                     BooleanSupplier consumeOne, Runnable refundOne) {
         if (!(carrier.level() instanceof ServerLevel level) || carrier.isRemoved() || carrier.isDestroyed()
+                || org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(carrier)
                 || data.getWeaponKind() != RVP_EnumWeaponKind.BOMB || !data.getFireData().isSelfDestructVehicle()
                 || !data.getExplosionData().explode) return false;
         boolean auxiliary = RVP_LinkedUavStateTable.isDeployableUavInstance(carrier);

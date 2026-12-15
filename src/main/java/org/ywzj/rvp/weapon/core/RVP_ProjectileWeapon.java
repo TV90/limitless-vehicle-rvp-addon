@@ -105,6 +105,10 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
 
     @Override
     public boolean shoot(List<AimContext> aimContexts, LivingEntity shooter) {
+        // 调用 UAV 干扰状态：受干扰的部署式车载无人机无法使用武器（含自爆分支）。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(getVehicle())) {
+            return false;
+        }
         noteServerShootInvocation(aimContexts, shooter);
         if (!check(aimContexts, shooter)) {
             return false;
@@ -176,8 +180,9 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         burstVolleyShooter = shooter;
         this.lastShootTime = System.currentTimeMillis();
 
-        // 首发确实生成后才记录热量。
+        // 首发确实生成后才记录热量与动态散布。
         controller.recordHeatForShot();
+        RVP_WeaponSpreadManager.onShotFired(this);
 
         int burstCount = fire.getBurstCount();
         if (burstCount > 1) {
@@ -190,6 +195,10 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
 
     private boolean fireBurstVolleyShot() {
         if (burstVolleyAimContexts == null || burstVolleyShooter == null) {
+            return false;
+        }
+        // 连发续发不经过 VehicleFireEvent.Pre，须直接检查 UAV 干扰状态。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(getVehicle())) {
             return false;
         }
         // [RVP] 炮管损坏门控（2026-09-28）：canShootOnServer 只拦首发起，连发续发路径绕过它——
@@ -527,7 +536,7 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         for (int i = 0; i < totalProjectiles; i++) {
             RVP_BaseBullet projectile = RVP_ProjectileSpawner.spawn(
                     data, data.getWeaponKind(), entityType, getVehicle(), shooter, aim, lock,
-                    rootUnit, launchUnit, chargeScale, getBarrelDamageSpreadExtra(), true);
+                    rootUnit, launchUnit, chargeScale, getBarrelDamageSpreadExtra(), true, this);
             if (armPreselectVehicleId >= 0 && projectile != null) {
                 projectile.setPreselectedTarget(armPreselectVehicleId, armPreselectRadarIndex);
                 if (armPreselectPos != null) {
@@ -550,7 +559,8 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         int[][] gridCells = fire.getCanisterShape() == RVP_EnumSpreadShape.SQUARE
                 ? RVP_CanisterGridUtil.assignCells(pellets, fire.getCanisterDistribution())
                 : null;
-        float spread = data.getInaccuracy();
+        // 调用动态散布管理器：霰弹/多管弹幕的中心散布同样跟随连续射击膨胀与停火恢复
+        float spread = RVP_WeaponSpreadManager.effectiveSpread(this);
         float[] centerOffset = new float[]{0f, 0f};
         boolean spawned = false;
         for (int i = 0; i < total; i++) {

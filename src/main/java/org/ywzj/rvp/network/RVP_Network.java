@@ -60,7 +60,9 @@ public class RVP_Network {
     /** 协议 68 增加同机驾驶测试授权和与 UDP 共用序号的主路输入。 */
     /** 协议 70 用零端口和正时间戳签发独立增强 TCP 驾驶授权。 */
     /** 协议 71 追加 ATV 图鉴请求和服务端装订快照。 */
-    private static final String PROTOCOL = "71";
+    /** 协议 72 新增 APS 总开关请求与状态同步（本体雷达键联动 APS、反辐射 HUD 识别 APS 辐射源）。 */
+    /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
+    private static final String PROTOCOL = "73";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -491,7 +493,7 @@ public class RVP_Network {
                 .decoder(S2CSmallCaliberSound::decode)
                 .consumerMainThread(S2CSmallCaliberSound::handle)
                 .add();
-        // 注册独立载具声音消息，服务端仅发布位置与时间，客户端经安全桥播放已有音频。
+        // 保留旧远距音效消息编号，避免后续消息错位。
         CHANNEL.messageBuilder(S2CVehicleSound.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(S2CVehicleSound::encode)
                 .decoder(S2CVehicleSound::decode)
@@ -590,6 +592,23 @@ public class RVP_Network {
                 })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveSync(c.get().getNetworkManager(), m)).add();
         id = RVP_AtvPacket.register(id, org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess::acceptAtv);
+        // APS 总开关：客户端请求写入服务端整车状态，服务端向追踪玩家广播权威开关。
+        CHANNEL.messageBuilder(C2SApsPowerToggle.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(C2SApsPowerToggle::encode)
+                .decoder(C2SApsPowerToggle::decode)
+                .consumerMainThread(C2SApsPowerToggle::handle)
+                .add();
+        CHANNEL.messageBuilder(S2CApsPowerSync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CApsPowerSync::encode)
+                .decoder(S2CApsPowerSync::decode)
+                .consumerMainThread(S2CApsPowerSync::handle)
+                .add();
+        // 部署式车载无人机主动 ECM 干扰状态（剩余 tick 由客户端本地递减）。
+        CHANNEL.messageBuilder(S2CUavJamSync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CUavJamSync::encode)
+                .decoder(S2CUavJamSync::decode)
+                .consumerMainThread(S2CUavJamSync::handle)
+                .add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

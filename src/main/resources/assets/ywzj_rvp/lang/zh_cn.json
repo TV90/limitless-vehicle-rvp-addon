@@ -822,5 +822,6 @@
   "ui.rvp.optical.class.vehicle": "载具",
   "ui.rvp.optical.class.helicopter": "直升机",
   "ui.rvp.optical.class.aircraft": "固定翼",
-  "hud.ywzj_rvp.action.hitl_view": "弹头视角"
+  "hud.ywzj_rvp.action.hitl_view": "弹头视角",
+  "hud.ywzj_rvp.action.aps_toggle": "APS"
 }

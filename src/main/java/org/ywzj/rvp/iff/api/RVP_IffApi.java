@@ -75,6 +75,16 @@ public final class RVP_IffApi {
         return RVP_IffService.managedRelation(observer, target);
     }
 
+    /**
+     * 主动 ECM 是否可将目标部署式车载无人机判定为可干扰目标。
+     * 对局内优先使用已注册提供器的同局身份关系，局外走 RVP 独立队伍/炮手阵营规则，
+     * 与主动 ECM 运行时使用完全相同的判定（供 BFMC 等接入方复用）。
+     */
+    public static boolean canActiveEcmJamUav(@Nullable AbstractVehicle ecmVehicle, @Nullable Entity operator,
+                                             @Nullable AbstractVehicle uav) {
+        return org.ywzj.rvp.ecm.RVP_UavJamIff.canJam(ecmVehicle, operator, uav);
+    }
+
     public static RVP_EnumIffRelation relation(Entity observer, Entity target) {
         if (observer == null || target == null || observer.level() != target.level()) return RVP_EnumIffRelation.UNKNOWN;
         // 先查询对局身份，局外才解释原版队伍。

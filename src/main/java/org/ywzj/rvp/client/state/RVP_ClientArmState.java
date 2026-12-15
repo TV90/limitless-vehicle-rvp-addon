@@ -11,8 +11,12 @@ import org.ywzj.rvp.guidance.RVP_GuidancePhase;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.network.C2SSetArmPreselect;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.vehicle.BoneApsConfig;
+import org.ywzj.rvp.vehicle.BoneModuleType;
+import org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -126,7 +130,9 @@ public class RVP_ClientArmState {
 
         if (!contacts.isEmpty()) {
             int lockedIndex = -1;
-            if (lockedVehicleId >= 0 && lockedRadarIndex >= 0) {
+            // 调用统一可选中索引判定：预选辐射源可以是真实雷达(>=0)或 APS 伪辐射源(-2)
+            if (lockedVehicleId >= 0
+                    && AntiRadiationSeekerHelper.isSelectableEmitterIndex(lockedRadarIndex)) {
                 for (int i = 0; i < contacts.size(); i++) {
                     Contact c = contacts.get(i);
                     if (c.vehicleId() == lockedVehicleId && c.radarIndex() == lockedRadarIndex) {
@@ -235,10 +241,15 @@ public class RVP_ClientArmState {
             }
         }
 
+        // 先收集视场内的常规雷达辐射源（损坏或关闭的雷达不算辐射源）。
+        List<Contact> radarContacts = new ArrayList<>();
         for (AbstractVehicle vehicle : candidates) {
             for (PartUnit<?> partUnit : vehicle.getPartUnits()) {
                 if (!(partUnit instanceof RadarUnit radarUnit)) continue;
                 if (!radarUnit.isOn()) continue;
+                // 调用客户端骨骼模块状态：RADAR 模块失效视为雷达损坏，不再作为常规辐射源。
+                if (!RVP_ClientBoneModuleState.isModuleActive(
+                        vehicle.getId(), radarUnit.getId(), BoneModuleType.RADAR)) continue;
 
                 Vec3 radarPos = radarUnit.worldRadarPosition();
                 double distance = radarPos.distanceTo(seekerPos);
@@ -268,8 +279,37 @@ public class RVP_ClientArmState {
                 if (!visible) continue;
 
                 double score = AntiRadiationSeekerHelper.score(seekerPos, seekerLook, seekerFov, seekRange, radarPos, locked, lockedBonus);
-                out.add(new Contact(vehicle.getId(), radarUnit.getIndex(), radarPos, locked, score));
+                radarContacts.add(new Contact(vehicle.getId(), radarUnit.getIndex(), radarPos, locked, score));
             }
+        }
+        out.addAll(radarContacts);
+        // APS 是弱辐射：视场内出现任意常规雷达辐射源时只攻击常规雷达，不生成 APS 接触。
+        if (!radarContacts.isEmpty()) {
+            return;
+        }
+        // 无常规雷达源时扫描 APS 弱辐射源：整车开启、完好探测器覆盖本机、辐射源在视场与 20×探测半径内。
+        for (AbstractVehicle vehicle : candidates) {
+            // 调用客户端 APS 总开关镜像：关闭的 APS 不辐射、不显示。
+            if (!RVP_ClientApsPowerState.isEnabled(vehicle)) continue;
+            // 同目标雷达开机（即使当前扫描脉冲未扫到本机）时辐射源只显示雷达名称，不显示 APS。
+            if (RVP_ApsRadiationHelper.hasWorkingRadarOn(vehicle,
+                    bone -> RVP_ClientBoneModuleState.isModuleActive(
+                            vehicle.getId(), bone, BoneModuleType.RADAR))) continue;
+            // 调用本车 APS 配置：无 APS 配置的载具不生成 APS 辐射源。
+            Map<String, BoneApsConfig> devices =
+                    RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
+            if (devices == null || devices.isEmpty()) continue;
+            // 调用共享 APS 辐射几何：excludeVehicle 即本机（反辐射导引头所属载具/运载机）。
+            RVP_ApsRadiationHelper.ApsRadiationSource source = RVP_ApsRadiationHelper.resolveVisibleEmitter(
+                    vehicle, devices,
+                    bone -> RVP_ClientBoneModuleState.isModuleActive(
+                            vehicle.getId(), bone, BoneModuleType.APS),
+                    excludeVehicle, seekerPos, seekerLook, seekerFov, seekRange);
+            if (source == null) continue;
+            Vec3 apsPos = source.position();
+            double score = AntiRadiationSeekerHelper.score(
+                    seekerPos, seekerLook, seekerFov, seekRange, apsPos, false, lockedBonus);
+            out.add(new Contact(vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX, apsPos, false, score));
         }
     }
 

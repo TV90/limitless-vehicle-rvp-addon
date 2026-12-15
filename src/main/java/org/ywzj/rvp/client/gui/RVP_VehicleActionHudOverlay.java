@@ -11,6 +11,7 @@ import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.client.lead.RVP_MachinegunLeadSolver;
+import org.ywzj.rvp.client.state.RVP_ClientApsPowerState;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
 import org.ywzj.rvp.client.state.RVP_ClientAtv;
@@ -35,6 +36,7 @@ import org.ywzj.rvp.weapon.core.RVP_FocusLockSnapState;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.rvp.weapon.fuse.RVP_AirburstRangeStore;
 import org.ywzj.rvp.weapon.util.RVP_WeaponLeafResolver;
+import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
 import org.ywzj.vehicle.all.AllKeys;
 import org.ywzj.vehicle.custom.weapon.data.VehicleMissileWeaponData;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
@@ -60,7 +62,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             // HITL 复用已有锁点、切换和空爆图标，不覆盖美术资源。
             texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
             texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal"),
-            texture("radar_friendly_filter"), texture("focus_lock")};
+            texture("radar_friendly_filter"), texture("focus_lock"), texture("aps_toggle")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
@@ -68,7 +70,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             "gps_mark", "gps_single", "gps_multi", "gps_fast", "gps_radar", "airburst",
             "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
             "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock",
-            "laser_rangefinder", "vision_eodas", "radar_friendly_filter", "atv_models"};
+            "laser_rangefinder", "vision_eodas", "radar_friendly_filter", "atv_models", "aps_toggle"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -86,7 +88,9 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             RVP_Keys.HITL_REDESIGNATE, RVP_Keys.HITL_EXIT, RVP_Keys.HITL_EXIT, RVP_Keys.OPTICAL_MISSILE_VIEW,
             // TV 发射前锁定显示导引头键，弹上重新指定仍显示原人在回路键位。
             RVP_Keys.OPTICAL_MISSILE_VIEW, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_SEEKER,
-            AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER, AllKeys.TOGGLE_SEEKER};
+            AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER, AllKeys.TOGGLE_SEEKER,
+            // APS 总开关沿用本体雷达开关键（默认 3）。
+            AllKeys.TOGGLE_RADAR};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -246,6 +250,14 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
                     ? Phase.ACTIVE : Phase.READY, true, 0));
             cards = sortForDisplay(cards);
         }
+        // 调用 APS 整车设备判定：配置有 APS 的载具显示开关卡片，状态与雷达开关键联动。
+        if (RVP_ApsRuntimeManager.hasApsDevices(vehicle)) {
+            cards = new ArrayList<>(cards);
+            // 调用客户端 APS 开关镜像：开启常亮，关闭回到待命外观但保留按键提示。
+            cards.add(new Card(Action.APS_TOGGLE, RVP_ClientApsPowerState.isEnabled(vehicle)
+                    ? Phase.ACTIVE : Phase.READY, true, 0));
+            cards = sortForDisplay(cards);
+        }
         drawBoundRow(graphics, cards);
     }
 
@@ -381,6 +393,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             case "hitl_view" -> chinese ? "弹头视角" : "Missile view";
             case "optical_exit" -> chinese ? "退出视角" : "Exit view";
             case "atv_models" -> chinese ? "图像装订" : "Models";
+            case "aps_toggle" -> "APS";
             case "optical_lock" -> chinese ? "锁定目标" : "Lock target";
             default -> null;
         };

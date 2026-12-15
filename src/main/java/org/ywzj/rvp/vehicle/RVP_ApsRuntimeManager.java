@@ -16,6 +16,7 @@ import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
+import org.ywzj.rvp.network.S2CApsPowerSync;
 import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi;
 import org.ywzj.rvp.supply.api.RVP_VehicleSupplyApi.Reason;
 import org.ywzj.rvp.util.RVP_RadarContactHelper;
@@ -70,6 +71,8 @@ public final class RVP_ApsRuntimeManager {
         /** 上次同步的累计进度。 */ int lastHudReloadProgress = -1;
         /** 暂停原因独立于进度变化，不持久化跨局许可。 */ Reason lastHudReason;
         /** 上次发送禁用快照的世界刻。 */ long lastDisabledSyncTick = Long.MIN_VALUE;
+        /** 整车 APS 总开关（默认开启）；关闭后所有探测器不扫描、不拦截且不对外辐射。 */
+        boolean enabled = true;
     }
 
     /** APS 全部失效时禁用 HUD 推送节流（tick）。 */
@@ -101,6 +104,8 @@ public final class RVP_ApsRuntimeManager {
         state.reloadProgress = Math.max(0, saved[1]);
         state.cooldownRemaining = Math.max(0, saved[2]);
         state.animationCursor = Math.max(0, saved[3]);
+        // 旧存档（4 项）没有开关位，默认恢复为开启；新存档第 5 项 0=关闭、1=开启。
+        state.enabled = saved.length <= 4 || saved[4] != 0;
         state.initialized = true;
     }
 
@@ -112,11 +117,89 @@ public final class RVP_ApsRuntimeManager {
                     state.ammoCurrent,
                     state.reloadProgress,
                     state.cooldownRemaining,
-                    state.animationCursor
+                    state.animationCursor,
+                    state.enabled ? 1 : 0
             });
         } else {
             RVP_ApsStateSavedData.get(level).writeEntry(vehicle.getUUID(), null);
         }
+    }
+
+    /* ==================== 整车开关（全部探测器统一） ==================== */
+
+    /** 载具是否配置了至少一个启用的 APS 探测器（不区分完好状态）。 */
+    public static boolean hasApsDevices(AbstractVehicle vehicle) {
+        if (vehicle == null) {
+            return false;
+        }
+        Map<String, BoneApsConfig> devices = RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
+        return devices != null && !devices.isEmpty();
+    }
+
+    /** 服务端权威 APS 总开关；状态尚未创建的新载具默认开启。 */
+    public static boolean isEnabled(AbstractVehicle vehicle) {
+        if (vehicle == null) {
+            return false;
+        }
+        ApsState state = STATES.get(vehicle.getUUID());
+        return state == null || state.enabled;
+    }
+
+    /** 是否存在至少一个完好的 APS 探测器（骨块未被击毁）。 */
+    public static boolean hasIntactApsModule(AbstractVehicle vehicle) {
+        if (vehicle == null) {
+            return false;
+        }
+        Map<String, BoneApsConfig> devices = RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
+        if (devices == null || devices.isEmpty()) {
+            return false;
+        }
+        for (String boneName : devices.keySet()) {
+            // 调用骨骼模块失效表：APS 模块未失效即该侧探测器完好。
+            if (RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), boneName, BoneModuleType.APS)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** APS 是否正在对外辐射：载具存活、开关开启且至少一个探测器完好。 */
+    public static boolean hasEmittingAps(AbstractVehicle vehicle) {
+        return vehicle != null && !vehicle.isRemoved() && !vehicle.isDestroyed()
+                && isEnabled(vehicle) && hasIntactApsModule(vehicle);
+    }
+
+    /**
+     * 设置整车 APS 总开关（全部探测器同一时刻开或关）。
+     * 关闭时清空待处理拦截目标并广播状态；服务端权威入口。
+     */
+    public static void setEnabled(AbstractVehicle vehicle, boolean enabled) {
+        if (vehicle == null || vehicle.level().isClientSide() || !hasApsDevices(vehicle)) {
+            return;
+        }
+        ApsState state = getOrCreate(vehicle.getUUID());
+        if (state.enabled == enabled) {
+            return;
+        }
+        state.enabled = enabled;
+        if (!enabled) {
+            // 关闭瞬间撤销延迟中的拦截，避免残余待处理目标继续出弹。
+            clearPendingTarget(state);
+        }
+        // 同步给所有追踪该载具的客户端（反辐射 HUD 需要知道 APS 是否辐射）。
+        RVP_Network.CHANNEL.send(
+                PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> vehicle),
+                new S2CApsPowerSync(vehicle.getId(), enabled));
+    }
+
+    /** 玩家开始追踪载具时补发一次当前总开关，避免关闭态的既有载具首次接触显示错误。 */
+    public static void sendPowerSync(AbstractVehicle vehicle, ServerPlayer player) {
+        if (vehicle == null || player == null || !hasApsDevices(vehicle)) {
+            return;
+        }
+        RVP_Network.CHANNEL.send(
+                PacketDistributor.PLAYER.with(() -> player),
+                new S2CApsPowerSync(vehicle.getId(), isEnabled(vehicle)));
     }
 
     /* ==================== 服务端 tick（替代原 mixin rvp$tickAps） ==================== */
@@ -147,6 +230,11 @@ public final class RVP_ApsRuntimeManager {
         Reason reason = tickReload(vehicle, state, config);
         maybeSyncHud(vehicle, state, config, reason);
 
+        // 整车 APS 关闭：立即清空待处理目标，不扫描、不发射拦截弹；装填/冷却/HUD 保持原节奏。
+        if (!state.enabled) {
+            clearPendingTarget(state);
+            return;
+        }
         if (state.ammoCurrent <= 0 || !vehicle.hasPower()) {
             clearPendingTarget(state);
             return;

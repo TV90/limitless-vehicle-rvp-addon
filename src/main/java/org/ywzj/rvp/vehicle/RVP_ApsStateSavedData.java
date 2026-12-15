@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * APS（主动防护系统）弹药/冷却/动画游标的独立存档（挂在主世界 SavedData 上）。
+ * APS（主动防护系统）弹药/冷却/动画游标/整车开关的独立存档（挂在主世界 SavedData 上）。
  *
  * <p>载具自身 NBT（{@code addAdditionalSaveData}）无法注入（无 mixin），因此把
  * {@code UUID → APS 状态} 存到独立存档：载具加入世界时恢复进
@@ -29,6 +29,8 @@ public class RVP_ApsStateSavedData extends SavedData {
     private static final String KEY_RELOAD = "reload";
     private static final String KEY_COOLDOWN = "cooldown";
     private static final String KEY_CURSOR = "cursor";
+    /** 整车 APS 总开关（true=开启）；旧存档缺省视为开启。 */
+    private static final String KEY_ENABLED = "enabled";
 
     private final Map<UUID, int[]> states = new HashMap<>();
 
@@ -50,7 +52,9 @@ public class RVP_ApsStateSavedData extends SavedData {
             int reload = Math.max(0, entry.getInt(KEY_RELOAD));
             int cooldown = Math.max(0, entry.getInt(KEY_COOLDOWN));
             int cursor = Math.max(0, entry.getInt(KEY_CURSOR));
-            data.states.put(uuid, new int[]{ammo, reload, cooldown, cursor});
+            // 旧存档没有 enabled 键，默认恢复为开启。
+            int enabled = entry.contains(KEY_ENABLED) ? (entry.getBoolean(KEY_ENABLED) ? 1 : 0) : 1;
+            data.states.put(uuid, new int[]{ammo, reload, cooldown, cursor, enabled});
         }
         return data;
     }
@@ -66,6 +70,7 @@ public class RVP_ApsStateSavedData extends SavedData {
             e.putInt(KEY_RELOAD, v[1]);
             e.putInt(KEY_COOLDOWN, v[2]);
             e.putInt(KEY_CURSOR, v[3]);
+            e.putBoolean(KEY_ENABLED, v.length <= 4 || v[4] != 0);
             entries.add(e);
         }
         tag.put(KEY_ENTRIES, entries);

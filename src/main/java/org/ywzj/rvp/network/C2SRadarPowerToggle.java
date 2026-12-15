@@ -59,6 +59,12 @@ public class C2SRadarPowerToggle {
                     if (radarUnit.isOn() != msg.on) {
                         radarUnit.toggle(msg.on);
                     }
+                    // 服务端权威开关同步给全部追踪客户端：反辐射导引头需按目标雷达开关状态
+                    // 决定显示雷达名称还是改显示 APS 名称（其它客户端镜像的雷达 on 不会自动更新）。
+                    org.ywzj.rvp.network.RVP_Network.CHANNEL.send(
+                            net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> vehicle),
+                            new org.ywzj.rvp.network.S2CRadarPowerSync(
+                                    vehicle.getId(), radarUnit.getId(), radarUnit.isOn()));
                     return;
                 }
             }

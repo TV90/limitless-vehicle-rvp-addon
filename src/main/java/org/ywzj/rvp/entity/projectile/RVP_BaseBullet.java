@@ -4242,22 +4242,22 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     /**
-     * ARM 导弹近炸引信只对有活跃雷达的目标生效。
-     * 检查目标实体是否为载具且拥有至少一个开启的雷达单元。
+     * ARM 导弹近炸引信只对仍有活跃辐射源的目标生效。
+     * 辐射源包括：开机且雷达骨完好的常规雷达，或开启且至少有一个完好探测器的 APS。
      */
     private static boolean hasActiveRadar(Entity entity) {
-        if (!(entity instanceof AbstractVehicle vehicle)) {
-            return false;
-        }
-        if (vehicle.isDestroyed()) {
+        if (!(entity instanceof AbstractVehicle vehicle) || vehicle.isDestroyed()) {
             return false;
         }
         for (PartUnit<?> part : vehicle.getPartUnits()) {
-            if (part instanceof RadarUnit radar && radar.isOn()) {
+            if (part instanceof RadarUnit radar && radar.isOn()
+                    && org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable.isModuleActive(
+                            vehicle.getUUID(), radar.getId(), org.ywzj.rvp.vehicle.BoneModuleType.RADAR)) {
                 return true;
             }
         }
-        return false;
+        // 调用 APS 运行时辐射状态：APS 开启且存在完好探测器时，同样属于可被反辐射近炸命中的辐射源。
+        return org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager.hasEmittingAps(vehicle);
     }
 
     protected void tickSubmunition() {

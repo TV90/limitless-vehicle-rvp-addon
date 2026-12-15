@@ -36,6 +36,10 @@ public class RVP_LaserWeapon extends RVP_WeaponBase {
 
     @Override
     public boolean shoot(List<AimContext> aimContexts, LivingEntity shooter) {
+        // 调用 UAV 干扰状态：受干扰的部署式车载无人机无法使用武器。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(getVehicle())) {
+            return false;
+        }
         noteServerShootInvocation(aimContexts, shooter);
         if (!check(aimContexts, shooter)) {
             return false;

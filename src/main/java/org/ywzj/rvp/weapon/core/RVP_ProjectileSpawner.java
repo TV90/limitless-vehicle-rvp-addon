@@ -86,10 +86,22 @@ public final class RVP_ProjectileSpawner {
                                        AbstractVehicle vehicle, LivingEntity shooter, AimContext aim,
                                        Entity lockTarget, WeaponUnit weaponUnit, WeaponUnit launchUnit,
                                        float powerScale, float extraSpread, boolean includeFireSpread) {
+        return spawn(data, kind, entityType, vehicle, shooter, aim, lockTarget, weaponUnit, launchUnit,
+                powerScale, extraSpread, includeFireSpread, null);
+    }
+
+    /** 携带发射武器实例的重载：机枪类据此读取动态散布状态，其他武器忽略该参数。 */
+    public static RVP_BaseBullet spawn(RVP_WeaponData data, RVP_EnumWeaponKind kind,
+                                       Supplier<EntityType<? extends Projectile>> entityType,
+                                       AbstractVehicle vehicle, LivingEntity shooter, AimContext aim,
+                                       Entity lockTarget, WeaponUnit weaponUnit, WeaponUnit launchUnit,
+                                       float powerScale, float extraSpread, boolean includeFireSpread,
+                                       @Nullable RVP_WeaponBase sourceWeapon) {
         if (!(vehicle.level() instanceof ServerLevel level)) {
             return null;
         }
-        float spread = Math.max(includeFireSpread ? data.getInaccuracy() : 0f, 0f) + Math.max(extraSpread, 0f);
+        float fireSpread = includeFireSpread ? resolveFireSpread(data, kind, sourceWeapon) : 0f;
+        float spread = Math.max(fireSpread, 0f) + Math.max(extraSpread, 0f);
         float xRot = aim.direction.x + randomSpread(level, spread);
         float yRot = aim.direction.y + randomSpread(level, spread);
         Vec3 direction = VectorUtil.rotToVec(xRot, yRot).normalize();
@@ -335,6 +347,16 @@ public final class RVP_ProjectileSpawner {
         return kind == RVP_EnumWeaponKind.MISSILE
                 ? new LegacyDesignatedTarget(RVP_AimContexts.impactPoint(aim), false)
                 : LegacyDesignatedTarget.NONE;
+    }
+
+    /** 基础发射散布：机枪类按动态散布当前比例取值，其余武器沿用数据配置的固定散布。 */
+    private static float resolveFireSpread(RVP_WeaponData data, RVP_EnumWeaponKind kind,
+                                           @Nullable RVP_WeaponBase sourceWeapon) {
+        if (kind == RVP_EnumWeaponKind.MACHINEGUN && sourceWeapon != null) {
+            // 调用本项目动态散布管理：按该武器连续射击累积/停火恢复后的当前散布出弹。
+            return RVP_WeaponSpreadManager.effectiveSpread(sourceWeapon);
+        }
+        return data.getInaccuracy();
     }
 
     private static float randomSpread(Level level, float spread) {

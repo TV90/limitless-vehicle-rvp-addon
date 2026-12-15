@@ -65,7 +65,9 @@ public final class RVP_VehicleActionHudModel {
         LASER_RANGEFINDER,
         VISION_EODAS,
         RADAR_FRIENDLY_FILTER,
-        ATV_MODELS
+        ATV_MODELS,
+        /** APS 总开关（沿用本体雷达开关键）。 */
+        APS_TOGGLE
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
@@ -185,6 +187,7 @@ public final class RVP_VehicleActionHudModel {
             case DEPLOY -> 40;
             case SWITCH -> 50;
             case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF -> 60;
+            case APS_TOGGLE -> 65;
             case GPS_MARK, GPS_SINGLE, GPS_MULTI, GPS_FAST, GPS_RADAR -> 70;
             case AIRBURST -> 80;
             case VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS -> 90;

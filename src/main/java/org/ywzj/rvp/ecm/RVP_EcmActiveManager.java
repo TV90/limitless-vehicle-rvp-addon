@@ -136,6 +136,11 @@ public final class RVP_EcmActiveManager {
      * @return 是否成功触发（冷却中或无配置则 false）
      */
     public static boolean tryFireForVehicle(AbstractVehicle vehicle) {
+        return tryFireForVehicle(vehicle, null);
+    }
+
+    /** Gunner 自动释放入口：operator 为实际炮手，供无人机干扰敌我识别区分同阵营阵营。 */
+    public static boolean tryFireForVehicle(AbstractVehicle vehicle, @Nullable Entity operator) {
         if (vehicle == null || !vehicle.isAlive() || !(vehicle.level() instanceof ServerLevel serverLevel)) {
             return false;
         }
@@ -154,6 +159,8 @@ public final class RVP_EcmActiveManager {
                 RVP_Sounds.ECM_JAMMER.get(), SoundSource.NEUTRAL, 1.0F, 1.0F);
         spawnDecoys(serverLevel, vehicle, config);
         syncHud(vehicle, config, state);
+        // 调用 UAV 干扰管理器：释放瞬间对 20 米球内敌对部署式子车施加默认 5 秒干扰。
+        RVP_UavJamManager.jamNearbyUavs(vehicle, operator != null ? operator : vehicle.getDriver(), config);
         return true;
     }
 
@@ -199,6 +206,8 @@ public final class RVP_EcmActiveManager {
 
         // 立即同步 HUD
         syncHud(vehicle, config, state);
+        // 调用 UAV 干扰管理器：手动释放同样对 20 米球内敌对部署式子车施加干扰。
+        RVP_UavJamManager.jamNearbyUavs(vehicle, player, config);
     }
 
     @SubscribeEvent
@@ -263,6 +272,10 @@ public final class RVP_EcmActiveManager {
                     System.out.println(sb);
                 }
                 tickActiveJamming(level, activeInfos);
+                // 主动 ECM 持续期间继续覆盖 20 米球内新进入的部署式车载无人机；已干扰目标不续期。
+                for (ActiveInfo ai : activeInfos) {
+                    RVP_UavJamManager.jamNearbyUavs(ai.vehicle(), ai.vehicle().getDriver(), ai.config());
+                }
                 // P4：载具干扰（雷达脱锁）与 RWR 伪造
                 tickVehicleJamming(level, activeInfos, vehicles);
                 // RWR 伪造每 4 tick（200ms）一次：本体 WarningReceiver 的告警 500ms 即过期，

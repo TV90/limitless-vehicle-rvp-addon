@@ -43,7 +43,7 @@ public final class RVP_GunnerActionIntentExecutor implements RVP_IGunnerIntentEx
             case RVP_COUNTERMEASURE -> intent.countermeasureType() == null
                     ? RVP_GunnerActionResult.INVALID
                     : actions.defense().fireCountermeasure(context.vehicle(), intent.countermeasureType());
-            case ACTIVE_ECM -> actions.defense().fireActiveEcm(context.vehicle());
+            case ACTIVE_ECM -> actions.defense().fireActiveEcm(context.vehicle(), context.gunner());
             case LOCAL_RADAR -> actions.radar().maintainLocalLock(
                     context.vehicle(), context.weaponUnit(), intent.target(), context.observations());
             case EXTERNAL_RADAR -> actions.radar().maintainExternalLock(

@@ -72,7 +72,9 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
                             projectile.getShooterVehicle(),
                             projectile.getFlightTickCount(),
                             projectile.getRadiationPulseTickMap(),
-                            context.active().radiationPulseMemoryTick()
+                            context.active().radiationPulseMemoryTick(),
+                            // 调用本体/本项目反辐射运载机：APS 弱辐射要求运载机位于 APS 探测锥与距离内
+                            projectile.getShooterVehicle()
                     );
             best = selectEmitter(projectile, emitters, fov, range, context.active().armLockedEmitterBonus(), exclusive);
         }
@@ -89,9 +91,10 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
             projectile.rememberGuidancePos(aimPoint);
             // [RVP] 目的：咬住预选雷达时刷新"预选最后已知位置"，供独占窗口内预选不可见时追踪；
             // ECM 伪脉冲（radarIndex=-1）与其它源不更新，防污染
+            // 调用本项目预选匹配：ECM(-1) 通配，APS(-2) 与真实雷达索引精确匹配
             if (best.vehicleId() == projectile.getPreselectedVehicleId()
-                    && (projectile.getPreselectedRadarIndex() < 0
-                        || best.radarIndex() == projectile.getPreselectedRadarIndex())) {
+                    && AntiRadiationSeekerHelper.matchesPreselectedRadar(
+                            best.radarIndex(), projectile.getPreselectedRadarIndex())) {
                 projectile.setArmPreselectLastPos(aimPoint);
             }
             return RVP_GuidanceIntent.point(aimPoint, false, 1.0, RVP_EnumGuidanceType.ARM);
@@ -144,9 +147,8 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
      * <p>无近炸的 ARM（{@code proximity_radius <= 0}）改锁目标**最大机体 OBB** 中心
      * （{@link org.ywzj.rvp.util.RVP_AimPointResolver#resolveLargestObbCenter}）：这类弹
      * 只有直击一条命中路径，瞄雷达骨会因末段偏差从车体上方掠过；有近炸的 ARM 维持锁雷达骨。</p>
-     * <p>回退：ECM 伪脉冲（radarUnit=null，radarIndex=-1）无真实雷达骨 / 目标车不可用 /
-     * 雷达骨无 OBB 配置 → 维持现状雷达 pivot（{@code emitter.position()} =
-     * worldRadarPosition）。</p>
+     * <p>回退：ECM/APS 伪脉冲（radarUnit=null，radarIndex=-1/-2）无真实雷达骨 / 目标车不可用 /
+     * 雷达骨无 OBB 配置 → 维持辐射源位置（{@code emitter.position()}；APS 为命中的探测传感器原点）。</p>
      */
     private static Vec3 resolveEmitterAimPoint(RVP_BaseBullet projectile,
                                                AntiRadiationSeekerHelper.AntiRadiationEmitter emitter) {
@@ -203,6 +205,10 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
         AntiRadiationSeekerHelper.AntiRadiationEmitter priorityBest = null;
         double priorityBestScore = Double.MAX_VALUE;
         for (AntiRadiationSeekerHelper.AntiRadiationEmitter emitter : emitters) {
+            // APS 弱辐射不参与 ECM 伪脉冲优先窗口，避免同车 APS 抢占主动干扰机诱饵。
+            if (org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper.isEmitterIndex(emitter.radarIndex())) {
+                continue;
+            }
             if (!org.ywzj.rvp.ecm.RVP_EcmActiveManager.isInArmPriority(emitter.vehicleId())) {
                 continue;
             }
@@ -239,16 +245,26 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
         int preselectedRadar = projectile.getPreselectedRadarIndex();
         if (preselectedVehicle >= 0) {
             for (AntiRadiationSeekerHelper.AntiRadiationEmitter emitter : emitters) {
+                // 调用本项目预选匹配：APS(-2) 必须精确匹配，避免同车雷达与 APS 互相冒充
                 if (emitter.vehicleId() == preselectedVehicle
-                        && (preselectedRadar < 0 || emitter.radarIndex() == preselectedRadar)) {
+                        && AntiRadiationSeekerHelper.matchesPreselectedRadar(emitter.radarIndex(), preselectedRadar)) {
                     return emitter;
                 }
             }
         }
 
+        // APS 弱辐射预选时若视场内出现常规雷达辐射源，允许立刻改选常规雷达（不被独占窗口拦回最后位置）。
+        boolean preselectAps = org.ywzj.rvp.vehicle.RVP_ApsRadiationHelper.isEmitterIndex(preselectedRadar);
+        boolean hasRegularRadar = false;
+        for (AntiRadiationSeekerHelper.AntiRadiationEmitter emitter : emitters) {
+            if (emitter.radarIndex() >= 0) {
+                hasRegularRadar = true;
+                break;
+            }
+        }
         // [RVP] 独占窗口内：预选不在可见名单时不改选其它辐射源（返回 null，
-        // 由 evaluate 的预选追踪分支接管，朝预选最后已知位置飞）
-        if (exclusive) {
+        // 由 evaluate 的预选追踪分支接管，朝预选最后已知位置飞）；APS 预选遇常规雷达除外。
+        if (exclusive && !(preselectAps && hasRegularRadar)) {
             return null;
         }
 

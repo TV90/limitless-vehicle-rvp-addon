@@ -69,6 +69,11 @@ public final class RVP_GunnerMovementActions {
         if (!isDriver(vehicle, gunner)) {
             return RVP_GunnerActionResult.NOT_DRIVER;
         }
+        // 调用 UAV 干扰状态：受干扰的部署式车载无人机拒绝运动响应。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) {
+            vehicle.controlUnit.reset();
+            return RVP_GunnerActionResult.GATED;
+        }
         if (RVP_GunnerFlightAdapter.enabled(gunner, vehicle) && vehicle instanceof FixedWingVehicle fixedWing) {
             // 调用业务适配器仅发布仲裁胜出的目标；旧停车/其他移动候选不得覆盖公共执行器。
             return command.flightDirective == null ? RVP_GunnerActionResult.GATED

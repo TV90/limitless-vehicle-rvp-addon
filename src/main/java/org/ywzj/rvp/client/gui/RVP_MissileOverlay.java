@@ -253,7 +253,9 @@ public class RVP_MissileOverlay implements IGuiOverlay {
         // 同款插值瞄准点（weaponHitPos / weaponHitPosO 投影）
         int lockedVehicleId = RVP_ClientArmState.getInstance().getLockedVehicleId();
         int lockedRadarIndex = RVP_ClientArmState.getInstance().getLockedRadarIndex();
-        boolean preselectLocked = lockedVehicleId >= 0 && lockedRadarIndex >= 0;
+        // 调用统一可选中辐射源索引判定：APS 伪辐射源(-2)与真实雷达(>=0)都算已预选锁定
+        boolean preselectLocked = lockedVehicleId >= 0
+                && org.ywzj.rvp.weapon.AntiRadiationSeekerHelper.isSelectableEmitterIndex(lockedRadarIndex);
         if (!preselectLocked) {
             Vec3 weaponHitPos = weaponUnit.weaponHitPos;
             Vec3 weaponHitPosO = weaponUnit.weaponHitPosO;

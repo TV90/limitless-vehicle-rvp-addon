@@ -51,11 +51,17 @@ public final class RVP_GunnerDefenseActions {
 
     /** 尝试触发载具主动 ECM，并保留底层真实成功结果。 */
     public RVP_GunnerActionResult fireActiveEcm(AbstractVehicle vehicle) {
+        return fireActiveEcm(vehicle, null);
+    }
+
+    /** Gunner 自动触发主动 ECM：传入实际炮手供无人机干扰敌我识别使用。 */
+    public RVP_GunnerActionResult fireActiveEcm(AbstractVehicle vehicle,
+                                                 @org.jetbrains.annotations.Nullable org.ywzj.rvp.entity.gunner.GunnerEntity gunner) {
         if (vehicle == null || vehicle.level().isClientSide() || !vehicle.isAlive()) {
             return RVP_GunnerActionResult.INVALID;
         }
         // 调用 RVP 主动 ECM 管理器，由其校验骨模块、持续时间和冷却。
-        return RVP_EcmActiveManager.tryFireForVehicle(vehicle)
+        return RVP_EcmActiveManager.tryFireForVehicle(vehicle, gunner)
                 ? RVP_GunnerActionResult.EXECUTED : RVP_GunnerActionResult.GATED;
     }
 }

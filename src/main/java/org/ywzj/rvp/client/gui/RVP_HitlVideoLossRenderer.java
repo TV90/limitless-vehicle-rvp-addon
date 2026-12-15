@@ -30,6 +30,8 @@ import java.io.IOException;
 public final class RVP_HitlVideoLossRenderer {
     /** 由 Minecraft 着色器重载管理释放和替换，不分配整屏 CPU 图像或动态纹理。 */
     private static ShaderInstance snowShader;
+    /** 无人机干扰轻量雪花着色器：与 TV 雪花同源噪声，透明度和边框不同。 */
+    private static ShaderInstance uavSnowShader;
 
     /** 噪点独立随机源，遮挡和终结效果共用，不消耗世界随机数。 */
     private static final net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create();
@@ -46,13 +48,17 @@ public final class RVP_HitlVideoLossRenderer {
 
     @SubscribeEvent
     public static void registerShader(RegisterShadersEvent event) throws IOException {
-        // 资源包可省略新雪花描述，省略时继续使用原有噪点纹理。
-        if (event.getResourceProvider().getResource(RVP_MOD.modLocation("shaders/core/tv_snow.json")).isEmpty()) {
-            snowShader = null;
-            return;
+        // 资源包可省略雪花描述，省略时继续使用原有噪点纹理。
+        snowShader = null;
+        uavSnowShader = null;
+        if (event.getResourceProvider().getResource(RVP_MOD.modLocation("shaders/core/tv_snow.json")).isPresent()) {
+            event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("tv_snow"),
+                    DefaultVertexFormat.POSITION_TEX), shader -> snowShader = shader);
         }
-        event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("tv_snow"),
-                DefaultVertexFormat.POSITION_TEX), shader -> snowShader = shader);
+        if (event.getResourceProvider().getResource(RVP_MOD.modLocation("shaders/core/uav_snow.json")).isPresent()) {
+            event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("uav_snow"),
+                    DefaultVertexFormat.POSITION_TEX), shader -> uavSnowShader = shader);
+        }
     }
 
     /** 无效视频不保留飞行读数；继续沿用原有失图文字和终结时长。 */
@@ -72,12 +78,30 @@ public final class RVP_HitlVideoLossRenderer {
             drawFallbackSnow(graphics, opacity);
             return;
         }
+        drawShaderSnow(graphics, snowShader, opacity);
+    }
+
+    /**
+     * 无人机干扰画面的轻量雪花：复用 TV 雪花的程序化噪声着色器，但由 uav_snow 降低透明度并去掉 CRT 黑框。
+     *
+     * @return 着色器不可用时返回 false，由调用方回退旧噪点纹理
+     */
+    public static boolean drawUavSnow(GuiGraphics graphics, float opacity) {
+        if (graphics.guiWidth() <= 0 || graphics.guiHeight() <= 0 || uavSnowShader == null) {
+            return false;
+        }
+        drawShaderSnow(graphics, uavSnowShader, opacity);
+        return true;
+    }
+
+    /** 共用的全屏着色器雪花绘制与 GL 状态保护。 */
+    private static void drawShaderSnow(GuiGraphics graphics, ShaderInstance shader, float opacity) {
         try (var performance = RVP_RenderPerformance.gui(RVP_RenderStage.VIDEO_SNOW, graphics)) {
             graphics.flush();
             var main = Minecraft.getInstance().getMainRenderTarget();
-            snowShader.getUniform("Time").set((System.nanoTime() % 120_000_000_000L) / 1.0e9F);
-            snowShader.getUniform("Resolution").set((float) main.viewWidth, (float) main.viewHeight);
-            snowShader.getUniform("Opacity").set(opacity);
+            shader.getUniform("Time").set((System.nanoTime() % 120_000_000_000L) / 1.0e9F);
+            shader.getUniform("Resolution").set((float) main.viewWidth, (float) main.viewHeight);
+            shader.getUniform("Opacity").set(opacity);
             boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
             boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
             int sourceRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
@@ -93,7 +117,7 @@ public final class RVP_HitlVideoLossRenderer {
             try {
                 RVP_GlStateSync.restoreBlend(true, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
                         GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
-                RenderSystem.setShader(() -> snowShader);
+                RenderSystem.setShader(() -> shader);
                 var pose = graphics.pose().last().pose();
                 var buffer = Tesselator.getInstance().getBuilder();
                 buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);

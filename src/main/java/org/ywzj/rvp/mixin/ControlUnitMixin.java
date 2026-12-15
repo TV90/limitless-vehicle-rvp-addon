@@ -48,6 +48,13 @@ public abstract class ControlUnitMixin {
         if (vehicle.controlUnit.getOperator() != ctx.getSender()) {
             return;
         }
+        // 调用 UAV 干扰状态：干扰期间部署式车载无人机拒绝运动与功能输入，并清空已锁存输入。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) {
+            vehicle.controlUnit.reset();
+            ctx.setPacketHandled(true);
+            ci.cancel();
+            return;
+        }
         // 守卫（2026-10-07 修复：此条件曾写反导致全载具运动包被 cancel）：非盘旋且非着舰/接管
         // → return 放行原方法（正常写入运动输入）；盘旋中 或 直升机着舰/接管流程中 → 落到下方
         // 屏蔽段（保留 functional 武器操作，吞运动输入）

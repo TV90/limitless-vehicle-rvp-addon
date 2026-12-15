@@ -202,6 +202,11 @@ public final class RVP_FlightTickService {
             MinecraftServer currentServer = server.get();
             FixedWingVehicle current = vehicle.get();
             if (currentServer == null || current == null || !lease.valid()) { close(); return; }
+            // 调用 UAV 干扰状态：受干扰的部署式子车不接收自动飞行控制输出。
+            if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(current)) {
+                current.controlUnit.reset();
+                return;
+            }
             long tick = currentServer.getTickCount();
             RVP_FlightRequest request = lease.request(tick);
             if (!lease.current()) { execution.waiting(request, tick); return; }

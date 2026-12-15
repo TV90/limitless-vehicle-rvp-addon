@@ -370,7 +370,9 @@ public final class GunnerWeaponSuitability {
                         root.getVehicle(),
                         root.getVehicle().tickCount,
                         pulseTicks,
-                        pulseMemoryTick
+                        pulseMemoryTick,
+                        // 调用反辐射运载机参数：APS 弱辐射要求载机处于 APS 探测锥与距离内
+                        root.getVehicle()
                 );
         AntiRadiationSeekerHelper.AntiRadiationEmitter best = null;
         double bestScore = Double.MAX_VALUE;

@@ -80,6 +80,11 @@ public final class RVP_UavLoiterTickService {
                 RVP_UavLoiterManager.persist(uav);
                 continue;
             }
+            // 调用 UAV 干扰状态：干扰期间暂停盘旋制导并清输入，计划保留到干扰结束后继续。
+            if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(uav)) {
+                uav.controlUnit.reset();
+                continue;
+            }
             if (RVP_UavFlightOptions.USE_SHARED_FIXED_WING_FLIGHT && uav instanceof FixedWingVehicle) {
                 // 新固定翼由公共START入口先准备再执行，原路径只保留已有客户端同步。
                 continue;
@@ -153,6 +158,15 @@ public final class RVP_UavLoiterTickService {
         if (!(resolved instanceof FixedWingVehicle vehicle)) {
             if (state.sharedFlightSession != null) state.sharedFlightSession.close();
             state.sharedFlightSession = null;
+            return;
+        }
+        // 调用 UAV 干扰状态：受干扰的部署式子车释放公共飞行会话，干扰结束后再按计划重建。
+        if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) {
+            if (state.sharedFlightSession != null) {
+                state.sharedFlightSession.close();
+                state.sharedFlightSession = null;
+            }
+            vehicle.controlUnit.reset();
             return;
         }
         // Gunner司机拥有自己的驾驶业务；停用自动计划但保留几何信息，避免两个旧/新写入者争抢。

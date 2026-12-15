@@ -191,7 +191,8 @@ public final class RVP_EcmIff {
     }
 
     /** 比较实际操作手，友方 AI 与玩家双向互认。 */
-    private static boolean areOperatorsFriendly(@Nullable Entity a, @Nullable Entity b) {
+    /** 判断两个操作者/乘员是否互为友方：同队玩家、同固定阵营 gunner、炮手与友方放置者。 */
+    public static boolean areOperatorsFriendly(@Nullable Entity a, @Nullable Entity b) {
         if (a == null || b == null) {
             return false;
         }
@@ -206,7 +207,7 @@ public final class RVP_EcmIff {
     }
 
     /** 固定阵营沿用互认，TEAM 的关系由双方实际队伍判定。 */
-    private static boolean sameFixedFaction(GunnerEntity first, GunnerEntity second) {
+    public static boolean sameFixedFaction(GunnerEntity first, GunnerEntity second) {
         RVP_EnumGunnerFaction faction = first.getProfileFaction();
         return faction != RVP_EnumGunnerFaction.TEAM && faction == second.getProfileFaction();
     }

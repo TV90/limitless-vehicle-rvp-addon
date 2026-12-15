@@ -96,18 +96,6 @@ public final class RVP_ClientCameraRelativeFireSound {
         // 仅本地玩家驾驶本车机枪开镜射击时，按座舱听距将声源居中。
         boolean center = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE
                 && RVP_ClientMachineGunFireSound.canCenterScopeShot(event);
-        // 调用 display 播放入口，沿用资源包声明的样本和音量。
-        if (RVP_ClientVehicleSound.playLocalLaunch(event, center)) {
-            var weapon = resolveSoundWeapon(event.getWeapon());
-            var original = weapon == null ? null : weapon.getFireSound();
-            if (original != null) {
-                if (weapon instanceof org.ywzj.vehicle.vehicle.weapon.VehicleMissile
-                        && weapon.getWeaponUnit().getColdLaunchTimeTick() > 0)
-                    registerDelayedPending(original.getLocation(), weapon.getWeaponUnit());
-                else registerPending(original.getLocation(), weapon.getWeaponUnit().worldPivotPosition());
-            }
-            return;
-        }
         AbstractVehicle vehicle = event.getVehicle();
         float distanceFactor = RVP_VehicleExtendedConfigManager.getCameraRelativeFireSoundDistance(vehicle);
         if (distanceFactor <= 0f && !center) {
@@ -138,7 +126,13 @@ public final class RVP_ClientCameraRelativeFireSound {
             registerPending(fireSound.getLocation(), () -> muzzlePos, 0L, System.currentTimeMillis(), centered);
             return;
         }
-        registerPending(fireSound.getLocation(), muzzlePos);
+        // 仅在原有相机相对播放路径去重，跟随本体延迟播放的实际声音位置。
+        if (soundWeapon instanceof org.ywzj.vehicle.vehicle.weapon.VehicleMissile
+                && weaponUnit.getColdLaunchTimeTick() > 0) {
+            registerDelayedPending(fireSound.getLocation(), weaponUnit);
+        } else {
+            registerPending(fireSound.getLocation(), muzzlePos);
+        }
         if (center) {
             // 调用本车观瞄声源入口，沿用本体相机相对模式的八格听距。
             Vec3 centered = RVP_ClientMachineGunFireSound.centeredAtCockpit(muzzlePos, true);

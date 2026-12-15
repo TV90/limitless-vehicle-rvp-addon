@@ -31,6 +31,8 @@ import java.util.List;
  * @param armMemoryJitterMeters    反辐射导弹记忆落点随机抖动半径（米）（默认 7）
  * @param nctrNames                假目标 NCTR 假标识池（默认沿用被动ECM池，可单独覆盖）
  * @param allowedSeatIndexes       允许触发主动ECM 的座位索引列表（0 = 一号位/驾驶位）；空/缺省时仅一号位可用
+ * @param uavJamDurationTicks      对部署式车载无人机的干扰持续时长（tick）（默认 100 = 5 秒）
+ * @param uavJamRadius             对部署式车载无人机的干扰球半径（格/米）（默认 20，0 关闭）
  */
 public record BoneEcmActiveConfig(
         int activeDurationTicks,
@@ -48,7 +50,11 @@ public record BoneEcmActiveConfig(
         int armPriorityTicks,
         double armMemoryJitterMeters,
         List<String> nctrNames,
-        List<Integer> allowedSeatIndexes
+        List<Integer> allowedSeatIndexes,
+        /** 对部署式车载无人机的干扰时长（tick）；默认 100 = 5 秒，0 表示不干扰无人机。 */
+        int uavJamDurationTicks,
+        /** 对部署式车载无人机的干扰球半径（格，1 格约 1 米）；默认 20。 */
+        double uavJamRadius
 ) {
 
     /** 默认伪造锁定 radartype 文案池（设计文档 §4）。 */
@@ -86,6 +92,8 @@ public record BoneEcmActiveConfig(
         allowedSeatIndexes = allowedSeatIndexes == null
                 ? List.of()
                 : List.copyOf(allowedSeatIndexes);
+        uavJamDurationTicks = Math.max(0, uavJamDurationTicks);
+        uavJamRadius = Double.isFinite(uavJamRadius) ? Math.max(0.0, uavJamRadius) : 0.0;
     }
 
     /** 随机取一个 NCTR 假标识名。 */
@@ -119,6 +127,9 @@ public record BoneEcmActiveConfig(
         boolean radarUnlock = GsonHelper.getAsBoolean(obj, "radar_unlock", true);
         int armPriority = GsonHelper.getAsInt(obj, "arm_priority_ticks", 100);
         double armJitter = GsonHelper.getAsDouble(obj, "arm_memory_jitter_meters", 7.0);
+        // 部署式车载无人机干扰：默认 5 秒（100 tick）、20 格球；旧配置缺省自动取默认值。
+        int uavJamDuration = GsonHelper.getAsInt(obj, "uav_jam_duration_ticks", 100);
+        double uavJamRadius = GsonHelper.getAsDouble(obj, "uav_jam_radius", 20.0);
 
         // 解析伪造锁定源池
         List<String> sources = new ArrayList<>();
@@ -159,6 +170,7 @@ public record BoneEcmActiveConfig(
         return new BoneEcmActiveConfig(activeTicks, cooldownTicks, decoyCount, decoyLifetime,
                 ammoRadius, vehicleRadius, gpsOffset,
                 fakeMin, fakeMax, fakeDuration,
-                sources, radarUnlock, armPriority, armJitter, nctr, allowedSeats);
+                sources, radarUnlock, armPriority, armJitter, nctr, allowedSeats,
+                uavJamDuration, uavJamRadius);
     }
 }

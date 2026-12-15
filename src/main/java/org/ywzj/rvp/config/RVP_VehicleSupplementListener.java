@@ -86,6 +86,8 @@ public final class RVP_VehicleSupplementListener
                 weaponHeatByVehicle = new HashMap<>();
         RVP_DeployableUavConfigCache.clear();
         RVP_DeployableUavCatalog.clear();
+        // 显示涂装继承缓存随数据包重载失效，下次部署重新读取载具包 display 定义。
+        org.ywzj.rvp.uav.RVP_DeployablePaintInheritance.clearCache();
         RVP_LauncherDeployConfigCache.clear();
         // 分角度 RCS 雷达隐身：载具剖面缓存随数据包全量重建
         org.ywzj.rvp.radar.RVP_AspectRcs.clear();

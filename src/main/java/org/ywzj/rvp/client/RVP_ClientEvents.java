@@ -226,6 +226,8 @@ public class RVP_ClientEvents {
         ywzj_rvp$radarOnSnapshot.put(vehicleId, new java.util.HashSet<>(masterOn
                 ? workingRadars.stream().map(org.ywzj.vehicle.vehicle.part.RadarUnit::getId).toList()
                 : java.util.List.of()));
+        // APS 与雷达开关同步：同一按键把整车 APS 收敛到雷达主控的同一期望方向。
+        ywzj_rvp$syncClientApsState(vehicle, masterOn);
         // [RVP] §44：损坏提示仅在真有被击毁雷达时弹——恒武装后全部完好时按 3 也会走到这里，
         // 不能误弹"雷达损坏"
         if (brokenCount > 0) {
@@ -236,6 +238,16 @@ public class RVP_ClientEvents {
                         Component.translatable("message.ywzj_rvp.radar_broken"), true);
             }
         }
+    }
+
+    /** 将整车 APS 总开关本地乐观写入并请求服务端权威设置（所有 APS 探测器同一状态）。 */
+    private static void ywzj_rvp$syncClientApsState(AbstractVehicle vehicle, boolean on) {
+        if (!org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager.hasApsDevices(vehicle)) {
+            return;
+        }
+        org.ywzj.rvp.client.state.RVP_ClientApsPowerState.setLocal(vehicle.getId(), on);
+        RVP_Network.CHANNEL.sendToServer(
+                new org.ywzj.rvp.network.C2SApsPowerToggle(vehicle.getId(), on));
     }
 
     /**
@@ -329,6 +341,7 @@ public class RVP_ClientEvents {
             return;
         }
         boolean hasRadar = false;
+        boolean hasWorkingRadar = false;
         for (org.ywzj.vehicle.vehicle.part.PartUnit<?> partUnit : vehicle.getPartUnits()) {
             if (partUnit instanceof org.ywzj.vehicle.vehicle.part.RadarUnit radarUnit) {
                 hasRadar = true;
@@ -339,8 +352,18 @@ public class RVP_ClientEvents {
                     if (radarUnit.isOn()) {
                         radarUnit.toggle(false);
                     }
+                } else {
+                    hasWorkingRadar = true;
                 }
             }
+        }
+        // APS 总开关与本体雷达开关键联动：沿用 AllKeys.TOGGLE_RADAR 映射（本体改键后自动跟随），
+        // 整车单一状态原子切换，全部 APS 探测器同时开或关，不存在按探测器错峰开关。
+        // 有完好雷达时由下一 tick 的雷达主控校平按同一期望方向同步 APS（见 tickRadarDestroyNotice）；
+        // 无完好雷达（APS 单车或雷达全损）时按键直接翻转 APS。
+        if (!hasWorkingRadar) {
+            boolean nextApsOn = !org.ywzj.rvp.client.state.RVP_ClientApsPowerState.isEnabled(vehicle);
+            ywzj_rvp$syncClientApsState(vehicle, nextApsOn);
         }
         // [RVP] §44（2026-09-30 用户定版）：主控校平**恒武装**——不再要求"存在被击毁雷达"才
         // 接管按 3。旧条件（anyBroken）下，修好自动开机（RVP_RadarModuleEnforcer.restoreRadar）

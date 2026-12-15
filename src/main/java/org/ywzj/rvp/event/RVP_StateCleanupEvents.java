@@ -100,5 +100,8 @@ public final class RVP_StateCleanupEvents {
         GPSTargetManager.clearAll();
         RVP_AirburstRangeStore.clearAll();
         RVP_VehicleHitboxFactorManager.clearBoneDamageProgressCacheAll();
+        // 停服/退出世界时清空部署式车载无人机主动 ECM 干扰侧表。
+        org.ywzj.rvp.ecm.RVP_UavJamManager.clearServerState();
+        org.ywzj.rvp.ecm.RVP_UavJamManager.clearClientState();
     }
 }

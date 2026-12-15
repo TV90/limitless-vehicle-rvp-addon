@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** 显式包声音的世界坐标兜底消息；只传武器标识，声音与距离参数由 display 决定。 */
+/** 保留旧版消息的编解码格式，兼容协议 71 的既有消息编号。 */
 public record S2CVehicleSound(ResourceLocation dimension, UUID vehicleId, int entityId,
                               Vec3 position, ResourceLocation weaponId) {
     public S2CVehicleSound {
@@ -29,8 +29,7 @@ public record S2CVehicleSound(ResourceLocation dimension, UUID vehicleId, int en
         return new S2CVehicleSound(dimension, vehicle, entity, position, b.readResourceLocation());
     }
     public static void handle(S2CVehicleSound m, Supplier<NetworkEvent.Context> supplier) {
-        // 调用现有双端安全桥，专用服务端不会加载客户端声音类型。
-        org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.acceptVehicleSound(m);
+        // 旧服务器发来的远距通知只确认接收，不触发额外播放。
         supplier.get().setPacketHandled(true);
     }
 }
