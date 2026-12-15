@@ -242,7 +242,10 @@
                     return index;
                 })();
 
-                const n = getVertexNormalForFace(mesh, vertexKey, faceNormal, vertexFacesMap, faceNormalMap, smoothEnabled, smoothCos);
+                const localNormal = getVertexNormalForFace(mesh, vertexKey, faceNormal, vertexFacesMap, faceNormalMap, smoothEnabled, smoothCos);
+                // 顶点导出时会应用 Mesh 元素旋转并镜像 X；法线必须执行相同的线性变换。
+                // 法线不受 origin 等平移影响，因此只传入旋转，最后重新单位化。
+                const n = transformNormalForExport(localNormal, mesh.rotation);
                 const nk = normalKey(n);
                 const nIndex = normals.get(nk) ?? (() => {
                     const index = polyMesh.normals.length;
@@ -375,10 +378,17 @@
         return q(n[0]) + ',' + q(n[1]) + ',' + q(n[2]);
     }
 
+    function transformNormalForExport(normal, rotation) {
+        const transformed = rotatePoint(normal, [0, 0, 0], rotation);
+        transformed[0] *= -1;
+        return normalize3(transformed);
+    }
+
     function getVertexNormalForFace(mesh, vertexKey, baseFaceNormal, vertexFacesMap, faceNormalMap, smoothEnabled, smoothCos) {
         if (settings["meshy_skip_mesh_normals"].value) return [ 0,1,0 ];
         if (!smoothEnabled) {
-            return getVertexNormal(mesh, vertexKey, vertexFacesMap);
+            // 关闭圆滑时使用当前面的法线，避免继续把该顶点的所有相邻面混合在一起。
+            return baseFaceNormal;
         }
         let sum = [0, 0, 0];
         let count = 0;
@@ -397,7 +407,7 @@
         }
         return normalize3(sum);
     }
-    
+
     function multiplyScalar(vec, scalar) {
         return vec.map((coord) => coord * scalar);
     }

@@ -52,3 +52,10 @@
 **新增武器清单（2026-10-14 订立）**：加一把机载武器 = **2~3 个文件** ——① `limitless_vehicle/rvp/data/rvp/weapons/<id>.json`（本体数据；子母弹**再加**一发子弹药 JSON，母弹 `submunition_data.releases[].payloads[].weapon_id` 指向它）；② `limitless_vehicle/rvp/assets/rvp/display/weapon/<id>.json`（`type: ywzj_rvp:weapon` + `bedrock_backend: rvp` + `model`/`texture` + `sounds.fire`/`sounds.reload`；同类武器可直接照抄）；③ 挂到载具上：挂架车走 `rvp_custom_mounts` 条目（配 `model`/`texture`/`ammo_slot`），炮塔/机炮车走站 `weapons` 数组。⚠️ **武器显示名走 JSON 内 `name`/`name_CN`，不需要写 lang**。⚠️ **子弹药不需要 display 文件**（`<id>_sub` / `_m73` 这类挂 `rvp_weapon` 的子体只被母弹引用）。
 
 **履带 / 悬挂相关改动的强制前置（2026-10-20 订立）**：任何涉及 `track` 部件、`suspension` 部件、`suspensions` 分侧、`render_bone`、履带采样 / 链板 / 负重轮 的改动，**动手前必须先完整读一遍 [履带悬挂左右映射及自检](docs/现状/载具与部件/履带悬挂左右映射及自检.md)，并跑完该文档 §6 的自检脚本（输出必须全部 OK）**。原因：**不同载具的轮组编号方式各不相同**（本批 t90m/ztz100/t84bm 是「右轮 1-6 / 左轮 7-12」对「右臂 1-6 / 左臂 9-14」，差两个号是因为右侧最后一对主动轮、左侧第一对诱导轮**没有算进负重轮**）⇒ 左右与轮↔臂的对应都是**几何属性而非编号属性**，**只能逐台读模型、禁止按编号恒等映射、更禁止套固定偏移**；曾因「按编号恒等映射 + 只看一侧就验收」导致 t90m / ztz100 / t84bm 左侧负重轮错位、左侧履带少一个采样点，而右侧完全正常，极难从现象反推。
+
+## Bedrock 显示模型的法线和分件接缝
+
+- Blockbench 导出使用 `blockbench_plugins/Meshy/meshy.js` 中的法线修复逻辑。关闭跳过法线。局部法线随顶点做相同的元素旋转与 X 轴镜像，忽略平移并归一化。圆滑时按 60° 阈值逐角平均相邻面，平面模式取当前面的法线。已经导出的 Bedrock 坐标不要再次镜像。
+- 每次生成、改拓扑或重导后，用 Python 3.10+ 和 NumPy 运行 `python scripts/rvp_mesh_normals.py 模型.json`。检查模式发现待修复项时返回 1。加 `--root 输入根目录 --out 独立输出目录` 生成副本。保留原文件，核对后再同步。程序默认保留合格的自定义法线，大范围反向的网格会整体重建。仅需全面重算时显式加 `--rebuild`。
+- 连续外表面跨分件时核对两侧重合点的法线与贴图采样。脚本对同名主件和 `_hurt` 子件单独配对近共面外表面，内壁、切口、硬边保持独立。完整和隐藏子件两种状态都要看。退化面另行检查，法线脚本保留其几何。
+- 验收实际游戏用 JSON 和对应 PNG。用 Bedrock 加载器复核三角形、顶点、UV、朝向和层级，并在相同光照下看接缝。纯法线修复只能改变法线表与面角法线索引。Blockbench 预览不能替代游戏导出的光照检查。
