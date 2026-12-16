@@ -9,7 +9,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
@@ -19,11 +22,44 @@ import org.ywzj.rvp.countermeasure.RVP_CountermeasureSmokeData;
 import org.ywzj.rvp.countermeasure.RVP_SmokeEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfileManager;
 import org.ywzj.rvp.firesupport.server.RVP_FireSupportTerminalIdentity;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 
 /** 在真实服务端世界验证资源加载、实体生命周期和物品交互。每个用例使用独立的空场景。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ServerGameTests {
+    /** 用真实实体广播核对音效补发所依赖的配对记录，覆盖大高度差和停止跟踪。 */
+    @GameTest(template = "empty", batch = "rvp_sound_tracking")
+    public static void vehicleSoundTrackingMatchesBroadcast(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absoluteVec(new Vec3(1, 2, 1));
+        // 复用注册载具和接收端，让原版跟踪器建立实际连接。
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, pos);
+        var listener = RVP_MissileAlertGameTests.listen(level, "sound_listener", pos.add(0, 550, 0));
+        try {
+            // 对照原版广播探针和 Forge 事件记录，垂直距离不应引发额外补发。
+            helper.assertTrue(listener.tracks(vehicle), "高处玩家未收到本体广播");
+            helper.assertTrue(RVP_TacticalRevealSyncService.isTrackingVehicle(listener.player(), vehicle),
+                    "未记录本体已覆盖的玩家");
+            // 重放新维度已配对后才收到换维度通知的顺序，清理不能误删新记录。
+            RVP_TacticalRevealSyncService.onPlayerChangedDimension(
+                    new PlayerEvent.PlayerChangedDimensionEvent(listener.player(), Level.NETHER, level.dimension()));
+            helper.assertTrue(RVP_TacticalRevealSyncService.isTrackingVehicle(listener.player(), vehicle),
+                    "换维度清理误删已建立的配对");
+            // 移出水平范围，触发真实 StopTracking，随后应允许补发。
+            listener.player().setPos(pos.add(650, 0, 0));
+            level.getChunkSource().move(listener.player());
+            helper.assertTrue(!listener.tracks(vehicle), "远处玩家仍收到本体广播");
+            helper.assertTrue(!RVP_TacticalRevealSyncService.isTrackingVehicle(listener.player(), vehicle),
+                    "停止跟踪后仍阻止声音补发");
+        } finally {
+            // 移除测试连接及靶车，避免影响同维度的其他用例。
+            listener.close();
+            vehicle.discard();
+        }
+        helper.succeed();
+    }
+
     /** 服务端启动时必须从数据包发布首代 Gunner 配置；加载失败时管理器会保留第零代。 */
     @GameTest(template = "empty")
     public static void defaultGunnerProfileLoadsAtStartup(GameTestHelper helper) {

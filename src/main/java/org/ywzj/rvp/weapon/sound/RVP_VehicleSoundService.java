@@ -17,6 +17,7 @@ import net.minecraftforge.resource.PathPackResources;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.config.RVP_DisplayFireSound;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 import org.ywzj.rvp.network.S2CVehicleSound;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.vehicle.api.event.VehicleFireEvent;
@@ -28,7 +29,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 复用本体载具包资源列表读取 display，只给跟踪范围外且处于配置听距内的玩家补发开火通知。 */
+/** 复用本体载具包资源列表读取 display，只给未跟踪载具且处于配置听距内的玩家补发开火通知。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_VehicleSoundService {
     /** 按武器标识缓存服务端读取的音效配置，重载或停服时清空。 */
@@ -68,12 +69,13 @@ public final class RVP_VehicleSoundService {
         var vehicle = event.getVehicle();
         var position = weapon.getWeaponUnit().worldPivotPosition();
         var message = new S2CVehicleSound(level.dimension().location(), vehicle.getUUID(), vehicle.getId(), position, id);
-        double tracking = effectiveTrackingBlocks(vehicle.getType().clientTrackingRange(), level.getServer().getPlayerList().getViewDistance());
         double maximum = (double) config.getMaxDistance() * config.getMaxDistance();
         for (var player : level.players()) {
             double distance = player.distanceToSqr(position);
-            if (distance <= maximum && needsFallback(distance, tracking))
+            // 查询本体广播使用的实际跟踪关系，避免高度差或声源偏移导致双发、漏发。
+            if (needsFallback(distance, maximum, RVP_TacticalRevealSyncService.isTrackingVehicle(player, vehicle))) {
                 RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
+            }
         }
     }
     /** reload 命令执行前失效，命令完成后的首次开火重读 display；不改本体也不新增 Mixin。 */
@@ -83,11 +85,8 @@ public final class RVP_VehicleSoundService {
             displaySounds = null;
     }
     @SubscribeEvent public static void onStop(ServerStoppedEvent event) { displaySounds = null; }
-    static double trackingRangeBlocks(int chunks) { return Math.max(16.0D, chunks * 16.0D); }
-    static double effectiveTrackingBlocks(int chunks, int viewDistance) {
-        return Math.min(trackingRangeBlocks(chunks), trackingRangeBlocks(viewDistance));
-    }
-    static boolean needsFallback(double distanceSquared, double trackingBlocks) {
-        return distanceSquared > trackingBlocks * trackingBlocks;
+    /** 听距边界包含等号，已跟踪玩家由本体开火事件播放。 */
+    static boolean needsFallback(double distanceSquared, double maximumSquared, boolean tracked) {
+        return !tracked && distanceSquared <= maximumSquared;
     }
 }

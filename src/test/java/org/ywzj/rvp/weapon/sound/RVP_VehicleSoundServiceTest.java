@@ -30,11 +30,13 @@ class RVP_VehicleSoundServiceTest {
         var json=com.google.gson.JsonParser.parseString("{\"sounds\":{},\"fire_sound\":{\"max_distance\":100}}").getAsJsonObject();
         assertNull(org.ywzj.rvp.config.RVP_DisplayFireSound.parse(json));
     }
-    @Test void fallbackOnlyCoversListenersOutsideActualTrackingRange() {
-        assertEquals(512,RVP_VehicleSoundService.trackingRangeBlocks(32));
-        assertFalse(RVP_VehicleSoundService.needsFallback(512D*512,512));
-        assertTrue(RVP_VehicleSoundService.needsFallback(512.01D*512.01,512));
-        assertEquals(16,RVP_VehicleSoundService.trackingRangeBlocks(0));
-        assertEquals(160,RVP_VehicleSoundService.effectiveTrackingBlocks(32,10));
+    @Test void fallbackOnlyCoversUntrackedListenersWithinMaximumDistance() {
+        double maximum = 10240D * 10240D;
+        // 已跟踪的高空声源仍由本体广播，未跟踪的近处声源也需要补发。
+        assertFalse(RVP_VehicleSoundService.needsFallback(500D * 500D, maximum, true));
+        assertTrue(RVP_VehicleSoundService.needsFallback(25D * 25D, maximum, false));
+        assertTrue(RVP_VehicleSoundService.needsFallback(maximum, maximum, false));
+        assertFalse(RVP_VehicleSoundService.needsFallback(maximum, maximum, true));
+        assertFalse(RVP_VehicleSoundService.needsFallback(10241D * 10241D, maximum, false));
     }
 }
