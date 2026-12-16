@@ -105,6 +105,7 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `laser_from_optical_sight` | 默认 `false`；开启后 LBR 光束及操作手照射链使用武器站观瞄起点。 |
 | `cold_launch_exempt` | RVP 弹体是否跳过武器站冷发射。`true` 跳过，`false` 使用武器站设置；缺省或 `null` 时火箭弹、炸弹豁免，其他类型使用武器站设置。 |
 | `launch_speed_range` | 发射平台三维速率范围（格/Tick）；RVP 弹体在耗弹前检查，`null` 不限制。 |
+| `deployment_data` | 可部署（待发）配置对象（见下文 `deployment_data` 小节）；默认未配置，只对 `RVP_BombEntity`（`rvp:bomb`）生效；未配置或 `enabled=false` 保持原有炸弹碰撞起爆行为。 |
 
 `rvp_bolt_indices` 是武器顶层的可选整数数组。填写武器站 `bolts` 中以 0 开始的发射点索引，写入顺序即选点顺序。省略时使用武器站的原有发射点。多枪口或各弹箱分别使用自己的发射点时，由服务端结合当前弹量选点。
 
@@ -123,6 +124,44 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `line_height_screen_fraction` | 引线目标高度占屏幕高度的比例 | `0.35` |
 | `line_min_height` / `line_max_height` | 引线最小、最大高度（格） | `4` / `400` |
 | `ring_color` / `line_bottom_color` / `line_top_color` | 圆环颜色、引线底色与顶色 | `0xC800FF00` / `0xC800FF00` / `0x3000FF00` |
+
+#### `deployment_data` 可部署（待发）配置
+
+顶层对象，默认未配置（`null`）。只被 `RVP_BombEntity`（`rvp:bomb`）读取；未配置或 `enabled=false` 时炸弹沿用原有撞方块/实体起爆并移除的行为，其他弹种不读取此对象。
+
+| 字段 | 说明 | 默认值 |
+| --- | --- | --- |
+| `enabled` | 部署总开关；`false` 时其余字段逐项无效。 | `false` |
+| `stick_to_block` | 撞方块时不再起爆或消失，改在命中面沿法线外移 0.05 格的方块外侧停住并进入已部署态。 | `true` |
+| `stick_to_vehicle` | 撞到载具（含 PartEntity，按碰撞根归并）时不起爆、不结算直击伤害，改为附着宿主并跟随载具位置与转向移动；普通生物仍按原直击逻辑结算。 | `true` |
+| `arm_ticks` | 进入已部署态后的武装等待 Tick 数（负值按 `0`）；达到后才允许接近触发，遥控起爆不受此限。 | `0` |
+| `proximity_trigger` | 接近触发开关；已武装且 `trigger_radius > 0` 时每服务端 Tick 以弹体位置取膨胀 `trigger_radius` 的 AABB 搜索目标，命中第一个合法目标即按原生起爆链（自定义落点效果 + `FuseDetonation.NORMAL` 爆炸）起爆并移除，只触发一次。 | `false` |
+| `trigger_radius` | 接近触发搜索半径（格，负值或非有限值按 `0`）；`0` 不触发。 | `0.0` |
+| `trigger_targets` | 接近触发目标类别：`living`=LivingEntity（不含载具），`vehicle`=AbstractVehicle 碰撞根；未知值忽略，空列表不触发任何目标。 | `["living","vehicle"]` |
+| `owner_immune` | `true` 时接近触发忽略 owner 本身、owner 当前乘坐载具与弹体发射来源载具。 | `true` |
+| `deploy_on_spawn` | `true` 时服务端首个 Tick 直接把炸弹置为已部署态，不依赖落地命中，适用于放置式地雷。 | `false` |
+| `chain_detonation` | 爆炸殉爆开关；`true` 时该武器弹体（`RVP_BombEntity`）的服务端真实爆炸结算后，会把本次爆炸实际半径（`resolveDetonationRadius`）内其他处于已部署待发态且同样开启本开关的 `RVP_BombEntity` 入队，延迟 2 Tick 后由服务端队列按 UUID 再次确认存活并走各自原生外部起爆链（保留各自 `weaponData`/owner/爆炸配置，不走 APS/拦截）；自身处于待发态时也会被其他开启本开关的待发弹殉爆。按（世界, UUID）去重，每颗最多入队一次；未配置或 `false` 时现有 RVP 弹药行为不变。 | `false` |
+
+已部署态行为：跳过飞行运动、制导、碰撞、引信、区块路径与默认重力，不再参与 APS、弹间直击拦截及近炸目标筛选；遥控起爆（`RVP_BombEntity#rvp$detonateExternally` 或 `RVP_ProjectileSpawner#detonate`）在飞行态与已部署态均可用且不触发 `on_aps_intercept`；寿命沿用顶层 `life`，耗尽时按 `fuse_data.detonate_on_life_end` 原生起爆或消失；已部署状态、武装起始刻与附着宿主锚点随实体 NBT 保存。附着期间不伤害宿主（接近触发起爆时宿主作为爆炸排除实体）。已部署待发弹的殉爆队列仅存在于服务端内存，不持久化，世界卸载/服务器停止时清空；`tickDeployed` 不覆盖实体朝向，外部对服务端调用 `setYRot`/`setXRot` 由原版跟踪旋转包同步到客户端。
+
+示例（武器 JSON 顶层对象片段）：
+
+```json
+{
+  "deployment_data": {
+    "enabled": true,
+    "stick_to_block": true,
+    "stick_to_vehicle": true,
+    "arm_ticks": 0,
+    "proximity_trigger": false,
+    "trigger_radius": 0.0,
+    "trigger_targets": ["living", "vehicle"],
+    "owner_immune": true,
+    "deploy_on_spawn": false,
+    "chain_detonation": false
+  }
+}
+```
 
 ### 1.4 `fire_data` 开火参数
 
@@ -1740,6 +1779,8 @@ IR 锁定需要同一目标连续处于包线内；追踪中的短时越界与�
 | `chaff_resistance` | 导引头对箔条目标的锁定抗性（0~1）：ARH/AIR 开启导引头后可锁箔条，但按此值施加评分罚分（越大优先级越低，非完全不可锁）。默认 `0.5`，具备相当的抗箔条能力。 | `float` | `0.5` |
 | `seeker_angle_gate_head_on` | 迎头角度门，单位度。目标速度与弹目视线的夹角不超过本值、且目标朝弹体飞时，目标沿视线方向的多普勒分量明显大于刚抛撒正在减速的干扰物，导引头可按多普勒区分；此时干扰物计数超过 `seeker_jam_limit` 也不脱锁。门开期间计数记忆照常累计，几何转为侧向（门关）时立即按记忆结算。`0` 关闭该侧，读取时钳制到 `0`～`90`。IR/AIR 作用于热焰弹，ARH 作用于箔条。 | `float` | `0` |
 | `seeker_angle_gate_tail_chase` | 尾追角度门，单位度。规则同 `seeker_angle_gate_head_on`，用于目标背离弹体飞的一侧；两侧各用独立阈值。目标近似静止（悬停）时不存在多普勒差，两侧门都不生效。 | `float` | `0` |
+| `seeker_angle_gate_afterburner_head_on` | 加力迎头角度门，单位度。仅当目标为固定翼战斗机（本体 `FixedWingVehicle`）且有动力、油门超过 100%（本体加力状态）时，替代 `seeker_angle_gate_head_on` 生效；非加力状态、直升机/地面载具仍用常规角度门。未配置时默认等于已经配置的 `seeker_angle_gate_head_on`；读取时钳制到 0～90，显式非法值按 0 关闭。 | `float` | 等于 `seeker_angle_gate_head_on` |
+| `seeker_angle_gate_afterburner_tail_chase` | 加力尾追角度门，单位度。规则同 `seeker_angle_gate_afterburner_head_on`，用于目标背离弹体飞的一侧；未配置时默认等于已经配置的 `seeker_angle_gate_tail_chase`，显式值钳制到 0～90。 | `float` | 等于 `seeker_angle_gate_tail_chase` |
 
 #### PRESET 弹道导弹弹道（弹道导弹巡航）
 
@@ -2694,6 +2735,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | --- | --- | --- |
 | `threshold` | 炮管彻底损坏累计伤害阈值（实际到骨伤害，无衰减永久）。 | `300` |
 | `threshold_light` | 可选受损档阈值（2026-09-28 两档炮管）：累计达到 → 炮管受损，此后每次射击 1/3 正常（散布 ×10）/ 1/3 哑火 / 1/3 炸膛（爆炸特效 + 直接彻底损坏）。**缺省 0 = 单档**（无受损档，直接损坏）。 | `0` |
+| `linked_bones` | 炮管关联骨名数组（2026-12-16，n 对一写法）：结构模型中额外的炮管 OBB 骨名列表，命中这些骨时不再独立建炮管部件，而是累计到声明它的主炮管骨（通常 `structure_bone + "_barrel"`）并共用同一套 `BARREL` / `BARREL_DAMAGED` 状态、阈值与武器站门控。关联骨可单独配置 `hitbox_damage_factor` / `hitbox_display_name`（未配时继承主炮管骨倍率/别名）；不能与自身 `bone_modules` 条目重名（重名时按旧写法保持独立）。不写即旧写法单骨，行为不变。 | `[]` |
 
 载具 JSON 顶层对象片段（合并到对应载具文件）：
 
@@ -2703,6 +2745,23 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
   "turret_barrel": {
     "modules": ["barrel"],
     "barrel": { "threshold": 300 }
+  }
+}
+}
+```
+
+多骨关联写法（n 对一，可选；2026-12-16）：把额外炮管 OBB 骨名写进主炮管条目的 `barrel.linked_bones`。命中这些关联骨（如炮闩 OBB `turret_barrel_2`）时，伤害累计与 `BARREL` / `BARREL_DAMAGED` 状态都归到主炮管骨 `turret_barrel`，武器站停火/受损门控、维修面板和快修/焊枪都视为同一炮管部件；旧写法不写 `linked_bones` 保持原行为。倍率/显示名可按关联骨名单独配置，未配时继承主炮管骨。
+
+```json
+{
+"bone_modules": {
+  "turret_barrel": {
+    "modules": ["barrel"],
+    "barrel": {
+      "threshold": 300,
+      "threshold_light": 120,
+      "linked_bones": ["turret_barrel_2", "turret_breech"]
+    }
   }
 }
 }
@@ -2809,7 +2868,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | --- | --- | --- |
 | `rvp_scope_reticle` | 省略 | CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。 |
 | `with_night_vision` | `false` | 提供夜视模式，与同层的 `with_thermal_imager` 分别配置。 |
-| `thermal_imager_type` | `white_hot` | 已启用热像时，可填单个类型或按切换顺序排列的数组。可填 `white_hot`、`low_res_white_hot`、`very_low_res_white_hot`、`black_hot`、`green_low_light`、`low_res_green_low_light`、`blue_low_light`、`yellow_purple`、`low_res_red_hot`。 |
+| `thermal_imager_type` | `["high", "white_hot"]` | 已启用热像时生效。数组写法 `[清晰度x, 热成像颜色a, 热成像颜色b...]`：首项清晰度为 `low`（低清）、`medium`（中清）、`high`（高清）；后续颜色可选 `white_hot`（白热）、`black_hot`（黑热）、`green_low_light`（绿色微光）、`blue_low_light`（青蓝微光）、`yellow_purple`（紫黄铁红）、`red_hot`（酒红）。载具默认使用清晰度 x 下首先声明的颜色 a；`[清晰度x, 颜色a, "all"]` 可用该清晰度全部颜色且默认 a；`[清晰度x, "all"]` 可用全部颜色且默认白热。省略或格式非法回退 `["high", "white_hot"]`；已移除极低清与旧字符串写法。热像颜色只在改装界面切换，未在改装界面改过时使用默认色 a（本体热成像键只开关热像，不再循环切换颜色）。 |
 | `rvp_focus_lock_snap_radius` | `0` | 焦点锁定时吸附到附近载具的半径，单位格。0 关闭吸附。 |
 | `rvp_rear_depression_block` | 省略 | 炮塔对准车尾时限制俯角。对象内的 `half_angle_deg` 默认 28°，核心区的下压上限为 0°。`blend_deg` 默认 8°，在核心区外逐步恢复原限位，0 表示直接切换。 |
 
