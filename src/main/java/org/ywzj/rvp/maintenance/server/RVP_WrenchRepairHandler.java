@@ -91,7 +91,8 @@ public final class RVP_WrenchRepairHandler {
         String boneName = null;
         var res = RVP_VehicleHitboxFactorManager.INSTANCE.resolveHitboxDamage(vehicle, eye, end);
         if (res != null && res.hitBoneName() != null && !res.hitBoneName().isBlank()) {
-            boneName = res.hitBoneName();
+            // 关联炮管骨归一到主炮管骨后再查/修状态，焊枪对准炮闩也能修同一炮管部件。
+            boneName = RVP_VehicleHitboxFactorManager.INSTANCE.resolveModuleBoneName(vehicle, res.hitBoneName());
         }
         UUID playerId = player.getUUID();
         if (boneName == null) {

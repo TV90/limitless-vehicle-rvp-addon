@@ -188,10 +188,21 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     public float resolveHitboxExplosionDamageFactor(AbstractVehicle vehicle, Vec3 center) {
         VehicleHitboxConfig cfg = configs.get(vehicle.getVehicleId());
         if (cfg == null || cfg.hitboxExplosionFactorByBoneName().isEmpty()) return 1F;
+        Map<String, Float> factors = cfg.hitboxExplosionFactorByBoneName();
+        if (!cfg.barrelAliasByBoneName().isEmpty()) {
+            Map<String, Float> merged = null;
+            for (Map.Entry<String, String> entry : cfg.barrelAliasByBoneName().entrySet()) {
+                if (!factors.containsKey(entry.getKey()) && factors.containsKey(entry.getValue())) {
+                    if (merged == null) merged = new HashMap<>(factors);
+                    merged.put(entry.getKey(), factors.get(entry.getValue()));
+                }
+            }
+            if (merged != null) factors = merged;
+        }
         // 调用同源具名几何与当前直击上下文；未配置骨参与最近距离竞争但倍率仍为 1。
         return RVP_ExplosionHitboxContext.factor(vehicle.getUUID(),
                 org.ywzj.rvp.util.RVP_NamedVehicleObbs.collect(vehicle),
-                cfg.hitboxExplosionFactorByBoneName(), center, RVP_ExplosionHitboxContext.current());
+                factors, center, RVP_ExplosionHitboxContext.current());
     }
 
     /**
@@ -207,6 +218,13 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         }
         if (boneName != null && cfg.maxIncidenceAngleByBone() != null && !cfg.maxIncidenceAngleByBone().isEmpty()) {
             Float bound = cfg.maxIncidenceAngleByBone().get(boneName);
+            if (bound == null) {
+                // 关联炮管骨未单独配置时沿用主炮管骨的骨级上界。
+                String canonical = resolveModuleBoneName(vehicle, boneName);
+                if (canonical != null && !canonical.equals(boneName)) {
+                    bound = cfg.maxIncidenceAngleByBone().get(canonical);
+                }
+            }
             if (bound != null) {
                 return Math.max(0f, Math.min(bound, 90f));
             }
@@ -276,9 +294,11 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         }
         sanitizeModuleState(vehicle, cfg);
         String bone = hit.box().key().bone();
+        String moduleBone = cfg.moduleBoneName(bone);
         return cfg.result(new HitCandidate(Math.sqrt(hit.distanceSquared()), hit.point(), bone,
-                cfg.factorByBoneName.getOrDefault(bone, cfg.defaultFactor),
-                cfg.moduleByBoneName.get(bone), vehicle.getUUID()), 0);
+                moduleBone == null ? bone : moduleBone,
+                cfg.directFactorFor(bone),
+                cfg.moduleConfigFor(bone), vehicle.getUUID()), 0);
     }
 
     public boolean isEraActive(AbstractVehicle vehicle, @Nullable String boneName) {
@@ -487,8 +507,40 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
 
     /** 单块炮管骨的配置（无配置返回 null）；供直击累计路径按命中骨取阈值。 */
     public @Nullable BoneBarrelConfig resolveBarrelConfig(AbstractVehicle vehicle, String boneName) {
+        if (vehicle == null || boneName == null) {
+            return null;
+        }
         var modules = resolveBarrelModules(vehicle);
-        return modules == null ? null : modules.get(boneName);
+        if (modules == null) {
+            return null;
+        }
+        BoneBarrelConfig direct = modules.get(boneName);
+        if (direct != null) {
+            return direct;
+        }
+        String canonical = resolveModuleBoneName(vehicle, boneName);
+        return canonical == null ? null : modules.get(canonical);
+    }
+
+    /**
+     * 把命中骨名归一到承载模块状态的主骨名：仅炮管关联骨（{@code barrel.linked_bones}）
+     * 会映射到声明它的主炮管骨；旧写法骨名与无关骨原样返回。
+     */
+    public String resolveModuleBoneName(AbstractVehicle vehicle, String boneName) {
+        return vehicle == null ? boneName : resolveModuleBoneName(vehicle.getVehicleId(), boneName);
+    }
+
+    /** 按载具 ID 的归一化入口（数据包解析/测试与运行期共用同一映射）。 */
+    public String resolveModuleBoneName(@Nullable ResourceLocation vehicleId, @Nullable String boneName) {
+        if (vehicleId == null || boneName == null) {
+            return boneName;
+        }
+        VehicleHitboxConfig cfg = configs.get(vehicleId);
+        if (cfg == null) {
+            return boneName;
+        }
+        String canonical = cfg.moduleBoneName(boneName);
+        return canonical == null ? boneName : canonical;
     }
 
     /**
@@ -662,7 +714,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (!(vehicle.level() instanceof ServerLevel serverLevel)) {
             return false;
         }
-        String boneName = result.hitBoneName();
+        // 关联炮管骨命中也归到主炮管骨记累计/状态；旧写法骨名原样不变。
+        String boneName = resolveModuleBoneName(vehicle, result.hitBoneName());
         if (boneName == null) {
             return false;
         }
@@ -745,7 +798,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (vehicle == null || result == null || triggerDamage <= 0f || vehicle.level().isClientSide()) {
             return;
         }
-        String boneName = result.hitBoneName();
+        // 关联炮管骨归一到主炮管骨后再查引擎配置（旧写法原样不变）。
+        String boneName = resolveModuleBoneName(vehicle, result.hitBoneName());
         if (boneName == null) {
             return;
         }
@@ -842,7 +896,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (vehicle == null || result == null || triggerDamage <= 0f || vehicle.level().isClientSide()) {
             return;
         }
-        String boneName = result.hitBoneName();
+        // 关联炮管骨命中的伤害统一累入主炮管部件骨槽并写主骨状态（旧写法原样不变）。
+        String boneName = resolveModuleBoneName(vehicle, result.hitBoneName());
         if (boneName == null) {
             return;
         }
@@ -922,7 +977,15 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (cfg == null || cfg.aliasByBoneName == null || cfg.aliasByBoneName.isEmpty()) {
             return boneName;
         }
-        return cfg.aliasByBoneName.getOrDefault(boneName, boneName);
+        String alias = cfg.aliasByBoneName.get(boneName);
+        if (alias == null) {
+            // 关联炮管骨未单独配别名时回退主炮管骨别名。
+            String canonical = resolveModuleBoneName(vehicle, boneName);
+            if (canonical != null && !canonical.equals(boneName)) {
+                alias = cfg.aliasByBoneName.get(canonical);
+            }
+        }
+        return alias == null ? boneName : alias;
     }
 
     /**
@@ -940,7 +1003,14 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         if (cfg == null || cfg.aliasCnByBoneName == null || cfg.aliasCnByBoneName.isEmpty()) {
             return fallback;
         }
-        return cfg.aliasCnByBoneName.getOrDefault(boneName, fallback);
+        String aliasCn = cfg.aliasCnByBoneName.get(boneName);
+        if (aliasCn == null) {
+            String canonical = resolveModuleBoneName(vehicle, boneName);
+            if (canonical != null && !canonical.equals(boneName)) {
+                aliasCn = cfg.aliasCnByBoneName.get(canonical);
+            }
+        }
+        return aliasCn == null ? fallback : aliasCn;
     }
 
     /**
@@ -1586,7 +1656,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         // 遮挡映射在方法内构建一次（§41.9），视距过滤与逐骨距离衰减共用。
         // 读取本次同步爆炸的直击身份。只有车级信息时仍限制分担，不猜测全额部件。
         boolean directVehicle = RVP_ExplosionHitboxContext.isDirectVehicle(vehicleId);
-        String directBone = RVP_ExplosionHitboxContext.directBone(vehicleId);
+        // 直击骨为炮管关联骨时归一到主炮管骨，直击全额与可见性按同一部件结算。
+        String directBone = cfg.moduleBoneName(RVP_ExplosionHitboxContext.directBone(vehicleId));
         ResourceLocation structureId = cfg.structureModel;
         BedrockModel model = structureId == null ? null
                 : CommonAssetsManager.structureModelManager().getStructureModel(structureId).orElse(null);
@@ -1619,11 +1690,15 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                 if (resolved.isEmpty()) {
                     continue;
                 }
-                List<OBB> obbs = new ArrayList<>(resolved.size());
+                // 关联炮管骨 OBB 并入主炮管骨条目：同部件共享可见性/距离衰减，同时仍可遮挡其它部件。
+                String owner = cfg.moduleBoneName(boneName);
+                if (owner == null) {
+                    owner = boneName;
+                }
+                List<OBB> obbs = obbsByBone.computeIfAbsent(owner, k -> new ArrayList<>());
                 for (ResolvedObb resolvedObb : resolved) {
                     obbs.add(resolvedObb.obb());
                 }
-                obbsByBone.put(boneName, obbs);
             }
             if (obbsByBone.isEmpty()) {
                 // 保守回退（§36 定版）：OBB 全部解析失败时跳过遮挡和距离衰减
@@ -2126,6 +2201,11 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             Map<String, Float> hitboxExplosionFactorByBoneName,
             float vehicleExplosionFactorDefault,
             Map<String, BoneModuleConfig> moduleByBoneName,
+            /**
+             * [RVP] 炮管关联骨归一化表（2026-12-16）：{@code barrel.linked_bones} 声明的附加骨名
+             * → 承载 BARREL 模块状态与累计伤害的主炮管骨名。旧写法/无关联时为空表。
+             */
+            Map<String, String> barrelAliasByBoneName,
             /** 已解析的被动红外设备，供扫描、滤镜和调试命令共用。 */
             List<BoneInfraredSearchConfig.Mount> infraredSearchDevices,
             Map<String, String> aliasByBoneName,
@@ -2155,8 +2235,49 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     || !hitboxExplosionFactorByBoneName.isEmpty()
                     || (aliasByBoneName != null && !aliasByBoneName.isEmpty())
                     || (moduleByBoneName != null && !moduleByBoneName.isEmpty())
+                    || (barrelAliasByBoneName != null && !barrelAliasByBoneName.isEmpty())
                     || (maxIncidenceAngleByBone != null && !maxIncidenceAngleByBone.isEmpty())
                     || maxIncidenceAngleDefault != 90f;
+        }
+
+        /** 把关联炮管骨归一到主炮管骨；未命中关联表时原样返回。 */
+        @Nullable String moduleBoneName(@Nullable String boneName) {
+            if (boneName == null) {
+                return null;
+            }
+            return barrelAliasByBoneName == null ? boneName
+                    : barrelAliasByBoneName.getOrDefault(boneName, boneName);
+        }
+
+        /** 命中骨对应的模块配置：关联炮管骨取主炮管骨的模块条目。 */
+        @Nullable BoneModuleConfig moduleConfigFor(@Nullable String boneName) {
+            String moduleBone = moduleBoneName(boneName);
+            return moduleBone == null || moduleByBoneName == null ? null : moduleByBoneName.get(moduleBone);
+        }
+
+        /** 直击命中倍率：关联炮管骨未单独配置时继承主炮管骨倍率，再回退全车缺省。 */
+        float directFactorFor(String boneName) {
+            if (factorByBoneName != null && factorByBoneName.containsKey(boneName)) {
+                return factorByBoneName.get(boneName);
+            }
+            String canonical = barrelAliasByBoneName == null ? null : barrelAliasByBoneName.get(boneName);
+            if (canonical != null) {
+                return factorByBoneName == null ? defaultFactor
+                        : factorByBoneName.getOrDefault(canonical, defaultFactor);
+            }
+            return defaultFactor;
+        }
+
+        /** 载具爆炸倍率：关联炮管骨未单独配置时继承主炮管骨倍率，再回退全车缺省。 */
+        float vehicleExplosionFactorFor(String boneName) {
+            if (vehicleExplosionFactorByBoneName != null && vehicleExplosionFactorByBoneName.containsKey(boneName)) {
+                return vehicleExplosionFactorByBoneName.get(boneName);
+            }
+            String canonical = barrelAliasByBoneName == null ? null : barrelAliasByBoneName.get(boneName);
+            if (canonical != null && vehicleExplosionFactorByBoneName != null) {
+                return vehicleExplosionFactorByBoneName.getOrDefault(canonical, vehicleExplosionFactorDefault);
+            }
+            return vehicleExplosionFactorDefault;
         }
 
         HitboxDamageResult resolve(BedrockModel model, AbstractVehicle vehicle, Vec3 segmentStart, Vec3 segmentEnd) {
@@ -2195,21 +2316,17 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                 allConfigBones.addAll(vehicleExplosionFactorByBoneName.keySet());
             }
             allConfigBones.addAll(moduleByBoneName.keySet());
+            if (barrelAliasByBoneName != null) {
+                allConfigBones.addAll(barrelAliasByBoneName.keySet());
+            }
 
             for (String boneName : allConfigBones) {
-                BoneModuleConfig moduleConfig = moduleByBoneName.get(boneName);
-                float factor;
-                if (useVehicleExplosionFactor) {
-                    // 爆炸伤害倍率：per-bone vehicle_explosion_damage_factor → 模块骨共用骨倍率 → 默认
-                    factor = vehicleExplosionFactorByBoneName != null
-                            ? vehicleExplosionFactorByBoneName.getOrDefault(boneName, vehicleExplosionFactorDefault)
-                            : vehicleExplosionFactorDefault;
-                } else {
-                    // [RVP] 2026-09-27 倍率统合：直击倍率唯一来源 = hitbox_damage_factor。
-                    // bone_modules 条目不再携带 damage_factor（模块骨的倍率也统一写顶层映射），
-                    // 根除"条目值静默覆盖顶层倍率"的双配置陷阱
-                    factor = factorByBoneName.getOrDefault(boneName, defaultFactor);
-                }
+                String moduleBone = moduleBoneName(boneName);
+                BoneModuleConfig moduleConfig = moduleBone == null ? null : moduleByBoneName.get(moduleBone);
+                // 爆炸倍率：per-bone vehicle_explosion_damage_factor → 关联主炮管骨倍率 → 模块骨共用骨倍率 → 默认；
+                // 直击倍率唯一来源 = hitbox_damage_factor（关联炮管骨未单独配置时继承主炮管骨倍率）。
+                float factor = useVehicleExplosionFactor ? vehicleExplosionFactorFor(boneName)
+                        : directFactorFor(boneName);
                 List<ResolvedObb> resolvedObbs = resolveBoneObbs(vehicle, boneMap, namedBones, boneName, allConfigBones);
                 if (resolvedObbs.isEmpty()) {
                     if (boneMap.get(boneName) == null && vehicle.getPartUnit(boneName).isEmpty()) {
@@ -2228,6 +2345,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                             distance,
                             hitPoint,
                             boneName,
+                            moduleBone == null ? boneName : moduleBone,
                             factor,
                             moduleConfig,
                             vehicle.getUUID()
@@ -2274,6 +2392,8 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             // 新配置 bone_modules：骨骼模块体系（模块/门槛/爆炸档位/设备子对象）；
             // 命中倍率统一由 hitbox_damage_factor 提供（2026-09-27 统合，条目不再带 damage_factor）
             Map<String, BoneModuleConfig> moduleMap = parseBoneModuleMap(obj.get("bone_modules"));
+            // 炮管多骨关联（n 对一）：barrel.linked_bones 全部归到声明它的主炮管骨。
+            Map<String, String> barrelAliasMap = parseBarrelAliases(moduleMap);
             Map<String, String> aliasMap = parseAliasMap(obj.get("hitbox_display_name"));
             // 中文名映射（可选，2026-09-28）：与 hitbox_display_name 同构，缺省 null=未配置
             Map<String, String> aliasCnMap = parseAliasMap(obj.get("hitbox_display_name_CN"));
@@ -2320,6 +2440,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
                     blastHitboxMap == null ? Map.of() : Map.copyOf(blastHitboxMap),
                     explosionDef,
                     moduleMap == null ? Map.of() : Map.copyOf(moduleMap),
+                    barrelAliasMap,
                     collectInfraredSearchDevices(moduleMap),
                     aliasMap == null ? Map.of() : Map.copyOf(aliasMap),
                     aliasCnMap == null ? Map.of() : Map.copyOf(aliasCnMap),
@@ -2423,6 +2544,37 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             return map.isEmpty() ? null : map;
         }
 
+        /**
+         * 汇总炮管关联骨表：只认带 BARREL 模块的条目；关联骨不能等于主骨，也不能是
+         * 自身已有 {@code bone_modules} 条目的骨（避免覆盖旧写法的独立配置）。重复声明时
+         * 先出现的主骨生效。
+         */
+        private static Map<String, String> parseBarrelAliases(@Nullable Map<String, BoneModuleConfig> moduleMap) {
+            if (moduleMap == null || moduleMap.isEmpty()) {
+                return Map.of();
+            }
+            Map<String, String> aliases = new HashMap<>();
+            for (Map.Entry<String, BoneModuleConfig> entry : moduleMap.entrySet()) {
+                BoneModuleConfig config = entry.getValue();
+                if (config == null || !config.hasModules()
+                        || !config.modules().contains(BoneModuleType.BARREL)) {
+                    continue;
+                }
+                BoneBarrelConfig barrel = config.barrel();
+                if (barrel == null || barrel.linkedBones().isEmpty()) {
+                    continue;
+                }
+                for (String rawLinked : barrel.linkedBones()) {
+                    String linked = normalizeBone(rawLinked);
+                    if (linked == null || linked.equals(entry.getKey()) || moduleMap.containsKey(linked)) {
+                        continue;
+                    }
+                    aliases.putIfAbsent(linked, entry.getKey());
+                }
+            }
+            return aliases.isEmpty() ? Map.of() : Map.copyOf(aliases);
+        }
+
         private static @Nullable String normalizeBone(@Nullable String raw) {
             if (raw == null) {
                 return null;
@@ -2455,7 +2607,10 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
     private record HitCandidate(
             double distance,
             Vec3 hitPoint,
+            /** 实际命中骨名（保留给命中显示/倍率/入射角等按骨配置使用）。 */
             String boneName,
+            /** 承载模块状态与累计伤害的骨名（炮管关联骨归一到主炮管骨）。 */
+            String moduleBoneName,
             float factor,
             @Nullable BoneModuleConfig moduleConfig,
             UUID vehicleId
@@ -2464,7 +2619,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
         boolean passThrough() {
             return moduleConfig != null
                     && moduleConfig.modules().contains(BoneModuleType.ERA)
-                    && INSTANCE.isModuleDestroyed(vehicleId, boneName, BoneModuleType.ERA);
+                    && INSTANCE.isModuleDestroyed(vehicleId, moduleBoneName, BoneModuleType.ERA);
         }
 
         /** 该骨块已失效的模块集合（用于结果携带，供 tryDestroyBoneModules 判定剩余激活模块）。 */
@@ -2474,7 +2629,7 @@ public class RVP_VehicleHitboxFactorManager extends SimplePreparableReloadListen
             }
             Set<BoneModuleType> destroyed = java.util.EnumSet.noneOf(BoneModuleType.class);
             for (BoneModuleType type : moduleConfig.modules()) {
-                if (INSTANCE.isModuleDestroyed(vehicleId, boneName, type)) {
+                if (INSTANCE.isModuleDestroyed(vehicleId, moduleBoneName, type)) {
                     destroyed.add(type);
                 }
             }
