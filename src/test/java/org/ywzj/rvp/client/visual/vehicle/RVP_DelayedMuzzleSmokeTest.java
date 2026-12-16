@@ -34,6 +34,17 @@ class RVP_DelayedMuzzleSmokeTest {
         assertEquals(1, RVP_DelayedMuzzleSmokeEmitter.EMIT_INTERVAL_TICKS);
     }
 
+    /** 连续开火需停火至少 0.75 秒（15 tick）后才开始出烟；更高延迟保持原值。 */
+    @Test
+    void ceasefireGateRequiresAtLeastFifteenTicksAfterLastShot() {
+        assertEquals(15, RVP_DelayedMuzzleSmokeEmitter.MIN_CEASEFIRE_TICKS);
+        assertEquals(15, RVP_DelayedMuzzleSmokeEmitter.enforceCeasefireDelay(0));
+        assertEquals(15, RVP_DelayedMuzzleSmokeEmitter.enforceCeasefireDelay(10));
+        assertEquals(15, RVP_DelayedMuzzleSmokeEmitter.enforceCeasefireDelay(15));
+        assertEquals(17, RVP_DelayedMuzzleSmokeEmitter.enforceCeasefireDelay(17));
+        assertEquals(20, RVP_DelayedMuzzleSmokeEmitter.enforceCeasefireDelay(20));
+    }
+
     /** 默认延迟、连续喷烟时长和单枚寿命符合用户定版区间。 */
     @Test
     void defaultDurationsMatchApprovedRanges() {

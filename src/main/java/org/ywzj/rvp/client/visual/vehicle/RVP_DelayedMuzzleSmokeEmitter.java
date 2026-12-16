@@ -51,6 +51,8 @@ public final class RVP_DelayedMuzzleSmokeEmitter {
     static final float MIN_HEAVY_CALIBER = 45.0f;
     /** 延迟烟连续喷出的固定间隔，单位 tick。 */
     static final int EMIT_INTERVAL_TICKS = 1;
+    /** 连续开火后至少需要停火的客户端 tick 数（0.75 秒 = 15 tick），停火满前不开始出烟。 */
+    static final int MIN_CEASEFIRE_TICKS = 15;
     /** 超过该距离后不再生成延迟烟，单位格。 */
     private static final double MAX_SPAWN_DISTANCE = RVP_DelayedMuzzleSmokeLogic.MAX_DISTANCE;
     /** {@link #MAX_SPAWN_DISTANCE} 的平方，避免重复开平方。 */
@@ -100,12 +102,18 @@ public final class RVP_DelayedMuzzleSmokeEmitter {
         long fireTick = level.getGameTime();
         // 调用完整参数快照：本次开火的待发烟和已生成烟不受之后调参影响。
         Snapshot settings = RVP_DelayedMuzzleSmokeSettings.snapshot();
+        boolean replacedPending = false;
         for (MuzzleContext muzzleContext : muzzleContexts) {
             if (!tryReserveScheduleTick(vehicle, weaponUnit, muzzleContext.muzzleIndex(), fireTick)) {
                 continue;
             }
+            if (!replacedPending) {
+                // 连续开火合并到最后一发：清除同武器站尚未结束的待发烟，停火满最短间隔后重新计时。
+                removePendingEmissions(level, vehicle, weaponUnit);
+                replacedPending = true;
+            }
             // 调用本体武器站上下文：保存武器站和炮口骨索引，延迟期间每次生成时重新解析实时位置。
-            int delay = settings.randomInt(Parameter.DELAY_MIN, Parameter.DELAY_MAX, random);
+            int delay = enforceCeasefireDelay(settings.randomInt(Parameter.DELAY_MIN, Parameter.DELAY_MAX, random));
             int duration = settings.randomInt(Parameter.EMIT_DURATION_MIN, Parameter.EMIT_DURATION_MAX, random);
             // 调用本体炮口上下文作为运动采样起点；延迟期间继续逐刻采样，包含炮塔转动速度。
             AimContext initialAim = weaponUnit.aimContext(muzzleContext.bolt());
@@ -116,6 +124,17 @@ public final class RVP_DelayedMuzzleSmokeEmitter {
                     profile.effectiveCaliber(), settings, firstEmissionTick, firstEmissionTick + duration,
                     initialMuzzle, fireTick, null));
         }
+    }
+
+    /** 连续开火停火门：单发随机延迟不低于 0.75 秒（15 tick），停火满后才开始出烟。 */
+    static int enforceCeasefireDelay(int configuredDelayTicks) {
+        return Math.max(MIN_CEASEFIRE_TICKS, configuredDelayTicks);
+    }
+
+    /** 清除同一武器站尚未结束的真实延迟烟任务；已生成的烟粒子保留自然消散。 */
+    private static void removePendingEmissions(ClientLevel level, AbstractVehicle vehicle, WeaponUnit weaponUnit) {
+        PENDING_EMISSIONS.removeIf(pending -> pending.preview == null
+                && pending.level == level && pending.vehicle == vehicle && pending.weaponUnit == weaponUnit);
     }
 
     /**
