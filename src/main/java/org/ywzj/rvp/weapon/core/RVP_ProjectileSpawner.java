@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
 import org.ywzj.rvp.debug.RVP_WeaponOriginDebug;
 import org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug;
 import org.ywzj.rvp.config.RVP_SightFireDisguiseConfig;
@@ -34,6 +35,7 @@ import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 
+import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -347,6 +349,24 @@ public final class RVP_ProjectileSpawner {
         return kind == RVP_EnumWeaponKind.MISSILE
                 ? new LegacyDesignatedTarget(RVP_AimContexts.impactPoint(aim), false)
                 : LegacyDesignatedTarget.NONE;
+    }
+
+    /**
+     * 外部遥控起爆指定 UUID 的 RVP 炸弹（飞行态与已部署态均可）。
+     *
+     * @return 找到活着的 {@link RVP_BombEntity} 并成功触发外部起爆返回 true；实体不存在、类型不符或已死亡返回 false
+     */
+    public static boolean detonate(ServerLevel level, @Nullable UUID entityId) {
+        if (level == null || entityId == null) {
+            return false;
+        }
+        // 调用服务端已加载实体查询；区块未加载或实体已移除时返回 null。
+        Entity entity = level.getEntity(entityId);
+        if (!(entity instanceof RVP_BombEntity bomb) || !bomb.isAlive()) {
+            return false;
+        }
+        // 调用炸弹的外部起爆入口：仅服务端生效，按现有自定义落点效果与爆炸链结算后移除。
+        return bomb.rvp$detonateExternally(null);
     }
 
     /** 基础发射散布：机枪类按动态散布当前比例取值，其余武器沿用数据配置的固定散布。 */

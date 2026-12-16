@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.countermeasure.RVP_JammingRuntime;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
@@ -482,6 +483,10 @@ public final class RVP_ApsRuntimeManager {
 
     private static boolean isValidTarget(AbstractVehicle vehicle, BoneApsConfig config, Entity entity) {
         if (!(entity instanceof Projectile projectile) || !entity.isAlive() || entity == vehicle) {
+            return false;
+        }
+        // 已部署（待发）炸弹停在方块/载具上，不再参与 APS 探测、延迟拦截与爆炸范围拦截。
+        if (projectile instanceof RVP_BombEntity bomb && bomb.rvp$isDeployed()) {
             return false;
         }
         // 探测、等待拦截及爆炸范围内的弹药使用同一实际口径门槛。

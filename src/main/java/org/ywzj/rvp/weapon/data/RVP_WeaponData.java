@@ -120,6 +120,10 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
     @SerializedName("torpedo_data")
     private RVP_TorpedoData torpedoData;
 
+    /** 可部署（待发）配置对象，无单位，默认 null（未启用）；仅 RVP_BombEntity 在 enabled=true 时读取，其他弹种不读取，null 或 enabled=false 保持原碰撞起爆行为。 */
+    @SerializedName("deployment_data")
+    private RVP_DeploymentData deploymentData;
+
     /** 动态传感器模式，无单位，默认空串；eo_ccip 在观瞄镜内使用 EO、镜外使用 CCIP，服务端按 CCIP 处理，其他值不切换并继续读取传感器覆盖或站级配置。 */
     @SerializedName("rvp_fire_control_sensor_mode")
     private String fireControlSensorMode = "";
@@ -284,6 +288,12 @@ public class RVP_WeaponData extends BaseVehicleWeaponData {
      */
     public RVP_TorpedoData getTorpedoData() {
         return torpedoData == null ? new RVP_TorpedoData() : torpedoData;
+    }
+
+    /** 可部署（待发）配置；未配置返回 null，仅 RVP_BombEntity 消费，调用方需再判断 isEnabled()。 */
+    @Nullable
+    public RVP_DeploymentData getDeploymentData() {
+        return deploymentData;
     }
 
     @Nullable

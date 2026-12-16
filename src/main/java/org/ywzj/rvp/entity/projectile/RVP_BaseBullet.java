@@ -85,6 +85,7 @@ import org.ywzj.rvp.weapon.fuse.RVP_AirburstRangeStore;
 import org.ywzj.rvp.weapon.fuse.RVP_GroundProximityFuseMath;
 import org.ywzj.rvp.weapon.data.RVP_DispenserPayloadData;
 import org.ywzj.rvp.weapon.effects.RVP_DetonateApplier;
+import org.ywzj.rvp.weapon.effects.RVP_DeployedBombChain;
 import org.ywzj.rvp.weapon.effects.RVP_DispenserPlacement;
 import org.ywzj.rvp.weapon.effects.RVP_HbmEffectBridge;
 import org.ywzj.rvp.weapon.effects.RVP_HitPotionEffectService;
@@ -4193,8 +4194,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      * RVP 弹体同为一个基类，必须按 {@code weapon_kind} 精确判 MACHINEGUN，
      * 禁止 instanceof 基类一刀切（否则会误伤导弹/火箭/航弹，丢失"近炸拦截敌方弹药"能力）；
      * 本体侧 {@code BulletEntity} 为机炮弹专用类（本体导弹/火箭各有独立类），instanceof 精确。
+     * 同时忽略已部署（待发）的 RVP 炸弹，避免停在方块/载具上的待发弹被近炸当作飞行弹药引爆。
      */
     protected boolean isAmmoIgnoredByProximityFuse(Entity entity) {
+        if (entity instanceof RVP_BombEntity bomb && bomb.rvp$isDeployed()) {
+            return true;
+        }
         if (entity instanceof RVP_BaseBullet rvpBullet) {
             return rvpBullet.rvpData != null
                     && rvpBullet.rvpData.getWeaponKind() == RVP_EnumWeaponKind.MACHINEGUN;
@@ -5352,6 +5357,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (level().isClientSide() || entity == this || !(entity instanceof AmmoEntity ammo)) {
             return false;
         }
+        // 已部署（待发）的 RVP 炸弹退出弹间直击候选，避免被其他弹体当作来袭弹药拦截引爆。
+        if (entity instanceof RVP_BombEntity bomb && bomb.rvp$isDeployed()) {
+            return false;
+        }
         if (!canDamageEntity(entity)) {
             return false;
         }
@@ -5664,6 +5673,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 // 调用自动冲击波发布入口，覆盖 HBM 真实爆炸接管后提前返回的路径。
                 RVP_AutomaticShockwaveService.publish(serverLevel, automaticShockwave, false);
                 publishMissileAirTargetImpactFragments(pos, impactTarget, impactVelocity);
+                if (hasExplosion) {
+                    scheduleDeployedBombChainReaction(pos, radius);
+                }
                 return;
             }
             hbmApplied = hbmResult.anyApplied();
@@ -5954,6 +5966,24 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 sendHitIndicator(v, pos, boomDamage, explosion.radius);
             }
         }
+        // 调用本项目爆炸殉爆队列：仅启用了 deployment_data.chain_detonation 的 RVP_BombEntity 爆源
+        // 会把它实际爆炸半径内其他已部署待发弹入队，延迟 2 Tick 后连锁起爆；其他弹药零变化。
+        scheduleDeployedBombChainReaction(pos, radius);
+    }
+
+    /**
+     * 爆炸殉爆扫描门：仅当本弹是启用 {@code deployment_data.chain_detonation} 的 RVP_BombEntity 且
+     * 位于服务端世界时，把本次爆炸实际半径内的其他已部署待发弹交给殉爆队列。
+     */
+    private void scheduleDeployedBombChainReaction(Vec3 pos, float radius) {
+        if (!(this instanceof RVP_BombEntity bomb) || !bomb.rvp$allowsChainDetonation()) {
+            return;
+        }
+        if (!(level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        // 调用本项目爆炸殉爆队列：按 resolveDetonationRadius 得到的本次实际半径入队，2 Tick 后再次确认并起爆。
+        RVP_DeployedBombChain.onExplosion(serverLevel, this, pos, radius);
     }
 
     /**
@@ -6098,6 +6128,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     public void rvp$detonateByAps() {
+        // 已部署（待发）炸弹不参与 APS/弹间硬杀伤拦截：仅允许外部遥控、部署接近触发或寿命到期起爆。
+        if (this instanceof RVP_BombEntity bomb && bomb.rvp$isDeployed()) {
+            return;
+        }
         Vec3 pos = position();
         // [RVP] APS / 弹间硬杀伤拦截的子弹药释放（2026-11-06 用户定版）：母弹引爆前先触发
         // on_aps_intercept 释放方案——子体沿用 referenceAim（母弹当前速度方向）并继承速度，
