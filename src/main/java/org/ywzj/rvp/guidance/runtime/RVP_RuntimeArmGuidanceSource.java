@@ -1,8 +1,6 @@
 package org.ywzj.rvp.guidance.runtime;
 
 import net.minecraft.world.phys.Vec3;
-import org.ywzj.rvp.iff.api.RVP_IffApi;
-import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
@@ -10,9 +8,12 @@ import org.ywzj.rvp.guidance.RVP_GuidanceIntent;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeContext;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.guidance.RVP_RuntimeGuidanceSource;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
+import org.ywzj.rvp.weapon.RVP_ArmIff;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSource {
@@ -27,15 +28,17 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
         RVP_BaseBullet projectile = context.projectile();
         if (projectile.getFlightTickCount() == 0) {
             copyPreselectedEmitter(projectile);
+        }
+        // 敌我识别：预选目标若已确认非敌对（友方改判/被夺车等），清除预选与旧制导记忆，不再追踪。
+        validatePreselectedTarget(projectile);
+        if (projectile.getFlightTickCount() == 0 && projectile.getPreselectedVehicleId() >= 0) {
             // [RVP] 目的：预选独占窗口初始化——发射带预选时，窗口内仅预选辐射源（与 ECM 干扰机）
             // 可参与制导选择，防止"锁 A 打 B"（正在锁人的其它雷达恒可见，抢占间歇可见的预选目标）。
             // 时长与信号记忆同源：JSON arm_memory_tick 优先，兜底 20 tick（与无雷达实例兜底一致）。
-            if (projectile.getPreselectedVehicleId() >= 0) {
-                int exclusiveTicks = context.active().armMemoryTick() > 0
-                        ? context.active().armMemoryTick()
-                        : 20;
-                projectile.setArmPreselectExclusiveLeftTick(exclusiveTicks);
-            }
+            int exclusiveTicks = context.active().armMemoryTick() > 0
+                    ? context.active().armMemoryTick()
+                    : 20;
+            projectile.setArmPreselectExclusiveLeftTick(exclusiveTicks);
         }
         // [RVP] 目的：独占窗口每 tick 递减（纯服务端），耗尽后恢复现有自主捕获逻辑
         boolean exclusive = projectile.getArmPreselectExclusiveLeftTick() > 0;
@@ -62,7 +65,7 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
                     : projectile.getRvpData().resolveLaunchOffAxisLockAngle(), 0.5f);
             float range = (float) RVP_GuidanceRuntimeGeometry.resolveScanRadius(
                     RVP_GuidanceRuntimeGeometry.resolveAcquireDistanceRange(projectile, context.active()));
-            List<AntiRadiationSeekerHelper.AntiRadiationEmitter> emitters =
+            List<AntiRadiationSeekerHelper.AntiRadiationEmitter> scanned =
                     AntiRadiationSeekerHelper.scanVisibleEmitters(
                             projectile.level(),
                             projectile.position(),
@@ -76,6 +79,13 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
                             // 调用本体/本项目反辐射运载机：APS 弱辐射要求运载机位于 APS 探测锥与距离内
                             projectile.getShooterVehicle()
                     );
+            // 统一 ARM 敌我识别：对局内仅 HOSTILE 可攻击，局外排除己方/友方；被滤除的源不进入预选或自主捕获。
+            List<AntiRadiationSeekerHelper.AntiRadiationEmitter> emitters = new ArrayList<>(scanned.size());
+            for (AntiRadiationSeekerHelper.AntiRadiationEmitter emitter : scanned) {
+                if (RVP_ArmIff.allowsTarget(projectile, emitter.vehicle())) {
+                    emitters.add(emitter);
+                }
+            }
             best = selectEmitter(projectile, emitters, fov, range, context.active().armLockedEmitterBonus(), exclusive);
         }
 
@@ -150,6 +160,29 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
      * <p>回退：ECM/APS 伪脉冲（radarUnit=null，radarIndex=-1/-2）无真实雷达骨 / 目标车不可用 /
      * 雷达骨无 OBB 配置 → 维持辐射源位置（{@code emitter.position()}；APS 为命中的探测传感器原点）。</p>
      */
+    /**
+     * 预选目标敌我校验：预选载具已加载且被 RVP_ArmIff 判为不可攻击（友方/己方/对局未知）时，
+     * 清除预选、最后已知位置、独占窗口与旧制导记忆；未加载时保持原有远程快照追踪行为。
+     */
+    private static void validatePreselectedTarget(RVP_BaseBullet projectile) {
+        int vehicleId = projectile.getPreselectedVehicleId();
+        if (vehicleId < 0) {
+            return;
+        }
+        if (!(projectile.level().getEntity(vehicleId) instanceof AbstractVehicle target)) {
+            return;
+        }
+        if (RVP_ArmIff.allowsTarget(projectile, target)) {
+            return;
+        }
+        projectile.setPreselectedTarget(-1, -1);
+        projectile.setArmPreselectLastPos(null);
+        projectile.setArmPreselectExclusiveLeftTick(0);
+        projectile.setAntiRadiationMemoryLeftTick(0);
+        projectile.setAntiRadiationSignalAcquired(false);
+        projectile.clearGuidanceMemory();
+    }
+
     private static Vec3 resolveEmitterAimPoint(RVP_BaseBullet projectile,
                                                AntiRadiationSeekerHelper.AntiRadiationEmitter emitter) {
         if (emitter.vehicle() != null && !emitter.vehicle().isRemoved()) {
@@ -212,18 +245,7 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
             if (!org.ywzj.rvp.ecm.RVP_EcmActiveManager.isInArmPriority(emitter.vehicleId())) {
                 continue;
             }
-            // 敌我过滤：不干扰自身/同阵营发射的导弹
-            net.minecraft.world.entity.Entity shooterVehicle = projectile.getShooterVehicle();
-            if (shooterVehicle != null && shooterVehicle == emitter.vehicle()) {
-                continue;
-            }
-            // 对局内只比较事件原始阵营与载具当前身份，未知不作为确认敌方。
-            var relation = RVP_IffApi.managedRelation(projectile, emitter.vehicle());
-            if (relation != null ? relation != RVP_EnumIffRelation.HOSTILE
-                    : shooterVehicle instanceof org.ywzj.vehicle.entity.vehicle.AbstractVehicle sv2
-                    && org.ywzj.rvp.ecm.RVP_EcmIff.areVehiclesFriendly(emitter.vehicle(), sv2)) {
-                continue;
-            }
+            // 敌我过滤已在 evaluate 扫描后统一通过 RVP_ArmIff 完成（含 ECM 伪脉冲与 APS/雷达源）。
             double score = AntiRadiationSeekerHelper.score(
                     projectile.position(),
                     projectile.getLookAngle(),

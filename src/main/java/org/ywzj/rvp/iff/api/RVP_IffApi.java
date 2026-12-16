@@ -85,6 +85,31 @@ public final class RVP_IffApi {
         return org.ywzj.rvp.ecm.RVP_UavJamIff.canJam(ecmVehicle, operator, uav);
     }
 
+    /**
+     * 反辐射导弹（ARM）是否可将该辐射源载具判定为可锁定/制导目标。
+     * 与 ARM HUD 预选、发射校验和飞行制导使用完全相同的判定：对局内仅已确认敌方
+     * {@link RVP_EnumIffRelation#HOSTILE} 可攻击；局外排除本人/本车/友方，保留未知与中立。
+     * 供 BFMC 等接入方复用，不需要修改 RVP 内部实现。
+     *
+     * @param observer       观察者（弹体/发射载具/操作者）
+     * @param emitterVehicle 辐射源所在载具
+     */
+    public static boolean canAntiRadiationTarget(@Nullable Entity observer, @Nullable AbstractVehicle emitterVehicle) {
+        return org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(observer, emitterVehicle);
+    }
+
+    /**
+     * 反辐射导弹（ARM）目标判定重载，显式指定发射载具用于局外友方关系回退。
+     *
+     * @param observer       观察者（弹体/操作者；为空时使用发射载具）
+     * @param shooterVehicle 发射平台载具
+     * @param emitterVehicle 辐射源所在载具
+     */
+    public static boolean canAntiRadiationTarget(@Nullable Entity observer, @Nullable AbstractVehicle shooterVehicle,
+                                                 @Nullable AbstractVehicle emitterVehicle) {
+        return org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(observer, shooterVehicle, emitterVehicle);
+    }
+
     public static RVP_EnumIffRelation relation(Entity observer, Entity target) {
         if (observer == null || target == null || observer.level() != target.level()) return RVP_EnumIffRelation.UNKNOWN;
         // 先查询对局身份，局外才解释原版队伍。

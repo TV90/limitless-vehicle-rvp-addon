@@ -24,6 +24,7 @@ BFMC 通过编译依赖 `rvpClasses` 直接实现 [RVP_IIffProvider](../../../sr
 | 场景 | 调用入口 | 使用约定 |
 | --- | --- | --- |
 | 新增 RVP 服务端功能 | [RVP_IffApi.relation(observer, target)](../../../src/main/java/org/ywzj/rvp/iff/api/RVP_IffApi.java) | 观察者与目标须在同一世界。使用 `friendly()` 判断本人或友军，需要确认敌方时显式判断 `HOSTILE` |
+| 反辐射导弹目标判定 | `RVP_IffApi.canAntiRadiationTarget(observer, emitterVehicle)` 或 `canAntiRadiationTarget(observer, shooterVehicle, emitterVehicle)` | 与 ARM HUD 预选、发射前校验、飞行制导使用同一 ARM 敌我判定：对局内只有 `HOSTILE` 可锁定/制导，局外排除本人、本车与友方但保留未知/中立。供 BFMC 等接入方查询，不修改 RVP 内部逻辑；客户端显示仍由服务端复核 |
 | 既有功能保留独立规则 | `RVP_IffApi.managedRelation(observer, target)` | 仅返回 `null` 时调用原有独立逻辑。对局内的 `UNKNOWN` 不得进入记分板、固定阵营或本地乘员分支 |
 | 增加 BFMC 实体类型 | `BfmcIffProvider.View.identityOf` | 返回 [RVP_IffIdentity](../../../src/main/java/org/ywzj/rvp/iff/api/RVP_IffIdentity.java)，包含本局 UUID、阵营、可选原主人及当前标记读写资格。阵营未知时传空字符串 |
 | 批量查询 | `RVP_IffApi.findMatch(level)` 和 `identityOf(match, entity)` | 同批复用同一视图，业务层不跨刻保存世界或房间引用。过期来源须通过 [allowsContact](../../../src/main/java/org/ywzj/rvp/iff/api/RVP_IffMatch.java) 拒绝重新发布 |

@@ -117,6 +117,13 @@ public class RVP_ClientArmState {
         Vec2 rot = root.worldRot();
         Vec3 seekerLook = VectorUtil.rotToVec(rot.x, rot.y);
 
+        // 敌我识别：已锁定目标被确认友方/己方时立即清锁并通知服务端。
+        if (lockedVehicleId >= 0 && mc.level != null
+                && mc.level.getEntity(lockedVehicleId) instanceof AbstractVehicle lockedVehicle
+                && RVP_ClientIff.relation(lockedVehicle).friendly()) {
+            clear();
+        }
+
         contacts.clear();
         scanContacts(player, vehicle, seekerPos, seekerLook, seekerFov, seekRange, player.tickCount, pulseMemoryTick, lockedBonus, contacts);
         contacts.sort(Comparator.comparingDouble(Contact::score));
@@ -228,6 +235,10 @@ public class RVP_ClientArmState {
             if (entity.getBoundingBox().getCenter().distanceToSqr(seekerPos) > rangeSqr) {
                 continue;
             }
+            // 敌我识别：只排除已确认己方/友方，未知保留（以服务端判定为准）。
+            if (RVP_ClientIff.relation(v).friendly()) {
+                continue;
+            }
             if (ids.add(v.getId())) {
                 candidates.add(v);
             }
@@ -235,6 +246,7 @@ public class RVP_ClientArmState {
         for (LocalVehiclePlayer.ServerEntity serverEntity : LocalVehiclePlayer.instance.serverEntities.values()) {
             if (serverEntity == null || serverEntity.entity == null) continue;
             if (serverEntity.entity instanceof AbstractVehicle v && v != excludeVehicle) {
+                if (RVP_ClientIff.relation(v).friendly()) continue;
                 if (ids.add(v.getId())) {
                     candidates.add(v);
                 }

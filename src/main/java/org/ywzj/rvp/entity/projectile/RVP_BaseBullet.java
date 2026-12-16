@@ -3934,7 +3934,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && (antiTorpedo ? isTorpedoAmmoTarget(e)
                         : (armIgnoresGround || !isProximityFuseTargetTooLow(e, fuseHeight)
                             || isMissileOrRocketAmmoTarget(e)))
-                && (!rvpData.isAntiRadiationMissile() || hasActiveRadar(e))
+                && (!rvpData.isAntiRadiationMissile() || (hasActiveRadar(e)
+                    && e instanceof AbstractVehicle armEmitter && org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, armEmitter)))
                 && !isProximityDamageImmune(e)
                 && !isAmmoIgnoredByProximityFuse(e) // 机枪弹丸不触发近炸（精确按弹种过滤）
                 && (!fuse.isProximityFuseRequireRadarLock() || isRadarIlluminatedTarget(e));
@@ -4634,7 +4635,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && (antiTorpedo ? isTorpedoAmmoTarget(entity)
                         : (armIgnoresGround || !isProximityFuseTargetTooLow(entity, fuseHeight)
                             || isMissileOrRocketAmmoTarget(entity)))
-                && (!rvpData.isAntiRadiationMissile() || hasActiveRadar(entity))
+                && (!rvpData.isAntiRadiationMissile() || (hasActiveRadar(entity)
+                    && entity instanceof AbstractVehicle armEmitter && org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, armEmitter)))
                 && !isProximityDamageImmune(entity)
                 && !isAmmoIgnoredByProximityFuse(entity) // 机枪弹丸不触发近炸（精确按弹种过滤）
                 && (!rvpData.getFuseData().isProximityFuseRequireRadarLock()

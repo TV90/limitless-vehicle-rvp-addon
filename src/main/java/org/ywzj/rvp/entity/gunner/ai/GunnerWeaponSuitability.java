@@ -15,6 +15,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
+import org.ywzj.rvp.weapon.RVP_ArmIff;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.rvp.weapon.core.RVP_WeaponHeatManager;
 import org.ywzj.rvp.weapon.data.RVP_Range;
@@ -298,6 +299,13 @@ public final class GunnerWeaponSuitability {
         }
         Entity normalizedTarget = normalizeTarget(target);
         if (!(normalizedTarget instanceof AbstractVehicle targetVehicle) || !targetVehicle.isAlive()) {
+            if (writeSelection) {
+                RVP_WeaponLockStateTable.setArmPreselected(root, -1, -1, null);
+            }
+            return false;
+        }
+        // ARM 敌我识别：对局内仅已确认敌对、局外排除己方/友方辐射源。
+        if (!RVP_ArmIff.allowsTarget(root.getVehicle(), targetVehicle)) {
             if (writeSelection) {
                 RVP_WeaponLockStateTable.setArmPreselected(root, -1, -1, null);
             }

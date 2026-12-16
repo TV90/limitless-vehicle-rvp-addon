@@ -17,6 +17,7 @@ import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CEnterHitlView;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
+import org.ywzj.rvp.weapon.RVP_ArmIff;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadProgrammer;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
 import org.ywzj.rvp.weapon.data.RVP_EnumSpreadShape;
@@ -480,6 +481,17 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             armPreselectVehicleId = RVP_WeaponLockStateTable.getArmPreselectedVehicleId(rootUnit);
             armPreselectRadarIndex = RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(rootUnit);
             armPreselectPos = RVP_WeaponLockStateTable.getArmPreselectedPos(rootUnit);
+            // 发射前按 ARM 敌我识别复核预选目标：已确认友方/己方/对局非敌对则清锁且不带入弹体。
+            if (armPreselectVehicleId >= 0) {
+                Entity targetEntity = getVehicle().level().getEntity(armPreselectVehicleId);
+                if (targetEntity != null && !(targetEntity instanceof AbstractVehicle targetVehicle
+                        && RVP_ArmIff.allowsTarget(shooter, getVehicle(), targetVehicle))) {
+                    RVP_WeaponLockStateTable.setArmPreselected(rootUnit, -1, -1, null);
+                    armPreselectVehicleId = -1;
+                    armPreselectRadarIndex = -1;
+                    armPreselectPos = null;
+                }
+            }
         }
 
         if (data.getFireData().isCanister()) {
