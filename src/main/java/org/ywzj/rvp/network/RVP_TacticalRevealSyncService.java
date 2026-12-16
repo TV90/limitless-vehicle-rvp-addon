@@ -86,8 +86,10 @@ public final class RVP_TacticalRevealSyncService {
 
     @SubscribeEvent
     public static void startTracking(PlayerEvent.StartTracking event) {
-        if (event.getEntity() instanceof ServerPlayer player && RVP_IffApi.hasProvider()) {
+        if (event.getEntity() instanceof ServerPlayer player) {
             Entity target = event.getTarget();
+            // 载具音效独立于阵营服务，其他实体只在战术同步启用时记录。
+            if (!(target instanceof AbstractVehicle) && !RVP_IffApi.hasProvider()) return;
             if (target instanceof LivingEntity || target instanceof AbstractVehicle || target instanceof Projectile
                     || target instanceof org.ywzj.rvp.countermeasure.RVP_DecoyEntity
                     || target instanceof org.ywzj.rvp.entity.ecm.RVP_EcmDecoyEntity) {
@@ -100,6 +102,11 @@ public final class RVP_TacticalRevealSyncService {
     public static void stopTracking(PlayerEvent.StopTracking event) {
         Set<Integer> ids = TRACKED.get(event.getEntity().getUUID());
         if (ids != null) ids.remove(event.getTarget().getId());
+    }
+
+    /** 按 Forge 实际配对记录判断玩家是否已由本体载具广播覆盖。 */
+    public static boolean isTrackingVehicle(ServerPlayer player, AbstractVehicle vehicle) {
+        return TRACKED.getOrDefault(player.getUUID(), Set.of()).contains(vehicle.getId());
     }
 
     private RVP_TacticalRevealSyncService() {}
@@ -303,7 +310,9 @@ public final class RVP_TacticalRevealSyncService {
         SENT_BLOCK_SNAPSHOTS.remove(id);
         VIEWERS.remove(id);
         SENT_VERSIONS.remove(id);
-        TRACKED.remove(id);
+        // 跨维度传送可能已触发新世界的 StartTracking，保留新世界中仍有效的配对。
+        Set<Integer> tracked = TRACKED.get(id);
+        if (tracked != null) tracked.removeIf(entityId -> event.getEntity().level().getEntity(entityId) == null);
     }
 
     @SubscribeEvent

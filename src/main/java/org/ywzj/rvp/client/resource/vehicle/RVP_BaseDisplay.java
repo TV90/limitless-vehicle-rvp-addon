@@ -8,6 +8,11 @@ import java.util.List;
 
 public class RVP_BaseDisplay extends BaseDisplay {
 
+    /** 绑定近远音轨后的开火声配置，缺失或无效时沿用本体播放。 */
+    private final org.ywzj.rvp.config.RVP_DisplayFireSound fireSound;
+
+    public org.ywzj.rvp.config.RVP_DisplayFireSound getFireSoundSettings() { return fireSound; }
+
     protected final RVP_BedrockBackend bedrockBackend;
 
     protected final List<String> noCullBones;
@@ -29,6 +34,10 @@ public class RVP_BaseDisplay extends BaseDisplay {
         // 这里只补齐武器 display 实际使用的基类字段（模型由 RVP_WeaponDisplay 负责）。
         super();
         initBaseFields(pojo);
+        var fire = getSoundEvents().get("fire");
+        var far = getSoundEvents().get("fire_far");
+        this.fireSound = org.ywzj.rvp.config.RVP_DisplayFireSound.bind(pojo.fireSound,
+                fire == null ? null : fire.getLocation(), far == null ? null : far.getLocation());
         this.bedrockBackend = backend == null ? RVP_BedrockBackend.VEHICLE : backend;
         this.noCullBones = pojo.noCullBones == null ? List.of() : List.copyOf(pojo.noCullBones);
         this.stateHiddenBones = pojo.stateHiddenBones == null ? List.of()
@@ -61,7 +70,7 @@ public class RVP_BaseDisplay extends BaseDisplay {
         this.animationControllerPath = pojo.animationController;
         this.specialBoneEffects = pojo.specialBoneEffects == null ? List.of() : List.copyOf(pojo.specialBoneEffects);
         if (pojo.sounds != null) {
-            // 与本体构造同款：把 sounds 配置转成可变范围音效，供本体按原生键名播放。
+            // 与本体构造同款：把 sounds 配置转成可变范围音效，供 fire/fire_far 绑定与渲染读取。
             pojo.sounds.forEach((name, location) ->
                     this.soundEvents.put(name, SoundEvent.createVariableRangeEvent(location)));
         }

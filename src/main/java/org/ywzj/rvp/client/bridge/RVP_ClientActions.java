@@ -184,6 +184,12 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public void acceptVehicleSound(org.ywzj.rvp.network.S2CVehicleSound message) {
+        // 调用本项目兜底声音播放器，未加载载具实体时也能按世界坐标播放。
+        org.ywzj.rvp.client.RVP_ClientVehicleSound.accept(message);
+    }
+
+    @Override
     public void playVehicleReloadSound(org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon<?> weapon) {
         // 调用定位播放入口，以武器站为换弹声源。
         org.ywzj.rvp.client.RVP_ClientVehicleSound.playReload(weapon);
