@@ -2353,9 +2353,16 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `max_progress_s` | `0` | 允许扫描的最大基座收拢进度，单位秒。0 表示基座完全展开。 |
 | `sweep_return_s` | `0` | 扫描首尾同姿态时的最远归位时间，单位秒。0 使用动画原回放速度。 |
 
-#### 武器开火声音 `sounds.fire`
+#### 武器开火声音 `fire_sound`
 
-在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 的 `sounds.fire` 中指定本体播放的声音事件。样本和衰减由 `sounds.json` 配置。已取消按距离切换音轨和跟踪范围外的额外通知。观瞄双音轨、机枪居中、相机相对播放及原有衰减逻辑继续生效。
+写在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 顶层，近、远音轨使用同一文件的 `sounds.fire` 与 `sounds.fire_far`。有效配置需包含近音轨，范围、音量与音调都必须为有限正数。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `max_distance` | `0` | 开火声音最远通知距离，单位格。0 使用原生播放。 |
+| `far_distance` | `0` | 启用远音轨时的切换距离，单位格，须大于 0 且小于 `max_distance`。 |
+| `volume` | `1` | 播放音量倍率。样本距离衰减由 `sounds.json` 配置。 |
+| `pitch` | `1` | 播放音调倍率。 |
 
 #### `state_hidden_bones[]`（`RVP_StateHiddenBone`）
 

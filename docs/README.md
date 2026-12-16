@@ -55,7 +55,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 损伤与骨骼模块 | 模块定义及运行态见 [BoneModuleType](../src/main/java/org/ywzj/rvp/vehicle/BoneModuleType.java)和 [RVP_BoneModuleStateTable](../src/main/java/org/ywzj/rvp/vehicle/RVP_BoneModuleStateTable.java)；累计、分档与维修分别处理 | [伤害倍率与爆炸](现状/弹体与制导/伤害倍率与爆炸.md)、[雷达引擎与模块](现状/载具与部件/雷达引擎与骨骼模块.md)、[快速维修](现状/载具与部件/快速维修.md) |
 | 远距载具渲染 | 当前可见性规则见 [RVP_RemoteVehicleVisibilityPolicy](../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)及[回归测试](../src/test/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicyTest.java)；A～E 及尾迹后续全部验收于 2026-12-02 经用户确认通过 | [远距渲染与调参](现状/渲染与声音/载具超远距离渲染与调参.md)、[已验收计划归档](归档/plan/2026-12-02/超视距载具与普通弹体渲染最小修复计划.md) |
 | 特效调参 | F8、`/rvptune` 与调参页面有生产入口，见 [RVP_TuningClient](../src/main/java/org/ywzj/rvp/client/tuning/RVP_TuningClient.java)；程序大爆炸预览不能据此认定已接真实车辆爆炸 | [游戏内调参工具](现状/渲染与声音/游戏内调参工具.md) |
-| 武器发射声 | 本体按 `sounds.fire` 播放，保留观瞄双音轨、机枪居中、相机相对定位与衰减。 | [声音距离与播放列表](现状/渲染与声音/声音距离与播放列表.md)、[HBM 资产清单](现状/渲染与声音/HBM资产来源与清单.md) |
+| 武器发射声 | 当前 display 参数读取 `sounds.fire`、`sounds.fire_far` 和 `fire_sound`，见 [RVP_DisplayFireSound](../src/main/java/org/ywzj/rvp/config/RVP_DisplayFireSound.java)；[默认声策略](../src/main/java/org/ywzj/rvp/client/RVP_WeaponFireSoundPolicy.java)关闭按类型自动接管 | [声音距离与播放列表](现状/渲染与声音/声音距离与播放列表.md)、[HBM 资产清单](现状/渲染与声音/HBM资产来源与清单.md) |
 
 ## 待核对的实现偏差
 
@@ -63,6 +63,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
+| APS 存档 GameTest | 跨重载应保留补给进度和开关状态 | 2026-12-16 [补给测试](../src/gameTest/java/org/ywzj/rvp/gametest/RVP_ApsSupplyGameTests.java)按四项比较，[运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)另写入第五项开关值，导致断言失败。待核对测试预期及开关状态的跨重载覆盖。 |
 | APS 共享参数选择 | [运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)注释约定按骨块声明顺序取首个可用模块 | [设备解析](../src/main/java/org/ywzj/rvp/weapon/damage/RVP_VehicleHitboxFactorManager.java)的 `resolveApsDevices` 返回 `HashMap`，不能保证声明顺序。当前各车内部的容量、补弹和冷却值一致，待用异值配置核对选择顺序和模块失效后的切换 |
 | 反制设备存档与恢复 | [APS](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsStateSavedData.java)、[干扰物](../src/main/java/org/ywzj/rvp/countermeasure/server/RVP_CountermeasureStateSavedData.java)、[主动 ECM](../src/main/java/org/ywzj/rvp/ecm/RVP_EcmActiveStateSavedData.java)和 [DIRCM](../src/main/java/org/ywzj/rvp/vehicle/RVP_DircmStateSavedData.java)类说明约定主世界存档，DIRCM 加入回调注释约定保留充能 | 四处均使用传入维度的 `level.getDataStorage()`。[DIRCM 运行时](../src/main/java/org/ywzj/rvp/dircm/RVP_DircmRuntimeManager.java)离开时写入充能，加入时未见将读出的剩余值赋回通道。待核对同维重进、跨维迁移及 BFMC 对局维度回收后的实际状态 |
 | 多弹种槽的直接补给 | [Gunner 司机](现状/Gunner与无人载具/Gunner_JSON配置指南.md)和[部署子车](../src/main/java/org/ywzj/rvp/uav/RVP_DeployableSupplyService.java)应维持有效武器弹药 | [司机补给](../src/main/java/org/ywzj/rvp/entity/gunner/behavior/action/RVP_GunnerSupplyActions.java)和子车补给均向索引对象写入。本体 `VehicleMultiWeapons` 从选中子项读取，未见写入同步转发。待在无库存条件下核对单层、嵌套槽的实际子项余量与装填时间，见[补给现状](现状/载具与部件/载具装备与弹药补给.md) |

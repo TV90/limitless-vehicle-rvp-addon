@@ -493,7 +493,7 @@ public class RVP_Network {
                 .decoder(S2CSmallCaliberSound::decode)
                 .consumerMainThread(S2CSmallCaliberSound::handle)
                 .add();
-        // 保留旧远距音效消息编号，避免后续消息错位。
+        // 注册远距开火通知，客户端通过安全桥按声源坐标和本地 display 配置播放。
         CHANNEL.messageBuilder(S2CVehicleSound.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(S2CVehicleSound::encode)
                 .decoder(S2CVehicleSound::decode)

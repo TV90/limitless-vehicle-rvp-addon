@@ -56,6 +56,10 @@ public final class RVP_VehicleFireSoundAttenuator {
         if (!event.isClientSide()) {
             return;
         }
+        // display 已指定播放范围时让出，避免旧的固定500格衰减再次覆盖包参数。
+        if (RVP_ClientVehicleSound.willTakeOver(event)) {
+            return;
+        }
         AbstractVehicleWeapon<?> weapon = event.getWeapon();
         if (weapon == null) {
             return;
