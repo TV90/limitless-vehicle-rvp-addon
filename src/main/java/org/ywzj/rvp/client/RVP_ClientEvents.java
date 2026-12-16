@@ -57,7 +57,6 @@ import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ClientSaclosState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.state.RVP_NvgState;
-import org.ywzj.rvp.client.state.RVP_ThermalImagerSelection;
 import org.ywzj.rvp.client.state.RVP_EodasState;
 import org.ywzj.rvp.client.firesupport.RVP_ClientFireSupportState;
 import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
@@ -1046,7 +1045,6 @@ public class RVP_ClientEvents {
         LocalVehiclePlayer lvp = LocalVehiclePlayer.instance;
         if (lvp == null || lvp.vehicle == null || !lvp.onVehicle()) {
             RVP_EodasState.reset();
-            RVP_ThermalImagerSelection.bind(null);
             RVP_NvgState.reset();
             RVP_NvgHandler.setActive(false);
             return;
@@ -1054,7 +1052,6 @@ public class RVP_ClientEvents {
         RVP_EodasState.updateVehicle(lvp.vehicle);
         RVP_NvgState.bindVehicle(lvp.vehicle.getId());
         WeaponUnit weaponUnit = lvp.getWeaponUnit();
-        RVP_ThermalImagerSelection.bind(weaponUnit);
         if (weaponUnit == null) {
             RVP_NvgHandler.setActive(false);
             return;

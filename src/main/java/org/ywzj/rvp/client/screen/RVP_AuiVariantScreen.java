@@ -19,10 +19,17 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraftforge.common.ForgeConfigSpec;
 import com.google.gson.JsonObject;
+import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.client.state.RVP_ThermalImagerSelection;
+import org.ywzj.rvp.config.RVP_ThermalColor;
+import org.ywzj.rvp.config.RVP_ThermalImagerType;
+import org.ywzj.rvp.config.RVP_ThermalResolution;
 import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.config.RVP_WorkshopDamage;
 import org.ywzj.rvp.config.RVP_WorkshopData;
 import org.ywzj.rvp.config.RVP_WorkshopBallistics;
+import org.ywzj.rvp.ext.WeaponUnitDataExt;
+import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.entity.projectile.RVP_WorkshopTrajectory;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -71,8 +78,8 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
     private final List<SlotRow> stationRows = new ArrayList<>();
     /** 当前展示组的全部涂装 ID。 */
     private List<ResourceLocation> paints = List.of();
-    /** 当前子栏。档案、武器、涂装和烟雾都位于同一个文档中。 */
-    private enum Panel { PROFILE, WEAPON, PAINT, SMOKE, AUXILIARY }
+    /** 当前子栏。档案、武器、涂装、热成像和烟雾都位于同一个文档中。 */
+    public enum Panel { PROFILE, WEAPON, PAINT, THERMAL, SMOKE, AUXILIARY }
     private Panel panel = Panel.WEAPON;
     /** 从档案页签返回上次浏览的改装栏目。 */
     private Panel lastEquipment = Panel.WEAPON;
@@ -128,6 +135,10 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
     private static final String FIELD = "gui.ywzj_rvp.workshop.field.";
     /** 外观行，显示当前涂装。 */
     private SlotRow paintRow;
+    /** 热成像行与首台带热像武器站的配置；没有热像设备时为空。 */
+    private SlotRow thermalRow;
+    private WeaponUnit thermalStation;
+    private RVP_ThermalImagerType thermalConfig;
     /** 固定翼飞机的烟雾行，显示当前颜色。 */
     private SlotRow smokeRow;
 
@@ -180,6 +191,20 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             }));
         }
         paintRow = row(slots, I18n.get("gui.ywzj_rvp.workshop.paint"), () -> open(Panel.PAINT));
+        thermalRow = null;
+        thermalStation = null;
+        thermalConfig = null;
+        for (var part : vehicle.getPartUnits()) {
+            if (part instanceof WeaponUnit unit && unit.withThermalImager()
+                    && unit.getData() instanceof WeaponUnitDataExt data) {
+                thermalStation = unit;
+                thermalConfig = data.ywzj_rvp$getThermalImagerType();
+                break;
+            }
+        }
+        if (thermalConfig != null) {
+            thermalRow = row(slots, I18n.get("gui.ywzj_rvp.workshop.thermal"), () -> open(Panel.THERMAL));
+        }
         if (vehicle instanceof FixedWingVehicle) {
             smokeRow = row(slots, I18n.get("ui.aerobatic_smoke"), () -> open(Panel.SMOKE));
             // 复用本体的烟雾颜色配置。
@@ -280,6 +305,12 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             Element img = child(host, "img", "art-image", "");
             img.setAttribute("src", source);
             img.setAttribute("alt", "");
+        } else if (source.startsWith("#") && source.contains("|")) {
+            // 热像缩略图：大长方形铺背景色，内嵌小长方形铺热源色。
+            String[] colors = source.split("\\|", 2);
+            Element frame = child(host, "span", "art-thermal", "");
+            frame.setInlineStyleProperty("background-color", colors[0]);
+            child(frame, "span", "art-thermal-hot", "").setInlineStyleProperty("background-color", colors[1]);
         } else if (source.startsWith("#")) {
             child(host, "span", "art-chip", "").setInlineStyleProperty("background-color", source);
         } else {
@@ -369,9 +400,9 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         hovered = -1;
         lastEquipped = -2;
         show("options", next != Panel.PROFILE);
-        show("choices", next == Panel.WEAPON || next == Panel.PAINT || next == Panel.AUXILIARY);
+        show("choices", next == Panel.WEAPON || next == Panel.PAINT || next == Panel.THERMAL || next == Panel.AUXILIARY);
         show("aux-actions", next == Panel.AUXILIARY);
-        show("options-title", next == Panel.PAINT || next == Panel.SMOKE);
+        show("options-title", next == Panel.PAINT || next == Panel.THERMAL || next == Panel.SMOKE);
         show("paint-search", next == Panel.PAINT);
         show("smoke", next == Panel.SMOKE);
         show("no-results", false);
@@ -398,6 +429,9 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         } else if (next == Panel.PAINT) {
             el("options-title").setTextContent(I18n.get("screen.vehicle_modding_tool.catalog"));
             buildPaints();
+        } else if (next == Panel.THERMAL) {
+            el("options-title").setTextContent(I18n.get("gui.ywzj_rvp.workshop.thermal"));
+            buildThermalChoices();
         } else if (next == Panel.SMOKE) {
             el("options-title").setTextContent(I18n.get("ui.aerobatic_smoke"));
         }
@@ -433,6 +467,103 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         hovered = -1;
         buildPaints();
         refreshDetails();
+    }
+
+    /** 列出本站热像配置有效值内的颜色；选中后同步到本车所有允许该颜色的热像武器站。 */
+    private void buildThermalChoices() {
+        if (thermalConfig == null) return;
+        for (RVP_ThermalColor color : thermalConfig.colors()) {
+            option(thermalColorName(color), thermalArt(color), () -> chooseThermal(color));
+        }
+    }
+
+    private void chooseThermal(RVP_ThermalColor color) {
+        selectThermalColor(color);
+    }
+
+    private RVP_ThermalColor currentThermal() {
+        if (thermalConfig == null) return RVP_ThermalColor.WHITE_HOT;
+        return thermalStation == null
+                ? thermalConfig.defaultColor() : RVP_ThermalImagerSelection.selected(thermalStation);
+    }
+
+    /** 当前改装面板，供 BFMC 等继承或混合本界面的适配方识别面板。 */
+    public Panel currentPanel() {
+        return panel;
+    }
+
+    /** 当前显示载具的热像配置；没有热像设备时返回 null。 */
+    public @Nullable RVP_ThermalImagerType thermalConfig() {
+        return thermalConfig;
+    }
+
+    /** 当前载具正在使用的热像颜色。 */
+    public RVP_ThermalColor selectedThermalColor() {
+        return currentThermal();
+    }
+
+    /** 直接选择本界面载具的热成像颜色并刷新改装界面；非法或不在有效值内返回 false。 */
+    public boolean selectThermalColor(@Nullable RVP_ThermalColor color) {
+        if (color == null || thermalConfig == null || !thermalConfig.allows(color)) return false;
+        if (!RVP_ThermalImagerSelection.selectVehicle(vehicle, color)) return false;
+        clickSound();
+        if (doc != null) {
+            refreshRows();
+            refreshDetails();
+        }
+        return true;
+    }
+
+    /** 按颜色 ID 选择热成像颜色。 */
+    public boolean selectThermalColor(@Nullable String colorId) {
+        return selectThermalColor(RVP_ThermalColor.byId(colorId));
+    }
+
+    /**
+     * 当前面板第 index 个候选项的只读映射；PROFILE/SMOKE 或越界返回 null。
+     * 热成像选项的 slot 为 "thermal"、id 为颜色 ID，并附带颜色枚举。
+     */
+    public @Nullable RVP_WorkshopOption workshopOption(int index) {
+        if (index < 0) return null;
+        if (panel == Panel.PAINT) {
+            if (index >= visiblePaints.size()) return null;
+            return new RVP_WorkshopOption(RVP_WorkshopOption.Kind.PAINT, "paint",
+                    visiblePaints.get(index).toString(), null);
+        }
+        if (panel == Panel.WEAPON) {
+            if (stationIndex < 0 || stationIndex >= stations.size()) return null;
+            var station = stations.get(stationIndex);
+            if (index >= station.size()) return null;
+            var weapon = RVP_WeaponResolveHelper.unwrap(station.weapon(index));
+            if (weapon == null || weapon.getData().getWeaponId() == null) return null;
+            boolean fixed = station.size() == 1;
+            return new RVP_WorkshopOption(fixed ? RVP_WorkshopOption.Kind.FIXED : RVP_WorkshopOption.Kind.WEAPON,
+                    fixed ? "fixed" : station.unit().getId(), weapon.getData().getWeaponId().toString(), null);
+        }
+        if (panel == Panel.THERMAL) {
+            if (thermalConfig == null || index >= thermalConfig.colors().size()) return null;
+            var color = thermalConfig.colors().get(index);
+            return new RVP_WorkshopOption(RVP_WorkshopOption.Kind.THERMAL, "thermal", color.id, color);
+        }
+        if (panel == Panel.AUXILIARY) {
+            if (index >= auxiliary.options.size()) return null;
+            return new RVP_WorkshopOption(RVP_WorkshopOption.Kind.AUXILIARY, "auxiliary",
+                    auxiliary.options.get(index).id(), null);
+        }
+        return null;
+    }
+
+    private static String thermalColorName(RVP_ThermalColor color) {
+        return I18n.get("gui.ywzj_rvp.thermal.color." + color.id);
+    }
+
+    private static String thermalResolutionName(RVP_ThermalResolution resolution) {
+        return I18n.get("gui.ywzj_rvp.thermal.resolution." + resolution.id);
+    }
+
+    /** 热像缩略图令牌：大长方形背景色|小长方形热色。 */
+    private static String thermalArt(RVP_ThermalColor color) {
+        return color.backgroundHex + "|" + color.hotHex;
     }
 
     private void buildPaints() {
@@ -494,6 +625,10 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
                     artwork(station, index), panel == Panel.WEAPON && stationIndex == i);
         }
         setRow(paintRow, paint().getPath(), "", panel == Panel.PAINT);
+        if (thermalRow != null) {
+            RVP_ThermalColor color = currentThermal();
+            setRow(thermalRow, thermalColorName(color), thermalArt(color), panel == Panel.THERMAL);
+        }
         if (auxiliaryRow != null) setRow(auxiliaryRow, auxiliary.appliedIndex() < 0 && panel != Panel.AUXILIARY
                 ? I18n.get("gui.ywzj_rvp.workshop.configure") : auxiliary.appliedName(), "", panel == Panel.AUXILIARY);
         updateSwatch();
@@ -519,6 +654,7 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         int active = switch (panel) {
             case WEAPON -> equipped(stationIndex);
             case PAINT -> visiblePaints.indexOf(paint());
+            case THERMAL -> thermalConfig == null ? -1 : thermalConfig.colors().indexOf(currentThermal());
             case AUXILIARY -> auxiliary.selectedIndex();
             default -> -1;
         };
@@ -537,12 +673,21 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         if (el("speed-carrier") instanceof Select select) select.closePopup();
         speedVisible = false;
         el("facts").setTextContent("");
-        show("detail-art", panel == Panel.WEAPON && index >= 0 && index < stations.get(stationIndex).size());
-        if (panel == Panel.WEAPON && index >= 0 && index < stations.get(stationIndex).size()) {
+        boolean weaponArtVisible = panel == Panel.WEAPON && index >= 0 && index < stations.get(stationIndex).size();
+        boolean thermalArtVisible = panel == Panel.THERMAL && thermalConfig != null;
+        show("detail-art", weaponArtVisible || thermalArtVisible);
+        if (weaponArtVisible) {
             var station = stations.get(stationIndex);
             var weapon = station.weapon(index);
             art(el("detail-art"), artwork(station, index));
             weaponDetails(weapon);
+        } else if (thermalArtVisible) {
+            var color = index >= 0 && index < thermalConfig.colors().size()
+                    ? thermalConfig.colors().get(index) : currentThermal();
+            art(el("detail-art"), thermalArt(color));
+            detail(thermalColorName(color), Optional.empty());
+            fact("gui.ywzj_rvp.workshop.resolution", thermalResolutionName(thermalConfig.resolution()));
+            fact("gui.ywzj_rvp.workshop.thermal_color", thermalColorName(currentThermal()));
         } else if (panel == Panel.AUXILIARY) {
             focusAuxiliary(index >= 0 ? index : Math.max(0, auxiliary.focusedIndex));
             var option = auxiliary.options.get(auxiliary.focusedIndex);
@@ -1113,7 +1258,10 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         if (vehicle.tickCount % 5 == 0) {
             if (stats != RVP_WorkshopData.current()) refreshDetails();
             refreshRows();
-            int active = panel == Panel.WEAPON ? equipped(stationIndex) : panel == Panel.PAINT ? visiblePaints.indexOf(paint()) : -1;
+            int active = panel == Panel.WEAPON ? equipped(stationIndex)
+                    : panel == Panel.PAINT ? visiblePaints.indexOf(paint())
+                    : panel == Panel.THERMAL && thermalConfig != null
+                    ? thermalConfig.colors().indexOf(currentThermal()) : -1;
             if (panel != Panel.AUXILIARY && active != lastEquipped) refreshDetails();
         }
     }

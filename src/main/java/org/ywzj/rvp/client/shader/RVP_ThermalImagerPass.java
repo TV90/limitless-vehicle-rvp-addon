@@ -16,7 +16,10 @@ import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
 import org.ywzj.rvp.client.performance.RVP_RenderStage;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ThermalImagerSelection;
+import org.ywzj.rvp.config.RVP_ThermalColor;
 import org.ywzj.rvp.config.RVP_ThermalImagerType;
+import org.ywzj.rvp.config.RVP_ThermalResolution;
+import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.vehicle.client.render.util.PostPassesGetter;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -29,8 +32,9 @@ import java.util.List;
 public final class RVP_ThermalImagerPass extends PostPass {
     /** 同一条资源链加载失败只报告一次，重载后允许重试。 */
     private static WeakReference<PostChain> failedChain = new WeakReference<>(null);
-    /** 输出阶段记录已写入的显示类型。 */
-    private RVP_ThermalImagerType type = RVP_ThermalImagerType.WHITE_HOT;
+    /** 输出阶段记录已写入的清晰度与颜色。 */
+    private RVP_ThermalResolution resolution = RVP_ThermalResolution.HIGH;
+    private RVP_ThermalColor color = RVP_ThermalColor.WHITE_HOT;
     /** 实际执行的合成或调色阶段，默认不启用计时。 */
     private final RVP_RenderStage stage;
 
@@ -69,10 +73,12 @@ public final class RVP_ThermalImagerPass extends PostPass {
         RVP_ThermalImagerPass scene = (RVP_ThermalImagerPass) passes.get(0);
         RVP_ThermalImagerPass palette = (RVP_ThermalImagerPass) passes.get(1);
         scene.updateSky(event);
-        RVP_ThermalImagerType selected = stationType();
-        if (palette.type != selected) {
-            palette.type = selected;
-            palette.getEffect().safeGetUniform("Palette").set(selected.shaderMode);
+        ThermalView selected = stationView();
+        if (palette.resolution != selected.resolution() || palette.color != selected.color()) {
+            palette.resolution = selected.resolution();
+            palette.color = selected.color();
+            palette.getEffect().safeGetUniform("Palette").set(selected.color().palette);
+            palette.getEffect().safeGetUniform("Clarity").set(selected.resolution().shaderClarity);
         }
     }
 
@@ -134,14 +140,24 @@ public final class RVP_ThermalImagerPass extends PostPass {
         getEffect().safeGetUniform("ViewScale").set(1.0F / projection.m00(), 1.0F / projection.m11());
     }
 
-    private static RVP_ThermalImagerType stationType() {
-        if (RVP_ClientHitlState.isActive()) return RVP_ClientHitlState.getVideoThermalType();
+    /** 当前观瞄使用的清晰度与颜色；HITL 画面固定高清并按弹头模式循环颜色。 */
+    private record ThermalView(RVP_ThermalResolution resolution, RVP_ThermalColor color) {
+        static final ThermalView DEFAULT = new ThermalView(
+                RVP_ThermalImagerType.DEFAULT.resolution(), RVP_ThermalImagerType.DEFAULT.defaultColor());
+    }
+
+    private static ThermalView stationView() {
+        if (RVP_ClientHitlState.isActive()) {
+            return new ThermalView(RVP_ThermalResolution.HIGH, RVP_ClientHitlState.getVideoThermalColor());
+        }
         LocalVehiclePlayer player = LocalVehiclePlayer.instance;
         if (player == null || player.viewType != LocalVehiclePlayer.ViewType.SCOPE
-                || !player.onVehicle()) return RVP_ThermalImagerType.WHITE_HOT;
+                || !player.onVehicle()) return ThermalView.DEFAULT;
         WeaponUnit station = player.getWeaponUnit();
-        return station != null && station.withThermalImager()
-                ? RVP_ThermalImagerSelection.selected(station) : RVP_ThermalImagerType.WHITE_HOT;
+        if (station == null || !station.withThermalImager()
+                || !(station.getData() instanceof WeaponUnitDataExt data)) return ThermalView.DEFAULT;
+        return new ThermalView(data.ywzj_rvp$getThermalImagerType().resolution(),
+                RVP_ThermalImagerSelection.selected(station));
     }
 
 }

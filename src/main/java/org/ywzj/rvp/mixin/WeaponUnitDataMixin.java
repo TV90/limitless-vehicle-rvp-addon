@@ -92,9 +92,9 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private boolean ywzj_rvp$withNightVision;
 
-    /** 本站启用的观瞄热像，按载具配置顺序排列，默认仅白热。 */
+    /** 本站热像配置，默认 [high, white_hot]。 */
     @Unique
-    private List<RVP_ThermalImagerType> ywzj_rvp$thermalImagerTypes = RVP_ThermalImagerType.DEFAULT_TYPES;
+    private RVP_ThermalImagerType ywzj_rvp$thermalImagerType = RVP_ThermalImagerType.DEFAULT;
 
     /** 焦点锁定吸附载具半径，单位为格；0=关闭。 */
     @Unique
@@ -117,8 +117,8 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
             this.ywzj_rvp$sightFireDisguise = ext.ywzj_rvp$getSightFireDisguise();
             this.ywzj_rvp$rearDepressionBlock = ext.ywzj_rvp$getRearDepressionBlock();
             this.ywzj_rvp$withNightVision = ext.ywzj_rvp$withNightVision();
-            // 从同一武器站的配置读取热像类型，换座时随当前武器站切换。
-            this.ywzj_rvp$thermalImagerTypes = ext.ywzj_rvp$getThermalImagerTypes();
+            // 从同一武器站的配置读取热像清晰度与可用颜色，换座时随当前武器站切换。
+            this.ywzj_rvp$thermalImagerType = ext.ywzj_rvp$getThermalImagerType();
             this.ywzj_rvp$focusLockSnapRadius = ext.ywzj_rvp$getFocusLockSnapRadius();
             RVP_HitboxDebug.noteConfigLoaded(this.ywzj_rvp$followParentOnlyPartUnitIds);
         }
@@ -272,8 +272,8 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     }
 
     @Override
-    public List<RVP_ThermalImagerType> ywzj_rvp$getThermalImagerTypes() {
-        return ywzj_rvp$thermalImagerTypes;
+    public RVP_ThermalImagerType ywzj_rvp$getThermalImagerType() {
+        return ywzj_rvp$thermalImagerType;
     }
 
     @Override

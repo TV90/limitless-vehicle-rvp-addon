@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.util.Mth;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.shader.TVMissileVideoPostHandler;
-import org.ywzj.rvp.config.RVP_ThermalImagerType;
+import org.ywzj.rvp.config.RVP_ThermalColor;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
@@ -66,8 +66,8 @@ public class RVP_ClientHitlState {
     private static LocalVehiclePlayer.ViewType prevViewType;
     private static RVP_EnumVideoMode videoMode = RVP_EnumVideoMode.COLOR;
     private static boolean videoModeUserSelected;
-    /** 当前弹头画面的独立热像选择。0 为数据列表中的首档。 */
-    private static List<RVP_ThermalImagerType> videoThermalTypes = RVP_TvVideoModeMask.THERMAL_TYPES;
+    /** 当前弹头画面的独立热像颜色选择。0 为数据列表中的首项。 */
+    private static List<RVP_ThermalColor> videoThermalColors = RVP_TvVideoModeMask.THERMAL_COLORS;
     private static int videoThermalIndex;
     /** 当前弹头画面的固定倍率，0 表示使用滚轮倍率。 */
     private static float fixedVideoZoom;
@@ -308,13 +308,13 @@ public class RVP_ClientHitlState {
         return videoMode;
     }
 
-    public static RVP_ThermalImagerType getVideoThermalType() {
-        return videoThermalTypes.get(videoThermalIndex);
+    public static RVP_ThermalColor getVideoThermalColor() {
+        return videoThermalColors.get(videoThermalIndex);
     }
 
     private static void resetVideoOptics() {
         videoWeapon = null;
-        videoThermalTypes = RVP_TvVideoModeMask.THERMAL_TYPES;
+        videoThermalColors = RVP_TvVideoModeMask.THERMAL_COLORS;
         videoThermalIndex = 0;
         fixedVideoZoom = 0f;
         hitlZoom = HITL_ZOOM_MIN;
@@ -329,7 +329,7 @@ public class RVP_ClientHitlState {
         if (modes.isEmpty() && videoGuidance instanceof RVP_GuidanceDataHITL hitl) {
             modes = hitl.getHitlVideoModes();
         }
-        videoThermalTypes = RVP_TvVideoModeMask.thermalTypes(modes);
+        videoThermalColors = RVP_TvVideoModeMask.thermalColors(modes);
         videoThermalIndex = 0;
         float requested = videoGuidance.getMissileViewFixedZoom();
         fixedVideoZoom = requested > 0f ? Mth.clamp(requested, HITL_ZOOM_MIN, HITL_ZOOM_MAX) : 0f;
@@ -802,7 +802,7 @@ public class RVP_ClientHitlState {
         if (!RVP_Keys.HITL_SWITCH_VIDEO_MODE.consumeClick()) {
             return;
         }
-        if (videoMode == RVP_EnumVideoMode.THERMAL && videoThermalIndex + 1 < videoThermalTypes.size()) {
+        if (videoMode == RVP_EnumVideoMode.THERMAL && videoThermalIndex + 1 < videoThermalColors.size()) {
             videoThermalIndex++;
         } else {
             videoThermalIndex = 0;

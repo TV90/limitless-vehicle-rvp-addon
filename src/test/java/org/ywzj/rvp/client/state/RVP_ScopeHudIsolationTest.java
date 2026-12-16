@@ -332,7 +332,7 @@ class RVP_ScopeHudIsolationTest {
         public RVP_SightFireDisguiseConfig ywzj_rvp$getSightFireDisguise() { return null; }
         public RVP_RearDepressionBlockConfig ywzj_rvp$getRearDepressionBlock() { return null; }
         public boolean ywzj_rvp$withNightVision() { return false; }
-        public List<RVP_ThermalImagerType> ywzj_rvp$getThermalImagerTypes() { return List.of(); }
+        public RVP_ThermalImagerType ywzj_rvp$getThermalImagerType() { return RVP_ThermalImagerType.DEFAULT; }
         public float ywzj_rvp$getFocusLockSnapRadius() { return 0; }
     }
 }

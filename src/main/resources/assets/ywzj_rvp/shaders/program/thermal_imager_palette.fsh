@@ -4,7 +4,8 @@ uniform sampler2D DiffuseSampler; // 第一道取场景颜色，第二道取合�
 uniform sampler2D ThermalSampler; // 经过世界深度测试的热源
 uniform sampler2D SceneDepth;
 uniform vec2 OutSize;
-uniform int Palette;
+uniform int Palette; // 0 白热 1 黑热 2 绿色微光 3 青蓝微光 4 紫黄铁红 5 酒红
+uniform int Clarity; // 0 高清晰度 1 中清晰度 2 低清晰度
 uniform int ComposeScene;
 uniform vec2 ViewScale;
 uniform vec4 SkyLight; // xyz 为视空间太阳方向，w 为可见天空的天气透过率
@@ -172,14 +173,15 @@ void main() {
         return;
     }
 
-    bool lowRes = Palette == 1 || Palette == 6 || Palette == 7 || Palette == 8;
-    bool greenLowLight = Palette == 2 || Palette == 8;
-    vec4 sensor = lowRes ? softSensor(Palette == 7 ? 60.0 : 240.0) : texture(DiffuseSampler, texCoord);
+    // 清晰度决定采样网格：高清保持原生像素，中清 480 行、低清 240 行柔化采样。
+    bool softRes = Clarity != 0;
+    bool greenLowLight = Palette == 2;
+    vec4 sensor = softRes ? softSensor(Clarity == 2 ? 240.0 : 480.0) : texture(DiffuseSampler, texCoord);
     vec3 color = vec3(sensor.r);
     vec3 haloTint = vec3(1.0);
     float glare = sensor.b;
-    if (Palette == 6) {
-        // 暗酒红环境、暖红中间调和略浅的珊瑚红热源沿低清灰度连续过渡。
+    if (Palette == 5) {
+        // 酒红：暗酒红环境、暖红中间调和浅珊瑚红热源沿灰度连续过渡。
         float g = sensor.r;
         const vec3 brick = vec3(0.63, 0.294, 0.30);
         color = mix(vec3(0.22, 0.095, 0.12), brick, clamp(g / 0.25, 0.0, 1.0));
@@ -187,15 +189,16 @@ void main() {
         // 实体按覆盖率单独提亮，环境背景色保持不变。
         color = mix(color, pow(color, vec3(0.70)) * 1.05, clamp(sensor.a, 0.0, 1.0));
         haloTint = vec3(1.0, 0.51, 0.48);
-    } else if (Palette == 4) {
+    } else if (Palette == 1) {
         // 适度增强冷背景中的地形层次，热源沿用原黑热灰阶。
         float coldScene = 0.96 - 0.38 * sensor.g;
         float hotCoverage = max(sensor.a, smoothstep(0.30, 0.48, sensor.r));
         color = vec3(mix(1.0 - sensor.r, coldScene, 0.44 * (1.0 - hotCoverage)));
-    } else if (Palette == 5) {
-        color = ironbow(ironGray(sensor.r));
+    } else if (Palette == 4) {
+        // 低/中清采样已经柔化画面，只有高清档在调色前做邻域降噪。
+        color = ironbow(softRes ? sensor.r : ironGray(sensor.r));
         haloTint = vec3(1.0, 0.70, 0.15);
-    } else if (greenLowLight || Palette == 3) {
+    } else if (Palette == 2 || Palette == 3) {
         float heat = clamp((sensor.r - 0.40) / 0.51, 0.0, 1.0);
         vec3 cold;
         vec3 hot;
@@ -211,9 +214,9 @@ void main() {
         color = mix(cold, hot, sensor.a);
     }
 
-    // 夜视同款的亮芯与外围晕。低清档沿用低通后的源，避免在模糊画面上叠回清晰的边缘。
+    // 夜视同款的亮芯与外围晕。低/中清档沿用低通后的源，避免在模糊画面上叠回清晰的边缘。
     float halo = glare;
-    if (!lowRes) {
+    if (!softRes) {
         vec2 px = max(1.0, OutSize.y / 900.0) / OutSize;
         float tight = texture(DiffuseSampler, texCoord + vec2( 2,  2) * px).b
                     + texture(DiffuseSampler, texCoord + vec2(-2,  2) * px).b

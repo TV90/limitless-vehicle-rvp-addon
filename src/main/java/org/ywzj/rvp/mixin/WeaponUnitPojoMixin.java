@@ -92,11 +92,11 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Unique
     private boolean ywzj_rvp$withNightVision;
 
-    /** 观瞄热像类型（无单位），可填字符串或按切换顺序排列的数组；启用热像时生效，默认 white_hot。 */
+    /** 观瞄热像配置，数组写法 [清晰度, 颜色a, all]；启用热像时生效，默认 [high, white_hot]。 */
     @SerializedName("thermal_imager_type")
-    @JsonAdapter(RVP_ThermalImagerType.ListAdapter.class)
+    @JsonAdapter(RVP_ThermalImagerType.Adapter.class)
     @Unique
-    private List<RVP_ThermalImagerType> ywzj_rvp$thermalImagerTypes;
+    private RVP_ThermalImagerType ywzj_rvp$thermalImagerType;
 
     /** 焦点锁定吸附载具半径，单位为格；0/未配置=关闭。
      *  <p>用 Float 而非 float：Unsafe 分配下未配置落 null，由 getter 兜底 0（关闭）。 */
@@ -177,8 +177,8 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     }
 
     @Override
-    public List<RVP_ThermalImagerType> ywzj_rvp$getThermalImagerTypes() {
-        return ywzj_rvp$thermalImagerTypes == null ? RVP_ThermalImagerType.DEFAULT_TYPES : ywzj_rvp$thermalImagerTypes;
+    public RVP_ThermalImagerType ywzj_rvp$getThermalImagerType() {
+        return ywzj_rvp$thermalImagerType == null ? RVP_ThermalImagerType.DEFAULT : ywzj_rvp$thermalImagerType;
     }
 
     @Override
