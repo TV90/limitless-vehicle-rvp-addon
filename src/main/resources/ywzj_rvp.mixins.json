@@ -65,6 +65,7 @@
     "LocalVehiclePlayerTVMissileTurnMixin",
     "LocalVehiclePlayerRocketAimMixin",
     "LocalVehiclePlayerViewTypeRestrictMixin",
+    "LocalVehiclePlayerThirdPersonAimMixin",
     "VehicleMultiWeaponsChargeGateMixin",
     "VehicleScopeOverlayHeadingFixMixin",
     "VehicleRenderRenderHitboxMixin",
