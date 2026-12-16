@@ -227,6 +227,35 @@ class RVP_GuidanceModelResolverTest {
         assertEquals(2, active.hitlVideoModes().size());
     }
 
+    @Test
+    void afterburnerAngleGateDefaultsToConfiguredGateAndCanOverride() {
+        RVP_GuidanceData defaults = parse("""
+                {"guidance_type":"IR","interference_data":{
+                  "seeker_angle_gate_head_on":35,
+                  "seeker_angle_gate_tail_chase":50
+                }}
+                """);
+        RVP_GuidanceActiveConfig main = RVP_GuidanceModelResolver.resolveActive(defaults, RVP_GuidancePhase.MAIN);
+        assertEquals(35f, main.seekerAngleGateHeadOn());
+        assertEquals(50f, main.seekerAngleGateTailChase());
+        assertEquals(35f, main.seekerAngleGateAfterburnerHeadOn());
+        assertEquals(50f, main.seekerAngleGateAfterburnerTailChase());
+
+        RVP_GuidanceData explicit = parse("""
+                {"guidance_type":"IR","interference_data":{
+                  "seeker_angle_gate_head_on":35,
+                  "seeker_angle_gate_tail_chase":50,
+                  "seeker_angle_gate_afterburner_head_on":10,
+                  "seeker_angle_gate_afterburner_tail_chase":20
+                }}
+                """);
+        RVP_GuidanceActiveConfig active = RVP_GuidanceModelResolver.resolveActive(explicit, RVP_GuidancePhase.MAIN);
+        assertEquals(35f, active.seekerAngleGateHeadOn());
+        assertEquals(50f, active.seekerAngleGateTailChase());
+        assertEquals(10f, active.seekerAngleGateAfterburnerHeadOn());
+        assertEquals(20f, active.seekerAngleGateAfterburnerTailChase());
+    }
+
     private RVP_GuidanceData parse(String guidanceJson) {
         String json = "{\"guidance_data\":" + guidanceJson + "}";
         return gson.fromJson(json, GuidanceHolder.class).guidanceData;

@@ -64,7 +64,11 @@ public record RVP_GuidanceActiveConfig(
         /** 迎头角度门（度），0 关闭；目标朝弹体飞行且速度与弹目视线夹角不超过本值时干扰不脱锁。 */
         float seekerAngleGateHeadOn,
         /** 尾追角度门（度），0 关闭；目标背离弹体飞行且速度与弹目视线夹角不超过本值时干扰不脱锁。 */
-        float seekerAngleGateTailChase
+        float seekerAngleGateTailChase,
+        /** 加力迎头角度门（度），仅固定翼战斗机加力状态替代常规迎头门；未配置时等于常规迎头门。 */
+        float seekerAngleGateAfterburnerHeadOn,
+        /** 加力尾追角度门（度），仅固定翼战斗机加力状态替代常规尾追门；未配置时等于常规尾追门。 */
+        float seekerAngleGateAfterburnerTailChase
 ) {
     public RVP_GuidanceActiveConfig {
         phase = phase == null ? RVP_GuidancePhase.MAIN : phase;
@@ -110,6 +114,10 @@ public record RVP_GuidanceActiveConfig(
                 ? Math.max(0f, Math.min(90f, seekerAngleGateHeadOn)) : 0f;
         seekerAngleGateTailChase = Float.isFinite(seekerAngleGateTailChase)
                 ? Math.max(0f, Math.min(90f, seekerAngleGateTailChase)) : 0f;
+        seekerAngleGateAfterburnerHeadOn = Float.isFinite(seekerAngleGateAfterburnerHeadOn)
+                ? Math.max(0f, Math.min(90f, seekerAngleGateAfterburnerHeadOn)) : 0f;
+        seekerAngleGateAfterburnerTailChase = Float.isFinite(seekerAngleGateAfterburnerTailChase)
+                ? Math.max(0f, Math.min(90f, seekerAngleGateAfterburnerTailChase)) : 0f;
     }
 
     public float maxLockHalfAngle() {

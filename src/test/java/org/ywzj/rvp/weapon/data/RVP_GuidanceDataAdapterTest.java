@@ -5,7 +5,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 import org.junit.jupiter.api.Test;
-import org.ywzj.rvp.config.RVP_ThermalImagerType;
+import org.ywzj.rvp.config.RVP_ThermalColor;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_TvVideoModeMask;
 
@@ -29,7 +29,7 @@ class RVP_GuidanceDataAdapterTest {
                     {
                       "guidance_type": "%s",
                       "allow_missile_view": true,
-                      "missile_view_video_modes": ["very_low_res_white_hot", "black_hot", "VERY_LOW_RES_WHITE_HOT"],
+                      "missile_view_video_modes": ["white_hot", "black_hot", "WHITE_HOT"],
                       "missile_view_fixed_zoom": 4
                     }
                     """.formatted(type));
@@ -39,17 +39,17 @@ class RVP_GuidanceDataAdapterTest {
             assertTrue(guidance.allowsMissileView());
             assertEquals(4f, guidance.getMissileViewFixedZoom());
             assertEquals(RVP_TvVideoModeMask.THERMAL, RVP_TvVideoModeMask.parse(guidance.getMissileViewVideoModes().get(0)));
-            assertEquals(List.of(RVP_ThermalImagerType.VERY_LOW_RES_WHITE_HOT, RVP_ThermalImagerType.BLACK_HOT),
-                    RVP_TvVideoModeMask.thermalTypes(guidance.getMissileViewVideoModes()));
+            assertEquals(List.of(RVP_ThermalColor.WHITE_HOT, RVP_ThermalColor.BLACK_HOT),
+                    RVP_TvVideoModeMask.thermalColors(guidance.getMissileViewVideoModes()));
         }
     }
 
     @Test
     void allowsEveryThermalPaletteInGenericMissileThermalMode() {
-        List<RVP_ThermalImagerType> types = RVP_TvVideoModeMask.thermalTypes(List.of("THERMAL"));
-        assertEquals(List.of(RVP_ThermalImagerType.values()), types);
-        for (RVP_ThermalImagerType type : types) {
-            assertEquals(RVP_TvVideoModeMask.THERMAL, RVP_TvVideoModeMask.parse(type.name()));
+        List<RVP_ThermalColor> colors = RVP_TvVideoModeMask.thermalColors(List.of("THERMAL"));
+        assertEquals(List.of(RVP_ThermalColor.values()), colors);
+        for (RVP_ThermalColor color : colors) {
+            assertEquals(RVP_TvVideoModeMask.THERMAL, RVP_TvVideoModeMask.parse(color.id));
         }
 
         RVP_GuidanceData legacy = parseGuidance("""

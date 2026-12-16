@@ -82,4 +82,13 @@ class RVP_SeekerAngleGateTest {
         assertFalse(RVP_CountermeasureState.angleGateOpen(null, LOS, 35f, 35f));
         assertFalse(RVP_CountermeasureState.angleGateOpen(new Vec3(-1, 0, 0), null, 35f, 35f));
     }
+
+    /** 加力角度门只对固定翼战斗机、有动力且油门超过 100% 生效。 */
+    @Test
+    void afterburnerGateRequiresFighterPoweredAndThrottleOver100() {
+        assertTrue(RVP_CountermeasureState.usesAfterburnerAngleGate(true, true, 100.1f));
+        assertFalse(RVP_CountermeasureState.usesAfterburnerAngleGate(true, true, 100f));
+        assertFalse(RVP_CountermeasureState.usesAfterburnerAngleGate(false, true, 150f));
+        assertFalse(RVP_CountermeasureState.usesAfterburnerAngleGate(true, false, 150f));
+    }
 }

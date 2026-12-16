@@ -113,7 +113,9 @@ public final class RVP_GuidanceModelResolver {
                 data.getInterferenceData() == null ? null : data.getInterferenceData().getSeekerShutOffTime(),
                 data.getInterferenceData() == null ? 0.5f : data.getInterferenceData().getChaffResistance(),
                 data.getInterferenceData() == null ? 0f : data.getInterferenceData().getSeekerAngleGateHeadOn(),
-                data.getInterferenceData() == null ? 0f : data.getInterferenceData().getSeekerAngleGateTailChase()
+                data.getInterferenceData() == null ? 0f : data.getInterferenceData().getSeekerAngleGateTailChase(),
+                data.getInterferenceData() == null ? 0f : data.getInterferenceData().getSeekerAngleGateAfterburnerHeadOn(),
+                data.getInterferenceData() == null ? 0f : data.getInterferenceData().getSeekerAngleGateAfterburnerTailChase()
         );
     }
 
@@ -176,7 +178,9 @@ public final class RVP_GuidanceModelResolver {
                 main.getInterferenceData() == null ? null : main.getInterferenceData().getSeekerShutOffTime(),
                 main.getInterferenceData() == null ? 0.5f : main.getInterferenceData().getChaffResistance(),
                 main.getInterferenceData() == null ? 0f : main.getInterferenceData().getSeekerAngleGateHeadOn(),
-                main.getInterferenceData() == null ? 0f : main.getInterferenceData().getSeekerAngleGateTailChase()
+                main.getInterferenceData() == null ? 0f : main.getInterferenceData().getSeekerAngleGateTailChase(),
+                main.getInterferenceData() == null ? 0f : main.getInterferenceData().getSeekerAngleGateAfterburnerHeadOn(),
+                main.getInterferenceData() == null ? 0f : main.getInterferenceData().getSeekerAngleGateAfterburnerTailChase()
         );
     }
 }

@@ -35,6 +35,16 @@ public final class RVP_InterferenceData {
     @SerializedName("seeker_angle_gate_tail_chase")
     private float seekerAngleGateTailChase;
 
+    /** 加力迎头角度门，单位度，默认 null（回退 {@link #seekerAngleGateHeadOn}）；仅固定翼战斗机
+     *  有动力且油门超过 100%（加力状态）时替代常规迎头门，读取时显式有限值钳制到 0～90。 */
+    @SerializedName("seeker_angle_gate_afterburner_head_on")
+    private Float seekerAngleGateAfterburnerHeadOn;
+
+    /** 加力尾追角度门，单位度，默认 null（回退 {@link #seekerAngleGateTailChase}）；仅固定翼战斗机
+     *  有动力且油门超过 100%（加力状态）时替代常规尾追门，读取时显式有限值钳制到 0～90。 */
+    @SerializedName("seeker_angle_gate_afterburner_tail_chase")
+    private Float seekerAngleGateAfterburnerTailChase;
+
     public int getSeekerJamLimit() {
         return Math.max(1, seekerJamLimit);
     }
@@ -61,5 +71,23 @@ public final class RVP_InterferenceData {
     public float getSeekerAngleGateTailChase() {
         return Float.isFinite(seekerAngleGateTailChase)
                 ? Math.max(0F, Math.min(90F, seekerAngleGateTailChase)) : 0F;
+    }
+
+    /** @return 加力迎头角度门（度）；未配置时等于常规迎头角度门，显式值钳制到 0～90。 */
+    public float getSeekerAngleGateAfterburnerHeadOn() {
+        if (seekerAngleGateAfterburnerHeadOn == null) {
+            return getSeekerAngleGateHeadOn();
+        }
+        return Float.isFinite(seekerAngleGateAfterburnerHeadOn)
+                ? Math.max(0F, Math.min(90F, seekerAngleGateAfterburnerHeadOn)) : 0F;
+    }
+
+    /** @return 加力尾追角度门（度）；未配置时等于常规尾追角度门，显式值钳制到 0～90。 */
+    public float getSeekerAngleGateAfterburnerTailChase() {
+        if (seekerAngleGateAfterburnerTailChase == null) {
+            return getSeekerAngleGateTailChase();
+        }
+        return Float.isFinite(seekerAngleGateAfterburnerTailChase)
+                ? Math.max(0F, Math.min(90F, seekerAngleGateAfterburnerTailChase)) : 0F;
     }
 }

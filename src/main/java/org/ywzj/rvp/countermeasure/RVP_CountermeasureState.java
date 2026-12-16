@@ -25,6 +25,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
 import org.ywzj.vehicle.api.entity.SightObstruction;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.weapon.ActiveProtectionGrenadeEntity;
 
 import java.util.ArrayList;
@@ -256,8 +257,14 @@ public final class RVP_CountermeasureState {
         // 目的：角度门（2026-12-10 定版）——目标速度沿弹目视线的分量越大（迎头/尾追锥内），
         // 真目标与刚抛撒干扰物的多普勒差越明显，导引头可把干扰物滤掉。门开时记忆照常累计
         // 但不脱锁；几何转为侧向（门关）时按记忆立即结算，干扰物的效果随姿态变化连续生效。
-        boolean gateOpen = angleGateOpen(target.getDeltaMovement(), axis,
-                config.seekerAngleGateHeadOn(), config.seekerAngleGateTailChase());
+        // 加力角度门：仅固定翼战斗机有动力且油门 > 100%（本体 AfterburnerUnit 同门槛）时替代常规门。
+        boolean afterburnerGate = target instanceof FixedWingVehicle wing
+                && usesAfterburnerAngleGate(true, wing.hasPower(), wing.getThrottleLevel());
+        float headOnGate = afterburnerGate
+                ? config.seekerAngleGateAfterburnerHeadOn() : config.seekerAngleGateHeadOn();
+        float tailChaseGate = afterburnerGate
+                ? config.seekerAngleGateAfterburnerTailChase() : config.seekerAngleGateTailChase();
+        boolean gateOpen = angleGateOpen(target.getDeltaMovement(), axis, headOnGate, tailChaseGate);
         boolean jam = overLimit && !gateOpen;
         // 干扰检测节流日志（开关：/rvpdebug flags jam）：有干扰物计数、触发脱锁、或 memory 非空时按间隔输出
         if (RVP_DebugFlags.JAM.isEnabled() && (now % JAM_LOG_INTERVAL_TICKS == 0 || jam)) {
@@ -314,6 +321,14 @@ public final class RVP_CountermeasureState {
      * 迎头（目标朝弹体飞，点积为负）与尾追（背离飞，点积为正）各用独立阈值，阈值 0 表示该侧关闭；
      * 目标近似静止（悬停）时不存在多普勒差，门始终关闭。
      */
+    /**
+     * 战斗机加力角度门切换条件：仅固定翼战斗机（{@link FixedWingVehicle}）、有动力且油门超过
+     * 100% 时使用加力角度门（与本体 {@code AfterburnerUnit} 的加力开启门槛一致）。
+     */
+    static boolean usesAfterburnerAngleGate(boolean fighter, boolean powered, float throttleLevel) {
+        return fighter && powered && throttleLevel > 100.0f;
+    }
+
     static boolean angleGateOpen(Vec3 targetVelocity, Vec3 lineOfSightUnit,
                                  float headOnDeg, float tailChaseDeg) {
         if (targetVelocity == null || lineOfSightUnit == null) {
