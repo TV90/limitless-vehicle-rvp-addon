@@ -208,6 +208,12 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public void acceptOrnamentFirework(org.ywzj.rvp.network.S2COrnamentFirework message) {
+        // 调用客户端烟花视觉入口，按饰品当前骨位生成一枚竖直向上的原版小烟花。
+        org.ywzj.rvp.client.ornament.RVP_ClientOrnamentFirework.accept(message);
+    }
+
+    @Override
     public void acceptWreckDestructionState(org.ywzj.rvp.network.S2CWreckDestructionState message) {
         // 调用客户端权威快照缓存，供殉燃与长程烟读取同一服务端时间表。
         org.ywzj.rvp.client.visual.cookoff.RVP_ClientWreckDestructionState.accept(message);

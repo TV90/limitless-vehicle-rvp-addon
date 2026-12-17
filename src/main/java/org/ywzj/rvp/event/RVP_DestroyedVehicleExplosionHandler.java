@@ -1,6 +1,7 @@
 package org.ywzj.rvp.event;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
@@ -9,6 +10,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.ornament.RVP_OrnamentFireworkManager;
 import org.ywzj.rvp.weapon.visual.RVP_AutomaticShockwaveService;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
 import org.ywzj.vehicle.api.event.VehicleAttackEvent;
@@ -37,6 +39,9 @@ public final class RVP_DestroyedVehicleExplosionHandler {
 
     /** 当前服务端 tick 内进入载具伤害流程的候选载具，tick 末统一清理。 */
     private static final Map<UUID, AbstractVehicle> ATTACK_CANDIDATES = new HashMap<>();
+
+    /** 当前服务端 tick 内最近一次伤害对应载具的伤害源（烟花饰品归因用），tick 末统一清理。 */
+    private static final Map<UUID, DamageSource> ATTACK_SOURCES = new HashMap<>();
 
     /** 本 tick 识别为被击毁、待 tick 末补发自爆炸药的完整载具。 */
     private static final List<AbstractVehicle> SELF_DESTRUCT_COOK_OFF = new ArrayList<>();
@@ -73,6 +78,8 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         }
         // 调用本体实体接口读取稳定 UUID，按实体去重保存本 tick 的候选对象。
         ATTACK_CANDIDATES.put(vehicle.getUUID(), vehicle);
+        // 记录本次伤害源，供击毁确认后解析攻击载具（烟花饰品战果归因）。
+        ATTACK_SOURCES.put(vehicle.getUUID(), event.getSource());
     }
 
     /**
@@ -93,6 +100,13 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         AbstractVehicle destroyedVehicle = findDestroyedVehicle(explosionPosition, serverLevel);
         if (destroyedVehicle == null) {
             return;
+        }
+        // 调用饰品烟花管理器：解析击毁该车的攻击载具，挂有烟花饰品的攻击载具广播一枚小烟花。
+        AbstractVehicle fireworkAttacker = RVP_OrnamentFireworkManager.resolveAttackerVehicle(
+                ATTACK_SOURCES.remove(destroyedVehicle.getUUID()));
+        if (fireworkAttacker != null && fireworkAttacker != destroyedVehicle
+                && fireworkAttacker.isAlive() && !fireworkAttacker.isDestroyed() && !fireworkAttacker.isRemoved()) {
+            RVP_OrnamentFireworkManager.trigger(fireworkAttacker);
         }
         // 记录携带自爆炸药的击毁载具，延后到 tick 末引爆，避免在本次爆炸事件里嵌套起爆。
         SELF_DESTRUCT_COOK_OFF.add(destroyedVehicle);
@@ -134,6 +148,7 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         SELF_DESTRUCT_COOK_OFF.clear();
         // 清理本 tick 的候选表，避免下一个 tick 的普通爆炸复用旧状态。
         ATTACK_CANDIDATES.clear();
+        ATTACK_SOURCES.clear();
     }
 
     /**

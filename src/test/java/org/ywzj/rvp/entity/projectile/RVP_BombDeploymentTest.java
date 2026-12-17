@@ -32,13 +32,19 @@ import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawner;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.weapon.effects.RVP_DeployedBombChain;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
+import org.ywzj.vehicle.custom.part.data.PartUnitData;
+import org.ywzj.vehicle.custom.part.data.PartUnitPojo;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.structure.OBB;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -322,6 +328,63 @@ class RVP_BombDeploymentTest {
         assertTrue(mine.exploded);
         assertNull(mine.recordedExclude, "接近起爆不得再把宿主作为爆炸排除实体");
         assertTrue(hostA.isAlive());
+    }
+
+    @Test
+    void partAnchorFollowsTurretTransformAndSurvivesReload() throws IOException {
+        RVP_WeaponData data = weapon(temporary,
+                "{\"enabled\":true,\"stick_to_block\":false,\"stick_to_vehicle\":true}");
+        HostVehicle host = host(10, 10, 0);
+        host.centerOffset = Vec3.ZERO;
+        VehicleCubeGroup turretGroup = new VehicleCubeGroup(null, new Quaternionf(), new Vec3(0, 2, 0));
+        PartUnitPojo pojo = new PartUnitPojo();
+        pojo.id = "turret";
+        pojo.name = "turret";
+        pojo.renderBone = "turret_render";
+        pojo.structureBone = "turret";
+        PartUnit<PartUnitData> part = new PartUnit<>(0, host, new PartUnitData(pojo));
+        RVP_ProjectileSimulationBootstrap.write(PartUnit.class, part, "structureGroup", turretGroup);
+        host.parts = List.of(part);
+        RVP_BombEntity bomb = bomb(data, null, new Vec3(0, 20, 0), Vec3.ZERO);
+        level.observeTick(100);
+        Vec3 localOffset = new Vec3(1, 0, 0);
+        assertTrue(bomb.rvp$deployOnVehicle(host, new Vec3(99, 99, 99), Vec3.ZERO, "turret_render", localOffset));
+        // 部件枢轴 (0,2,0) + 局部偏移 (1,0,0)，叠加宿主位置 (10,10,0)。
+        assertEquals(11.0, bomb.getX(), 1.0E-5);
+        assertEquals(12.0, bomb.getY(), 1.0E-5);
+        assertEquals(0.0, bomb.getZ(), 1.0E-5);
+
+        // 炮塔绕 Y 轴转 90°：局部偏移 (1,0,0) 旋到 (0,0,-1)，弹体服务端位置跟着炮塔走。
+        turretGroup.rotation = new Quaternionf().rotateY((float) (Math.PI / 2));
+        level.observeTick(101);
+        bomb.tick();
+        assertEquals(10.0, bomb.getX(), 1.0E-4);
+        assertEquals(12.0, bomb.getY(), 1.0E-4);
+        assertEquals(-1.0, bomb.getZ(), 1.0E-4);
+
+        // 存档保留部件锚点类型、部件标识与偏移，读档后仍跟随同一炮塔。
+        CompoundTag tag = new CompoundTag();
+        bomb.addAdditionalSaveData(tag);
+        RVP_BombEntity restored = bomb(data, null, new Vec3(0, 20, 0), Vec3.ZERO);
+        restored.readAdditionalSaveData(tag);
+        level.observeTick(102);
+        restored.tick();
+        assertEquals(10.0, restored.getX(), 1.0E-4);
+        assertEquals(-1.0, restored.getZ(), 1.0E-4);
+
+        // 部件分离后按 detachHost 逻辑停在最后位置，不再跟随宿主移动。
+        part.setDetached(true);
+        level.observeTick(103);
+        restored.tick();
+        Vec3 frozen = restored.position();
+        host.hostPosition = new Vec3(30, 10, 0);
+        turretGroup.rotation = new Quaternionf();
+        level.observeTick(104);
+        restored.tick();
+        assertEquals(frozen.x, restored.getX(), 1.0E-6);
+        assertEquals(frozen.y, restored.getY(), 1.0E-6);
+        assertEquals(frozen.z, restored.getZ(), 1.0E-6);
+        assertTrue(restored.rvp$isDeployed());
     }
 
     @Test
@@ -699,16 +762,24 @@ class RVP_BombDeploymentTest {
         }
     }
 
-    /** 测试宿主载具：仅保留部署逻辑读取的位置、姿态、OBB 与摧毁状态。 */
+    /** 测试宿主载具：仅保留部署逻辑读取的位置、姿态、OBB、部件列表与摧毁状态。 */
     private static final class HostVehicle extends WheeledVehicle {
         /** 世界坐标，格。 */ private Vec3 hostPosition = Vec3.ZERO;
         /** 完整姿态四元数。 */ private Quaternionf hostPose = new Quaternionf();
         /** 是否已进入残骸态。 */ private boolean destroyed;
         /** 线段裁剪使用的 OBB 列表。 */ private List<OBB> hostObbs = List.of();
+        /** 部件锚点测试使用的部件列表。 */ private List<PartUnit<?>> parts = List.of();
         private HostVehicle() { super(null, null); }
         @Override public Vec3 position() { return hostPosition; }
         @Override public Quaternionf rotYXZ() { return new Quaternionf(hostPose); }
         @Override public boolean isDestroyed() { return destroyed; }
         @Override public List<OBB> getOBBs() { return hostObbs; }
+        @Override public List<PartUnit<?>> getPartUnits() { return parts; }
+        @Override public Optional<PartUnit<?>> getPartUnit(int index) {
+            return index >= 0 && index < parts.size() ? Optional.of(parts.get(index)) : Optional.empty();
+        }
+        @Override public Optional<PartUnit<?>> getPartUnit(String id) {
+            return parts.stream().filter(part -> id != null && id.equals(part.getId())).findFirst();
+        }
     }
 }

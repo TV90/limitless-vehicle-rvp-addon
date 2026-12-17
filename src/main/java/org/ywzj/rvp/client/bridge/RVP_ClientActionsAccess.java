@@ -141,6 +141,12 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.acceptVehicleImpactSparks(message);
     }
 
+    /** 经双端安全桥转交饰品烟花事件，公共网络类不加载客户端烟花实体。 */
+    public static void acceptOrnamentFirework(org.ywzj.rvp.network.S2COrnamentFirework message) {
+        // 调用物理侧实现；客户端生成烟花视觉，服务端为空操作。
+        INSTANCE.acceptOrnamentFirework(message);
+    }
+
     /** 经双端安全桥转交击毁快照，公共网络代码不引用客户端状态类。 */
     public static void acceptWreckDestructionState(org.ywzj.rvp.network.S2CWreckDestructionState message) {
         // 调用按物理端选择的实现，专用服务端保持 NOOP。
@@ -334,6 +340,11 @@ public final class RVP_ClientActionsAccess {
         @Override
         public void acceptVehicleImpactSparks(org.ywzj.rvp.network.S2CVehicleImpactSparks message) {
             // 专用服务端不渲染火花。
+        }
+
+        @Override
+        public void acceptOrnamentFirework(org.ywzj.rvp.network.S2COrnamentFirework message) {
+            // 专用服务端不生成烟花视觉。
         }
         @Override
         public void acceptWreckDestructionState(org.ywzj.rvp.network.S2CWreckDestructionState message) {

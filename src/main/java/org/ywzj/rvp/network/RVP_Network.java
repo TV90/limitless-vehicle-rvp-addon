@@ -62,7 +62,8 @@ public class RVP_Network {
     /** 协议 71 追加 ATV 图鉴请求和服务端装订快照。 */
     /** 协议 72 新增 APS 总开关请求与状态同步（本体雷达键联动 APS、反辐射 HUD 识别 APS 辐射源）。 */
     /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
-    private static final String PROTOCOL = "73";
+    /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
+    private static final String PROTOCOL = "74";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -492,6 +493,12 @@ public class RVP_Network {
                 .encoder(S2CSmallCaliberSound::encode)
                 .decoder(S2CSmallCaliberSound::decode)
                 .consumerMainThread(S2CSmallCaliberSound::handle)
+                .add();
+        // 注册饰品烟花战果事件：服务端只发载具与饰品 ID，客户端按当前骨位生成原版烟花视觉。
+        CHANNEL.messageBuilder(S2COrnamentFirework.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2COrnamentFirework::encode)
+                .decoder(S2COrnamentFirework::decode)
+                .consumerMainThread(S2COrnamentFirework::handle)
                 .add();
         // 注册远距开火通知，客户端通过安全桥按声源坐标和本地 display 配置播放。
         CHANNEL.messageBuilder(S2CVehicleSound.class, id++, NetworkDirection.PLAY_TO_CLIENT)

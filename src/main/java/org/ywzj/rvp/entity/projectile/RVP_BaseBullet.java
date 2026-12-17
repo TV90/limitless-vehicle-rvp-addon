@@ -57,6 +57,7 @@ import org.ywzj.rvp.weapon.util.RVP_WallPenetrationUtil;
 import org.ywzj.rvp.weapon.damage.RVP_DamageApplier;
 import org.ywzj.rvp.network.RVP_BulletHitDebugNetworking;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.ornament.RVP_OrnamentFireworkManager;
 import org.ywzj.rvp.sight.RVP_SightFireDisguise;
 import org.ywzj.rvp.network.S2CRvpHitIndicator;
 import org.ywzj.rvp.physics.RVP_PhysicsOnlyCollisionHelper;
@@ -4837,6 +4838,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (entity instanceof RVP_BaseBullet targetBullet && isInterceptableEnemyAmmo(targetBullet)) {
             targetBullet.detonateFuseAt(targetBullet.position(), FuseDetonation.NORMAL);
             this.discard();
+            // 调用饰品烟花管理器：防空弹直击成功拦截敌方弹药，为发射载具广播一枚小烟花。
+            RVP_OrnamentFireworkManager.trigger(getShooterVehicle());
             return;
         }
         Vec3 velocity = getDeltaMovement();
@@ -6054,6 +6057,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 } else if (resolvedProximityTarget instanceof AmmoEntity targetAmmo) {
                     targetAmmo.discard();
                 }
+                // 调用饰品烟花管理器：防空弹近炸成功拦截敌方弹药，为发射载具广播一枚小烟花。
+                RVP_OrnamentFireworkManager.trigger(getShooterVehicle());
             } else if (!directHitIds.contains(resolvedProximityTarget.getId())
                     && !proximityDamagedIds.contains(resolvedProximityTarget.getId())) {
                 // 非弹药实体：直击与近炸互斥，同一目标不叠加第二次伤害。

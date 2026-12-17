@@ -15,6 +15,7 @@ import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_BombEntity;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.ornament.RVP_OrnamentFireworkManager;
 import org.ywzj.rvp.network.S2CApsFlameLink;
 import org.ywzj.rvp.network.S2CApsHudSync;
 import org.ywzj.rvp.network.S2CApsPowerSync;
@@ -577,6 +578,8 @@ public final class RVP_ApsRuntimeManager {
         if (!intercepted) {
             return false;
         }
+        // 调用饰品烟花管理器：APS 成功拦截来袭弹药，为防守载具广播一枚小烟花。
+        RVP_OrnamentFireworkManager.trigger(vehicle);
 
         // 服务端广播拦截火焰粒子（无玩家参数 = 全服广播、无距离过滤）——对齐 effect_data 的
         // broadcastTrailParticles：保证远处玩家也能收到拦截火焰粒子包

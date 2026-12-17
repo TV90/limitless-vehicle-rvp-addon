@@ -78,6 +78,9 @@ public interface RVP_IClientActions {
     /** 接收载具表面命中火花；服务端空实现不加载客户端粒子类。 */
     void acceptVehicleImpactSparks(org.ywzj.rvp.network.S2CVehicleImpactSparks message);
 
+    /** 接收饰品烟花战果事件；专用服务端实现为空操作。 */
+    void acceptOrnamentFirework(org.ywzj.rvp.network.S2COrnamentFirework message);
+
     /** 接收服务端地面载具击毁时间表；专用服务端实现为空操作。 */
     void acceptWreckDestructionState(org.ywzj.rvp.network.S2CWreckDestructionState message);
 

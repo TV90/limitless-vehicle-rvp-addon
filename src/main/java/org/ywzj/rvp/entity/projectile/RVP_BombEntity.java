@@ -30,12 +30,14 @@ import org.ywzj.rvp.all.RVP_Sounds;
 import org.ywzj.rvp.debug.RVP_ProjectileLifecycleDebug;
 import org.ywzj.rvp.physics.RVP_PhysicsOnlyCollisionHelper;
 import org.ywzj.rvp.util.RVP_ServerVehicleIndex;
+import org.ywzj.rvp.vehicle.RVP_DeployAnchorResolver;
 import org.ywzj.rvp.weapon.data.RVP_DeploymentData;
 import org.ywzj.rvp.weapon.data.RVP_DetonateData;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.audio.VehicleSound;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -103,6 +105,17 @@ public class RVP_BombEntity extends RVP_BaseBullet {
     /** 服务端：附着时相对宿主载具当前位置与姿态的局部锚点，单位格；每 Tick 按宿主当前姿态还原世界坐标。 */
     @Nullable
     private Vec3 hostLocalAnchor;
+    /** 服务端：部件锚点部件序号；-1 表示使用整车局部锚点（无部件锚点）。 */
+    private int hostAnchorPartIndex = -1;
+    /** 服务端：部件锚点部件 ID；读档后与序号共同校验并恢复同一部件。 */
+    @Nullable
+    private String hostAnchorPartId;
+    /** 服务端：部件锚点结构骨名；null 表示直接使用部件根 structureGroup，非 null 时按结构骨层级定位子组。 */
+    @Nullable
+    private String hostAnchorStructureBone;
+    /** 服务端：部件/结构骨局部锚点偏移，单位格；null 表示未使用部件锚点（走整车局部锚点）。 */
+    @Nullable
+    private Vec3 hostAnchorLocalOffset;
     /** 服务端：宿主短暂查不到时的连续部署 Tick 数，用于区分区块加载顺序与宿主真正移除。 */
     private int hostMissingTicks;
 
@@ -191,6 +204,19 @@ public class RVP_BombEntity extends RVP_BaseBullet {
             tag.putDouble("rvpDeployLocalY", hostLocalAnchor.y);
             tag.putDouble("rvpDeployLocalZ", hostLocalAnchor.z);
         }
+        if (hostAnchorPartIndex >= 0 && hostAnchorPartId != null && hostAnchorLocalOffset != null) {
+            tag.putString("rvpDeployAnchorType", "part");
+            tag.putInt("rvpDeployAnchorPartIndex", hostAnchorPartIndex);
+            tag.putString("rvpDeployAnchorPartId", hostAnchorPartId);
+            if (hostAnchorStructureBone != null && !hostAnchorStructureBone.isBlank()) {
+                tag.putString("rvpDeployAnchorBone", hostAnchorStructureBone);
+            }
+            tag.putDouble("rvpDeployAnchorX", hostAnchorLocalOffset.x);
+            tag.putDouble("rvpDeployAnchorY", hostAnchorLocalOffset.y);
+            tag.putDouble("rvpDeployAnchorZ", hostAnchorLocalOffset.z);
+        } else {
+            tag.putString("rvpDeployAnchorType", "vehicle");
+        }
     }
 
     /** 读取部署状态；缺失字段按飞行态（未部署）处理，不涉及武器 JSON schema 迁移。 */
@@ -204,7 +230,29 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         hostLocalAnchor = tag.contains("rvpDeployLocalX", Tag.TAG_DOUBLE)
                 ? new Vec3(tag.getDouble("rvpDeployLocalX"), tag.getDouble("rvpDeployLocalY"), tag.getDouble("rvpDeployLocalZ"))
                 : null;
-        if (hostLocalAnchor == null) {
+        // 旧存档没有锚点类型/部件字段：保持整车局部锚点恢复，不迁移 JSON。
+        hostAnchorPartIndex = -1;
+        hostAnchorPartId = null;
+        hostAnchorStructureBone = null;
+        hostAnchorLocalOffset = null;
+        if ("part".equals(tag.getString("rvpDeployAnchorType"))
+                && tag.contains("rvpDeployAnchorPartIndex", Tag.TAG_INT)
+                && tag.contains("rvpDeployAnchorPartId", Tag.TAG_STRING)
+                && tag.contains("rvpDeployAnchorX", Tag.TAG_DOUBLE)
+                && tag.contains("rvpDeployAnchorY", Tag.TAG_DOUBLE)
+                && tag.contains("rvpDeployAnchorZ", Tag.TAG_DOUBLE)) {
+            int partIndex = tag.getInt("rvpDeployAnchorPartIndex");
+            String partId = tag.getString("rvpDeployAnchorPartId");
+            if (partIndex >= 0 && !partId.isBlank()) {
+                hostAnchorPartIndex = partIndex;
+                hostAnchorPartId = partId;
+                hostAnchorStructureBone = tag.contains("rvpDeployAnchorBone", Tag.TAG_STRING)
+                        ? tag.getString("rvpDeployAnchorBone") : null;
+                hostAnchorLocalOffset = new Vec3(tag.getDouble("rvpDeployAnchorX"),
+                        tag.getDouble("rvpDeployAnchorY"), tag.getDouble("rvpDeployAnchorZ"));
+            }
+        }
+        if (hostLocalAnchor == null && hostAnchorPartIndex < 0) {
             // 只有 UUID 没有锚点无法还原位置，按未附着处理。
             hostVehicleUuid = null;
         }
@@ -256,6 +304,11 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         deployed = true;
         armStartTick = level().getGameTime();
         hostMissingTicks = 0;
+        // 每次重新部署先清空部件锚点，由专用入口在进入部署态后写入。
+        hostAnchorPartIndex = -1;
+        hostAnchorPartId = null;
+        hostAnchorStructureBone = null;
+        hostAnchorLocalOffset = null;
         if (host != null) {
             hostVehicleUuid = host.getUUID();
             // 调用本体姿态四元数求逆：把世界偏移换算为宿主局部坐标，后续跟随宿主移动与转向。
@@ -294,9 +347,9 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         tickDeployedProximityTrigger();
     }
 
-    /** 宿主载具跟随：按宿主当前位置与姿态更新弹体位置；宿主移除/死亡后停在最后位置且保持已部署态。 */
+    /** 宿主载具跟随：按宿主当前位置与姿态（或部件锚点当前骨组变换）更新弹体位置；宿主/部件失效后停在最后位置且保持已部署态。 */
     private void tickHostFollow() {
-        if (hostVehicleUuid == null || hostLocalAnchor == null) {
+        if (hostVehicleUuid == null || (hostLocalAnchor == null && hostAnchorPartIndex < 0)) {
             return;
         }
         Entity hostEntity = level() instanceof ServerLevel serverLevel ? serverLevel.getEntity(hostVehicleUuid) : null;
@@ -313,6 +366,23 @@ public class RVP_BombEntity extends RVP_BaseBullet {
             return;
         }
         hostMissingTicks = 0;
+        if (hostAnchorPartIndex >= 0 && hostAnchorLocalOffset != null) {
+            // 调用部件/结构骨锚点解析：部件分离、移除或结构骨缺失时解除附着并停在最后位置。
+            VehicleCubeGroup anchorGroup = RVP_DeployAnchorResolver.resolveGroup(
+                    host, hostAnchorPartIndex, hostAnchorPartId, hostAnchorStructureBone);
+            if (anchorGroup == null) {
+                detachHost();
+                return;
+            }
+            // 调用骨组世界位置换算：按部件 pivot/旋转与宿主姿态还原弹体位置。
+            Vec3 anchored = RVP_DeployAnchorResolver.worldPosition(host, anchorGroup, hostAnchorLocalOffset);
+            setPos(anchored.x, anchored.y, anchored.z);
+            return;
+        }
+        if (hostLocalAnchor == null) {
+            detachHost();
+            return;
+        }
         Vector3f local = new Vector3f((float) hostLocalAnchor.x, (float) hostLocalAnchor.y, (float) hostLocalAnchor.z);
         // 调用本体姿态四元数：把附着时记录的局部锚点按宿主当前朝向旋转为世界偏移。
         host.rotYXZ().transform(local);
@@ -320,10 +390,14 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         setPos(hostPos.x + local.x, hostPos.y + local.y, hostPos.z + local.z);
     }
 
-    /** 解除宿主附着：保留当前位置与已部署态，不再跟随。 */
+    /** 解除宿主附着：保留当前位置与已部署态，不再跟随；同时清空部件锚点。 */
     private void detachHost() {
         hostVehicleUuid = null;
         hostLocalAnchor = null;
+        hostAnchorPartIndex = -1;
+        hostAnchorPartId = null;
+        hostAnchorStructureBone = null;
+        hostAnchorLocalOffset = null;
         hostMissingTicks = 0;
     }
 
@@ -499,14 +573,49 @@ public class RVP_BombEntity extends RVP_BaseBullet {
      *
      * @param host          附着宿主载具，非空；记录其 UUID 与按当前姿态换算的局部锚点
      * @param stopPosition  停靠世界坐标（格），原样设置到弹体位置
-     * @param outwardNormal 命中表面朝外法线（无单位方向向量），保留给调用方语义与后续骨骼锚点扩展；当前不影响停靠位置与朝向
+     * @param outwardNormal 命中表面朝外法线（无单位方向向量），保留给调用方语义；当前不影响停靠位置与朝向
      * @return 成功进入已部署态返回 true；客户端、宿主或停靠点为空、弹体已死亡或已部署返回 false
      */
     public boolean rvp$deployOnVehicle(AbstractVehicle host, Vec3 stopPosition, @Nullable Vec3 outwardNormal) {
+        return rvp$deployOnVehicle(host, stopPosition, outwardNormal, null, null);
+    }
+
+    /**
+     * 带可选部件/骨骼锚点的服务端附着入口：{@code anchorBoneName} 匹配宿主部件渲染骨名或结构模型骨名时，
+     * 以该部件当前世界变换跟随（支持炮塔等活动部件）；{@code anchorOffset} 为骨局部偏移（格，饰品挂点语义）。
+     * 骨名/偏移为空或解析不到锚点时回退现有整车局部锚点逻辑；所有失败分支均保留原三参行为。
+     *
+     * @param host           附着宿主载具，非空
+     * @param stopPosition   兜底停靠世界坐标（格），无部件锚点时原样设置到弹体位置
+     * @param outwardNormal  命中表面朝外法线（无单位方向向量），保留给调用方语义；当前不影响停靠位置与朝向
+     * @param anchorBoneName 可选锚点骨名：优先匹配未分离部件 getRenderBoneName()，否则尝试结构模型骨名
+     * @param anchorOffset   可选骨局部偏移（格）；与 anchorBoneName 同时提供才启用部件锚点
+     * @return 成功进入已部署态返回 true；客户端、宿主或停靠点为空、弹体已死亡或已部署返回 false
+     */
+    public boolean rvp$deployOnVehicle(AbstractVehicle host, Vec3 stopPosition, @Nullable Vec3 outwardNormal,
+                                       @Nullable String anchorBoneName, @Nullable Vec3 anchorOffset) {
         if (level().isClientSide() || host == null || stopPosition == null || !isAlive() || rvp$isDeployed()) {
             return false;
         }
-        // 调用已部署态统一入口：停住速度、记录武装起始刻与宿主局部锚点，并同步客户端部署标志。
+        if (anchorBoneName != null && !anchorBoneName.isBlank() && anchorOffset != null) {
+            // 调用部件/结构骨锚点解析：匹配失败时继续走下方整车局部锚点兜底。
+            RVP_DeployAnchorResolver.PartAnchor anchor = RVP_DeployAnchorResolver.resolve(host, anchorBoneName);
+            if (anchor != null) {
+                VehicleCubeGroup group = RVP_DeployAnchorResolver.resolveGroup(
+                        host, anchor.partIndex(), anchor.partId(), anchor.structureBone());
+                if (group != null) {
+                    // 调用骨锚点世界换算：用部件当前 tick 变换得到停靠点，再走统一进入已部署态入口。
+                    Vec3 anchored = RVP_DeployAnchorResolver.worldPosition(host, group, anchorOffset);
+                    enterDeployed(host, anchored);
+                    hostAnchorPartIndex = anchor.partIndex();
+                    hostAnchorPartId = anchor.partId();
+                    hostAnchorStructureBone = anchor.structureBone();
+                    hostAnchorLocalOffset = anchorOffset;
+                    return true;
+                }
+            }
+        }
+        // 调用已部署态统一入口：无骨锚点或解析失败时保持旧整车局部锚点行为。
         enterDeployed(host, stopPosition);
         return true;
     }
