@@ -140,9 +140,9 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `trigger_targets` | 接近触发目标类别：`living`=LivingEntity（不含载具），`vehicle`=AbstractVehicle 碰撞根；未知值忽略，空列表不触发任何目标。 | `["living","vehicle"]` |
 | `owner_immune` | `true` 时接近触发忽略 owner 本身、owner 当前乘坐载具与弹体发射来源载具。 | `true` |
 | `deploy_on_spawn` | `true` 时服务端首个 Tick 直接把炸弹置为已部署态，不依赖落地命中，适用于放置式地雷。 | `false` |
-| `chain_detonation` | 爆炸殉爆开关；`true` 时该武器弹体（`RVP_BombEntity`）的服务端真实爆炸结算后，会把本次爆炸实际半径（`resolveDetonationRadius`）内其他处于已部署待发态且同样开启本开关的 `RVP_BombEntity` 入队，延迟 2 Tick 后由服务端队列按 UUID 再次确认存活并走各自原生外部起爆链（保留各自 `weaponData`/owner/爆炸配置，不走 APS/拦截）；自身处于待发态时也会被其他开启本开关的待发弹殉爆。按（世界, UUID）去重，每颗最多入队一次；未配置或 `false` 时现有 RVP 弹药行为不变。 | `false` |
+| `chain_detonation` | 被殉爆开关；`true` 时该已部署待发弹（`RVP_BombEntity`）会参与殉爆：任意 RVP 武器弹体（`RVP_BaseBullet`，含炮射弹药、火箭、导弹、炸弹等）在服务端真实爆炸结算后，会把本次爆炸实际半径（`resolveDetonationRadius`）内其他处于已部署待发态且同样开启本开关的 `RVP_BombEntity` 入队，延迟 2 Tick 后由服务端队列按 UUID 再次确认存活并走各自原生外部起爆链（保留各自 `weaponData`/owner/爆炸配置，不走 APS/拦截）；本开关不限制爆源类型或爆源开关。按（世界, UUID）去重，每颗最多入队一次；未配置或 `false` 的已部署弹不会被殉爆。 | `false` |
 
-已部署态行为：跳过飞行运动、制导、碰撞、引信、区块路径与默认重力，不再参与 APS、弹间直击拦截及近炸目标筛选；遥控起爆（`RVP_BombEntity#rvp$detonateExternally` 或 `RVP_ProjectileSpawner#detonate`）在飞行态与已部署态均可用且不触发 `on_aps_intercept`；寿命沿用顶层 `life`，耗尽时按 `fuse_data.detonate_on_life_end` 原生起爆或消失；已部署状态、武装起始刻与附着宿主锚点随实体 NBT 保存。附着期间不伤害宿主（接近触发起爆时宿主作为爆炸排除实体）。已部署待发弹的殉爆队列仅存在于服务端内存，不持久化，世界卸载/服务器停止时清空；`tickDeployed` 不覆盖实体朝向，外部对服务端调用 `setYRot`/`setXRot` 由原版跟踪旋转包同步到客户端。
+已部署态行为：跳过飞行运动、制导、碰撞、引信、区块路径与默认重力，不再参与 APS、弹间直击拦截及近炸目标筛选；遥控起爆（`RVP_BombEntity#rvp$detonateExternally` 或 `RVP_ProjectileSpawner#detonate`）在飞行态与已部署态均可用且不触发 `on_aps_intercept`；寿命沿用顶层 `life`，耗尽时按 `fuse_data.detonate_on_life_end` 原生起爆或消失；已部署状态、武装起始刻与附着宿主锚点随实体 NBT 保存。附着宿主不能触发自己车上的待发弹接近引爆，但待发弹被其他目标压炸、殉爆、武器爆炸或弹药直击起爆时，爆炸正常伤害宿主（无宿主排除）。已部署待发弹的殉爆队列仅存在于服务端内存，不持久化，世界卸载/服务器停止时清空；`tickDeployed` 不覆盖实体朝向，外部对服务端调用 `setYRot`/`setXRot` 由原版跟踪旋转包同步到客户端。
 
 示例（武器 JSON 顶层对象片段）：
 
@@ -2105,7 +2105,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 写在 `bone_modules.<骨块名>` 条目的 `aps` 子对象（`modules` 数组需含 `"aps"`）。每个配置了 `aps` 的传感器骨骼拥有**一个拦截通道**（如 `aps_sensor_left` / `aps_sensor_right` 分侧覆盖），配多骨骼即多通道。
 
-**启用条件**：`launcher_part` 非空且 `ammo_max > 0`（无独立 enabled 开关）。工作流程：按 `scan_interval_tick` 周期扫描 `detect_radius` 内、速度处于 `[projectile_speed_min, projectile_speed_max]`、位于 `facing_part`/`facing_yaw` 定义的扇区内的来袭射弹 → `intercept_delay_tick` 延迟后拦截（消耗 1 发弹药，随后 `reload_one_tick` 补弹、`cooldown_tick` 通道冷却）。
+**启用条件**：`launcher_part` 非空且 `ammo_max > 0`（无独立 enabled 开关）。工作流程：按 `scan_interval_tick` 周期扫描 `detect_radius` 内、速度处于 `[projectile_speed_min, projectile_speed_max]`、位于 `facing_part`/`facing_yaw` 定义的扇区内、且弹体飞行方向与「弹体→归属 APS 探测器」连线夹角 ≤ 75°（来袭弹药判定，与光电干扰机同口径；探测器随炮塔旋转）的来袭射弹 → `intercept_delay_tick` 延迟后拦截（消耗 1 发弹药，随后 `reload_one_tick` 补弹、`cooldown_tick` 通道冷却）。
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |

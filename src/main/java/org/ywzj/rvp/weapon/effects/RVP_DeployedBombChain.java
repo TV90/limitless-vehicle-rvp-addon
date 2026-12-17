@@ -25,7 +25,8 @@ import java.util.UUID;
  * [RVP] 已部署待发弹（C4/地雷）的爆炸殉爆队列。
  *
  * <p>{@link RVP_BombEntity} 配置了 {@code deployment_data.enabled=true} 且 {@code chain_detonation=true} 时，
- * 其服务端真实爆炸结算后由 {@code RVP_BaseBullet.triggerExplosion} 调用 {@link #onExplosion}：把本次爆炸实际半径内
+ * 任意 RVP 弹体（{@code RVP_BaseBullet}，含炮射弹药、火箭、导弹、炸弹等）的服务端真实爆炸结算后由
+ * {@code RVP_BaseBullet.triggerExplosion} 调用 {@link #onExplosion}：把本次爆炸实际半径内
  * 其他已部署待发、且同样启用殉爆的 RVP_BombEntity 入队，延迟 {@value #CHAIN_DELAY_TICKS} Tick 后从服务端世界
  * 按 UUID 再次确认存活，再调用其自身公开的 {@code rvp$detonateExternally(null)} 原生起爆链（保留各自
  * weaponData/owner/爆炸配置，不走 APS/拦截）。每颗弹按 (世界, UUID) 去重，最多入队/引爆一次。</p>
@@ -53,14 +54,10 @@ public final class RVP_DeployedBombChain {
 
     /**
      * 真实爆炸结算后的殉爆扫描入口（{@code RVP_BaseBullet.triggerExplosion} 调用）。
-     * 只接受 {@code deployment_data.enabled=true} 且 {@code chain_detonation=true} 的 RVP_BombEntity 爆源。
+     * 任意弹药爆源均生效，候选由 {@link #isChainCandidate} 按自身部署态与 {@code chain_detonation} 开关过滤。
      */
     public static void onExplosion(ServerLevel level, Entity source, Vec3 center, float radius) {
         if (level == null || center == null) {
-            return;
-        }
-        // 殉爆开关门控：非 RVP_BombEntity 或未开启 chain_detonation 的爆源不扫描，现有武器行为保持不变。
-        if (!(source instanceof RVP_BombEntity sourceBomb) || !sourceBomb.rvp$allowsChainDetonation()) {
             return;
         }
         if (!Float.isFinite(radius) || radius <= 0f) {

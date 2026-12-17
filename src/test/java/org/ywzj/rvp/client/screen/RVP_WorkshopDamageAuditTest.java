@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Execution(ExecutionMode.SAME_THREAD)
 class RVP_WorkshopDamageAuditTest {
     /** 独立的距离和角度样本。 */
-    private static final List<String> DISTANCES = List.of("10 m", "100 m", "500 m", "1000 m", "1500 m", "2000 m");
+    private static final List<String> DISTANCES = List.of("16 m", "32 m", "64 m", "128 m", "256 m", "512 m");
     private static final List<String> ANGLES = List.of("0°", "30°", "60°", "80°");
     /** 核对定稿实际进入两个原生菜单。 */
     private static final Map<String, String> CONTEXT_NAMES = Map.of(

@@ -400,7 +400,7 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         if (deployment.isOwnerImmune() && isOwnerRelatedForTrigger(root)) {
             return false;
         }
-        // 附着期间不得伤害宿主：宿主载具不参与接近触发。
+        // 宿主载具不能作为接近触发目标：自身压不炸自己车上的地雷；爆炸结算仍正常伤害宿主。
         if (hostVehicleUuid != null && hostVehicleUuid.equals(root.getUUID())) {
             return false;
         }
@@ -434,36 +434,28 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         return current;
     }
 
-    /** 接近触发后的原生起爆链：先自定义落点效果与爆炸，再移除弹体；附着宿主在爆炸中排除。 */
+    /** 接近触发后的原生起爆链：先自定义落点效果与爆炸，再移除弹体；爆炸不排除宿主或其他实体。 */
     private void detonateDeployedByProximity(@Nullable Entity trigger) {
         Vec3 pos = position();
-        // 附着期间不得伤害宿主：接近触发起爆时把宿主从爆炸波及中排除（遥控起爆不使用此排除）。
-        Entity exclude = null;
-        if (hostVehicleUuid != null && level() instanceof ServerLevel serverLevel) {
-            Entity host = serverLevel.getEntity(hostVehicleUuid);
-            if (host != null) {
-                exclude = host;
-            }
-        }
-        Entity excluded = exclude;
         RVP_ProjectileLifecycleDebug.noteEvent(this, RVP_ProjectileLifecycleDebug.Event.FUSE,
                 () -> "type=DEPLOY_PROXIMITY position=" + RVP_ProjectileLifecycleDebug.formatVec(pos)
                         + " target=" + RVP_ProjectileLifecycleDebug.formatEntity(trigger)
-                        + " exclude=" + RVP_ProjectileLifecycleDebug.formatEntity(excluded));
+                        + " exclude=null");
         RVP_WeaponData config = resolveWeaponConfig();
         if (config == null) {
             // 无配置时与基类一致：按默认爆炸路径结算后移除。
-            triggerExplosion(pos, FuseDetonation.NORMAL, excluded);
+            triggerExplosion(pos, FuseDetonation.NORMAL, null);
             discard();
             return;
         }
         RVP_DetonateData detonate = config.getDetonateData();
-        // 与基类 detonateFuseAt 相同的自定义效果/爆炸顺序；本链未对目标先结算直击或近炸直伤，故不排除目标，避免破坏防重复伤害规则。
+        // 与基类 detonateFuseAt 相同的自定义效果/爆炸顺序；本链未对目标先结算直击或近炸直伤，
+        // 故不排除目标或宿主（与 rvp$detonateExternally 口径一致），避免破坏防重复伤害规则。
         if (detonate.isEffectsBeforeExplosion()) {
             applyDetonateAt(pos, null, false);
-            triggerExplosion(pos, FuseDetonation.NORMAL, excluded);
+            triggerExplosion(pos, FuseDetonation.NORMAL, null);
         } else {
-            triggerExplosion(pos, FuseDetonation.NORMAL, excluded);
+            triggerExplosion(pos, FuseDetonation.NORMAL, null);
             applyDetonateAt(pos, null, false);
         }
         discard();
@@ -497,6 +489,25 @@ public class RVP_BombEntity extends RVP_BaseBullet {
             applyDetonateAt(pos, null, false);
         }
         discard();
+        return true;
+    }
+
+    /**
+     * 按指定世界表面点附着到宿主载具并进入已部署待发态：仅服务端生效，要求弹体存活且尚未部署。
+     * 不对载具 OBB 做裁剪，{@code stopPosition} 原样作为停靠点；不触发 APS、拦截、碰撞直伤或爆炸。
+     * 后续宿主跟随、NBT 存读档、宿主排除触发、寿命与殉爆逻辑与 {@code tickHit} 吸附路径完全一致。
+     *
+     * @param host          附着宿主载具，非空；记录其 UUID 与按当前姿态换算的局部锚点
+     * @param stopPosition  停靠世界坐标（格），原样设置到弹体位置
+     * @param outwardNormal 命中表面朝外法线（无单位方向向量），保留给调用方语义与后续骨骼锚点扩展；当前不影响停靠位置与朝向
+     * @return 成功进入已部署态返回 true；客户端、宿主或停靠点为空、弹体已死亡或已部署返回 false
+     */
+    public boolean rvp$deployOnVehicle(AbstractVehicle host, Vec3 stopPosition, @Nullable Vec3 outwardNormal) {
+        if (level().isClientSide() || host == null || stopPosition == null || !isAlive() || rvp$isDeployed()) {
+            return false;
+        }
+        // 调用已部署态统一入口：停住速度、记录武装起始刻与宿主局部锚点，并同步客户端部署标志。
+        enterDeployed(host, stopPosition);
         return true;
     }
 
@@ -662,6 +673,25 @@ public class RVP_BombEntity extends RVP_BaseBullet {
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps, boolean teleport) {
         if (!level().isClientSide()) {
             super.lerpTo(x, y, z, yRot, xRot, steps, teleport);
+            return;
+        }
+        if (rvp$isDeployed()) {
+            // 已部署/贴附态：关闭速度前瞻并清空采样，目标直接用服务端包位置，
+            // 与宿主载具原版 Entity.lerpTo 的 3 步平滑对齐，避免相对车身前漂与抖动。
+            clientHasSample = false;
+            clientSampleX = 0.0D;
+            clientSampleY = 0.0D;
+            clientSampleZ = 0.0D;
+            clientSampleTick = 0L;
+            clientPredictX = 0.0D;
+            clientPredictY = 0.0D;
+            clientPredictZ = 0.0D;
+            this.clientLerpX = x;
+            this.clientLerpY = y;
+            this.clientLerpZ = z;
+            this.clientLerpYRot = yRot;
+            this.clientLerpXRot = xRot;
+            this.clientLerpSteps = CLIENT_LERP_STEPS;
             return;
         }
         updateClientPredict(x, y, z, teleport);

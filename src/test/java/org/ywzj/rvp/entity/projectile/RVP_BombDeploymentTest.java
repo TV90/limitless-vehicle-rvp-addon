@@ -44,6 +44,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 用临时武器 JSON（不写权威包）与无世界 Tick 环境验证炸弹可部署态。 */
@@ -295,6 +296,116 @@ class RVP_BombDeploymentTest {
     }
 
     @Test
+    void attachedMineHostDoesNotTriggerButExplosionDoesNotExcludeHost() throws IOException {
+        RVP_WeaponData data = weapon(temporary,
+                "{\"enabled\":true,\"stick_to_block\":false,\"stick_to_vehicle\":true,"
+                        + "\"arm_ticks\":0,\"proximity_trigger\":true,\"trigger_radius\":5,"
+                        + "\"trigger_targets\":[\"vehicle\"],\"owner_immune\":false}");
+        HostVehicle hostA = host(0, 10, 0);
+        RecordingProximityBomb mine = recordBomb(data, new Vec3(0, 10, 3), new Vec3(0, 0, -4));
+        level.observeTick(100);
+        mine.tickHit();
+        assertTrue(mine.rvp$isDeployed());
+        assertEquals(1.0, mine.getZ(), 1.0E-6, "地雷应贴在宿主载具表面");
+
+        // 宿主自身驶动或等待不触发自己车上的地雷。
+        level.observeTick(101);
+        mine.tick();
+        assertTrue(mine.isAlive(), "宿主载具不能触发自己车上的地雷");
+        assertFalse(mine.exploded);
+
+        // 另一辆车压炸：正常起爆，且爆炸不排除宿主 A。
+        host(0, 10, 4);
+        level.observeTick(102);
+        mine.tick();
+        assertFalse(mine.isAlive());
+        assertTrue(mine.exploded);
+        assertNull(mine.recordedExclude, "接近起爆不得再把宿主作为爆炸排除实体");
+        assertTrue(hostA.isAlive());
+    }
+
+    @Test
+    void deployOnVehiclePlacesAtExactSurfacePointFollowsAndSurvivesReload() throws IOException {
+        RVP_WeaponData data = weapon(temporary,
+                "{\"enabled\":true,\"stick_to_block\":false,\"stick_to_vehicle\":true}");
+        HostVehicle host = host(10, 10, 0);
+        RVP_BombEntity bomb = bomb(data, null, new Vec3(0, 20, 0), new Vec3(0, 0, -1));
+        level.observeTick(100);
+        // 停在宿主 OBB 外的任意网格命中点 (10,10,2)，不做 OBB 裁剪且不触发起爆或伤害。
+        assertTrue(bomb.rvp$deployOnVehicle(host, new Vec3(10, 10, 2), new Vec3(0, 0, 1)));
+        assertTrue(bomb.rvp$isDeployed());
+        assertTrue(bomb.isAlive());
+        assertEquals(10.0, bomb.getX(), 1.0E-6);
+        assertEquals(10.0, bomb.getY(), 1.0E-6);
+        assertEquals(2.0, bomb.getZ(), 1.0E-6);
+        assertEquals(0.0, bomb.getDeltaMovement().lengthSqr(), 1.0E-12);
+        // 已部署后再调用不重复附着。
+        assertFalse(bomb.rvp$deployOnVehicle(host, new Vec3(10, 10, 3), new Vec3(0, 0, 1)));
+
+        // 宿主移动并转向 180°：局部锚点 (0,0,2) 旋转为 (0,0,-2)。
+        host.hostPosition = new Vec3(20, 10, 0);
+        host.hostPose = new Quaternionf().rotateY((float) Math.PI);
+        level.observeTick(101);
+        bomb.tick();
+        assertEquals(20.0, bomb.getX(), 1.0E-5);
+        assertEquals(10.0, bomb.getY(), 1.0E-5);
+        assertEquals(-2.0, bomb.getZ(), 1.0E-5);
+
+        // 存读档仍恢复粘在宿主上的局部位置，并保持外部起爆等既有逻辑。
+        CompoundTag tag = new CompoundTag();
+        bomb.addAdditionalSaveData(tag);
+        RVP_BombEntity restored = bomb(data, null, new Vec3(0, 20, 0), Vec3.ZERO);
+        restored.readAdditionalSaveData(tag);
+        assertTrue(restored.rvp$isDeployed());
+        level.observeTick(102);
+        restored.tick();
+        assertEquals(20.0, restored.getX(), 1.0E-5);
+        assertEquals(-2.0, restored.getZ(), 1.0E-5);
+        assertTrue(restored.rvp$detonateExternally(null));
+        assertFalse(restored.isAlive());
+
+        // 客户端调用无效，不得进入部署态。
+        RVP_BombEntity clientBomb = bomb(data, null, new Vec3(0, 20, 0), Vec3.ZERO);
+        RVP_ProjectileSimulationBootstrap.write(Level.class, level, "isClientSide", true);
+        assertFalse(clientBomb.rvp$deployOnVehicle(host, new Vec3(20, 10, 2), new Vec3(0, 0, 1)));
+        assertFalse(clientBomb.rvp$isDeployed());
+    }
+
+    @Test
+    void deployedClientLerpSkipsVelocityPredictionAndKeepsThreeSteps() throws IOException {
+        RVP_WeaponData data = weapon(temporary, chainDeployment(false));
+        RVP_BombEntity bomb = bomb(data, null, new Vec3(0, 10, 0), Vec3.ZERO);
+        level.observeTick(100);
+        bomb.tick();
+        assertTrue(bomb.rvp$isDeployed());
+        RVP_ProjectileSimulationBootstrap.write(Level.class, level, "isClientSide", true);
+        bomb.setPos(0, 10, 0);
+
+        level.observeTick(101);
+        bomb.lerpTo(1, 10, 0, 0, 0, 3, false);
+        bomb.tick();
+        assertEquals(1.0 / 3.0, bomb.getX(), 1.0E-9);
+        level.observeTick(102);
+        bomb.lerpTo(2, 10, 0, 0, 0, 3, false);
+        // 若仍做速度前瞻，第二个包的目标会加到 4；已部署态必须直接用包位置 2。
+        assertEquals(2.0, (Double) RVP_ProjectileSimulationBootstrap.read(RVP_BombEntity.class, bomb, "clientLerpX"), 1.0E-9);
+        bomb.tick();
+        assertEquals(8.0 / 9.0, bomb.getX(), 1.0E-9);
+    }
+
+    @Test
+    void flyingClientLerpKeepsVelocityPrediction() throws IOException {
+        RVP_WeaponData data = weapon(temporary, null);
+        RVP_BombEntity bomb = bomb(data, null, new Vec3(0, 10, 0), Vec3.ZERO);
+        RVP_ProjectileSimulationBootstrap.write(Level.class, level, "isClientSide", true);
+        level.observeTick(101);
+        bomb.lerpTo(1, 10, 0, 0, 0, 3, false);
+        level.observeTick(102);
+        bomb.lerpTo(2, 10, 0, 0, 0, 3, false);
+        assertEquals(4.0, (Double) RVP_ProjectileSimulationBootstrap.read(RVP_BombEntity.class, bomb, "clientLerpX"), 1.0E-9);
+    }
+
+    @Test
     void chainDetonationRequiresExplicitOptIn() throws IOException {
         assertFalse(bomb(weapon(temporary, null), null, new Vec3(0, 10, 0), Vec3.ZERO)
                 .rvp$allowsChainDetonation());
@@ -361,7 +472,7 @@ class RVP_BombDeploymentTest {
     }
 
     @Test
-    void nonChainSourceDoesNotScheduleNeighbourChain() throws IOException {
+    void nonChainExplosionSourceStillSchedulesNeighbourChain() throws IOException {
         RVP_WeaponData chainData = weapon(temporary, chainDeployment(true));
         RVP_WeaponData nonChainData = weapon(temporary, chainDeployment(false));
         RVP_BombEntity neighbour = deploy(bomb(chainData, null, new Vec3(3, 10, 0), Vec3.ZERO), 100);
@@ -370,7 +481,8 @@ class RVP_BombDeploymentTest {
         RVP_DeployedBombChain.onExplosion(level, source, new Vec3(0, 10, 0), 5f);
         level.observeTick(102);
         RVP_DeployedBombChain.tick(level);
-        assertTrue(neighbour.isAlive(), "未开启 chain_detonation 的爆源不应触发殉爆");
+        assertFalse(neighbour.isAlive(), "任意 RVP 弹药爆炸都应殉爆半径内已部署待发弹，不限制爆源开关");
+        assertTrue(source.isAlive(), "爆源自身不入队");
     }
 
     @Test
@@ -460,6 +572,18 @@ class RVP_BombDeploymentTest {
         bomb.initFromWeapon(data, RVP_EnumWeaponKind.BOMB, null, null, position,
                 new RVP_BaseBullet.AimRot(0, 0), Vec3.ZERO);
         bomb.testExplosionRadius = explosionRadius;
+        return bomb;
+    }
+
+    /** 创建记录起爆参数的 RVP_BombEntity 测试弹，用于核对接近起爆传入的排除实体。 */
+    private RecordingProximityBomb recordBomb(RVP_WeaponData data, Vec3 position, Vec3 motion) {
+        RecordingProximityBomb bomb = new RecordingProximityBomb(
+                RVP_Entities.RVP_BOMB.get(), level, data.getWeaponId());
+        bomb.setUUID(UUID.randomUUID());
+        bomb.setId(nextId++);
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, bomb, "random", RandomSource.create(11L));
+        bomb.initFromWeapon(data, RVP_EnumWeaponKind.BOMB, null, null, position,
+                new RVP_BaseBullet.AimRot(0, 0), motion);
         return bomb;
     }
 
@@ -554,6 +678,24 @@ class RVP_BombDeploymentTest {
                                         @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
             // 调用本项目殉爆队列：仅记录爆源/爆心/半径，由队列负责后续候选筛选与延迟起爆。
             RVP_DeployedBombChain.onExplosion((ServerLevel) level(), this, pos, testExplosionRadius);
+        }
+    }
+
+    /** 记录接近起爆传入的排除实体，验证宿主不再被爆炸豁免。 */
+    private static final class RecordingProximityBomb extends RVP_BombEntity {
+        /** 实际传给 triggerExplosion 的排除实体。 */
+        private @Nullable Entity recordedExclude;
+        /** triggerExplosion 是否被调用。 */
+        private boolean exploded;
+        private RecordingProximityBomb(EntityType<? extends Projectile> type, Level level, ResourceLocation weaponId) {
+            super(type, level, weaponId);
+        }
+        @Override
+        protected void triggerExplosion(Vec3 pos, FuseDetonation kind, @Nullable Entity excludeEntity,
+                                        @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
+            // 只记录排除实体，不初始化完整爆炸引擎。
+            exploded = true;
+            recordedExclude = excludeEntity;
         }
     }
 

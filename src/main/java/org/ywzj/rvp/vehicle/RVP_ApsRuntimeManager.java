@@ -79,6 +79,9 @@ public final class RVP_ApsRuntimeManager {
     /** APS 全部失效时禁用 HUD 推送节流（tick）。 */
     private static final long APS_DISABLED_NOTIFY_INTERVAL = 100L;
 
+    /** 来袭弹药判定夹角上限（度）：弹体飞行方向与「弹体→APS 探测器」连线夹角不超过该值才视为来袭弹药。 */
+    private static final double INCOMING_APPROACH_ANGLE_DEG = 75.0D;
+
     /** 存活 APS 传感器模块（传感器骨块名 + 配置）。 */
     private record ActiveApsModule(String boneName, BoneApsConfig config) {
     }
@@ -255,7 +258,8 @@ public final class RVP_ApsRuntimeManager {
             }
             // 延迟到点后重新做扇区归属：期间该扇区模块可能已失效，失效则放弃本次拦截
             ActiveApsModule module = resolveTargetModule(vehicle, activeModules, pendingTarget.position());
-            if (module == null) {
+            if (module == null
+                    || !isIncomingProjectile(pendingTarget, moduleOrigin(vehicle, module.boneName()))) {
                 clearPendingTarget(state);
                 return;
             }
@@ -474,9 +478,14 @@ public final class RVP_ApsRuntimeManager {
             Projectile projectile = (Projectile) entity;
             ActiveApsModule module = resolveTargetModule(vehicle, activeModules,
                     projectile.position());
-            if (module != null) {
-                return new ApsTarget(projectile, module);
+            if (module == null) {
+                continue;
             }
+            // 来袭角判定按该目标归属的 APS 探测器位置（随炮塔旋转）计算「弹体→探测器」夹角。
+            if (!isIncomingProjectile(projectile, moduleOrigin(vehicle, module.boneName()))) {
+                continue;
+            }
+            return new ApsTarget(projectile, module);
         }
         return null;
     }
@@ -500,6 +509,18 @@ public final class RVP_ApsRuntimeManager {
         // 调用共用弹药敌我识别，保留 APS 自身弹药的配置开关。
         return !RVP_EcmIff.isFriendlyProjectile(vehicle, projectile)
                 || !config.excludeOwnerProjectile() && RVP_EcmIff.isOwnProjectile(vehicle, projectile);
+    }
+
+    /** 来袭弹药判定：弹体飞行方向须指向该 APS 探测器（与「弹体→探测器」连线夹角 ≤ 75°），侧向飞过或远离的弹药不算来袭。 */
+    static boolean isIncomingProjectile(Projectile projectile, Vec3 detectorOrigin) {
+        Vec3 flightDir = projectile.getDeltaMovement();
+        Vec3 toDetector = detectorOrigin.subtract(projectile.position());
+        if (flightDir.lengthSqr() <= 1.0E-8D || toDetector.lengthSqr() <= 1.0E-8D) {
+            return false;
+        }
+        double dot = flightDir.normalize().dot(toDetector.normalize());
+        double approachAngle = Math.toDegrees(Math.acos(Math.max(-1.0D, Math.min(1.0D, dot))));
+        return approachAngle <= INCOMING_APPROACH_ANGLE_DEG;
     }
 
     /** 机枪弹按真实口径参与 APS 探测与拦截，40 毫米起生效。 */
@@ -551,7 +572,8 @@ public final class RVP_ApsRuntimeManager {
                 ? spawnWeaponUnit.worldCurrentBoltPosition()
                 : spawnWeaponUnit.worldPivotPosition();
         Vec3 interceptCenter = target.position();
-        boolean intercepted = interceptProjectiles(vehicle, config, interceptCenter);
+        boolean intercepted = interceptProjectiles(vehicle, config, interceptCenter,
+                moduleOrigin(vehicle, module.boneName()));
         if (!intercepted) {
             return false;
         }
@@ -588,17 +610,23 @@ public final class RVP_ApsRuntimeManager {
         return true;
     }
 
-    private static boolean interceptProjectiles(AbstractVehicle vehicle, BoneApsConfig config, Vec3 center) {
+    private static boolean interceptProjectiles(AbstractVehicle vehicle, BoneApsConfig config, Vec3 center,
+                                                @Nullable Vec3 detectorOrigin) {
         double radius = config.interceptRadius();
         double radiusSq = radius * radius;
         AABB box = new AABB(
                 center.x - radius, center.y - radius, center.z - radius,
                 center.x + radius, center.y + radius, center.z + radius
         );
-        // 调用虚拟目标补筛，拦截结算与探测阶段使用同一批来袭弹。
+        // 调用虚拟目标补筛，拦截结算与探测阶段使用同一批来袭弹；有探测器原点时同样只结算来袭角内的弹药。
         List<Entity> candidates = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.merge(
-                vehicle.level(), box, vehicle.level().getEntities(vehicle, box, entity -> isValidTarget(vehicle, config, entity)),
-                entity -> isValidTarget(vehicle, config, entity));
+                vehicle.level(), box, vehicle.level().getEntities(vehicle, box,
+                        entity -> isValidTarget(vehicle, config, entity)
+                                && (detectorOrigin == null || entity instanceof Projectile projectile
+                                        && isIncomingProjectile(projectile, detectorOrigin))),
+                entity -> isValidTarget(vehicle, config, entity)
+                        && (detectorOrigin == null || entity instanceof Projectile projectile
+                                && isIncomingProjectile(projectile, detectorOrigin)));
         if (candidates.isEmpty()) {
             return false;
         }

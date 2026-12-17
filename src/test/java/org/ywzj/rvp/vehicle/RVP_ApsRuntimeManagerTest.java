@@ -195,6 +195,26 @@ class RVP_ApsRuntimeManagerTest {
     }
 
     @Test
+    void apsIncomingAngleUsesDetectorOrigin() {
+        RVP_BaseBullet incoming = round(RVP_EnumWeaponKind.MISSILE, 100, 1, null);
+        // 弹体在原点向 +Z 飞行：探测器在 +Z 前方时夹角 0°，在 +X 侧方（以探测器而非车体为基准）时夹角 90°。
+        assertTrue(RVP_ApsRuntimeManager.isIncomingProjectile(incoming, new Vec3(0, 0, 10)));
+        assertFalse(RVP_ApsRuntimeManager.isIncomingProjectile(incoming, new Vec3(10, 0, 0)));
+        RVP_BaseBullet angled = round(RVP_EnumWeaponKind.MISSILE, 100, 1, null);
+        Vec3 detector = new Vec3(0, 0, 10);
+        double within = Math.toRadians(74);
+        angled.setDeltaMovement(new Vec3(Math.sin(within), 0, Math.cos(within)).scale(2));
+        assertTrue(RVP_ApsRuntimeManager.isIncomingProjectile(angled, detector), "夹角 74° 以内应判定为来袭");
+        double beyond = Math.toRadians(76);
+        angled.setDeltaMovement(new Vec3(Math.sin(beyond), 0, Math.cos(beyond)).scale(2));
+        assertFalse(RVP_ApsRuntimeManager.isIncomingProjectile(angled, detector), "夹角超过 75° 不判定为来袭");
+        angled.setDeltaMovement(new Vec3(2, 0, 0));
+        assertFalse(RVP_ApsRuntimeManager.isIncomingProjectile(angled, detector), "侧向飞过不算来袭弹药");
+        angled.setDeltaMovement(new Vec3(0, 0, -2));
+        assertFalse(RVP_ApsRuntimeManager.isIncomingProjectile(angled, detector), "远离探测器不算来袭弹药");
+    }
+
+    @Test
     void apsUsesPhysicalCaliberAndIncludesFortyMillimeters() throws ReflectiveOperationException {
         Carrier defense = carrier(null);
         assertFalse(valid(defense, round(RVP_EnumWeaponKind.MACHINEGUN, 39.9f, 100, null)));
@@ -305,6 +325,8 @@ class RVP_ApsRuntimeManagerTest {
         carrier.setId(nextEntityId++);
         carrier.setUUID(UUID.randomUUID());
         RVP_ProjectileSimulationBootstrap.write(Entity.class, carrier, "passengers", ImmutableList.of());
+        // 测试弹体在原点以 +Z 飞行；宿主置于 +Z 10 格处，使正对弹道满足来袭角判定。
+        RVP_ProjectileSimulationBootstrap.write(Entity.class, carrier, "position", new Vec3(0, 0, 10));
         carrier.team = team;
         return carrier;
     }

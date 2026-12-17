@@ -130,7 +130,7 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
     /** 伤害卡只直接显示最前面的两条来源。 */
     private static final int COLLAPSED_SOURCES = 2;
     /** 两类武器共用的距离（米）与入射角（度），表格始终保持此顺序。 */
-    private static final int[] DISTANCES = {10, 100, 500, 1000, 1500, 2000};
+    private static final int[] DISTANCES = {16, 32, 64, 128, 256, 512};
     private static final int[] ANGLES = {0, 30, 60, 80};
     private static final String FIELD = "gui.ywzj_rvp.workshop.field.";
     /** 外观行，显示当前涂装。 */

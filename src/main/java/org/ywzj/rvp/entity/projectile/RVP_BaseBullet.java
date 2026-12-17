@@ -1208,6 +1208,14 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return (float) (flightDistance + start.distanceTo(end));
     }
 
+    /**
+     * 直击命中点的真实已飞行距离（格）：已完成航段累计 + 当前碰撞段起点到命中点的距离。
+     * 不把本 Tick 尚未走完的整段计划位移计入，避免在命中点生成的子弹药贴脸命中时按生成速度白吃距离衰减。
+     */
+    protected float directHitDecayDistanceM(Vec3 hitLocation) {
+        return (float) (flightDistance + collisionSegmentStart().distanceTo(hitLocation));
+    }
+
     public RVP_EnumWeaponKind getWeaponKind() {
         if (rvpData != null) {
             return rvpData.getWeaponKind();
@@ -4924,7 +4932,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 入射角已在记录点被命中载具的 rvp_max_incidence_angle 钳制（2026-10-21，替代已撤销
         // 的 ERA 全局上界 eraMaxIncidenceAngle），此处直接取记录角度做角度衰减。
         float effectiveIncidence = lastImpactIncidenceAngleDeg;
-        float distanceMult = distanceDecayFactor();
+        // 直击距离衰减按真实命中点采样，不把碰撞段剩余的计划位移算成已飞距离。
+        float directHitDistanceM = directHitDecayDistanceM(result.getLocation());
+        float distanceMult = distanceDecayFactor(directHitDistanceM);
         // 角度减伤只对载具生效（2026-10-27 用户定版）：生物/玩家没有"跳弹角"语义——
         // 0.6 格宽的生物不该因为擦边吃掉 90% 伤害（其法线取自 AABB 最近面，斜射时角度虚高）。
         // 载具 AbstractVehicle 不是 LivingEntity，仍按入射角衰减并受上界钳制；玩家是 LivingEntity，
@@ -4961,7 +4971,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     serverLevel,
                     result.getLocation(),
                     lastImpactIncidenceAngleDeg,
-                    decaySampleDistanceM(),
+                    directHitDistanceM,
                     totalMult,
                     distanceMult,
                     incidenceMult,
@@ -5084,11 +5094,16 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     protected float distanceDecayFactor() {
+        return distanceDecayFactor(decaySampleDistanceM());
+    }
+
+    /** 按给定已飞行距离（格）求距离衰减系数，供直击真实命中点采样与爆炸路径共用同一套规则。 */
+    protected float distanceDecayFactor(float sampleDistanceM) {
         List<RVP_DamageDecayRuleData> rules = damageDecayRules();
         if (rules.isEmpty()) {
             return 1f;
         }
-        return RVP_DamageDecayUtil.distanceFactor(rules, decaySampleDistanceM());
+        return RVP_DamageDecayUtil.distanceFactor(rules, sampleDistanceM);
     }
 
     /** 带角形态：角度已在记录点按命中载具 rvp_max_incidence_angle 钳制，调用方直接传记录值。 */
@@ -5966,19 +5981,17 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 sendHitIndicator(v, pos, boomDamage, explosion.radius);
             }
         }
-        // 调用本项目爆炸殉爆队列：仅启用了 deployment_data.chain_detonation 的 RVP_BombEntity 爆源
-        // 会把它实际爆炸半径内其他已部署待发弹入队，延迟 2 Tick 后连锁起爆；其他弹药零变化。
+        // 调用本项目爆炸殉爆队列：任意 RVP 弹体在服务端真实爆炸结算后，
+        // 将其实际爆炸半径内其他已部署待发且开启 chain_detonation 的 RVP_BombEntity 入队，
+        // 延迟 2 Tick 后连锁起爆。
         scheduleDeployedBombChainReaction(pos, radius);
     }
 
     /**
-     * 爆炸殉爆扫描门：仅当本弹是启用 {@code deployment_data.chain_detonation} 的 RVP_BombEntity 且
-     * 位于服务端世界时，把本次爆炸实际半径内的其他已部署待发弹交给殉爆队列。
+     * 爆炸殉爆扫描入口：本弹在服务端世界完成带爆炸的真实爆炸结算后，
+     * 把本次爆炸实际半径内的其他已部署待发弹交给殉爆队列；不限制弹药类型与自身开关。
      */
     private void scheduleDeployedBombChainReaction(Vec3 pos, float radius) {
-        if (!(this instanceof RVP_BombEntity bomb) || !bomb.rvp$allowsChainDetonation()) {
-            return;
-        }
         if (!(level() instanceof ServerLevel serverLevel)) {
             return;
         }
