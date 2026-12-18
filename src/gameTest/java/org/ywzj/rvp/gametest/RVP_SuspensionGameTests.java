@@ -20,6 +20,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.vehicle.RVP_SuspensionSync;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.network.message.ServerEntityDataUpdate;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.SuspensionUnit;
 
 import java.util.ArrayList;
@@ -30,19 +31,19 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public class RVP_SuspensionGameTests {
     /** 仅截获连接末端，配对、组包和广播走本体与 Forge。 */
-    private static final class Observer extends Connection implements AutoCloseable {
+    static final class Observer extends Connection implements AutoCloseable {
         // 错时进入同一实体的真实跟踪集合。
         final FakePlayer player;
-        // 只记录被测车的悬挂消息。
-        final int vehicle, wheel;
+        // 只记录被测车指定部件的消息，悬挂与武器站共用同一套真实连接。
+        final int vehicle, part;
         // 解码后检查字段和值。
         final List<ServerEntityDataUpdate> received = new ArrayList<>();
 
-        Observer(ServerLevel level, SuspensionUnit<?> unit, String name) {
+        Observer(ServerLevel level, PartUnit<?> unit, String name) {
             super(PacketFlow.SERVERBOUND);
             var car = unit.getVehicle();
             vehicle = car.getId();
-            wheel = unit.getIndex();
+            part = unit.getIndex();
             player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), name));
             new ServerGamePacketListenerImpl(level.getServer(), this, player);
             player.setPos(car.position());
@@ -56,7 +57,7 @@ public class RVP_SuspensionGameTests {
             try {
                 if (buf.readVarInt() != 106) return;
                 var update = ServerEntityDataUpdate.decode(buf);
-                if (update.entityId() == vehicle && update.partIndex() == wheel) received.add(update);
+                if (update.entityId() == vehicle && update.partIndex() == part) received.add(update);
             } finally {
                 buf.release();
             }

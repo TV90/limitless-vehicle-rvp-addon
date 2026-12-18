@@ -49,10 +49,12 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         for (var part : car.getPartUnits()) {
             var schema = new com.google.gson.JsonArray();
             Object sync = part.getSyncData();
-            // 1B 包装器沿用本体字段容器，仍按实际注册顺序取证。
+            // 正式增量同步保留本体字段容器，仍按实际注册顺序取证。
             if (sync.getClass().getName().equals("org.ywzj.rvp.vehicle.RVP_SuspensionSync")) {
                 sync = field(sync, "original");
                 productionWheels = true;
+            } else if (sync.getClass().getName().equals("org.ywzj.rvp.vehicle.RVP_AimSync")) {
+                sync = field(sync, "original");
             }
             for (var holder : (java.util.List<?>)field(sync, "dataHolders")) {
                 var serializer = (SyncDataSerializer<?>)field(holder, "serializer");
@@ -134,7 +136,15 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
                 var wheels = new WheelFilter(car, threshold);
                 if (Boolean.getBoolean("rvp.aimQA")) {
                     float degrees = Float.parseFloat(Files.readString(Path.of(DIR, "angle-" + id)));
-                    wheels.aim = new AimFilter(car, degrees);
+                    if (car.seats.get(0).partUnit.getSyncData().getClass().getName().equals("org.ywzj.rvp.vehicle.RVP_AimSync")) {
+                        if (degrees != 0 && degrees != .05f) throw new IllegalArgumentException("aim threshold");
+                        var config = field(org.ywzj.rvp.config.RVP_CommonConfig.class, "INSTANCE");
+                        var option = (net.minecraftforge.common.ForgeConfigSpec.BooleanValue)field(config, "filterWeaponAim");
+                        option.set(degrees > 0);
+                        System.out.println("AIM_PRODUCTION " + id + " " + option.get());
+                    } else {
+                        wheels.aim = new AimFilter(car, degrees);
+                    }
                 }
                 filter.wheelFilter = wheels;
             }

@@ -92,7 +92,8 @@ def measure(root, parts, compress):
                     continue
                 log = q.text(root / "forge-server.log")
                 for index, name in enumerate(("turret", "missile")):
-                    assert f"PART_SCHEMA {motion['vehicle']} rvp:lav25 {index} {name} WeaponUnit" in log
+                    prefix = f"PART_SCHEMA {motion['vehicle']} rvp:lav25 {index} {name} "
+                    assert any(prefix + kind + " " in log for kind in ("WeaponUnit", "ServerWeapon"))
                 records = {k: v for k, v in records.items() if v[0] in (0, 1)}
                 assert records and all(idx in (3, 4) and typ == 2 for _, _, fields in records.values()
                                        for idx, typ, *_ in fields)

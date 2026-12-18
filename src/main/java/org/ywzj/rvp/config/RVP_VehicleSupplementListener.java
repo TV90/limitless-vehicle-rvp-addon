@@ -187,6 +187,8 @@ public final class RVP_VehicleSupplementListener
         org.ywzj.rvp.mount.RVP_ShootBoltQueueResolver.applyTemplateBolts(resources);
         // 复用本轮已解析的悬挂定义，服务端生成部件时安装增量过滤。
         org.ywzj.rvp.vehicle.RVP_SuspensionSync.install(resources.keySet());
+        // 只扩展标准武器站的服务端同步，客户端仍使用本体部件。
+        org.ywzj.rvp.vehicle.RVP_AimSync.install(resources.keySet());
         // 重载 UI 预设（配合 /ywzj_vehicle reload 热更新）；manager 为 null 时只回退 config 目录
         // 重载 UI 预设（配合 /ywzj_vehicle reload 热更新）。
         // 只在有真实资源仓库时调用：UIPresetManager.load(null) 会清空已加载的数据包预设（专用服 S2C 路径没有本地仓库）。
