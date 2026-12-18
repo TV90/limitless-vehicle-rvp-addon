@@ -1,4 +1,4 @@
-"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic | --parts | --suspension]。仅用于单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic | --parts | --suspension | --aim]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,7 +11,8 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
-WHEELS = "--suspension" in sys.argv[2:]
+AIM = "--aim" in sys.argv[2:]
+WHEELS = AIM or "--suspension" in sys.argv[2:]
 PARTS = WHEELS or "--parts" in sys.argv[2:]
 TRAFFIC = PARTS or "--traffic" in sys.argv[2:]
 FIVE = TRAFFIC or "--five" in sys.argv[2:]
@@ -105,7 +106,11 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
         cases = [(m, False) for m in ["warm", *modes, *reversed(modes)]]
     if WHEELS:
         thresholds = [0, 0, .005, .01, .01, .005, 0]
-        cases = [("warm", False)] + [("five", False)] * 6
+        if AIM:
+            angles = [0, 0, .05, .05, 0]
+            thresholds = [.005] * len(angles)
+            q.save(root / "angles.json", angles)
+        cases = [("warm", False)] + [("five", False)] * (len(thresholds) - 1)
         q.save(root / "thresholds.json", thresholds)
     for i, (mode, paused) in enumerate(cases):
         label = f"{mode}-shared-{i}" if SHARED else mode + ("-held" if paused else "-local")
@@ -134,6 +139,8 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
             q.wait(processes, ready, 40, "ready " + role)
             if WHEELS:
                 (root / f"wheel-{vehicle}").write_text(str(thresholds[i]), encoding="ascii")
+            if AIM:
+                (root / f"angle-{vehicle}").write_text(str(angles[i]), encoding="ascii")
             u.fixture(server, "unpin")
             if mode in ("compact", "paced", "five"):
                 (root / f"compact-{vehicle}").touch()
@@ -182,10 +189,13 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
                         row = request("drive_key", steer=steer, forward=not brake and (role == "parent" or steer == -1))
                         assert row["vehicle"] == vehicle
                         keys.append([row["key_ms"], steer, hold if steer else 0])
+                        if AIM and len(keys) == 1:
+                            (root / f"aim-{vehicle}").touch()
                         time.sleep(max(0, row["key_ms"] / 1000 + dwell - time.time()))
                         if brake:
                             (root / "brake").unlink()
-                            time.sleep(.8)
+                            # 制动后在同一弱网窗口完成静止两次反向瞄准和小步微调。
+                            time.sleep(3 if AIM else .8)
                 if limited:
                     window["after"] = link("sample")
                     # 在同样受限的出口留一段观察期，区分迟到的游戏消息和解限后才追上的消息。
@@ -233,7 +243,7 @@ def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
     prefix = "suspension" if WHEELS else "drive-parts" if PARTS else "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
-    root = q.HERE / "results" / f"{prefix}-{time.time_ns()}"
+    root = q.HERE / "results" / f"{'aim' if AIM else prefix}-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
     slot, = (q.CLIENT / "mods").glob("ywzj_rvp-*.jar")
@@ -255,6 +265,8 @@ def main():
         flag = "true" if directory == q.CLIENT else str(root / "unused")
         if WHEELS:
             args.insert(1, "-Drvp.wheelQA=true")
+        if AIM:
+            args.insert(1, "-Drvp.aimQA=true")
         if PARTS and directory != q.CLIENT:
             args.insert(1, "-Drvp.partsQA=true")
         destination = port

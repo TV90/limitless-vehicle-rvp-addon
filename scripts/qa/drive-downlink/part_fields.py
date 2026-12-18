@@ -84,10 +84,22 @@ def measure(root, parts, compress):
                         out.write(json.dumps(row) + "\n")
             # 每个窗口单独继承原始字典。版本只用于排序，比较数值时排除版本自身的变化。
             assert records
-            if (root / "thresholds.json").exists():
+            angles = (root / "angles.json").exists()
+            if angles:
+                # 只复压原始组。固定相同的背景流量和帧边界，隔离短窗口间悬挂、区块负载的差异。
+                epsilon = q.read(root / "angles.json")[int(tag.split("-")[2])]
+                if epsilon:
+                    continue
+                log = q.text(root / "forge-server.log")
+                for index, name in enumerate(("turret", "missile")):
+                    assert f"PART_SCHEMA {motion['vehicle']} rvp:lav25 {index} {name} WeaponUnit" in log
+                records = {k: v for k, v in records.items() if v[0] in (0, 1)}
+                assert records and all(idx in (3, 4) and typ == 2 for _, _, fields in records.values()
+                                       for idx, typ, *_ in fields)
+            elif (root / "thresholds.json").exists():
                 continue  # 实际过滤组只看实发流量，避免重复做反事实复压。
             results = {}
-            for threshold in (0, .0001, .001, .01, None):
+            for threshold in ((0, .05) if angles else (0, .0001, .001, .01, None)):
                 kept, changed = {}, {}
                 removed = dropped = 0
                 for (j, k), (part, head, fields) in records.items():
@@ -99,7 +111,10 @@ def measure(root, parts, compress):
                         same = last == value
                         if threshold and last is not None and typ in (2, 3):
                             diff = abs(number(typ, value) - number(typ, last))
-                            same |= math.isfinite(diff) and diff <= threshold
+                            if angles:
+                                same |= math.isfinite(diff) and abs(math.remainder(diff, 360)) < threshold
+                            else:
+                                same |= math.isfinite(diff) and diff <= threshold
                         if threshold is None or same:
                             removed += 1
                         else:

@@ -16,6 +16,8 @@ final class WheelFilter {
     // 当前驾驶实体和实测阈值，换车建立独立基准。
     final int entity;
     private final float epsilon;
+    // 瞄准对照复用同一次自车部件解码，悬挂分支保持不变。
+    AimFilter aim;
     // 主线程按真实悬挂索引建表，发布后只有连接的出站线程访问。
     private final Map<Integer, State> wheels = new HashMap<>();
 
@@ -42,6 +44,7 @@ final class WheelFilter {
             var update = ServerEntityDataUpdate.decode(buf);
             int part = update.partIndex();
             var state = wheels.get(part);
+            if (state == null && aim != null) return aim.apply(packet, update);
             if (state == null) return packet;
             SyncDataEntry<?> travel = null, contact = null;
             for (var field : update.entries()) {

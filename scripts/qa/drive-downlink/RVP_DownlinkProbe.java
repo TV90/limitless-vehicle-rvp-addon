@@ -114,7 +114,12 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
             recordParts(car);
             if (Boolean.getBoolean("rvp.wheelQA")) {
                 float threshold = Float.parseFloat(Files.readString(Path.of(DIR, "wheel-" + id)));
-                filter.wheelFilter = new WheelFilter(car, threshold);
+                var wheels = new WheelFilter(car, threshold);
+                if (Boolean.getBoolean("rvp.aimQA")) {
+                    float degrees = Float.parseFloat(Files.readString(Path.of(DIR, "angle-" + id)));
+                    wheels.aim = new AimFilter(car, degrees);
+                }
+                filter.wheelFilter = wheels;
             }
             filter.mapped = id;
         }
@@ -123,6 +128,8 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         var v = car.m_20184_();
         int tick = event.getServer().m_129921_();
         long ms = System.currentTimeMillis();
+        // 采集限频前的权威目标和实际炮塔角，包含没有发 UDP 的刻。
+        if (apply && Boolean.getBoolean("rvp.aimQA")) AimFilter.sample(car, ms);
         if (apply && Files.isRegularFile(Path.of(DIR, "batch"))) {
             // 直接读取同一刻 BFMC 隔离探针的主辅路反馈。远景间隔 0/5/10 刻对应自车 2/3/4 刻。
             var stream = Class.forName("top.tv90.bfmc.chunk.server.ChunkStreamServer");
