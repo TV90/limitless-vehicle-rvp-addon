@@ -6,6 +6,7 @@ import struct
 import sys
 import threading
 import time
+from pathlib import Path
 
 sys.path.insert(0, "scripts/qa")
 import n2a_link as link
@@ -17,10 +18,24 @@ def udp_socket(host):
     return sock
 
 
+def expires(data):
+    # shortcut: 仅用于能读取本机整形队列的出口。公网中继的队列可见性和实际速率需要另行确认。
+    queues = json.loads(link.command("tc", "-s", "-j", "qdisc", "show", "dev", "lo"))
+    down = next(q for q in queues if q["handle"] == "10:")
+    tick, sent = struct.unpack_from("!II", data, 4)
+    now = time.time_ns() // 1000000
+    age = ctypes.c_int32(now - sent).value
+    # 三路共用原 FIFO。已有积压与固定延迟可重叠，另外计本包 95 B 的串行化时间和一刻接收余量。
+    predicted = age + max(40, down["backlog"] / 6) + 95 / 6 + 50
+    stale = predicted > 250
+    print(json.dumps([now, tick, age, down["backlog"], round(predicted, 1), stale]), file=admissions, flush=True)
+    return stale
+
+
 def forward(source, target, peer):
     while True:
         data = source.recv(2048)
-        if len(data) == 53:
+        if len(data) == 53 and not (target is tx and paced and expires(data)):
             target.sendto(data, peer)
 
 
@@ -62,6 +77,8 @@ if __name__ == "__main__":
                  "match", "ip", "src", "127.0.0.2/32", "flowid", "1:1")
     link.shape(0, 0)
     tx, rx = udp_socket("127.0.0.2"), udp_socket("127.0.0.1")
+    paced = False
+    admissions = Path(log).with_name("admissions.jsonl").open("w")
     capture = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
     capture.bind(("lo", 0x0800))
     link.peers, link.stop = {}, threading.Event()
@@ -75,9 +92,10 @@ if __name__ == "__main__":
                           udp=boundary.getsockname()[1], source=tx.getsockname())), flush=True)
     for line in sys.stdin:
         mode = line.strip()
-        if mode in ("local", "limited"):
-            limited = mode == "limited"
+        if mode in ("local", "limited", "paced"):
+            limited = mode != "local"
             link.shape(40 if limited else 0, .5 if limited else 0, limited)
+            paced = mode == "paced"
         row = dict(link.snapshot(), drops=link.stats(),
                    qdisc=link.command("tc", "-s", "qdisc", "show", "dev", "lo"))
         print(json.dumps(row), flush=True)

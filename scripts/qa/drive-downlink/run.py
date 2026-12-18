@@ -1,4 +1,4 @@
-"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared]。仅用于单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,7 +11,8 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
-SHARED = "--shared" in sys.argv[2:]
+N3 = "--n3" in sys.argv[2:]
+SHARED = N3 or "--shared" in sys.argv[2:]
 
 
 def shared_link(stack, root, main, auxiliary, client_port):
@@ -91,7 +92,8 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
     cases = [("warm", False), ("A", False), ("C", False), ("compact", False),
              ("compact", True), ("C", True), ("A", True)]
     if SHARED:
-        cases = [(m, False) for m in ("warm", "A", "compact", "compact", "A")]
+        modes = ["A", "compact", "paced"] if N3 else ["A", "compact"]
+        cases = [(m, False) for m in ["warm", *modes, *reversed(modes)]]
     for i, (mode, paused) in enumerate(cases):
         label = f"{mode}-shared-{i}" if SHARED else mode + ("-held" if paused else "-local")
         if i:
@@ -117,12 +119,12 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
 
             q.wait(processes, ready, 40, "ready " + role)
             u.fixture(server, "unpin")
-            if mode == "compact":
+            if mode in ("compact", "paced"):
                 (root / f"compact-{vehicle}").touch()
-            if mode in ("C", "compact"):
+            if mode in ("C", "compact", "paced"):
                 (root / f"shadow-{vehicle}").touch()
             time.sleep(.55)
-            if mode in ("C", "compact"):
+            if mode in ("C", "compact", "paced"):
                 # 先确认当前驾驶员确实收到验签通过的影子帧，再让服务端撤掉重复运动字段。
                 log = q.CLIENT / "console.log"
                 assert re.search(r"DOWN_RX \d+ %d \d+ false" % vehicle, q.text(log)), "no authenticated shadow"
@@ -135,7 +137,9 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
             try:
                 if limited:
                     # 已建立驾驶授权并完成影子验签。只在驾驶期间启用共同出口，串行试验间排空尾包。
-                    window["before"] = link("limited")
+                    if mode == "paced":
+                        (root / "batch").touch()
+                    window["before"] = link("paced" if mode == "paced" else "limited")
                     rules = window["before"]["qdisc"]
                     assert rules.count("delay 40ms") == 2 and "loss 0.5% rate 48Kbit" in rules
                 # 直路有限，两档暂停各做一次左转和右转。用客户端实际按键时间排除轮询耗时。
@@ -157,6 +161,7 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
                 if limited:
                     window["tail"] = link("sample")
                     window["release"] = link("local")
+                    (root / "batch").unlink(missing_ok=True)
                     q.save(root / f"{label}-{role}-link.json", window)
                 motion = request("drive_end")
                 motion.update(keys=keys, end=time.time_ns() // 1000000)
@@ -192,7 +197,8 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    root = q.HERE / "results" / (("shared-udp-" if SHARED else "compact-udp-") + str(time.time_ns()))
+    prefix = "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
+    root = q.HERE / "results" / f"{prefix}-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
     slot, = (q.CLIENT / "mods").glob("ywzj_rvp-*.jar")
@@ -201,6 +207,10 @@ def main():
     os.environ["BFMC_QA_RVP_JAR"] = str(jar)
     overlay(root, jar, slot.name)
     hot = instrument(source, root, False)
+    if N3:
+        # 分两次打入已有 HOT 和 N3 探针，第二次使用独立编译目录，避免重复打包。
+        (root / "n3").mkdir()
+        hot = instrument(hot, root / "n3", False, n3="shared")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -214,6 +224,10 @@ def main():
             if directory != q.CLIENT:
                 destination = q.read(root / "listeners.json")["udp"]
                 assert destination != port
+                if N3:
+                    # 旧夹具的 N3 与热点参数分支互斥。三组均恢复上轮相同的地形和生物条件。
+                    args[1:1] = [f"-Dbfqa.hot={root / 'phase'}", "-Dbfqa.hotUav=true", "-Dbfqa.hotSizes=true",
+                                 "-Dbfqa.traffic=true", "-Dbfqa.mobs=true", "-Dbfqa.fields=true"]
         args[1:1] = ["-Drvp.driveTcp=true", "-Drvp.driveTrace=true", f"-Dbfqa.attitude={flag}",
                      f"-Drvp.downQA={root}", f"-Drvp.downPort={destination}"]
         return launch(args, directory)
@@ -238,7 +252,7 @@ def main():
                                lambda r: out.write(json.dumps([r["time_us"], r["payload_bytes"]]) + "\n"),
                                stats.append, stop)
             try:
-                u.run("forge", hot, hot_compare=root, hot_netem="fields")
+                u.run("forge", hot, hot_compare=root, hot_netem="fields", n3="shared" if N3 else False)
             finally:
                 stop.set()
                 for base in (q.CLIENT, SERVER):

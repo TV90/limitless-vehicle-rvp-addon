@@ -34,6 +34,8 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     private static DatagramChannel sender;
     // 出站线程仅读取当前已接管的实体编号，不访问世界对象。
     private volatile int owned = -1;
+    // 仅在当前驾驶连接的服务器线程使用。限频期间不排队，到期直接采样最新物理刻。
+    private int lastSnapshot;
     // 从本体动态获取字段号，避免影响其他元数据。
     private final Set<Integer> rotations = Set.of(AbstractVehicle.X_ROT.m_135015_(),
             AbstractVehicle.Y_ROT.m_135015_(), AbstractVehicle.Z_ROT.m_135015_());
@@ -92,6 +94,16 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         var v = car.m_20184_();
         int tick = event.getServer().m_129921_();
         long ms = System.currentTimeMillis();
+        if (apply && Files.isRegularFile(Path.of(DIR, "batch"))) {
+            // 直接读取同一刻 BFMC 隔离探针的主辅路反馈。远景间隔 0/5/10 刻对应自车 2/3/4 刻。
+            var stream = Class.forName("top.tv90.bfmc.chunk.server.ChunkStreamServer");
+            int gap = (int)field(stream, "n3$gap");
+            int interval = 2 + gap / 5;
+            boolean due = tick - filter.lastSnapshot >= interval;
+            System.out.println("DOWN_PACE " + ms + " " + id + " " + tick + " " + gap + " " + due);
+            if (!due) return;
+        }
+        filter.lastSnapshot = tick;
         // 本体的横滚角与原版俯仰、航向在同一物理刻取样。
         double x = car.m_20185_(), y = car.m_20186_(), z = car.m_20189_();
         float pitch = car.m_146909_(), yaw = car.m_146908_(), bank = car.getZRot();
