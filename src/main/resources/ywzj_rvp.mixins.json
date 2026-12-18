@@ -9,6 +9,7 @@
     "HitlRemoteTrackedEntityMixin",
     "HitlRemoteChunkMapMixin",
     "VehiclePartSpawnerMixin",
+    "VehiclePassageMixin",
     "ControlUnitMixin",
     "accessor.BaseBulletAccessor",
     "accessor.BaseVehicleDataAccessor",

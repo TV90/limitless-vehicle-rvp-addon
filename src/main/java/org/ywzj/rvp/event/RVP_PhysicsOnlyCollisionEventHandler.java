@@ -64,6 +64,7 @@ public class RVP_PhysicsOnlyCollisionEventHandler {
         if (event.getEntity() instanceof AbstractVehicle vehicle) {
             REBUILT.remove(vehicle);
             RVP_PhysicsOnlyCollisionHelper.onVehicleLeave(vehicle);
+            org.ywzj.rvp.drive.RVP_VehiclePassage.leave(vehicle);
         }
     }
 
