@@ -24,7 +24,7 @@ def describe(kind, name, data):
     return None
 
 
-def replay(root, streams):
+def replay(root, streams, inspect_parts=False):
     log = q.text(root / "forge-server.log")
     traces = [json.loads(s) for s in (root / "tcp.jsonl").read_bytes().splitlines()]
     begin = q.read(root / "warm-shared-0-child.json")["keys"][0][0] * 1000
@@ -72,3 +72,6 @@ def replay(root, streams):
                     out.write(json.dumps(dict(us=times[a], lastUs=times[b], offset=pos, wire=wire,
                                               raw=len(raw[j]), segment=a, lastSegment=b, messages=messages)) + "\n")
             print(side, len(parts), "frames", len(blocks), "messages", flush=True)
+            if down and inspect_parts:
+                from part_fields import measure
+                measure(root, parts, lambda blocks: mt.codec(Path(tmp), level, raw[:first] + blocks)[first:])

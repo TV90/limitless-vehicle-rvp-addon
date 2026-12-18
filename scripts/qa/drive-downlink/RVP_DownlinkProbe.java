@@ -6,6 +6,8 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.api.custom.sync.SyncDataSerializer;
+import org.ywzj.vehicle.custom.sync.SyncDataManager;
 
 import javax.crypto.Mac;
 import java.net.InetSocketAddress;
@@ -36,6 +38,23 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     private volatile int owned = -1;
     // 仅在当前驾驶连接的服务器线程使用。限频期间不排队，到期直接采样最新物理刻。
     private int lastSnapshot;
+    // 每辆实车只记录一次部件定义，禁止从观测代码调用 refresh 或 packDirty。
+    private int mapped = -1;
+
+    private static void recordParts(AbstractVehicle car) throws ReflectiveOperationException {
+        // 直接读取本局装配后的编号与注册顺序，不假设部件在资源文件中的排列。
+        for (var part : car.getPartUnits()) {
+            var schema = new com.google.gson.JsonArray();
+            for (var holder : (java.util.List<?>)field(part.getSyncData(), "dataHolders")) {
+                var serializer = (SyncDataSerializer<?>)field(holder, "serializer");
+                var getter = field(holder, "getter");
+                // 用本体实际序列化器 ID 和定义 getter 的类核对离线字段名。
+                schema.add(SyncDataManager.get().getId(serializer) + "/" + getter.getClass().getNestHost().getSimpleName());
+            }
+            System.out.println("PART_SCHEMA " + car.m_19879_() + " " + car.getVehicleId() + " " + part.getIndex()
+                    + " " + part.getId() + " " + part.getClass().getSimpleName() + " " + schema);
+        }
+    }
     // 从本体动态获取字段号，避免影响其他元数据。
     private final Set<Integer> rotations = Set.of(AbstractVehicle.X_ROT.m_135015_(),
             AbstractVehicle.Y_ROT.m_135015_(), AbstractVehicle.Z_ROT.m_135015_());
@@ -89,6 +108,10 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         boolean apply = Files.exists(Path.of(DIR, "C-" + id));
         filter.owned = apply ? id : -1;
         if (!apply && !Files.exists(Path.of(DIR, "shadow-" + id))) return;
+        if (Boolean.getBoolean("rvp.partsQA") && filter.mapped != id) {
+            recordParts(car);
+            filter.mapped = id;
+        }
         if (sender == null) sender = DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", 0));
         var wire = (RVP_DriveWire)field(session, "wire");
         var v = car.m_20184_();

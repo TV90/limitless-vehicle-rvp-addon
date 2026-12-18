@@ -1,4 +1,4 @@
-"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic]。仅用于单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic | --parts]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,7 +11,8 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
-TRAFFIC = "--traffic" in sys.argv[2:]
+PARTS = "--parts" in sys.argv[2:]
+TRAFFIC = PARTS or "--traffic" in sys.argv[2:]
 FIVE = TRAFFIC or "--five" in sys.argv[2:]
 N3 = FIVE or "--n3" in sys.argv[2:]
 SHARED = N3 or "--shared" in sys.argv[2:]
@@ -211,7 +212,7 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    prefix = "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
+    prefix = "drive-parts" if PARTS else "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
     root = q.HERE / "results" / f"{prefix}-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
@@ -232,6 +233,8 @@ def main():
 
     def start(args, directory):
         flag = "true" if directory == q.CLIENT else str(root / "unused")
+        if PARTS and directory != q.CLIENT:
+            args.insert(1, "-Drvp.partsQA=true")
         destination = port
         if SHARED:
             args.insert(1, "-Drvp.sharedQA=true")
@@ -294,7 +297,7 @@ def main():
                 q.save(root / "udp-capture.json", stats[-1])
     if TRAFFIC:
         from traffic_frames import replay
-        replay(root, streams)
+        replay(root, streams, PARTS)
 
 
 if __name__ == "__main__":
