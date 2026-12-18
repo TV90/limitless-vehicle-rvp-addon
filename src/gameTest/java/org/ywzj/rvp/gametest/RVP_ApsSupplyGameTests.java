@@ -1,6 +1,8 @@
 package org.ywzj.rvp.gametest;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -87,5 +89,56 @@ public class RVP_ApsSupplyGameTests {
             RVP_ApsStateSavedData.get(level).writeEntry(car.getUUID(), null);
             car = null;
         }
+    }
+
+    /** 仅本批使用的载具，按加入世界的顺序保存，便于核对每刻的处理顺序。 */
+    private static final List<AbstractVehicle> cars = new ArrayList<>();
+    /** 测试结束时撤销本批安装的补给回调。 */
+    private static RVP_VehicleSupplyApi.Provider onReload;
+
+    @GameTest(template = "empty", batch = "rvp_aps_snapshot", timeoutTicks = 30)
+    public static void deferVehicleAddedDuringApsTick(GameTestHelper helper) {
+        // 第一辆车触发回调时，第二辆车让世界实体迭代器仍有后续元素。
+        spawnReloadingVehicle(helper, 1);
+        spawnReloadingVehicle(helper, 3);
+        var visited = new ArrayList<AbstractVehicle>();
+        onReload = (vehicle, type) -> {
+            if (type == RVP_VehicleSupplyApi.Type.APS && cars.contains(vehicle)) {
+                visited.add(vehicle);
+                // 在 APS 处理期间改变实体集合，模拟拦截中生成实体的时机。
+                if (cars.size() == 2) spawnReloadingVehicle(helper, 5);
+            }
+            return RVP_VehicleSupplyApi.PASS;
+        };
+        // 通过真实服务端 END 事件观察每台缺弹载具的逐刻补给查询。
+        RVP_VehicleSupplyApi.register(onReload);
+        helper.startSequence().thenExecuteAfter(1, () -> {
+            helper.assertTrue(cars.size() == 3 && visited.equals(cars.subList(0, 2)), "新增载具不应在同一刻参与 APS");
+            visited.clear();
+        }).thenExecuteAfter(1, () -> {
+            helper.assertTrue(visited.equals(cars), "下一刻每台载具应恰好处理一次");
+        }).thenSucceed();
+    }
+
+    private static void spawnReloadingVehicle(GameTestHelper helper, int x) {
+        var level = helper.getLevel();
+        // 固定靶车缺一发弹药，使 APS 每刻都查询补给许可。
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(x, 2, 1)));
+        cars.add(vehicle);
+        vehicle.setVehicleId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_aps"));
+        RVP_ApsStateSavedData.get(level).writeEntry(vehicle.getUUID(), new int[]{3, 0, 0, 0});
+        RVP_ApsRuntimeManager.onVehicleJoin(vehicle, level);
+    }
+
+    @AfterBatch(batch = "rvp_aps_snapshot")
+    public static void clearSnapshotFixture(ServerLevel level) {
+        // 撤销回调并移除测试车及其 APS 存档。
+        RVP_VehicleSupplyApi.unregister(onReload);
+        onReload = null;
+        for (var vehicle : cars) {
+            vehicle.discard();
+            RVP_ApsStateSavedData.get(level).writeEntry(vehicle.getUUID(), null);
+        }
+        cars.clear();
     }
 }
