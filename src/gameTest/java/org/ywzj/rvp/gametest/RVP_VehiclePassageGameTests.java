@@ -12,7 +12,9 @@ import org.ywzj.rvp.drive.RVP_VehiclePassage;
 import org.ywzj.vehicle.api.YwzjVehicleAPI;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
-/** 原生碰撞与悬挂共用同一车对，撤权后直接恢复。 */
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** 原生推挤与支撑共用通行授权，撤权后直接恢复。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_VehiclePassageGameTests {
@@ -47,12 +49,47 @@ public class RVP_VehiclePassageGameTests {
             a.push(b);
             b.push(a);
             helper.assertTrue(a.getDeltaMovement().lengthSqr() > 0 && b.getDeltaMovement().lengthSqr() > 0, "原生推挤未恢复");
+            // 沿用同一批实车，核对跨组隔离和三车同时接触。
+            verifyGroup(helper, a, b, c, start, top);
             helper.succeed();
         } finally {
             a.discard();
             b.discard();
             c.discard();
         }
+    }
+
+    private static void verifyGroup(GameTestHelper helper, AbstractVehicle a, AbstractVehicle b, AbstractVehicle c,
+                                    Vec3 start, Vec3 top) {
+        prepare(a, start);
+        prepare(b, start.add(.5, 0, 0));
+        prepare(c, start.add(.25, 0, 0));
+        // 两局可有相同阵营名称，只有共享同一个对象的车辆可互相穿过。
+        Object group = new String("team");
+        var valid = new AtomicBoolean(true);
+        RVP_VehiclePassage.join(a, group, () -> true);
+        RVP_VehiclePassage.join(b, group, () -> true);
+        var stop = RVP_VehiclePassage.join(c, new String("team"), () -> true);
+        helper.assertTrue(!RVP_VehiclePassage.skipsPush(a, c) && supports(a, top), "跨组车辆误放行");
+        stop.run();
+        var leave = RVP_VehiclePassage.join(c, group, valid::get);
+        stop.run();
+        // 用本体推挤、支撑查询验证三个方向都生效，且旧回执没有撤销新授权。
+        a.push(b);
+        b.push(c);
+        c.push(a);
+        helper.assertTrue(a.getDeltaMovement().lengthSqr() == 0 && b.getDeltaMovement().lengthSqr() == 0
+                && c.getDeltaMovement().lengthSqr() == 0 && !supports(a, top), "同组三车仍互相推挤或支撑");
+        // 模拟真人接管后离开，剩余两车的放行不受这一辆车失权的影响。
+        valid.set(false);
+        helper.assertTrue(!RVP_VehiclePassage.skipsPush(c, a) && !RVP_VehiclePassage.skipsPush(b, c)
+                && RVP_VehiclePassage.skipsPush(a, b) && supports(a, top), "单车失权未恢复原生物理");
+        valid.set(true);
+        helper.assertTrue(RVP_VehiclePassage.skipsPush(c, a) && !supports(a, top), "恢复权限后未重新放行");
+        leave.run();
+        helper.assertTrue(!RVP_VehiclePassage.skipsPush(a, c) && supports(a, top), "退组后未恢复原生物理");
+        RVP_VehiclePassage.leave(b);
+        helper.assertTrue(!RVP_VehiclePassage.skipsPush(a, b), "车辆离开世界后仍放行");
     }
 
     private static void prepare(AbstractVehicle vehicle, Vec3 start) {
