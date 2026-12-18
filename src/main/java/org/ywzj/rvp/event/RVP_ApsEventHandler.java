@@ -11,6 +11,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.util.RVP_ServerVehicleIndex;
 import org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -72,8 +73,10 @@ public class RVP_ApsEventHandler {
             return;
         }
         for (ServerLevel level : server.getAllLevels()) {
-            for (net.minecraft.world.entity.Entity entity : level.getEntities().getAll()) {
-                if (entity instanceof AbstractVehicle vehicle) {
+            // 拦截会移除弹体或生成子弹药，使用当前维度的载具快照，避免遍历中修改世界实体表。
+            for (AbstractVehicle vehicle : RVP_ServerVehicleIndex.getVehicles(level)) {
+                // 只推进仍在本世界登记的原载具，跳过本刻已离场或被替换的条目。
+                if (level.getEntity(vehicle.getId()) == vehicle) {
                     RVP_ApsRuntimeManager.tick(vehicle);
                 }
             }
