@@ -43,11 +43,18 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     // 仅悬挂试验在本连接安装，Netty 线程读取，不跨实体复用。
     private volatile WheelFilter wheelFilter;
 
-    private static void recordParts(AbstractVehicle car) throws ReflectiveOperationException {
+    private static boolean recordParts(AbstractVehicle car) throws ReflectiveOperationException {
+        boolean productionWheels = false;
         // 直接读取本局装配后的编号与注册顺序，不假设部件在资源文件中的排列。
         for (var part : car.getPartUnits()) {
             var schema = new com.google.gson.JsonArray();
-            for (var holder : (java.util.List<?>)field(part.getSyncData(), "dataHolders")) {
+            Object sync = part.getSyncData();
+            // 1B 包装器沿用本体字段容器，仍按实际注册顺序取证。
+            if (sync.getClass().getName().equals("org.ywzj.rvp.vehicle.RVP_SuspensionSync")) {
+                sync = field(sync, "original");
+                productionWheels = true;
+            }
+            for (var holder : (java.util.List<?>)field(sync, "dataHolders")) {
                 var serializer = (SyncDataSerializer<?>)field(holder, "serializer");
                 var getter = field(holder, "getter");
                 // 用本体实际序列化器 ID 和定义 getter 的类核对离线字段名。
@@ -56,6 +63,7 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
             System.out.println("PART_SCHEMA " + car.m_19879_() + " " + car.getVehicleId() + " " + part.getIndex()
                     + " " + part.getId() + " " + part.getClass().getSimpleName() + " " + schema);
         }
+        return productionWheels;
     }
     // 从本体动态获取字段号，避免影响其他元数据。
     private final Set<Integer> rotations = Set.of(AbstractVehicle.X_ROT.m_135015_(),
@@ -111,9 +119,18 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         filter.owned = apply ? id : -1;
         if (!apply && !Files.exists(Path.of(DIR, "shadow-" + id))) return;
         if (Boolean.getBoolean("rvp.partsQA") && filter.mapped != id) {
-            recordParts(car);
+            boolean productionWheels = recordParts(car);
             if (Boolean.getBoolean("rvp.wheelQA")) {
                 float threshold = Float.parseFloat(Files.readString(Path.of(DIR, "wheel-" + id)));
+                if (productionWheels) {
+                    // 0.005 档由正式逻辑完成，0.01 档单独保留原型。严禁两个过滤器叠加。
+                    var config = field(org.ywzj.rvp.config.RVP_CommonConfig.class, "INSTANCE");
+                    var option = (net.minecraftforge.common.ForgeConfigSpec.BooleanValue)field(config, "filterSuspensionTravel");
+                    boolean enabled = threshold == .005f;
+                    option.set(enabled);
+                    if (enabled) threshold = 0;
+                    System.out.println("WHEEL_PRODUCTION " + id + " " + enabled);
+                }
                 var wheels = new WheelFilter(car, threshold);
                 if (Boolean.getBoolean("rvp.aimQA")) {
                     float degrees = Float.parseFloat(Files.readString(Path.of(DIR, "angle-" + id)));

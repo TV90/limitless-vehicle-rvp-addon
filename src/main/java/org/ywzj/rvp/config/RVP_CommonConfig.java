@@ -83,6 +83,8 @@ public class RVP_CommonConfig {
     private final ForgeConfigSpec.BooleanValue spawnVehicleWithCreativeAmmo;
     /** 载具残骸保留时间，单位秒；默认值为 20 秒。 */
     private final ForgeConfigSpec.IntValue wreckLifetimeSeconds;
+    /** 仅服务端使用，关闭时下一次悬挂广播补齐原始状态。 */
+    private final ForgeConfigSpec.BooleanValue filterSuspensionTravel;
     /** 是否启用服务端权威的载具超视距同步。 */
     private final ForgeConfigSpec.BooleanValue remoteVehicleRenderingEnabled;
     /** 客户端是否剔除普通空气环境的地形雾。 */
@@ -144,6 +146,12 @@ public class RVP_CommonConfig {
         wreckLifetimeSeconds = builder
                 .comment("载具残骸保留时间，单位秒；超过该时间后服务端移除残骸。默认：20")
                 .defineInRange("wreckLifetimeSeconds", 20, 0, Integer.MAX_VALUE);
+        builder.pop();
+
+        builder.push("vehicleSync");
+        filterSuspensionTravel = builder
+                .comment("略去累计不足 0.005 格的悬挂行程变化。接地和离地立即同步。")
+                .define("filterSuspensionTravel", true);
         builder.pop();
 
         builder.push("remoteVehicleRendering");
@@ -237,6 +245,11 @@ public class RVP_CommonConfig {
     /** 返回载具残骸保留时间，单位秒；配置尚未加载时回退到默认值 20 秒。 */
     public static int getWreckLifetimeSeconds() {
         return INSTANCE != null ? INSTANCE.wreckLifetimeSeconds.get() : 20;
+    }
+
+    /** 控制普通悬挂增量，首次跟踪和强制全量始终保留。 */
+    public static boolean filterSuspensionTravel() {
+        return INSTANCE != null && INSTANCE.filterSuspensionTravel.get();
     }
 
     /** 返回服务端是否启用载具超视距同步。 */

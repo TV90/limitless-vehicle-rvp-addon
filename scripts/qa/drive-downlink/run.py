@@ -307,7 +307,8 @@ def main():
         else (lambda mode: {"mode": mode, "wsl": False}, main, auxiliary))
     with ExitStack() as stack:
         for base in (q.CLIENT, SERVER):
-            for path in (base / "mods" / source.name, base / "mods" / slot.name, base / "server.properties"):
+            for path in (base / "mods" / source.name, base / "mods" / slot.name, base / "server.properties",
+                         base / "config/ywzj_rvp-common.toml"):
                 if path.is_file():
                     backup = root / (base.name + "-" + path.name)
                     shutil.copy2(path, backup)
