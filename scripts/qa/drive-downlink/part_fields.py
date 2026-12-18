@@ -79,11 +79,13 @@ def measure(root, parts, compress):
                         v = number(typ, value)
                         delta = abs(v - number(typ, old)) if old is not None and v is not None else None
                         row = dict(tag=tag, frame=j, message=k, entity=eid, part=part, size=varint(data, 0)[0],
-                                   index=idx, serializer=typ, version=ver, value=v, delta=delta,
+                                   index=idx, serializer=typ, version=ver, value=bool(value[0]) if typ == 0 else v, delta=delta,
                                    first=old is None, same=old == value, bytes=len(entry), estimate=weight*len(entry)/total)
                         out.write(json.dumps(row) + "\n")
             # 每个窗口单独继承原始字典。版本只用于排序，比较数值时排除版本自身的变化。
             assert records
+            if (root / "thresholds.json").exists():
+                continue  # 实际过滤组只看实发流量，避免重复做反事实复压。
             results = {}
             for threshold in (0, .0001, .001, .01, None):
                 kept, changed = {}, {}
@@ -114,4 +116,5 @@ def measure(root, parts, compress):
                 results["omit" if threshold is None else str(threshold)] = dict(
                     before=before, after=after, saved=before-after, removed=removed, dropped=dropped)
             savings[tag] = results
-    q.save(root / "part-savings.json", savings)
+    if savings:
+        q.save(root / "part-savings.json", savings)

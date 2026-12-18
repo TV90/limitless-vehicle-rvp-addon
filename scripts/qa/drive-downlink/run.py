@@ -1,4 +1,4 @@
-"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic | --parts]。仅用于单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic | --parts | --suspension]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,7 +11,8 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
-PARTS = "--parts" in sys.argv[2:]
+WHEELS = "--suspension" in sys.argv[2:]
+PARTS = WHEELS or "--parts" in sys.argv[2:]
 TRAFFIC = PARTS or "--traffic" in sys.argv[2:]
 FIVE = TRAFFIC or "--five" in sys.argv[2:]
 N3 = FIVE or "--n3" in sys.argv[2:]
@@ -102,6 +103,10 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
         if FIVE:
             modes = ["five"] if TRAFFIC else ["A", "paced", "five"]
         cases = [(m, False) for m in ["warm", *modes, *reversed(modes)]]
+    if WHEELS:
+        thresholds = [0, 0, .005, .01, .01, .005, 0]
+        cases = [("warm", False)] + [("five", False)] * 6
+        q.save(root / "thresholds.json", thresholds)
     for i, (mode, paused) in enumerate(cases):
         label = f"{mode}-shared-{i}" if SHARED else mode + ("-held" if paused else "-local")
         if i:
@@ -116,16 +121,19 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
         x, y, z = (int(start["child"][k]) for k in "xyz")
         assert start["dimension"].startswith("bfmc:arena_slot_") and (x, y, z) == (-856, 150, 360)
         q.console(server, f"execute at BfmcFlowQA run fill {x-16} {y} {z+48} {x+16} {y+8} {z+48} minecraft:air replace minecraft:magenta_concrete")
-        for role in ("child", "parent"):
+        for role in (("parent",) if WHEELS else ("child", "parent")):
             vehicle = start[role]["id"]
             print(time.strftime("%H:%M:%S"), label, role, vehicle, flush=True)
-            request("drive_swap")
+            if not WHEELS:
+                request("drive_swap")
 
             def ready():
                 row = request("status")
                 return row["vehicle"] == vehicle and not row["screen"] and row["near"] == 289
 
             q.wait(processes, ready, 40, "ready " + role)
+            if WHEELS:
+                (root / f"wheel-{vehicle}").write_text(str(thresholds[i]), encoding="ascii")
             u.fixture(server, "unpin")
             if mode in ("compact", "paced", "five"):
                 (root / f"compact-{vehicle}").touch()
@@ -157,21 +165,33 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
                     else:
                         assert rules.count("delay 40ms") == 2 and "loss 0.5% rate 48Kbit" in rules
                 # 直路有限，两档暂停各做一次左转和右转。用客户端实际按键时间排除轮询耗时。
-                for j, direction in enumerate((-1, 1, -1, 1)):
+                directions = (-1, 1) if WHEELS else (-1, 1, -1, 1)
+                for j, direction in enumerate(directions):
                     hold = (200, 500, 500, 200)[j] if paused else 0
                     if hold:
                         DownRelay.main.until = time.perf_counter() + hold / 1000
                         DownRelay.main.mark("arm", ms=hold)
-                    for steer, dwell in ((direction, .54), (0, .41)):
-                        row = request("drive_key", steer=steer, forward=role == "parent" or steer == -1)
+                    # 在路边台阶前完成左右急转与制动，留出松刹后的回稳时间。
+                    steps = ((direction, .54), (0, .41))
+                    if WHEELS:
+                        steps = ((direction, .58), (0, .2)) if j == 0 else ((direction, .68), (0, .75))
+                    for steer, dwell in steps:
+                        brake = WHEELS and j == 1 and steer == 0
+                        if brake:
+                            (root / "brake").touch()
+                        row = request("drive_key", steer=steer, forward=not brake and (role == "parent" or steer == -1))
                         assert row["vehicle"] == vehicle
                         keys.append([row["key_ms"], steer, hold if steer else 0])
                         time.sleep(max(0, row["key_ms"] / 1000 + dwell - time.time()))
+                        if brake:
+                            (root / "brake").unlink()
+                            time.sleep(.8)
                 if limited:
                     window["after"] = link("sample")
                     # 在同样受限的出口留一段观察期，区分迟到的游戏消息和解限后才追上的消息。
                     time.sleep(1.2)
             finally:
+                (root / "brake").unlink(missing_ok=True)
                 if limited:
                     window["tail"] = link("sample")
                     window["release"] = link("local")
@@ -212,7 +232,7 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    prefix = "drive-parts" if PARTS else "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
+    prefix = "suspension" if WHEELS else "drive-parts" if PARTS else "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
     root = q.HERE / "results" / f"{prefix}-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
@@ -233,6 +253,8 @@ def main():
 
     def start(args, directory):
         flag = "true" if directory == q.CLIENT else str(root / "unused")
+        if WHEELS:
+            args.insert(1, "-Drvp.wheelQA=true")
         if PARTS and directory != q.CLIENT:
             args.insert(1, "-Drvp.partsQA=true")
         destination = port

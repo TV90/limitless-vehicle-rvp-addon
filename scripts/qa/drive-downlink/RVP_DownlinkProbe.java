@@ -40,6 +40,8 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     private int lastSnapshot;
     // 每辆实车只记录一次部件定义，禁止从观测代码调用 refresh 或 packDirty。
     private int mapped = -1;
+    // 仅悬挂试验在本连接安装，Netty 线程读取，不跨实体复用。
+    private volatile WheelFilter wheelFilter;
 
     private static void recordParts(AbstractVehicle car) throws ReflectiveOperationException {
         // 直接读取本局装配后的编号与注册顺序，不假设部件在资源文件中的排列。
@@ -110,6 +112,10 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         if (!apply && !Files.exists(Path.of(DIR, "shadow-" + id))) return;
         if (Boolean.getBoolean("rvp.partsQA") && filter.mapped != id) {
             recordParts(car);
+            if (Boolean.getBoolean("rvp.wheelQA")) {
+                float threshold = Float.parseFloat(Files.readString(Path.of(DIR, "wheel-" + id)));
+                filter.wheelFilter = new WheelFilter(car, threshold);
+            }
             filter.mapped = id;
         }
         if (sender == null) sender = DatagramChannel.open().bind(new InetSocketAddress("127.0.0.1", 0));
@@ -161,6 +167,10 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     @Override public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
         int id = owned;
         if (id >= 0) {
+            var wheels = wheelFilter;
+            if (wheels != null && wheels.entity == id && msg instanceof ClientboundCustomPayloadPacket payload) {
+                msg = wheels.apply(payload);
+            }
             // shortcut: 夹具仅在解除固定且稳定驾驶后接管，换乘即结束。正式实现需区分强制传送并重建相对基准。
             if (msg instanceof ClientboundSetEntityDataPacket data && data.f_133143_() == id) {
                 var rest = data.f_133144_().stream().filter(d -> !rotations.contains(d.f_252469_())).toList();

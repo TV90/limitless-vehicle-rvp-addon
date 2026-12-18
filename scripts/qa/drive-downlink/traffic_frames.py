@@ -27,7 +27,8 @@ def describe(kind, name, data):
 def replay(root, streams, inspect_parts=False):
     log = q.text(root / "forge-server.log")
     traces = [json.loads(s) for s in (root / "tcp.jsonl").read_bytes().splitlines()]
-    begin = q.read(root / "warm-shared-0-child.json")["keys"][0][0] * 1000
+    warm = "parent" if (root / "thresholds.json").is_file() else "child"
+    begin = q.read(root / f"warm-shared-0-{warm}.json")["keys"][0][0] * 1000
     peer = max((port for port, d in streams if d), key=lambda port: len(streams[port, True]))
     with tempfile.TemporaryDirectory(dir=root) as tmp, zipfile.ZipFile(q.ZSTD) as mod:
         lib, = (n for n in mod.namelist() if re.fullmatch(r"META-INF/jarjar/zstd-jni-[\d.-]+\.jar", n))
