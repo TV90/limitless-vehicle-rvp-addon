@@ -70,7 +70,8 @@ public class RVP_ApsSupplyGameTests {
         // 写回并移除运行时状态，后续只能通过本次存档恢复。
         RVP_ApsRuntimeManager.onVehicleLeave(car, level);
         int[] saved = RVP_ApsStateSavedData.get(level).readEntry(car.getUUID());
-        int[] expected = {ammo, progress, cooldown, 0};
+        // 旧四项记录读入时默认开启，回写需保留第五项电源状态。
+        int[] expected = {ammo, progress, cooldown, 0, 1};
         helper.assertTrue(Arrays.equals(saved, expected), "APS 存档预期 " + Arrays.toString(expected)
                 + "，实际 " + Arrays.toString(saved));
         // 下一阶段必须按新的补给资格处理读回的余弹与进度。
