@@ -2,6 +2,7 @@ package org.ywzj.rvp.drive;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.syncher.SynchedEntityData.DataValue;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -14,6 +15,8 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.BitSet;
 import java.util.List;
 
 import static org.ywzj.rvp.drive.RVP_DownlinkProbe.*;
@@ -38,6 +41,17 @@ public final class RVP_DownlinkClient {
         if (player == null || !(player.m_20202_() instanceof AbstractVehicle car) || car.getDriver() != player) return;
         var active = field(RVP_DriveClient.class, "active");
         if (active == null || !car.m_20148_().equals(field(active, "vehicle"))) return;
+        if (Boolean.getBoolean("rvp.sharedQA")) {
+            // 客户端车体可能滞后。采集更大的已安装范围，离线按同刻服务端车位重算 5×5 和 17×17。
+            var cache = Minecraft.m_91087_().f_91073_.m_7726_();
+            int x0 = (player.m_20183_().m_123341_() >> 4) - 16, z0 = (player.m_20183_().m_123343_() >> 4) - 16;
+            var installed = new BitSet(33 * 33);
+            for (int n = 0; n < 33 * 33; n++) {
+                if (cache.m_7587_(x0 + n % 33, z0 + n / 33, ChunkStatus.f_62326_, false) != null) installed.set(n);
+            }
+            System.out.println("DOWN_MAP " + System.currentTimeMillis() + " " + car.m_19879_() + " " + x0 + " " + z0
+                    + " " + Base64.getEncoder().encodeToString(installed.toByteArray()));
+        }
         var wire = (RVP_DriveWire)field(active, "wire");
         ByteBuffer newest = null;
         boolean grounded = false;
@@ -52,7 +66,10 @@ public final class RVP_DownlinkClient {
             // 低 32 位先按 int 做环绕差，再拓宽为 long，跨毫秒计数边界仍能校验 250 ms 窗口。
             long age = compact ? (int)now - b.getInt() : now - b.getLong();
             int flags = b.get() & 255;
-            if (tick <= lastTick || age < -250 || age > 250 || flags > (compact ? 3 : 1)) continue;
+            if (tick <= lastTick || age < -250 || age > 250 || flags > (compact ? 3 : 1)) {
+                if (Boolean.getBoolean("rvp.sharedQA")) System.out.println("DOWN_SKIP " + tick + " " + age);
+                continue;
+            }
             byte[] tag = sign(wire, b);
             if (!MessageDigest.isEqual(tag, Arrays.copyOfRange(b.array(), b.limit() - tag.length, b.limit()))) continue;
             boolean apply = (flags & 1) != 0;

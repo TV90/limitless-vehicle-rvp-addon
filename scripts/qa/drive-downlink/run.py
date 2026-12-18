@@ -1,4 +1,4 @@
-"""在 BFMC 仓库根目录运行 python <本脚本> <同版 RVP all.jar>。仅用于专用的单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,6 +11,41 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
+SHARED = "--shared" in sys.argv[2:]
+
+
+def shared_link(stack, root, main, auxiliary, client_port):
+    def wsl(path):
+        return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
+
+    ports = []
+    for endpoint in (main, auxiliary):
+        relay = q.Relay(0, endpoint, nodelay=True)
+        stack.callback(relay.close)
+        ports.append(str(relay.listener.getsockname()[1]))
+    log = stack.enter_context((root / "kernel.jsonl").open("wb"))
+    proc = subprocess.Popen(["wsl.exe", "-d", "Ubuntu", "-u", "root", "--exec", "python3", "-B", "-u",
+                             wsl(SRC / "shared_link.py"), *ports, str(client_port), wsl(root / "ip.jsonl")],
+                            cwd=q.REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                            text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def close():
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+
+    stack.callback(close)
+    listeners = json.loads(proc.stdout.readline())
+    q.save(root / "listeners.json", listeners)
+
+    def control(mode):
+        start = time.time_ns() // 1000
+        proc.stdin.write(mode + "\n")
+        proc.stdin.flush()
+        row = json.loads(proc.stdout.readline())
+        row.update(before=start, after=time.time_ns() // 1000)
+        return row
+
+    return control, ("127.0.0.1", listeners["main"]), ("127.0.0.1", listeners["auxiliary"])
 
 
 class DownRelay(q.Relay):
@@ -55,8 +90,10 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
     request = lambda action, **kw: u.request(processes, action, **kw)
     cases = [("warm", False), ("A", False), ("C", False), ("compact", False),
              ("compact", True), ("C", True), ("A", True)]
+    if SHARED:
+        cases = [(m, False) for m in ("warm", "A", "compact", "compact", "A")]
     for i, (mode, paused) in enumerate(cases):
-        label = mode + ("-held" if paused else "-local")
+        label = f"{mode}-shared-{i}" if SHARED else mode + ("-held" if paused else "-local")
         if i:
             q.console(server, "effect give BfmcFlowQA minecraft:slow_falling 30 0 true")
             q.console(server, "execute at BfmcFlowQA run tp BfmcFlowQA 344 112 360 0 0")
@@ -93,7 +130,14 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
             time.sleep(.35)
             keys = []
             request("drive_route", udp=False)
+            limited = SHARED and mode != "warm"
+            window = {}
             try:
+                if limited:
+                    # 已建立驾驶授权并完成影子验签。只在驾驶期间启用共同出口，串行试验间排空尾包。
+                    window["before"] = link("limited")
+                    rules = window["before"]["qdisc"]
+                    assert rules.count("delay 40ms") == 2 and "loss 0.5% rate 48Kbit" in rules
                 # 直路有限，两档暂停各做一次左转和右转。用客户端实际按键时间排除轮询耗时。
                 for j, direction in enumerate((-1, 1, -1, 1)):
                     hold = (200, 500, 500, 200)[j] if paused else 0
@@ -105,10 +149,20 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
                         assert row["vehicle"] == vehicle
                         keys.append([row["key_ms"], steer, hold if steer else 0])
                         time.sleep(max(0, row["key_ms"] / 1000 + dwell - time.time()))
+                if limited:
+                    window["after"] = link("sample")
+                    # 在同样受限的出口留一段观察期，区分迟到的游戏消息和解限后才追上的消息。
+                    time.sleep(1.2)
             finally:
+                if limited:
+                    window["tail"] = link("sample")
+                    window["release"] = link("local")
+                    q.save(root / f"{label}-{role}-link.json", window)
                 motion = request("drive_end")
                 motion.update(keys=keys, end=time.time_ns() // 1000000)
                 q.save(root / f"{label}-{role}.json", motion)
+                if limited:
+                    time.sleep(1.5)
         if i < len(cases) - 1:
             q.console(server, "effect give BfmcFlowQA minecraft:slow_falling 30 0 true")
             stopped = u.fixture(server, "stop")
@@ -138,7 +192,7 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    root = q.HERE / "results" / f"compact-udp-{time.time_ns()}"
+    root = q.HERE / "results" / (("shared-udp-" if SHARED else "compact-udp-") + str(time.time_ns()))
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
     slot, = (q.CLIENT / "mods").glob("ywzj_rvp-*.jar")
@@ -154,14 +208,21 @@ def main():
 
     def start(args, directory):
         flag = "true" if directory == q.CLIENT else str(root / "unused")
+        destination = port
+        if SHARED:
+            args.insert(1, "-Drvp.sharedQA=true")
+            if directory != q.CLIENT:
+                destination = q.read(root / "listeners.json")["udp"]
+                assert destination != port
         args[1:1] = ["-Drvp.driveTcp=true", "-Drvp.driveTrace=true", f"-Dbfqa.attitude={flag}",
-                     f"-Drvp.downQA={root}", f"-Drvp.downPort={port}"]
+                     f"-Drvp.downQA={root}", f"-Drvp.downPort={destination}"]
         return launch(args, directory)
 
     q.launch, q.Relay, u.measure = start, DownRelay, measure
     # 仅主 TCP 暂停，保留客户端前的 TCP_NODELAY 转发器，去掉无损场景无须经过的 WSL 中继。
     n2a_uav.start_link = lambda stack, evidence, main, auxiliary, streams: (
-        lambda mode: {"mode": mode, "wsl": False}, main, auxiliary)
+        shared_link(stack, evidence, main, auxiliary, port) if SHARED
+        else (lambda mode: {"mode": mode, "wsl": False}, main, auxiliary))
     with ExitStack() as stack:
         for base in (q.CLIENT, SERVER):
             for path in (base / "mods" / source.name, base / "mods" / slot.name, base / "server.properties"):
