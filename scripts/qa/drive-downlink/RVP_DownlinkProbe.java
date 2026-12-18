@@ -100,6 +100,10 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
             int gap = (int)field(stream, "n3$gap");
             int interval = 2 + gap / 5;
             boolean due = tick - filter.lastSnapshot >= interval;
+            if (Files.isRegularFile(Path.of(DIR, "five"))) {
+                // 每四刻保留一次。余量只用中点，保持 N3 三档的长期频率为 10、6.67、5 Hz。
+                due = tick % 4 == 0 || (tick % 4 == 2 && (gap == 0 || gap == 5 && tick % 12 == 2));
+            }
             System.out.println("DOWN_PACE " + ms + " " + id + " " + tick + " " + gap + " " + due);
             if (!due) return;
         }

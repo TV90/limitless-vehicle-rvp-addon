@@ -18,14 +18,32 @@ def udp_socket(host):
     return sock
 
 
-def expires(data):
+def shape(mode):
+    limited = mode != "local"
+    if not split:
+        link.shape(40 if limited else 0, .5 if limited else 0, limited)
+        return
+    # 三组都经过同一父限速器。保障份额来自总预算，空闲时另一队列可以借用。
+    tc = link.command
+    ceiling = "48kbit" if limited else "1gbit"
+    for parent, cid, rate, priority in (("30:", "1", 48000, 0), ("30:1", "11", 3800, 0), ("30:1", "12", 44200, 1)):
+        tc("tc", "class", "replace", "dev", "lo", "parent", parent, "classid", "30:" + cid, "htb",
+           "rate", f"{rate}bit" if limited else "500mbit" if cid != "1" else ceiling, "ceil", ceiling,
+           "burst", "95" if limited else "16000", "cburst", "95" if limited else "16000",
+           "quantum", "1514", "prio", str(priority))
+    for parent, handle in (("30:12", "10:"), ("30:11", "11:"), ("1:2", "20:")):
+        tc("tc", "qdisc", "replace", "dev", "lo", "parent", parent, "handle", handle, "netem",
+           "delay", "40ms" if limited else "0ms", "loss", "0.5%" if limited and handle != "20:" else "0%")
+
+
+def expires(data, reserved):
     # shortcut: 仅用于能读取本机整形队列的出口。公网中继的队列可见性和实际速率需要另行确认。
     queues = json.loads(link.command("tc", "-s", "-j", "qdisc", "show", "dev", "lo"))
-    down = next(q for q in queues if q["handle"] == "10:")
+    down = next(q for q in queues if q["handle"] == ("11:" if reserved else "10:"))
     tick, sent = struct.unpack_from("!II", data, 4)
     now = time.time_ns() // 1000000
     age = ctypes.c_int32(now - sent).value
-    # 三路共用原 FIFO。已有积压与固定延迟可重叠，另外计本包 95 B 的串行化时间和一刻接收余量。
+    # 只估算本包前方的队列。保障帧仍须通过原有时效检查，实际到达还会受在发 TCP 包影响。
     predicted = age + max(40, down["backlog"] / 6) + 95 / 6 + 50
     stale = predicted > 250
     print(json.dumps([now, tick, age, down["backlog"], round(predicted, 1), stale]), file=admissions, flush=True)
@@ -35,7 +53,15 @@ def expires(data):
 def forward(source, target, peer):
     while True:
         data = source.recv(2048)
-        if len(data) == 53 and not (target is tx and paced and expires(data)):
+        if len(data) != 53:
+            continue
+        reserved = target is tx and guarantee and struct.unpack_from("!I", data, 4)[0] % 4 == 0
+        if target is tx and paced and expires(data, reserved):
+            continue
+        if reserved:
+            # 只在私有网络内逐包标记，同一套接字的其他快照仍使用普通队列。
+            target.sendmsg([data], [(socket.IPPROTO_IP, socket.IP_TOS, struct.pack("i", 0x10))], 0, peer)
+        else:
             target.sendto(data, peer)
 
 
@@ -75,9 +101,18 @@ if __name__ == "__main__":
     link.command("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio", "bands", "2", "priomap", *(["1"] * 16))
     link.command("tc", "filter", "add", "dev", "lo", "protocol", "ip", "parent", "1:", "prio", "1", "u32",
                  "match", "ip", "src", "127.0.0.2/32", "flowid", "1:1")
-    link.shape(0, 0)
+    split = "--five" in sys.argv[5:]
+    if split:
+        # 限制私有回环的分段合并，避免 HTB 一次放行多段 TCP 后再等待令牌补足。
+        link.command("ip", "link", "set", "dev", "lo", "gso_max_size", "1500", "gso_max_segs", "1")
+        link.command("tc", "qdisc", "add", "dev", "lo", "parent", "1:1", "handle", "30:", "htb", "default", "12")
+    shape("local")
+    if split:
+        link.command("tc", "filter", "add", "dev", "lo", "parent", "30:", "protocol", "ip", "prio", "1",
+                     "u32", "match", "ip", "protocol", "17", "0xff", "match", "ip", "tos", "0x10", "0xfc",
+                     "flowid", "30:11")
     tx, rx = udp_socket("127.0.0.2"), udp_socket("127.0.0.1")
-    paced = False
+    paced = guarantee = False
     admissions = Path(log).with_name("admissions.jsonl").open("w")
     capture = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
     capture.bind(("lo", 0x0800))
@@ -92,11 +127,13 @@ if __name__ == "__main__":
                           udp=boundary.getsockname()[1], source=tx.getsockname())), flush=True)
     for line in sys.stdin:
         mode = line.strip()
-        if mode in ("local", "limited", "paced"):
-            limited = mode != "local"
-            link.shape(40 if limited else 0, .5 if limited else 0, limited)
-            paced = mode == "paced"
+        if mode in ("local", "limited", "paced", "five"):
+            shape(mode)
+            guarantee = mode == "five" and split
+            paced = mode in ("paced", "five")
         row = dict(link.snapshot(), drops=link.stats(),
                    qdisc=link.command("tc", "-s", "qdisc", "show", "dev", "lo"))
+        if split:
+            row["classes"] = link.command("tc", "-s", "class", "show", "dev", "lo")
         print(json.dumps(row), flush=True)
     link.stop.set()
