@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 
@@ -24,6 +25,11 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
     static final int PORT = Integer.getInteger("rvp.downPort", 0);
     // 会话、实体、刻、时间、接管位、位置和速度、三轴、接地、HMAC。
     static final int SIZE = 8 + 4 + 4 + 8 + 1 + 48 + 12 + 1 + 32;
+    // 紧凑组保留实体、刻、毫秒低 32 位和状态位。会话由当前驾驶密钥及验签上下文绑定。
+    static final int COMPACT = 4 + 4 + 4 + 1 + 12 + 6 + 6 + 16;
+    // 位置取格的 1/4096，速度取格/刻的 1/1024，三轴各用一圈的 1/65536。
+    static final int POS = 4096, VEL = 1024;
+    static final double DEG = 360.0 / 65536;
     // 只在专服主线程写数据报。
     private static DatagramChannel sender;
     // 出站线程仅读取当前已接管的实体编号，不访问世界对象。
@@ -39,12 +45,21 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         return f.get(owner instanceof Class<?> ? null : owner);
     }
 
-    static byte[] sign(RVP_DriveWire wire, byte[] bytes) throws ReflectiveOperationException {
+    static byte[] sign(RVP_DriveWire wire, ByteBuffer packet) throws ReflectiveOperationException {
         // 独立域。两端只在各自游戏线程使用原有会话 MAC。
         var mac = (Mac)field(wire, "signer");
-        mac.update((byte)0x44);
-        mac.update(bytes, 0, SIZE - 32);
-        return mac.doFinal();
+        boolean compact = packet.limit() == COMPACT;
+        mac.update((byte)(compact ? 0x45 : 0x44));
+        if (compact) mac.update(ByteBuffer.allocate(8).putLong(wire.session).array());
+        mac.update(packet.array(), 0, compact ? COMPACT - 16 : SIZE - 32);
+        byte[] tag = mac.doFinal();
+        return compact ? Arrays.copyOf(tag, 16) : tag;
+    }
+
+    // 超出定点范围时完整发送，防止坐标或速度静默回绕。
+    static boolean fits(double value, int scale, int min, int max) {
+        long q = Math.round(value * scale);
+        return Double.isFinite(value) && q >= min && q <= max;
     }
 
     @SubscribeEvent
@@ -78,13 +93,30 @@ public final class RVP_DownlinkProbe extends ChannelOutboundHandlerAdapter {
         int tick = event.getServer().m_129921_();
         long ms = System.currentTimeMillis();
         // 本体的横滚角与原版俯仰、航向在同一物理刻取样。
-        var buf = ByteBuffer.allocate(SIZE).putLong(wire.session).putInt(id).putInt(tick).putLong(ms)
-                .put((byte)(apply ? 1 : 0)).putDouble(car.m_20185_()).putDouble(car.m_20186_()).putDouble(car.m_20189_())
-                .putDouble(v.f_82479_).putDouble(v.f_82480_).putDouble(v.f_82481_)
-                .putFloat(car.m_146909_()).putFloat(car.m_146908_()).putFloat(car.getZRot()).put((byte)(car.m_20096_() ? 1 : 0));
-        buf.put(sign(wire, buf.array())).flip();
+        double x = car.m_20185_(), y = car.m_20186_(), z = car.m_20189_();
+        float pitch = car.m_146909_(), yaw = car.m_146908_(), bank = car.getZRot();
+        boolean compact = Files.exists(Path.of(DIR, "compact-" + id))
+                && fits(x, POS, Integer.MIN_VALUE, Integer.MAX_VALUE) && fits(y, POS, Integer.MIN_VALUE, Integer.MAX_VALUE)
+                && fits(z, POS, Integer.MIN_VALUE, Integer.MAX_VALUE) && fits(v.f_82479_, VEL, Short.MIN_VALUE, Short.MAX_VALUE)
+                && fits(v.f_82480_, VEL, Short.MIN_VALUE, Short.MAX_VALUE) && fits(v.f_82481_, VEL, Short.MIN_VALUE, Short.MAX_VALUE)
+                && Float.isFinite(pitch) && Float.isFinite(yaw) && Float.isFinite(bank);
+        var buf = ByteBuffer.allocate(compact ? COMPACT : SIZE);
+        if (compact) {
+            buf.putInt(id).putInt(tick).putInt((int)ms).put((byte)((apply ? 1 : 0) | (car.m_20096_() ? 2 : 0)))
+                    .putInt((int)Math.round(x * POS)).putInt((int)Math.round(y * POS)).putInt((int)Math.round(z * POS))
+                    .putShort((short)Math.round(v.f_82479_ * VEL)).putShort((short)Math.round(v.f_82480_ * VEL))
+                    .putShort((short)Math.round(v.f_82481_ * VEL)).putShort((short)Math.round(pitch / DEG))
+                    .putShort((short)Math.round(yaw / DEG)).putShort((short)Math.round(bank / DEG));
+        } else {
+            buf.putLong(wire.session).putInt(id).putInt(tick).putLong(ms).put((byte)(apply ? 1 : 0))
+                    .putDouble(x).putDouble(y).putDouble(z).putDouble(v.f_82479_).putDouble(v.f_82480_).putDouble(v.f_82481_)
+                    .putFloat(pitch).putFloat(yaw).putFloat(bank).put((byte)(car.m_20096_() ? 1 : 0));
+        }
+        buf.put(sign(wire, buf)).flip();
         int n = sender.send(buf, new InetSocketAddress("127.0.0.1", PORT));
         System.out.println("DOWN_TX " + ms + " " + id + " " + tick + " " + n + " " + apply);
+        System.out.println("DOWN_RAW " + tick + " " + Arrays.toString(new double[]{
+                x, y, z, v.f_82479_, v.f_82480_, v.f_82481_, pitch, yaw, bank}));
     }
 
     @Override public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {

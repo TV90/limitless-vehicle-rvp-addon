@@ -53,7 +53,8 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
     q.save(root / "network.json", link("local"))
     (root / "phase").write_text("live9", encoding="ascii")
     request = lambda action, **kw: u.request(processes, action, **kw)
-    cases = [("warm", False), ("A", False), ("C", False), ("C", True), ("A", True)]
+    cases = [("warm", False), ("A", False), ("C", False), ("compact", False),
+             ("compact", True), ("C", True), ("A", True)]
     for i, (mode, paused) in enumerate(cases):
         label = mode + ("-held" if paused else "-local")
         if i:
@@ -79,10 +80,12 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
 
             q.wait(processes, ready, 40, "ready " + role)
             u.fixture(server, "unpin")
-            if mode == "C":
+            if mode == "compact":
+                (root / f"compact-{vehicle}").touch()
+            if mode in ("C", "compact"):
                 (root / f"shadow-{vehicle}").touch()
             time.sleep(.55)
-            if mode == "C":
+            if mode in ("C", "compact"):
                 # 先确认当前驾驶员确实收到验签通过的影子帧，再让服务端撤掉重复运动字段。
                 log = q.CLIENT / "console.log"
                 assert re.search(r"DOWN_RX \d+ %d \d+ false" % vehicle, q.text(log)), "no authenticated shadow"
@@ -135,7 +138,7 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    root = q.HERE / "results" / f"ac-udp-{time.time_ns()}"
+    root = q.HERE / "results" / f"compact-udp-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
     slot, = (q.CLIENT / "mods").glob("ywzj_rvp-*.jar")

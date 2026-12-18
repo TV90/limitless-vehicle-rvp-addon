@@ -40,29 +40,56 @@ public final class RVP_DownlinkClient {
         if (active == null || !car.m_20148_().equals(field(active, "vehicle"))) return;
         var wire = (RVP_DriveWire)field(active, "wire");
         ByteBuffer newest = null;
+        boolean grounded = false;
         for (int i = 0; i < 16; i++) {
             var b = ByteBuffer.allocate(SIZE + 1);
             if (receiver.receive(b) == null) break;
-            if (b.flip().remaining() != SIZE || b.getLong() != wire.session || b.getInt() != car.m_19879_()) continue;
+            boolean compact = b.flip().remaining() == COMPACT;
+            if (!compact && (b.remaining() != SIZE || b.getLong() != wire.session)) continue;
+            if (b.getInt() != car.m_19879_()) continue;
             int tick = b.getInt();
-            long ms = b.getLong();
-            boolean apply = b.get() == 1;
-            if (tick <= lastTick || Math.abs(System.currentTimeMillis() - ms) > 250
-                    || !MessageDigest.isEqual(sign(wire, b.array()), Arrays.copyOfRange(b.array(), SIZE - 32, SIZE))) continue;
+            long now = System.currentTimeMillis();
+            // 低 32 位先按 int 做环绕差，再拓宽为 long，跨毫秒计数边界仍能校验 250 ms 窗口。
+            long age = compact ? (int)now - b.getInt() : now - b.getLong();
+            int flags = b.get() & 255;
+            if (tick <= lastTick || age < -250 || age > 250 || flags > (compact ? 3 : 1)) continue;
+            byte[] tag = sign(wire, b);
+            if (!MessageDigest.isEqual(tag, Arrays.copyOfRange(b.array(), b.limit() - tag.length, b.limit()))) continue;
+            boolean apply = (flags & 1) != 0;
             lastTick = tick;
             System.out.println("DOWN_RX " + System.currentTimeMillis() + " " + car.m_19879_() + " " + tick + " " + apply);
-            if (apply) newest = b;
+            if (apply) {
+                newest = b;
+                grounded = (flags & 2) != 0;
+            }
         }
         if (newest == null) return;
-        double x = newest.getDouble(), y = newest.getDouble(), z = newest.getDouble();
-        double vx = newest.getDouble(), vy = newest.getDouble(), vz = newest.getDouble();
-        float pitch = newest.getFloat(), yaw = newest.getFloat(), bank = newest.getFloat();
+        double x, y, z, vx, vy, vz;
+        float pitch, yaw, bank;
+        if (newest.limit() == COMPACT) {
+            x = newest.getInt() / (double)POS;
+            y = newest.getInt() / (double)POS;
+            z = newest.getInt() / (double)POS;
+            vx = newest.getShort() / (double)VEL;
+            vy = newest.getShort() / (double)VEL;
+            vz = newest.getShort() / (double)VEL;
+            pitch = (float)(newest.getShort() * DEG);
+            yaw = (float)(newest.getShort() * DEG);
+            bank = (float)(newest.getShort() * DEG);
+        } else {
+            x = newest.getDouble(); y = newest.getDouble(); z = newest.getDouble();
+            vx = newest.getDouble(); vy = newest.getDouble(); vz = newest.getDouble();
+            pitch = newest.getFloat(); yaw = newest.getFloat(); bank = newest.getFloat();
+            grounded = newest.get() != 0;
+        }
         car.m_6453_(x, y, z, yaw, pitch, 3, false);
         car.m_6001_(vx, vy, vz);
-        car.m_6853_(newest.get() != 0);
+        car.m_6853_(grounded);
         // 一次交给本体 onSyncedDataUpdated，避免逐轴重置旋转插值。
         car.m_20088_().m_135356_(List.of(DataValue.m_252847_(AbstractVehicle.X_ROT, pitch),
                 DataValue.m_252847_(AbstractVehicle.Y_ROT, yaw), DataValue.m_252847_(AbstractVehicle.Z_ROT, bank)));
         System.out.println("DOWN_USE " + System.currentTimeMillis() + " " + car.m_19879_() + " " + lastTick);
+        System.out.println("DOWN_DECODE " + lastTick + " " + Arrays.toString(
+                new double[]{x, y, z, vx, vy, vz, pitch, yaw, bank}));
     }
 }
