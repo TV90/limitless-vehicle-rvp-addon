@@ -1,4 +1,4 @@
-"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five]。仅用于单客户端回环夹具。"""
+"""在 BFMC 根目录运行 python <本脚本> <同版 RVP all.jar> [--shared | --n3 | --five | --traffic]。仅用于单客户端回环夹具。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,18 +11,21 @@ import n2a_uav
 
 SRC = Path(__file__).resolve().parent
 SERVER = q.HERE / "forge-server"
-FIVE = "--five" in sys.argv[2:]
+TRAFFIC = "--traffic" in sys.argv[2:]
+FIVE = TRAFFIC or "--five" in sys.argv[2:]
 N3 = FIVE or "--n3" in sys.argv[2:]
 SHARED = N3 or "--shared" in sys.argv[2:]
 
 
-def shared_link(stack, root, main, auxiliary, client_port):
+def shared_link(stack, root, main, auxiliary, client_port, streams):
     def wsl(path):
         return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
 
     ports = []
     for endpoint in (main, auxiliary):
         relay = q.Relay(0, endpoint, nodelay=True)
+        if endpoint == main:
+            relay.qa_streams = streams
         stack.callback(relay.close)
         ports.append(str(relay.listener.getsockname()[1]))
     log = stack.enter_context((root / "kernel.jsonl").open("wb"))
@@ -96,7 +99,7 @@ def measure(processes, root, start, _hot, _relays, _compare, link, *_):
     if SHARED:
         modes = ["A", "compact", "paced"] if N3 else ["A", "compact"]
         if FIVE:
-            modes = ["A", "paced", "five"]
+            modes = ["five"] if TRAFFIC else ["A", "paced", "five"]
         cases = [(m, False) for m in ["warm", *modes, *reversed(modes)]]
     for i, (mode, paused) in enumerate(cases):
         label = f"{mode}-shared-{i}" if SHARED else mode + ("-held" if paused else "-local")
@@ -208,7 +211,7 @@ def overlay(root, source, name):
 def main():
     q.require_idle()
     q.cache_unlocked(q.managed_cache())
-    prefix = "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
+    prefix = "drive-traffic" if TRAFFIC else "five-udp" if FIVE else "n3-udp" if N3 else "shared-udp" if SHARED else "compact-udp"
     root = q.HERE / "results" / f"{prefix}-{time.time_ns()}"
     root.mkdir()
     source = q.REPO / "build/libs/bfmc-core-0.1.2.jar"
@@ -251,15 +254,19 @@ def main():
             # 首次部署的 5×5 可能仍属于上一视野。换队前等待落点周围 17×17 到齐，避免重生卡在加载页。
             if command == "kill " + q.PLAYER:
                 def ready():
+                    # 加载期间已经自然死亡时，直接交回原夹具检查部署页和换队资格。
+                    if not q.read(q.CLIENT / "qa-view.json").get("deployed", True):
+                        return "redeploy"
                     row = u.request([server], "status")
                     return not row["screen"] and row["near"] == 289
-                q.wait([server], ready, 60, "deployed before team change")
+                if q.wait([server], ready, 60, "deployed before team change") == "redeploy":
+                    return
             console(server, command)
 
         q.console = deployment_console
     # 仅主 TCP 暂停，保留客户端前的 TCP_NODELAY 转发器，去掉无损场景无须经过的 WSL 中继。
     n2a_uav.start_link = lambda stack, evidence, main, auxiliary, streams: (
-        shared_link(stack, evidence, main, auxiliary, port) if SHARED
+        shared_link(stack, evidence, main, auxiliary, port, streams) if SHARED
         else (lambda mode: {"mode": mode, "wsl": False}, main, auxiliary))
     with ExitStack() as stack:
         for base in (q.CLIENT, SERVER):
@@ -275,14 +282,19 @@ def main():
             task = pool.submit(wire.capture, device, f"ip and udp and dst host 127.0.0.1 and dst port {port}",
                                lambda r: out.write(json.dumps([r["time_us"], r["payload_bytes"]]) + "\n"),
                                stats.append, stop)
+            streams = {} if TRAFFIC else None
             try:
-                u.run("forge", hot, hot_compare=root, hot_netem="fields", n3="shared" if N3 else False)
+                u.run("forge", hot, hot_compare=root, hot_netem="fields", n3="shared" if N3 else False,
+                      traffic_streams=streams)
             finally:
                 stop.set()
                 for base in (q.CLIENT, SERVER):
                     shutil.copy2(base / "console.log", root / (base.name + ".log"))
                 task.result()
                 q.save(root / "udp-capture.json", stats[-1])
+    if TRAFFIC:
+        from traffic_frames import replay
+        replay(root, streams)
 
 
 if __name__ == "__main__":

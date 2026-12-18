@@ -67,6 +67,7 @@ def forward(source, target, peer):
 
 def observe():
     # 仅记录私有回环上经过队列的 IPv4 头部计数及自车 tick，不记录应用内容。
+    origins = {}
     with open(log, "w", buffering=1) as out:
         while True:
             packet, addr = capture.recvfrom(96)
@@ -78,7 +79,12 @@ def observe():
                 lane, payload, tick = "udp", length - 28, struct.unpack_from("!I", packet, 32)[0]
             elif packet[9] == 6:
                 lane = port
-                payload, tick = length - 20 - (packet[32] >> 4) * 4, 0
+                # TCP 末列保存流内字节偏移，便于识别重传、乱序与压缩帧跨段。
+                seq = struct.unpack_from("!I", packet, 24)[0]
+                if packet[33] & 2:
+                    origins[port] = seq + 1
+                payload = length - 20 - (packet[32] >> 4) * 4
+                tick = (seq - origins[port]) % 2**32 if payload and port in origins else -1
             else:
                 continue
             print(json.dumps([now, lane, length, payload, tick]), file=out)
