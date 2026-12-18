@@ -59,6 +59,8 @@ public class RVP_ClientHitlState {
     private static RVP_EnumHitlControlMode controlMode = RVP_EnumHitlControlMode.VIEW;
     private static int entityWaitTicks;
     private static int vehicleWaitTicks;
+    /** 跟随服务端入镜包，客户端不能自行切换来源。 */
+    private static boolean handheldView;
     private static int exitClickGuardTicks;
     private static boolean missileEntitySeen;
     private static int controlSeq;
@@ -353,6 +355,10 @@ public class RVP_ClientHitlState {
     }
 
     public static void enter(int missileEntityId, RVP_EnumHitlControlMode mode) {
+        enter(missileEntityId, mode, false);
+    }
+
+    public static void enter(int missileEntityId, RVP_EnumHitlControlMode mode, boolean handheld) {
         if (mode != RVP_EnumHitlControlMode.VIEW && retiredViews.contains(missileEntityId)) return;
         // 服务端入镜重发是可靠性兜底，不能重置已确认的锁点、离轴游标或再次自动指定。
         if (activeMissileId == missileEntityId && controlMode == mode) return;
@@ -368,6 +374,7 @@ public class RVP_ClientHitlState {
             prevViewType = LocalVehiclePlayer.instance.viewType;
         }
         activeMissileId = missileEntityId;
+        handheldView = handheld;
         controlMode = mode != null ? mode : RVP_EnumHitlControlMode.VIEW;
         entityWaitTicks = 0;
         vehicleWaitTicks = 0;
@@ -461,6 +468,7 @@ public class RVP_ClientHitlState {
 
     /** 释放操控与镜头；终结提示可以在释放后接着播放。 */
     private static void clearSession(boolean notifyServer) {
+        handheldView = false;
         if (notifyServer) retireView(activeMissileId, controlMode);
         boolean thermalView = isActive() && videoMode == RVP_EnumVideoMode.THERMAL;
         // 退出镜头时回收额外缓存；世界卸载后的旧会话不再向当前连接发心跳。
@@ -517,7 +525,11 @@ public class RVP_ClientHitlState {
             clear();
             return;
         }
-        if (!(player.getVehicle() instanceof AbstractVehicle)) {
+        if (handheldView && (player.isPassenger() || !player.isAlive() || player.isSpectator())) {
+            clear();
+            return;
+        }
+        if (!handheldView && !(player.getVehicle() instanceof AbstractVehicle)) {
             if (++vehicleWaitTicks > VEHICLE_WAIT_TICKS) {
                 clear();
                 return;

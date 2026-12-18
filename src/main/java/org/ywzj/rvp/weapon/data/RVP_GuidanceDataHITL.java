@@ -62,6 +62,14 @@ public class RVP_GuidanceDataHITL extends RVP_GuidanceData {
                 : signalSource.trim().toUpperCase(Locale.ROOT);
     }
 
+    /** 允许没有武器站的步兵发射端申请本人视角，默认关闭。 */
+    @SerializedName("hitl_handheld")
+    private boolean handheld;
+
+    public boolean isHandheld() {
+        return handheld;
+    }
+
     public int getHitlMaxControlDist() {
         return Math.max(hitlMaxControlDist, 0);
     }

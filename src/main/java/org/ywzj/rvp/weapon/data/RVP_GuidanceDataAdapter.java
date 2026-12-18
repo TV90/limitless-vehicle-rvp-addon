@@ -32,6 +32,7 @@ public final class RVP_GuidanceDataAdapter
     private static final Set<String> HITL_FIELDS = Set.of(
             "hitl_max_turn_deg_per_tick",
             "signal_source",
+            "hitl_handheld",
             "hitl_max_control_dist",
             "hitl_max_control_tick",
             "hitl_max_look_offset",

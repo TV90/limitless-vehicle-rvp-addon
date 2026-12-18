@@ -225,8 +225,8 @@ public final class RVP_HitlRemoteViewService {
                 // Session 只由发射实体建立并持有该实例，isAlive/维度/所有者负责防止旧实例继续授权。
                 && missile.getOwner() == player
                 && missile.rvp$isHitlActive() && missile.rvp$isRemoteHitlConfigured()
-                && missile.getShooterVehicle() != null && missile.getShooterVehicle().isAlive()
-                && player.getVehicle() == missile.getShooterVehicle()
+                // 载具校验仍要求原车。步兵还必须持有服务端选中的当前镜头。
+                && missile.rvp$hasViewOperator(player)
                 && Double.isFinite(player.distanceToSqr(missile))
                 && player.distanceToSqr(missile) <= session.range * session.range;
     }

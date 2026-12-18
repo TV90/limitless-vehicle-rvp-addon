@@ -264,14 +264,29 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         }
     }
 
-    /** 完成本刻飞行后只向仍在母车上的操作者发送镜头姿态，不扩大其他玩家的同步范围。 */
+    /** 仅允许配置明确授权且没有母车的手持弹使用步兵入口。 */
+    public boolean rvp$isHandheldView() {
+        return getShooterVehicle() == null && rvpData != null
+                && rvpData.getGuidanceData() instanceof RVP_GuidanceDataHITL hitl && hitl.isHandheld();
+    }
+
+    /** 远程窗口、镜头同步和结束事件使用同一归属判断。 */
+    public boolean rvp$hasViewOperator(ServerPlayer player) {
+        if (getOwner() != player || !player.isAlive() || player.isSpectator() || player.level() != level()) return false;
+        if (getShooterVehicle() != null) {
+            return getShooterVehicle().isAlive() && player.getVehicle() == getShooterVehicle();
+        }
+        return rvp$isHandheldView() && !player.isPassenger()
+                && org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(player, getUUID());
+    }
+
+    /** 完成本刻飞行后只向当前操作者发送镜头姿态。 */
     @Override
     public void tick() {
         // 调用既有飞行、碰撞和制导结算；镜头消息不能反过来改变弹体运动。
         super.tick();
         if (!level().isClientSide() && isAlive() && (rvp$isHitlActive() || opticalViewer)
-                && getOwner() instanceof ServerPlayer player && getShooterVehicle() != null
-                && player.getVehicle() == getShooterVehicle()) {
+                && getOwner() instanceof ServerPlayer player && rvp$hasViewOperator(player)) {
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new org.ywzj.rvp.network.S2CHitlCameraRotation(getId(), level().getGameTime(), getYRot(), getXRot()));
         }
@@ -286,13 +301,13 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             return;
         }
         // 新镜头已经选定时，旧实体不得再发入镜包，否则紧随其后的旧遮挡快照也会被接受。
-        if (!(getOwner() instanceof ServerPlayer player)
+        if (!(getOwner() instanceof ServerPlayer player) || !rvp$hasViewOperator(player)
                 || !org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService.ownsView(player, getUUID())) {
             hitlEnterViewResendTicks = 0;
             return;
         }
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                S2CEnterHitlView.of(getId(), hitlControlMode));
+                S2CEnterHitlView.of(getId(), hitlControlMode, rvp$isHandheldView()));
         // 重发入镜后也补发快照，避免入镜前到达的结果被客户端忽略。
         rvp$syncHitlState();
         hitlEnterViewResendTicks--;
@@ -1145,7 +1160,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
     protected void triggerExplosion(Vec3 pos, FuseDetonation kind, @Nullable Entity excludeEntity,
                                     @Nullable Entity impactTarget, @Nullable Vec3 impactVelocity) {
         if ((rvp$isHitlActive() || opticalViewer) && explosion != null && explosion.explode && getOwner() instanceof ServerPlayer player
-                && getShooterVehicle() != null && player.getVehicle() == getShooterVehicle()) {
+                && rvp$hasViewOperator(player)) {
             player.connection.send(new ClientboundEntityEventPacket(this, HITL_DETONATION_EVENT));
         }
         // 调用原爆炸结算；电视显示事件只给操作者，不参与伤害或引信判断。

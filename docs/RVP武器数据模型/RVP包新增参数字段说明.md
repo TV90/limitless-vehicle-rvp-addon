@@ -1664,6 +1664,7 @@ SACLOS 采用“射手瞄准线 + 半自动修正”模型，可选启用弹性�
 
 | 字段 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
+| `hitl_handheld` | 允许没有载具武器站的手持发射者进入 HITL 视角，需为 HITL 制导弹药且由该玩家拥有。 | `boolean` | `false` |
 | `hitl_max_turn_deg_per_tick` | 导引头每 tick 最大转动角度，类似方向机速度。 | `int` | `2` |
 | `signal_source` | 制导信号源：`FIBER` / `RADIO`。仅这两个值有效，非 `FIBER` 一律按 `RADIO` 处理。无线电可被方块遮挡，光纤不可。 | `String` | `RADIO` |
 | `hitl_max_control_dist` | 最大控制距离（格）。 | `int` | `600` |
