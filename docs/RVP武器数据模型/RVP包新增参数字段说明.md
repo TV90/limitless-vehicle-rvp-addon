@@ -2897,6 +2897,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `rvp_follow_parent_only_part_unit_ids` | 仅跟随父级部件旋转的部件 id 列表。 | `[]` |
 | `rvp_structure_bolt_bones` | 多挂点武器的**挂点骨骼名列表**。本体 `initStructureModel` 只为 `xTurnBone`（`structure_bone + "_barrel"`）构建**一个** Bolt，左右两侧挂架（如 `variable_agm_1_barrel` / `variable_agm_2_barrel`）只有第一个挂点有 Bolt，导致挂架渲染偏移到单侧。列出全部挂点骨骼后，`WeaponUnitDataMixin` 会自动跳过本体已处理的 `xTurnBone`，为其余骨骼计算偏移并**补充 Bolt**。 | `[]` |
 | `rvp_optical_sight_pivot` | 观瞄基准枢轴（`[x, y, z]`，**渲染模型骨块 pivot 像素值**，内部 `/16` 转方块单位）。默认观瞄位置 = `结构骨枢轴 + opticalSightOffset`；配置本字段后改为 `渲染骨枢轴/16 + opticalSightOffset`，用于“观瞄点相对某个渲染骨骼（如机枪观瞄镜）而非武器站结构骨枢轴”的场景（T84BM 机枪观瞄即以 `guanmiao` 骨骼为基准）。未配置时为 `null`（不生效）。 | `null` |
+| `rvp_optical_sight_pivot_follow_yaw` | 需先配置 `rvp_optical_sight_pivot`。为 `true` 时，开镜视点先绕已配置的观瞄枢轴（按渲染模型 X 轴镜像，旋转角取武器站当前插值偏航 `getViewYRot`）随武器站偏航旋转，再应用炮塔等父部件姿态；用于观瞄骨随武器站偏航旋转的周视镜（如 HSTV-L、K2、BTR-90A、T84BM 的车长站）。`false`/未配置时沿用原算法：视点只随父部件旋转，不随武器站偏航。 | `false` |
 
 通用弹道提前量火控示例（字段写在负责操作与锁定的根武器站上）：
 

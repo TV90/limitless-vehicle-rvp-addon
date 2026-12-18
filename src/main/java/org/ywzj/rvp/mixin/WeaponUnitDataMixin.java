@@ -80,6 +80,10 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private Vec3 ywzj_rvp$opticalSightPivot;
 
+    /** 开镜视点绕渲染模型观瞄枢轴随武器站偏航；默认 false，有观瞄枢轴和视点偏移时生效。 */
+    @Unique
+    private boolean ywzj_rvp$opticalSightPivotFollowsYaw;
+
     /** 观瞄视角射弹原点分离配置；未配置时为null并关闭该功能。 */
     @Unique
     private RVP_SightFireDisguiseConfig ywzj_rvp$sightFireDisguise;
@@ -114,6 +118,7 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
             this.ywzj_rvp$followParentOnlyPartUnitIds = ywzj_rvp$safeCopy(ext.ywzj_rvp$getFollowParentOnlyPartUnitIds());
             this.ywzj_rvp$structureBoltBones = ywzj_rvp$safeCopy(ext.ywzj_rvp$getStructureBoltBones());
             this.ywzj_rvp$opticalSightPivot = ext.ywzj_rvp$getOpticalSightPivot();
+            this.ywzj_rvp$opticalSightPivotFollowsYaw = ext.ywzj_rvp$opticalSightPivotFollowsYaw();
             this.ywzj_rvp$sightFireDisguise = ext.ywzj_rvp$getSightFireDisguise();
             this.ywzj_rvp$rearDepressionBlock = ext.ywzj_rvp$getRearDepressionBlock();
             this.ywzj_rvp$withNightVision = ext.ywzj_rvp$withNightVision();
@@ -254,6 +259,11 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Override
     public Vec3 ywzj_rvp$getOpticalSightPivot() {
         return ywzj_rvp$opticalSightPivot;
+    }
+
+    @Override
+    public boolean ywzj_rvp$opticalSightPivotFollowsYaw() {
+        return ywzj_rvp$opticalSightPivotFollowsYaw;
     }
 
     @Override

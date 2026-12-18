@@ -75,6 +75,11 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Unique
     private Vec3 ywzj_rvp$opticalSightPivot;
 
+    /** 开镜视点绕渲染模型观瞄枢轴随武器站偏航；默认 false，有观瞄枢轴和视点偏移时生效。 */
+    @SerializedName("rvp_optical_sight_pivot_follow_yaw")
+    @Unique
+    private boolean ywzj_rvp$opticalSightPivotFollowsYaw;
+
     /** 观瞄视角射弹原点分离配置（null = 未配置 = 功能关闭）。 */
     @SerializedName("rvp_sight_fire_disguise")
     @Unique
@@ -159,6 +164,11 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Override
     public Vec3 ywzj_rvp$getOpticalSightPivot() {
         return ywzj_rvp$opticalSightPivot;
+    }
+
+    @Override
+    public boolean ywzj_rvp$opticalSightPivotFollowsYaw() {
+        return ywzj_rvp$opticalSightPivotFollowsYaw;
     }
 
     @Override

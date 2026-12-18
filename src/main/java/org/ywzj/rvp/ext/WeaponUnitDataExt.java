@@ -42,6 +42,8 @@ public interface WeaponUnitDataExt {
     List<String> ywzj_rvp$getStructureBoltBones();
     /** 观瞄基准枢轴（渲染模型骨块 pivot，像素单位）；为 null 时退回武器站自身枢轴。 */
     Vec3 ywzj_rvp$getOpticalSightPivot();
+    /** 查询开镜视点是否绕已配置的观瞄枢轴随武器站偏航旋转；默认 false。 */
+    default boolean ywzj_rvp$opticalSightPivotFollowsYaw() { return false; }
     /** 观瞄视角射弹原点分离配置；为 null（JSON 未配置）时功能关闭。 */
     RVP_SightFireDisguiseConfig ywzj_rvp$getSightFireDisguise();
 

@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
+import org.ywzj.rvp.vehicle.RVP_OpticalSightPosition;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
@@ -16,10 +17,9 @@ import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
  *
  * 本体 {@code worldOpticalSightPosition} 默认以「武器站自身结构骨枢轴」为基准：
  * {@code pivotOffset + opticalSightOffset}，且随武器站自身旋转（selfRot）。
- * 本 Mixin 在配置了 {@code rvp_optical_sight_pivot} 时改为：
- * 1. 基准枢轴替换为配置值（如渲染模型 {@code guanmiao} 骨块的 pivot）；
- * 2. 位置只随父部件（如炮塔）旋转，不随武器站（如车长机枪）旋转，
- *    与渲染模型中"观瞄骨块绕自身枢轴旋转"的表现一致（机枪手观瞄挂在 guanmiao 上时适用）。
+ * 配置 {@code rvp_optical_sight_pivot} 后，视点按光学枢轴和视点偏移定位。
+ * {@code rvp_optical_sight_pivot_follow_yaw} 让偏离枢轴的视点先跟随周视镜的偏航，
+ * 再应用炮塔等父部件的旋转。关闭该选项时沿用原有观瞄位置算法。
  */
 @Mixin(value = WeaponUnit.class, remap = false)
 public class WeaponUnitOpticalSightPivotMixin {
@@ -44,6 +44,13 @@ public class WeaponUnitOpticalSightPivotMixin {
             return;
         }
         Vec3 offsetFromVehicle = sightPivot.add(opticalSightOffset);
+        if (ext.ywzj_rvp$opticalSightPivotFollowsYaw()) {
+            // 读取与本体骨骼动画绑定相同的插值偏航角，再由本体应用父部件姿态。
+            Vec3 rotated = RVP_OpticalSightPosition.rotateAroundModelPivot(sightPivot, offsetFromVehicle,
+                    self.getViewYRot(partialTick));
+            cir.setReturnValue(self.worldPositionWithBaseRot(rotated, partialTick));
+            return;
+        }
         if (self.getOpticalSightType() == WeaponUnitData.OpticalSightType.OPERATOR) {
             cir.setReturnValue(self.worldPositionWithGroupRot(offsetFromVehicle, xTurnGroup, partialTick));
             return;
