@@ -166,6 +166,12 @@ public final class RVP_DriveClient {
                 observer == null ? RVP_DriveLink.Signal.LOST : RVP_DriveLink.Signal.BOUND, 0, b.tracking(), b.motion()));
     }
 
+    static void receivePair(RVP_DriveClient driver, org.ywzj.rvp.drive.RVP_DriveDatagram.Pair pair, long now) {
+        // 两个绑定独立换代。离开邻车范围时仍可使用自车，观察帧不得进入输入确认。
+        if (driver != null) driver.motion(pair.self(), now);
+        if (observer != null) observer.receive(pair.observed(), now);
+    }
+
     static void receiveMotion(RVP_DriveClient driver, RVP_DriveSnapshot sample, long now) {
         // 观察包不能刷新驾驶员的输入回执。
         if (sample == null) return;

@@ -71,7 +71,7 @@ public final class RVP_ObserverMotion {
         if (stream != null) stream.revoke(player.connection.connection, player, vehicle);
     }
 
-    /** 乘员保留座车，步兵只接收近处正在运动且原本可见的车。滞回避免临界帧反复换代。 */
+    /** 乘员保留座车，其他观察者只接收原本可见的近距行驶车辆。 */
     static boolean eligible(boolean riding, double distanceSqr, double speedSqr, boolean retained) {
         return riding || distanceSqr <= (retained ? 72 * 72 : 64 * 64)
                 && speedSqr >= (retained ? .0025 : .04);
@@ -79,15 +79,22 @@ public final class RVP_ObserverMotion {
 
     static boolean visible(ServerPlayer player, AbstractVehicle car, boolean retained) {
         // 先按已有配对和实际位置筛选，再查原版 seenBy，绝不扩大可见范围。
-        return (player.getVehicle() == car || car.getDriver() instanceof ServerPlayer)
+        return (player.getVehicle() == car || car.getDriver() instanceof ServerPlayer other && RVP_DriveServer.driving(other))
                 && car.isAlive() && !car.isDestroyed() && car.level() == player.level() && car.getDriver() != player
                 && eligible(player.getVehicle() == car, player.distanceToSqr(car), car.getDeltaMovement().lengthSqr(), retained)
                 && RVP_TacticalRevealSyncService.isTrackingVehicle(player, car)
                 && RVP_MotionServer.tracker(player, car) != null;
     }
 
+    /** 仅已接管的邻车可捎带。与独立发送一样，逐次复核实际跟踪权限。 */
+    RVP_DriveSnapshot paired(ServerPlayer player) {
+        if (stream == null || !stream.canPair(vehicle) || !visible(player, vehicle, true)) return null;
+        return stream.paired(vehicle);
+    }
+
     boolean advance(ServerPlayer player) {
-        if (!visible(player, vehicle, true) || (player.getVehicle() != null && player.getVehicle() != vehicle))
+        if (!visible(player, vehicle, true) || (player.getVehicle() != null && player.getVehicle() != vehicle
+                && !RVP_DriveServer.driving(player)))
             return false;
         if (stream != null) stream.tick(player, vehicle, 0);
         return true;

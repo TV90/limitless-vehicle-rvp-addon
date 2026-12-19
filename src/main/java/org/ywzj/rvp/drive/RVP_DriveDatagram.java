@@ -13,7 +13,7 @@ public final class RVP_DriveDatagram {
     /** 8 字节挑战或回显，16 字节认证标签。 */
     public static final int SIZE = HEADER + 8 + 16;
     /** 控制帧固定为类型 0～3。输入和单次操作只允许上行，运动和采纳回执只允许下行。 */
-    private static final int MOTION = 4, INPUT = 5, APPLIED = 6, ACTION = 7;
+    private static final int MOTION = 4, INPUT = 5, APPLIED = 6, ACTION = 7, PAIR = 8;
     /** 同一登录下用驾驶代次区分换车。输入正文另含序号、时间、按键与两轴。 */
     public static final int INPUT_SIZE = HEADER + 34 + 16;
     /** 无可捎带的运动快照时单独确认驾驶代次及已采纳序号。 */
@@ -22,6 +22,9 @@ public final class RVP_DriveDatagram {
     public static final int ACTION_SIZE = HEADER + RVP_DriveAction.BYTES + 16;
     /** 同一认证封装，固定长度，额外字节和截断均拒绝。 */
     public static final int MOTION_SIZE = HEADER + RVP_DriveSnapshot.BYTES + 16;
+    /** 自车在前，只读邻车在后，共用原有认证封装。 */
+    public static final int PAIR_SIZE = MOTION_SIZE + RVP_DriveSnapshot.BYTES;
+    public record Pair(RVP_DriveSnapshot self, RVP_DriveSnapshot observed) {}
     /** 单个密钥到达保守上限前换新会话，绝不归零复用。 */
     private static final long LIMIT = 0xffff_ffffL;
     /** 主连接签发的分派号，不能据此授予驾驶权。 */
@@ -87,8 +90,20 @@ public final class RVP_DriveDatagram {
         return seal(APPLIED, ByteBuffer.allocate(16).putLong(driving).putLong(sequence).array());
     }
 
+    /** 两条快照保留各自的实体、跟踪及运动代次，观察帧没有驾驶回执。 */
+    ByteBuffer sealPair(RVP_DriveSnapshot self, RVP_DriveSnapshot observed) throws GeneralSecurityException {
+        if (!validPair(self, observed)) throw new IllegalArgumentException("invalid motion pair");
+        return seal(PAIR, ByteBuffer.allocate(2 * RVP_DriveSnapshot.BYTES)
+                .put(self.encode()).put(observed.encode()).array());
+    }
+
+    private static boolean validPair(RVP_DriveSnapshot self, RVP_DriveSnapshot observed) {
+        return self != null && observed != null && self.entity() != observed.entity()
+                && self.tracking() != observed.tracking() && observed.input() == 0;
+    }
+
     private static boolean down(int kind) {
-        return kind == 2 || kind == 3 || kind == MOTION || kind == APPLIED;
+        return kind == 2 || kind == 3 || kind == MOTION || kind == APPLIED || kind == PAIR;
     }
 
     private ByteBuffer seal(int kind, byte[] payload) throws GeneralSecurityException {
@@ -110,6 +125,15 @@ public final class RVP_DriveDatagram {
         var value = open(packet, MOTION_SIZE, MOTION);
         // 确认长度、方向与认证标签后才解码车辆字段。
         return value == null ? null : RVP_DriveSnapshot.decode(value);
+    }
+
+    public Pair openPair(ByteBuffer packet) throws GeneralSecurityException {
+        var data = open(packet, PAIR_SIZE, PAIR);
+        if (data == null) return null;
+        // 认证整个数据报后再分别检查两个固定长度的绝对状态。
+        var self = RVP_DriveSnapshot.decode(data.slice(0, RVP_DriveSnapshot.BYTES));
+        var observed = RVP_DriveSnapshot.decode(data.position(RVP_DriveSnapshot.BYTES));
+        return validPair(self, observed) ? new Pair(self, observed) : null;
     }
 
     Command openInput(ByteBuffer packet) throws GeneralSecurityException {

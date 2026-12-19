@@ -70,7 +70,7 @@ public class RVP_Network {
     /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
     /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
     /** 协议 80 增加同车同刻的可靠悬挂合包。 */
-    private static final String PROTOCOL = "81";
+    private static final String PROTOCOL = "82";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))

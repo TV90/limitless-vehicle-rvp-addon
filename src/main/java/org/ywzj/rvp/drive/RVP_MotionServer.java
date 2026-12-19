@@ -70,27 +70,42 @@ final class RVP_MotionServer {
         }
     }
 
+    /** 跳变必须交给可靠纠正处理，不能借自车包提前越过边界。 */
+    private boolean jumped(AbstractVehicle car) {
+        return active && previous != null && car.position().subtract(previous).subtract(car.getDeltaMovement()).lengthSqr() >= 64;
+    }
+
+    boolean canPair(AbstractVehicle car) {
+        return binding.observer() && active && recovery == null && car.tickCount - sampled >= 2 && !jumped(car);
+    }
+
+    RVP_DriveSnapshot paired(AbstractVehicle car) {
+        var frame = snapshot(car, 0);
+        if (!frame.encodable() || !link.admitPaired()) return null;
+        // 只消费本物理刻，随后普通观察调度不能再发一份。
+        previous = car.position();
+        sampled = car.tickCount;
+        return frame;
+    }
+
     void tick(ServerPlayer player, AbstractVehicle car, long input) {
         if (!Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true")) || !link.canSendMotion()) {
             if (active) recovery = Reason.STOP;
             else return;
         }
         if (recovery == null && sampled == car.tickCount) return;
-        var position = car.position();
-        var velocity = car.getDeltaMovement();
         // 跳跃超过原版相对包可表示范围时用可靠绝对状态换代。
-        if (active && previous != null && position.subtract(previous).subtract(velocity).lengthSqr() >= 64)
-            recovery = Reason.CORRECTION;
-        previous = position;
+        if (jumped(car)) recovery = Reason.CORRECTION;
+        previous = car.position();
         // 限频只跳过普通快照。每刻仍检查真实跳变，可靠纠正和重新接管都不等下一档。
-        int period = binding.observer() ? Math.max(2, interval) : interval;
+        int period = binding.observer() ? Math.max(active && RVP_DriveServer.driving(player) ? 3 : 2, interval) : interval;
         if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < period) return;
         sampled = car.tickCount;
         var sample = snapshot(car, input);
         boolean ready = recovery == null && sample.encodable();
         // 出口未准入只略过当前快照，不能把限频误判为通路故障。
         if (ready && !link.admitMotion(sample.tick(), active, binding.observer())) return;
-        if (ready && link.sendMotion(sample, binding.observer())) {
+        if (ready && link.sendMotion(player, sample, binding.observer())) {
             echoed = input;
             if (!shadow) trace("shadow", sample, null);
             shadow = true;

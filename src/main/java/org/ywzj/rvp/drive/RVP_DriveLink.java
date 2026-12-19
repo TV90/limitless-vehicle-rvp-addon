@@ -284,11 +284,23 @@ public final class RVP_DriveLink {
         return admit(RVP_DriveDatagram.MOTION_SIZE, active && !observer ? Math.max(1, tick - lastMotionTick) : 0, false, observer);
     }
 
-    boolean sendMotion(RVP_DriveSnapshot sample, boolean observer) {
+    /** 头部已由自车准入，只向普通额度申请邻车正文。 */
+    boolean admitPaired() {
+        return egress == null || egress.admit(main, RVP_DriveSnapshot.BYTES, 0, false, true);
+    }
+
+    boolean sendMotion(ServerPlayer player, RVP_DriveSnapshot sample, boolean observer) {
         if (!canSendMotion()) return false;
         try {
-            // 不缓存积压快照，只尝试本刻。认证与心跳共用下行序号。
-            if (channel.send(wire.sealMotion(sample), peer) != RVP_DriveDatagram.MOTION_SIZE) return false;
+            // 自车已经获得发送机会。没有可用邻车时仍立即单发。
+            var side = observer || observation == null || !Boolean.getBoolean("rvp.observerUdp")
+                    ? null : observation.paired(player);
+            var packet = side == null ? wire.sealMotion(sample) : wire.sealPair(sample, side);
+            int size = packet.remaining();
+            if (channel.send(packet, peer) != size) return false;
+            if (side != null && Boolean.getBoolean("rvp.driveTrace"))
+                LOG.info("RVP_MOTION event=pair ms={} entity={} tick={} observed={} observedTick={}",
+                        System.currentTimeMillis(), sample.entity(), sample.tick(), side.entity(), side.tick());
             if (!observer) lastMotionTick = sample.tick();
             return true;
         } catch (IOException | GeneralSecurityException failure) {

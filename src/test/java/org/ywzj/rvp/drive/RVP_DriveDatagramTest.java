@@ -113,6 +113,25 @@ class RVP_DriveDatagramTest {
                 x, 100.25, -1024, vx, 0.25, -32, -10.5f, yaw, 359.999f, true);
     }
 
+    @Test void pairedMotionIsOneAuthenticatedDownlinkAndNeverEchoesNeighbourInput() throws Exception {
+        var server = new RVP_DriveDatagram(23, keys, true);
+        var client = new RVP_DriveDatagram(23, keys, false);
+        var self = sample(1, 2, 0);
+        var other = new RVP_DriveSnapshot(32, 9, 10, 50, self.sentMs(), 0,
+                2, 3, 4, 0, 0, 0, 0, 0, 0, true);
+        var packet = server.sealPair(self, other);
+        assertEquals(163, packet.remaining());
+        assertNull(client.openMotion(packet.duplicate()));
+        assertNull(client.openPair(packet.duplicate().limit(162)));
+        assertNull(server.openPair(packet.duplicate()));
+        var pair = client.openPair(packet.duplicate());
+        assertEquals(self.input(), pair.self().input());
+        assertEquals(other, pair.observed());
+        assertNull(client.openPair(packet));
+        assertThrows(IllegalArgumentException.class, () -> server.sealPair(other, self));
+        assertThrows(IllegalArgumentException.class, () -> server.sealPair(other, other));
+    }
+
     @Test void controlAndMotionShareDownlinkProgress() throws Exception {
         keys[31] = 1;
         var client = new RVP_DriveDatagram(23, keys, false);

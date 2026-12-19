@@ -30,7 +30,7 @@ final class RVP_DriveClientLink {
     /** 经客户端策略校验的唯一目的地址。 */
     private final InetSocketAddress target;
     /** 固定长度，拒绝截断的超长报文。 */
-    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveDatagram.MOTION_SIZE + 1);
+    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveDatagram.PAIR_SIZE + 1);
     /** 套接字失败后可重新打开，认证序号不重置。 */
     private DatagramChannel socket;
     /** 最近一次已证实的回程进度，独立于上行。 */
@@ -136,6 +136,13 @@ final class RVP_DriveClientLink {
                         try {
                             var ack = wire.openApplied(read.flip());
                             if (driver != null && ack != null) driver.applied(ack.driving(), ack.sequence(), now);
+                        } catch (javax.crypto.AEADBadTagException invalid) { continue; }
+                        continue;
+                    }
+                    if (read.position() == RVP_DriveDatagram.PAIR_SIZE) {
+                        try {
+                            var pair = wire.openPair(read.flip());
+                            if (pair != null) RVP_DriveClient.receivePair(driver, pair, now);
                         } catch (javax.crypto.AEADBadTagException invalid) { continue; }
                         continue;
                     }
