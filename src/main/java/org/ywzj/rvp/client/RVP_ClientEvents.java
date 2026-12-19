@@ -515,7 +515,7 @@ public class RVP_ClientEvents {
             }
         }
 
-        // HMD 模式切换：STT 状态下按 5 键先取消 STT 再进入 HMD
+        // HMD 模式切换：已建立雷达/光电锁定时第一次按键只脱锁，第二次按键才重新开启 HMD
         while (RVP_Keys.HMD_TOGGLE.consumeClick()) {
             LocalVehiclePlayer lvp = LocalVehiclePlayer.instance;
             // [RVP] 真守卫：仅在载具且有武器站时 HMD 键才有意义。原判断 instance == null
@@ -537,17 +537,23 @@ public class RVP_ClientEvents {
             } else {
                 // [RVP] 无 HMS 雷达时完全静默：不进 HMD、不清 STT 锁定、不弹提示。
                 // 原代码 toggle() 失败仍弹 "hmd.off"，且在进入 HMD 前就误清了 STT 锁定。
-                if (hmd.getRadarHmdUnit(lvp.getWeaponUnit()) != null) {
-                    // 检查是否有 STT 锁定
-                    WeaponUnit weaponUnit = lvp.getWeaponUnit();
+                WeaponUnit weaponUnit = lvp.getWeaponUnit();
+                if (hmd.getRadarHmdUnit(weaponUnit) != null) {
+                    // 已建立雷达锁定（含外置雷达锁）时本键只脱锁，保持 HMD 关闭；
+                    // 没有锁时下一次按键才开启雷达 HMD，避免脱锁后立刻又被扫描锁回。
                     RadarUnit radar = RVP_RadarRoleHelper.getLockedRadar(weaponUnit);
-                    if (radar != null && radar.getLockedEntity() != null) {
+                    boolean hadLocalRadarLock = radar != null && radar.getLockedEntity() != null;
+                    if (hadLocalRadarLock) {
                         RVP_RadarRoleHelper.clearAllRadarLocks(weaponUnit);
                         weaponUnit.setLockedEntity(null);
                     }
-                    if (RVP_ExternalRadarLinkHelper.hasClientExternalLockState(lvp.vehicle,
-                            mc.level != null ? mc.level.dimension().location() : null)) {
+                    boolean hadExternalLock = RVP_ExternalRadarLinkHelper.hasClientExternalLockState(lvp.vehicle,
+                            mc.level != null ? mc.level.dimension().location() : null);
+                    if (hadExternalLock) {
                         RVP_ExternalRadarLinkHelper.clearClientLockRequest(weaponUnit);
+                    }
+                    if (hadLocalRadarLock || hadExternalLock) {
+                        continue;
                     }
                     boolean on = hmd.toggleRadarHmd();
                     // [RVP] 仅在 HMD 真正开启时提示；toggle 失败（理论上已被上方守卫挡住）静默
@@ -563,10 +569,18 @@ public class RVP_ClientEvents {
                                     Component.translatable("message.ywzj_rvp.radar_broken"), true);
                         }
                     }
-                } else if (hmd.toggleEoHmd()) {
-                    // [RVP] 光电头瞄：当前 EO 武器站未挂载雷达时，5 键进入（雷达优先，无雷达才走此分支）。
-                    player.displayClientMessage(
-                            Component.translatable("message.ywzj_rvp.hmd.eo_on"), true);
+                } else {
+                    // 已建立光电锁定时本键只脱锁，不立即重新开启自动光电搜索；
+                    // 脱锁后的下一次按键才进入 EO 头瞄。
+                    if (weaponUnit.getLockedEntity() != null) {
+                        weaponUnit.setLockedEntity(null);
+                        continue;
+                    }
+                    if (hmd.toggleEoHmd()) {
+                        // [RVP] 光电头瞄：当前 EO 武器站未挂载雷达时，5 键进入（雷达优先，无雷达才走此分支）。
+                        player.displayClientMessage(
+                                Component.translatable("message.ywzj_rvp.hmd.eo_on"), true);
+                    }
                 }
                 // 雷达与 EO 条件都不满足：保持静默（原行为）。
             }
