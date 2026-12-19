@@ -181,7 +181,7 @@ public final class RVP_DriveClient {
             link.tick(active);
             if (receiver != null) {
                 long now = System.nanoTime();
-                receiver.tick(now);
+                receiver.tick(now, link);
                 if (active.unconfirmed != null && now - active.actionStart >= 150_000_000L) active.retryAction();
             }
             return;
@@ -367,7 +367,8 @@ public final class RVP_DriveClient {
             }
             if (failed != 0 && now - failed < 2_000_000_000L) return false;
             if (!sending) {
-                firstTcp = 0;
+                // 恢复后改由真实输入进度续期，不再依赖探测时延。
+                firstTcp = failed = 0;
                 last = now;
                 seen = sequence - 1;
                 sending = true;

@@ -39,6 +39,8 @@ final class RVP_DriveClientLink {
     private long nextPing, started;
     /** 最近的挑战回复和下行控制序号，过期回执不得重新激活。 */
     private long confirmedThrough, lastControl;
+    /** 复用已有认证探测，独立于驾驶输入的采纳进度。 */
+    private final Recovery recovery = new Recovery();
     /** 当前是否有双向进度，以及是否已对本轮故障报过警。 */
     private boolean ready, reported;
 
@@ -69,9 +71,36 @@ final class RVP_DriveClientLink {
         return new InetSocketAddress(address, offer.port() == 0 ? tcp.getPort() : offer.port());
     }
 
-    /** 只沿已验证地址发往当前登录专服。故障后至少需要一次新的往返证明。 */
+    /** 只沿已验证地址发往当前登录专服。故障后须有连续且及时的新往返。 */
     boolean usable(long since) {
-        return ready && socket != null && !wire.expiring() && (since == 0 || lastDown > since);
+        return ready && socket != null && !wire.expiring() && (since == 0 || recovery.ready(since, System.nanoTime()));
+    }
+
+    static final class Recovery {
+        /** 当前探测的序号和本机发出时间。 */
+        private long pending, sent;
+        /** 连续两次及时往返的探测发出时间。 */
+        private long previous, latest;
+
+        void ping(long sequence, long now) {
+            if (pending != 0) reset();
+            pending = sequence;
+            sent = now;
+        }
+
+        void reply(long sequence, long now) {
+            if (sequence != pending || pending == 0) return;
+            pending = 0;
+            if (now - sent > 200_000_000L) { reset(); return; }
+            previous = latest;
+            latest = sent;
+        }
+
+        boolean ready(long since, long now) {
+            return previous != 0 && previous > since && now - latest < 1_000_000_000L;
+        }
+
+        void reset() { pending = previous = latest = 0; }
     }
 
     /** 仅有效 UDP 输入的采纳回程可续期，已失效的端点仍须按原流程重新验证。 */
@@ -125,11 +154,13 @@ final class RVP_DriveClientLink {
                     if (frame == null || frame.sequence() <= lastControl) continue;
                     lastControl = frame.sequence();
                     if (frame.kind() == Kind.CHALLENGE) {
+                        recovery.reset();
                         if (ready) started = now;
                         ready = false;
                         confirmedThrough = wire.sent();
                         send(Kind.PROOF, frame.value());
-                    } else if (frame.value() > confirmedThrough && frame.value() <= wire.sent()) {
+                    } else if (frame.kind() == Kind.READY && frame.value() > confirmedThrough && frame.value() <= wire.sent()) {
+                        recovery.reply(frame.value(), now);
                         if (!ready) LogUtils.getLogger().info("RVP_LINK event=ready direction=down");
                         ready = true;
                         reported = false;
@@ -152,6 +183,7 @@ final class RVP_DriveClientLink {
                     socket.connect(target);
                 }
                 send(Kind.PING, 0);
+                recovery.ping(wire.sent(), now);
                 nextPing = now + (reported ? 1_000_000_000L : 500_000_000L);
             }
         } catch (IOException | GeneralSecurityException | SecurityException failure) {
@@ -167,6 +199,7 @@ final class RVP_DriveClientLink {
     }
 
     void close() {
+        recovery.reset();
         ready = false;
         confirmedThrough = wire.sent();
         if (socket != null) {

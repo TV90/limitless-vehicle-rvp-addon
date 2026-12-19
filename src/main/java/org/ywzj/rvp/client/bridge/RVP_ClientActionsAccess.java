@@ -21,6 +21,11 @@ public final class RVP_ClientActionsAccess {
 
     private RVP_ClientActionsAccess() {}
 
+    /** 仅在物理客户端分派可靠悬挂更新。 */
+    public static void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {
+        INSTANCE.suspension(connection, frame);
+    }
+
     /** 按物理侧分派可靠运动标记。 */
     public static void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
         INSTANCE.motionRoute(connection, marker);

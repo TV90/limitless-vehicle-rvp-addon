@@ -79,7 +79,9 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     boolean receive(RVP_DriveSnapshot sample, long now) {
         if (sample == null || waiting || sample.entity() != binding.entity() || sample.tracking() != binding.tracking()
                 || sample.motion() != motion || sample.tick() <= highest || !sample.fresh(clock.estimate(now)) || !current()) return false;
-        if (progress == 0 || now - progress >= shadowGap) {
+        // 较老影子帧仍可证明采纳，但不延续恢复观察期。
+        if (progress == 0 || now - progress >= shadowGap
+                || cooling && !udp && clock.estimate(now) - sample.sentMs() > 150) {
             since = now;
             if (!udp) trace("shadow", sample.tick(), "");
         }
@@ -89,7 +91,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         return true;
     }
 
-    void tick(long now) {
+    void tick(long now, RVP_DriveClientLink link) {
         if (!current() || waiting) return;
         if (udp && now - progress >= LOSS_NS) {
             recover(Signal.FALLBACK);
@@ -110,7 +112,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         if (pending == null) return;
         if (!udp) {
             if (now - progress >= LOSS_NS || !pending.fresh(clock.estimate(now))) return;
-            if (cooling && now - since < 2_000_000_000L || requested != 0 && now - requested < 1_000_000_000L) return;
+            if (cooling && (now - since < 2_000_000_000L || !link.usable(since))) return;
+            if (requested != 0 && now - requested < 1_000_000_000L) return;
             if (!hooked) {
                 // 先排入观察器，再发确认。可靠标记以前 TCP 完整地驱动本体。
                 main.channel().pipeline().addBefore("packet_handler", HANDLER, this);

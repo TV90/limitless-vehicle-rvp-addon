@@ -4,6 +4,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_DriveUplinkTest {
+    @Test void retryRequiresTwoConsecutiveTimelyProbesAfterFailure() {
+        var health = new RVP_DriveClientLink.Recovery();
+        long ms = 1_000_000L;
+        health.ping(1, 10*ms);
+        health.reply(1, 70*ms);
+        health.ping(2, 510*ms);
+        health.reply(2, 610*ms);
+        assertFalse(health.ready(20*ms, 620*ms));
+        health.ping(3, 1010*ms);
+        health.reply(2, 1020*ms);
+        assertFalse(health.ready(20*ms, 1030*ms));
+        health.reply(3, 1210*ms);
+        assertTrue(health.ready(20*ms, 1220*ms));
+        health.ping(4, 1510*ms);
+        health.reply(4, 1711*ms);
+        assertFalse(health.ready(20*ms, 1720*ms));
+        health.ping(5, 2010*ms);
+        health.reply(5, 2110*ms);
+        health.ping(6, 2510*ms);
+        health.ping(7, 3010*ms);
+        health.reply(7, 3110*ms);
+        assertFalse(health.ready(20*ms, 3120*ms));
+    }
     @Test void movementEdgesKeepFunctionKeysAndAimModes() {
         int held = 0x3100;
         assertEquals(held | 5, RVP_DriveClient.edgeFlags(held | 8, 5));

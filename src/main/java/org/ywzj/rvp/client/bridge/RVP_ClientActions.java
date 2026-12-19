@@ -26,6 +26,18 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    @Override public void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {
+        var mc = Minecraft.getInstance();
+        if (mc.getConnection() == null || mc.getConnection().getConnection() != connection || mc.level == null
+                || !(mc.level.getEntity(frame.entity()) instanceof AbstractVehicle car)
+                || !car.getUUID().equals(frame.vehicle())) return;
+        // 按原部件索引交回本体。销毁或换图后的消息不进入其他实体。
+        for (var row : frame.wheels()) {
+            var part = car.getPartUnit(row.part()).orElse(null);
+            if (part instanceof org.ywzj.vehicle.vehicle.part.SuspensionUnit<?>) part.onUpdateReceived(row.fields());
+        }
+    }
+
     /** 图鉴同步与未装订时的界面入口。 */
     @Override public void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {
         org.ywzj.rvp.client.state.RVP_ClientAtv.receive(message);
