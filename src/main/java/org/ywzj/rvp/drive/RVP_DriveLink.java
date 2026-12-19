@@ -30,6 +30,16 @@ import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
 
 /** 专服主线程拥有的玩家通路。控制报文与自车运动共用经过双向认证的端点。 */
 public final class RVP_DriveLink {
+    /** 服务器主线程按物理连接申请本次数据报。间隔为 0 时是影子帧或独立采纳回执。 */
+    @FunctionalInterface
+    public interface Egress {
+        boolean admit(Connection main, int bytes, int motionTicks);
+    }
+    /** BFMC 可选共享出口。独立运行时沿用本地发送节奏。 */
+    private static Egress egress;
+
+    public static void setEgress(Egress budget) { egress = budget; }
+
     /** 纯 TCP、历史隔离对照与正式通路互斥，不同时开两个端口。 */
     static final boolean ENABLED = Boolean.getBoolean("rvp.driveUdp")
             && !Boolean.getBoolean("rvp.driveTcp") && !Boolean.getBoolean("rvp.driveTest");
@@ -68,6 +78,8 @@ public final class RVP_DriveLink {
     private boolean enabled;
     /** 同一玩家每次签发的身份独立，序号不从数据报序号推导。 */
     private long serial;
+    /** 同一驾驶关系上次成功写出的载具刻，限频丢弃不刷新。 */
+    private int lastMotionTick;
     /** 已验证的回程地址。 */
     private SocketAddress peer;
     /** 最后一次有效上行的单调时刻。 */
@@ -220,11 +232,23 @@ public final class RVP_DriveLink {
         return channel != null && enabled && peer != null && !wire.expiring() && main.isConnected();
     }
 
+    private boolean admit(int bytes, int ticks) {
+        // 仅按应用可见的 UDP/IP 封装计费，代理内段开销单独实测。
+        int headers = peer instanceof InetSocketAddress addr && addr.getAddress() instanceof java.net.Inet6Address ? 48 : 28;
+        return egress == null || egress.admit(main, bytes + headers, ticks);
+    }
+
+    boolean admitMotion(int tick, boolean active) {
+        return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0);
+    }
+
     boolean sendMotion(RVP_DriveSnapshot sample) {
         if (!canSendMotion()) return false;
         try {
             // 不缓存积压快照，只尝试本刻。认证与心跳共用下行序号。
-            return channel.send(wire.sealMotion(sample), peer) == RVP_DriveDatagram.MOTION_SIZE;
+            if (channel.send(wire.sealMotion(sample), peer) != RVP_DriveDatagram.MOTION_SIZE) return false;
+            lastMotionTick = sample.tick();
+            return true;
         } catch (IOException | GeneralSecurityException failure) {
             LOG.debug("RVP_LINK event=fallback reason=motion_write");
             peer = null;
@@ -240,7 +264,7 @@ public final class RVP_DriveLink {
 
     /** 运动未捎带进度时才需要独立回执。写失败不会重放已经采纳的输入。 */
     boolean applied(long driving, long sequence) {
-        if (!canSendMotion()) return false;
+        if (!canSendMotion() || !admit(RVP_DriveDatagram.APPLIED_SIZE, 0)) return false;
         try {
             return channel.send(wire.sealApplied(driving, sequence), peer) == RVP_DriveDatagram.APPLIED_SIZE;
         } catch (IOException | GeneralSecurityException failure) {

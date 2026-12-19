@@ -463,6 +463,8 @@ public final class RVP_DriveServer {
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new Offer(session.vehicle.getUUID(), 0, 0, new byte[32], null));
         }
+        // 原连接在撤权通知之后恢复完整运动，同车其他玩家始终接收原始广播。
+        if (session.downlink != null) session.downlink.revoke(session.main, player, session.vehicle);
     }
 
     @SubscribeEvent public static void dismount(EntityMountEvent event) {

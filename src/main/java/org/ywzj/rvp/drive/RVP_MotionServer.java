@@ -2,7 +2,11 @@ package org.ywzj.rvp.drive;
 
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.VecDeltaCodec;
+import net.minecraft.network.syncher.SynchedEntityData.DataValue;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerPlayer;
@@ -12,6 +16,7 @@ import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
+import java.util.List;
 import java.util.Set;
 import static org.ywzj.rvp.drive.RVP_MotionRoute.Reason;
 
@@ -39,6 +44,8 @@ final class RVP_MotionServer {
     private Reason recovery;
     /** 用于区分连续运动和超出相对位移范围的跳变。 */
     private Vec3 previous;
+    /** 仅在本次 UDP 接管期间安装，旧接管结束时按实例移除。 */
+    private RVP_MotionFilter filter;
 
     RVP_MotionServer(RVP_DriveLink link, RVP_DriveLink.Binding binding) {
         this.link = link;
@@ -79,7 +86,10 @@ final class RVP_MotionServer {
         if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < interval) return;
         sampled = car.tickCount;
         var sample = snapshot(car, input);
-        if (recovery == null && sample.encodable() && link.sendMotion(sample)) {
+        boolean ready = recovery == null && sample.encodable();
+        // 出口未准入只略过当前快照，不能把限频误判为通路故障。
+        if (ready && !link.admitMotion(sample.tick(), active)) return;
+        if (ready && link.sendMotion(sample)) {
             echoed = input;
             if (!shadow) trace("shadow", sample, null);
             shadow = true;
@@ -113,8 +123,31 @@ final class RVP_MotionServer {
         requested = false;
         recovery = null;
         var marker = new RVP_MotionRoute(binding.link(), before, reason, base, sample, delay);
+        // 补齐的相对位移必须排在可靠原点之前，绝不能在重置后再叠加。
+        if (!active) unhook(player.connection.connection);
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), marker);
+        if (active && Boolean.getBoolean("rvp.driveSuppressMotion"))
+            filter = RVP_MotionFilter.install(player.connection.connection.channel(), binding);
         trace(active ? "udp" : "tcp", sample, marker);
+    }
+
+    private void unhook(Connection main) {
+        if (filter == null) return;
+        filter.remove(main.channel());
+        filter = null;
+    }
+
+    void revoke(Connection main, ServerPlayer player, AbstractVehicle car) {
+        if (filter == null) return;
+        unhook(main);
+        // 撤权后客户端不再接收运动基准。仍在跟踪的旧车按普通观察者补齐速度和三轴。
+        if (!main.isConnected() || player.connection.connection != main || player.connection.player != player
+                || player.level() != car.level() || !car.isAlive() || tracker(player, car) == null) return;
+        player.connection.send(new ClientboundSetEntityMotionPacket(car));
+        player.connection.send(new ClientboundSetEntityDataPacket(car.getId(), List.of(
+                DataValue.create(AbstractVehicle.X_ROT, car.getXRot()),
+                DataValue.create(AbstractVehicle.Y_ROT, car.getYRot()),
+                DataValue.create(AbstractVehicle.Z_ROT, car.getZRot()))));
     }
 
     private RVP_DriveSnapshot snapshot(AbstractVehicle car, long input) {
