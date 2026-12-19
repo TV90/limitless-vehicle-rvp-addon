@@ -327,6 +327,19 @@ public final class RVP_DriveServer {
         return lastSync == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
     }
 
+    /** 只从服务器已知的驾驶关系选最近车辆。乘员只观察自己的座车。 */
+    static AbstractVehicle observedCar(ServerPlayer player) {
+        if (player.getVehicle() != null)
+            return player.getVehicle() instanceof AbstractVehicle car && RVP_ObserverMotion.visible(player, car, false) ? car : null;
+        AbstractVehicle nearest = null;
+        for (var session : SESSIONS.values()) {
+            var car = session.vehicle;
+            if (session.bound && RVP_ObserverMotion.visible(player, car, false)
+                    && (nearest == null || player.distanceToSqr(car) < player.distanceToSqr(nearest))) nearest = car;
+        }
+        return nearest;
+    }
+
     private static void sendProgress() {
         SESSIONS.forEach((player, session) -> {
             if (session.downlink != null && session.current(player))
@@ -348,6 +361,13 @@ public final class RVP_DriveServer {
         if (event.phase == TickEvent.Phase.END) {
             // 独立运行沿用原顺序，共享出口已在高优先级处理。
             if (RVP_DriveLink.ENABLED && !RVP_DriveLink.sharedEgress()) sendProgress();
+            // 驾驶回执始终先于可丢弃的观察快照。
+            if (RVP_DriveLink.ENABLED) {
+                boolean observe = Boolean.getBoolean("rvp.observerUdp")
+                        && Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true"));
+                for (var player : event.getServer().getPlayerList().getPlayers())
+                    RVP_DriveLink.observe(player, observe);
+            }
             return;
         }
         var players = event.getServer().getPlayerList().getPlayers();

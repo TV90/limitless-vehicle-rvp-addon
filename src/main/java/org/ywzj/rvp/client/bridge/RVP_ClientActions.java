@@ -46,6 +46,11 @@ public final class RVP_ClientActions implements RVP_IClientActions {
         return org.ywzj.rvp.client.state.RVP_ClientAtv.readyOrOpen(vehicle);
     }
 
+    @Override public void observation(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
+        // 客户端只接受当前登录上的观察关系。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.observation(connection, notice);
+    }
+
     @Override public void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
         // 再由客户端核对连接与当前受控实体。
         org.ywzj.rvp.client.drive.RVP_DriveClient.motionRoute(connection, marker);

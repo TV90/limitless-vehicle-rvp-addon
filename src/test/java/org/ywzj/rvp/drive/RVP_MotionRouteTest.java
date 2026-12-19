@@ -9,6 +9,28 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_MotionRouteTest {
+    @Test void observerHasNoInputAndCannotExtendItsRange() {
+        assertTrue(RVP_ObserverMotion.eligible(true, 0, 0, false));
+        assertTrue(RVP_ObserverMotion.eligible(false, 64*64, .05, false));
+        assertFalse(RVP_ObserverMotion.eligible(false, 65*65, .05, false));
+        assertTrue(RVP_ObserverMotion.eligible(false, 65*65, .01, true));
+        assertFalse(RVP_ObserverMotion.eligible(false, 73*73, .05, true));
+        assertFalse(RVP_ObserverMotion.eligible(false, 1, 0, true));
+        var b = new RVP_DriveLink.Binding(3, new net.minecraft.resources.ResourceLocation("rvp", "arena"),
+                java.util.UUID.randomUUID(), 14, -1, 0, 5, 6, 8, false);
+        var open = new RVP_ObserverMotion.Notice(b, 111, true);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            RVP_ObserverMotion.Notice.encode(open, buf);
+            assertEquals(open, RVP_ObserverMotion.Notice.decode(buf));
+            assertTrue(b.observer());
+            assertFalse(b.matches(new RVP_DriveLink.Confirm(3, RVP_DriveLink.Signal.BOUND, 1, 5, 6)));
+            buf.readerIndex(0);
+            buf.setByte(buf.writerIndex()-1, 2);
+            assertThrows(IllegalArgumentException.class, () -> RVP_ObserverMotion.Notice.decode(buf));
+        } finally { buf.release(); }
+    }
+
     @Test void onlyTransportFallbackReducesShadowCadence() {
         assertEquals(10, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.LOSS));
         assertEquals(10, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.STOP));

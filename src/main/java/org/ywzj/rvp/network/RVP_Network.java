@@ -70,7 +70,7 @@ public class RVP_Network {
     /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
     /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
     /** 协议 80 增加同车同刻的可靠悬挂合包。 */
-    private static final String PROTOCOL = "80";
+    private static final String PROTOCOL = "81";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -676,6 +676,10 @@ public class RVP_Network {
         CHANNEL.messageBuilder(S2CSuspensionFrame.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(S2CSuspensionFrame::encode).decoder(S2CSuspensionFrame::decode)
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.suspension(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::encode)
+                .decoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.observation(c.get().getNetworkManager(), m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

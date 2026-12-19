@@ -33,7 +33,7 @@ public final class RVP_DriveLink {
     /** 服务器主线程按物理连接申请本次数据报，独立采纳回执与影子帧分开准入。 */
     @FunctionalInterface
     public interface Egress {
-        boolean admit(Connection main, int bytes, int motionTicks, boolean receipt);
+        boolean admit(Connection main, int bytes, int motionTicks, boolean receipt, boolean observer);
     }
     /** BFMC 可选共享出口。独立运行时沿用本地发送节奏。 */
     private static Egress egress;
@@ -114,16 +114,18 @@ public final class RVP_DriveLink {
             };
         }
     }
-    /** 当前仅签发自车驾驶席，初始来源为可靠 TCP，基准为签发时载具刻。 */
+    /** 驾驶席为 0，独立观察关系没有驾驶代次和输入权。初始来源为可靠 TCP。 */
     public record Binding(long link, ResourceLocation dimension, UUID vehicle, int entity, int seat,
                           long driving, long tracking, long motion, long baseline, boolean uplink) {
         public boolean matches(Confirm reply) {
             return link == reply.link && driving == reply.driving && tracking == reply.tracking && motion == reply.motion;
         }
 
+        public boolean observer() { return seat == -1 && driving == 0 && !uplink; }
+
         public boolean matches(AbstractVehicle car) {
             return car.getId() == entity && vehicle.equals(car.getUUID())
-                    && dimension.equals(car.level().dimension().location()) && seat == 0;
+                    && dimension.equals(car.level().dimension().location()) && (seat == 0 || observer());
         }
     }
 
@@ -186,6 +188,7 @@ public final class RVP_DriveLink {
         }
         var link = LINKS.computeIfAbsent(main, ignored -> new RVP_DriveLink(player));
         if (!link.playerId.equals(player.getUUID()) || link.wire != null && link.wire.expiring()) {
+            if (link.playerId.equals(player.getUUID())) link.clearObservation(player);
             close(main);
             return null;
         }
@@ -219,7 +222,12 @@ public final class RVP_DriveLink {
         var link = current(context, reply.link);
         if (link == null || link.wire == null) return;
         var sender = context.getSender();
-        if (reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
+        if (reply.driving == 0) {
+            if (link.observation != null && !link.observation.confirm(link, reply)) {
+                link.clearObservation(sender);
+                link.nextObservation = sender.server.getTickCount() + 20;
+            }
+        } else if (reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
             // 观察回执不能提升驾驶权限或改变通路。
             RVP_DriveServer.bound(sender, reply, context);
         } else if (link.enabled && (reply.signal == Signal.TAKEOVER
@@ -228,28 +236,60 @@ public final class RVP_DriveLink {
         }
     }
 
+    /** 活动观察关系不写入驾驶会话表，认证、收包序号和端点属于当前登录。 */
+    private RVP_ObserverMotion observation;
+    /** 没有可用车辆或客户端尚未就绪时降低筛选频率。 */
+    private int nextObservation;
+
+    static void observe(ServerPlayer player, boolean enabled) {
+        var link = LINKS.get(player.connection.connection);
+        if (link == null || !link.main.isConnected() || player.connection.player != player
+                || !link.playerId.equals(player.getUUID())) return;
+        // 先撤销离开跟踪范围或换座的旧关系，任何时候驾驶员都优先。
+        boolean available = enabled && link.canSendMotion() && player.isAlive() && !player.isSpectator();
+        if (link.observation != null) {
+            if (available && link.observation.advance(player)) return;
+            link.clearObservation(player);
+        }
+        int tick = player.server.getTickCount();
+        if (!available || tick < link.nextObservation) return;
+        link.nextObservation = tick + 5;
+        var car = RVP_DriveServer.observedCar(player);
+        if (car != null) {
+            var b = new Binding(link.id, car.level().dimension().location(), car.getUUID(), car.getId(),
+                    -1, 0, ++link.serial, ++link.serial, car.tickCount, false);
+            link.observation = new RVP_ObserverMotion(player, car, b);
+        }
+    }
+
+    private void clearObservation(ServerPlayer player) {
+        if (observation == null) return;
+        observation.close(player);
+        observation = null;
+    }
+
     long nextMotion() { return ++serial; }
 
     boolean canSendMotion() {
         return channel != null && enabled && peer != null && !wire.expiring() && main.isConnected();
     }
 
-    private boolean admit(int bytes, int ticks, boolean receipt) {
+    private boolean admit(int bytes, int ticks, boolean receipt, boolean observer) {
         // 仅按应用可见的 UDP/IP 封装计费，代理内段开销单独实测。
         int headers = peer instanceof InetSocketAddress addr && addr.getAddress() instanceof java.net.Inet6Address ? 48 : 28;
-        return egress == null || egress.admit(main, bytes + headers, ticks, receipt);
+        return egress == null || egress.admit(main, bytes + headers, ticks, receipt, observer);
     }
 
-    boolean admitMotion(int tick, boolean active) {
-        return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0, false);
+    boolean admitMotion(int tick, boolean active, boolean observer) {
+        return admit(RVP_DriveDatagram.MOTION_SIZE, active && !observer ? Math.max(1, tick - lastMotionTick) : 0, false, observer);
     }
 
-    boolean sendMotion(RVP_DriveSnapshot sample) {
+    boolean sendMotion(RVP_DriveSnapshot sample, boolean observer) {
         if (!canSendMotion()) return false;
         try {
             // 不缓存积压快照，只尝试本刻。认证与心跳共用下行序号。
             if (channel.send(wire.sealMotion(sample), peer) != RVP_DriveDatagram.MOTION_SIZE) return false;
-            lastMotionTick = sample.tick();
+            if (!observer) lastMotionTick = sample.tick();
             return true;
         } catch (IOException | GeneralSecurityException failure) {
             LOG.debug("RVP_LINK event=fallback reason=motion_write");
@@ -266,7 +306,7 @@ public final class RVP_DriveLink {
 
     /** 运动未捎带进度时才需要独立回执。写失败不会重放已经采纳的输入。 */
     boolean applied(long driving, long sequence) {
-        if (!canSendMotion() || !admit(RVP_DriveDatagram.APPLIED_SIZE, 0, true)) return false;
+        if (!canSendMotion() || !admit(RVP_DriveDatagram.APPLIED_SIZE, 0, true, false)) return false;
         try {
             return channel.send(wire.sealApplied(driving, sequence), peer) == RVP_DriveDatagram.APPLIED_SIZE;
         } catch (IOException | GeneralSecurityException failure) {

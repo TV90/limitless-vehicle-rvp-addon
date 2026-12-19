@@ -28,7 +28,7 @@ import static org.ywzj.rvp.drive.RVP_DriveLink.Signal;
 final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     /** 原版相对包没有公开的编号 getter，不能从网络线程查询世界。 */
     private static final Field MOVE_ID = ObfuscationReflectionHelper.findField(ClientboundMoveEntityPacket.class, "f_132499_");
-    /** 同一主连接上只有一辆已授权自车。 */
+    /** 同一主连接上的驾驶和只读观察分别安装。 */
     private static final String HANDLER = "rvp_self_motion";
     /** 超时按实际进度计，不拿快照时间戳当接收时间。 */
     private static final long LOSS_NS = 250_000_000L;
@@ -68,11 +68,22 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         highest = (int)binding.baseline();
     }
 
+    boolean observes(long tracking) { return binding.observer() && binding.tracking() == tracking; }
+
+    void lost() {
+        // 客户端实体被撤销，识别原始绑定而不是中途换代后的运动编号。
+        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(binding.link(), Signal.LOST,
+                0, binding.tracking(), binding.motion()));
+        close();
+    }
+
     boolean current() {
         var mc = Minecraft.getInstance();
         return !closed && main.isConnected() && mc.getConnection() != null && mc.getConnection().getConnection() == main
                 && mc.level == car.level() && mc.player != null && mc.player.isAlive() && !mc.player.isSpectator()
-                && mc.player.getVehicle() == car && car.getDriver() == mc.player && car.isAlive() && !car.isDestroyed()
+                && (binding.observer() ? car.getDriver() != mc.player
+                    : mc.player.getVehicle() == car && car.getDriver() == mc.player)
+                && car.isAlive() && !car.isDestroyed()
                 && binding.matches(car) && mc.level.getEntity(binding.entity()) == car;
     }
 
@@ -97,7 +108,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
             recover(Signal.FALLBACK);
             return;
         }
-        if (udp && pace != null) {
+        if (udp && pace != null && !binding.observer()) {
             // 控制包和影子帧都不能推动升档。
             long age = pending == null || pending.tick() < start ? Long.MIN_VALUE : clock.estimate(now) - pending.sentMs();
             var rate = pace.update(age, (now - progress) / 1_000_000L);
@@ -116,7 +127,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
             if (requested != 0 && now - requested < 1_000_000_000L) return;
             if (!hooked) {
                 // 先排入观察器，再发确认。可靠标记以前 TCP 完整地驱动本体。
-                main.channel().pipeline().addBefore("packet_handler", HANDLER, this);
+                main.channel().pipeline().addBefore("packet_handler", binding.observer() ? "rvp_observer_motion" : HANDLER, this);
                 hooked = true;
             }
             requested = now;

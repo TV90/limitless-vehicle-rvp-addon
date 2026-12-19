@@ -141,10 +141,8 @@ final class RVP_DriveClientLink {
                     }
                     if (read.position() == RVP_DriveDatagram.MOTION_SIZE) {
                         // 与通路控制共用认证窗口。没有可靠绑定时丢弃，不按数据报创建实体。
-                        if (driver != null) {
-                            try { driver.motion(wire.openMotion(read.flip()), now); }
-                            catch (javax.crypto.AEADBadTagException invalid) { continue; }
-                        }
+                        try { RVP_DriveClient.receiveMotion(driver, wire.openMotion(read.flip()), now); }
+                        catch (javax.crypto.AEADBadTagException invalid) { continue; }
                         continue;
                     }
                     if (read.position() != RVP_DriveDatagram.SIZE) continue;

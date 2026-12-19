@@ -138,7 +138,46 @@ public final class RVP_DriveClient {
         }
     }
 
+    /** 当前登录唯一的只读观察，和驾驶授权分开撤销。 */
+    private static RVP_MotionClient observer;
+
+    public static void observation(Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
+        var b = notice.binding();
+        if (link == null || link.main != connection || link.wire.id != b.link() || !b.observer()) return;
+        if (!notice.open()) {
+            if (observer != null && observer.observes(b.tracking())) {
+                observer.close();
+                observer = null;
+            }
+            return;
+        }
+        // 收到目标时只认本地现有实体及已安装地形，缺失时保留普通同步。
+        var game = Minecraft.getInstance();
+        if (observer != null) observer.close();
+        observer = null;
+        if (game.level != null && game.level.getEntity(b.entity()) instanceof AbstractVehicle car
+                && b.matches(car) && game.player != null && car.getDriver() != game.player
+                && org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level,
+                        car.chunkPosition().x, car.chunkPosition().z) != null) {
+            link.clock.sync(notice.stamp(), System.nanoTime());
+            observer = new RVP_MotionClient(connection, car, b, link.clock);
+        }
+        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(b.link(),
+                observer == null ? RVP_DriveLink.Signal.LOST : RVP_DriveLink.Signal.BOUND, 0, b.tracking(), b.motion()));
+    }
+
+    static void receiveMotion(RVP_DriveClient driver, RVP_DriveSnapshot sample, long now) {
+        // 观察包不能刷新驾驶员的输入回执。
+        if (sample == null) return;
+        if (observer != null && observer.observes(sample.tracking())) observer.receive(sample, now);
+        else if (driver != null) driver.motion(sample, now);
+    }
+
     public static void motionRoute(Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
+        if (observer != null && link != null && link.main == connection && observer.observes(marker.state().tracking())) {
+            observer.route(marker);
+            return;
+        }
         if (active != null && active.main == connection && active.motion != null) active.motion.route(marker);
     }
 
@@ -158,6 +197,8 @@ public final class RVP_DriveClient {
     }
 
     public static void disconnect() {
+        if (observer != null) observer.close();
+        observer = null;
         clear();
         if (link != null) {
             link.close();
@@ -179,6 +220,13 @@ public final class RVP_DriveClient {
             if (active != null) active.edgeBase = null;
             var receiver = active == null ? null : active.motion;
             link.tick(active);
+            if (observer != null) {
+                if (observer.current()) observer.tick(System.nanoTime(), link);
+                else {
+                    observer.lost();
+                    observer = null;
+                }
+            }
             if (receiver != null) {
                 long now = System.nanoTime();
                 receiver.tick(now, link);

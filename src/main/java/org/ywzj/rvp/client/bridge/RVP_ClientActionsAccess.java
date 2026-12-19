@@ -26,6 +26,11 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.suspension(connection, frame);
     }
 
+    /** 分派可靠观察通知。 */
+    public static void observation(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
+        INSTANCE.observation(connection, notice);
+    }
+
     /** 按物理侧分派可靠运动标记。 */
     public static void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
         INSTANCE.motionRoute(connection, marker);

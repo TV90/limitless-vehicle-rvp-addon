@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Set;
 import static org.ywzj.rvp.drive.RVP_MotionRoute.Reason;
 
-/** 单一接收者的一辆自车。只由服务器主线程访问，不修改原版跟踪器或共享广播。 */
+/** 单一接收者的一辆车。只由服务器主线程访问，不修改原版跟踪器或共享广播。 */
 final class RVP_MotionServer {
     /** 此关系所属的可靠绑定，驾驶代次和跟踪代次不随运动选路重置。 */
     private final RVP_DriveLink.Binding binding;
@@ -83,13 +83,14 @@ final class RVP_MotionServer {
             recovery = Reason.CORRECTION;
         previous = position;
         // 限频只跳过普通快照。每刻仍检查真实跳变，可靠纠正和重新接管都不等下一档。
-        if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < interval) return;
+        int period = binding.observer() ? Math.max(2, interval) : interval;
+        if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < period) return;
         sampled = car.tickCount;
         var sample = snapshot(car, input);
         boolean ready = recovery == null && sample.encodable();
         // 出口未准入只略过当前快照，不能把限频误判为通路故障。
-        if (ready && !link.admitMotion(sample.tick(), active)) return;
-        if (ready && link.sendMotion(sample)) {
+        if (ready && !link.admitMotion(sample.tick(), active, binding.observer())) return;
+        if (ready && link.sendMotion(sample, binding.observer())) {
             echoed = input;
             if (!shadow) trace("shadow", sample, null);
             shadow = true;
@@ -156,7 +157,7 @@ final class RVP_MotionServer {
                 car.getX(), car.getY(), car.getZ(), v.x, v.y, v.z, car.getXRot(), car.getYRot(), car.getZRot(), car.onGround());
     }
 
-    private static ServerEntity tracker(ServerPlayer player, AbstractVehicle car) {
+    static ServerEntity tracker(ServerPlayer player, AbstractVehicle car) {
         var map = player.serverLevel().getChunkSource().chunkMap;
         Int2ObjectMap<?> tracked = ObfuscationReflectionHelper.getPrivateValue(ChunkMap.class, map, "f_140150_");
         Object entry = tracked.get(car.getId());
