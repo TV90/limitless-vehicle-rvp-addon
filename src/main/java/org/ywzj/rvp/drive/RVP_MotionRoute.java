@@ -10,6 +10,11 @@ public record RVP_MotionRoute(long link, long previous, Reason reason, Vec3 base
     public static final int CALIBRATION = 401;
     public enum Reason { UDP, LOSS, CORRECTION, STOP }
 
+    /** 邻车可在 5 Hz 下跨过一次漏帧，座车和自车仍按原时限。单帧时效独立校验。 */
+    public static boolean stalled(long gapNs, boolean observer, boolean aboard) {
+        return gapNs >= (observer && !aboard ? 500_000_000L : 250_000_000L);
+    }
+
     /** 两端从同一可靠标记确定观察节奏。回环对照组可保留原频率，线上不接受客户端选速。 */
     public static int shadowTicks(Reason reason) {
         if (reason != Reason.LOSS && reason != Reason.STOP) return 1;

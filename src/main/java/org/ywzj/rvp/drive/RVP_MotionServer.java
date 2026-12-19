@@ -105,11 +105,14 @@ final class RVP_MotionServer {
         int period = Math.max(interval, observerPeriod);
         if (binding.observer() && active && RVP_DriveServer.driving(player)) period = Math.max(period, 3);
         if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < period) return;
-        sampled = car.tickCount;
         var sample = snapshot(car, input);
         boolean ready = recovery == null && sample.encodable();
-        // 出口未准入只略过当前快照，不能把限频误判为通路故障。
-        if (ready && !link.admitMotion(sample.tick(), active, observerPeriod)) return;
+        if (ready && !link.admitMotion(sample.tick(), active, observerPeriod)) {
+            // 已接管的观察帧被拒后，下一物理刻重采最新状态，不再额外等一整个周期。
+            if (!active || !binding.observer()) sampled = car.tickCount;
+            return;
+        }
+        sampled = car.tickCount;
         if (ready && link.sendMotion(player, sample, binding.observer())) {
             echoed = input;
             if (!shadow) trace("shadow", sample, null);

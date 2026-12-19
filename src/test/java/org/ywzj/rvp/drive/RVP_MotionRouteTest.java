@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_MotionRouteTest {
+    @Test void onlyExternalObserversCanBridgeOneMissedFiveHzSample() {
+        assertFalse(RVP_MotionRoute.stalled(425_000_000L, true, false));
+        assertTrue(RVP_MotionRoute.stalled(500_000_000L, true, false));
+        assertTrue(RVP_MotionRoute.stalled(250_000_000L, false, false));
+        assertTrue(RVP_MotionRoute.stalled(250_000_000L, true, true));
+        var sample = new RVP_DriveSnapshot(1, 2, 3, 4, 1000, 0, 0,0,0,0,0,0,0,0,0,false);
+        assertFalse(sample.fresh(1251));
+    }
+
     @Test void observerHasNoInputAndCannotExtendItsRange() {
         var near = RVP_ObserverMotion.Tier.NEAR;
         var normal = RVP_ObserverMotion.Tier.ORDINARY;

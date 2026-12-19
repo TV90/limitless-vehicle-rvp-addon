@@ -169,9 +169,14 @@ public final class RVP_DriveServer {
         return session == null ? "tcp" : session.route;
     }
 
-    /** 供专服部件同步查询，只有实际接入共享出口的当前驾驶车辆才合并行程。 */
+    /** 按实际驾驶者判断悬挂合包资格，AI 无需也不能取得玩家输入通路。 */
     public static boolean sharingMotion(AbstractVehicle vehicle) {
-        if (!RVP_DriveLink.sharedEgress() || !(vehicle.getDriver() instanceof ServerPlayer player)) return false;
+        if (!RVP_DriveLink.sharedEgress()) return false;
+        var driver = vehicle.getDriver();
+        if (driver instanceof net.minecraft.world.entity.Mob mob)
+            return RVP_DriveLink.ENABLED && mob.isAlive() && mob.getVehicle() == vehicle
+                    && vehicle.isAlive() && !vehicle.isDestroyed();
+        if (!(driver instanceof ServerPlayer player)) return false;
         var session = SESSIONS.get(player);
         return session != null && session.vehicle == vehicle && session.link != null;
     }

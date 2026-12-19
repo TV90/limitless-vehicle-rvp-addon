@@ -102,7 +102,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
 
     void tick(long now, RVP_DriveClientLink link) {
         if (!current() || waiting) return;
-        if (udp && now - progress >= LOSS_NS) {
+        if (udp && RVP_MotionRoute.stalled(now - progress, binding.observer(),
+                Minecraft.getInstance().player.getVehicle() == car)) {
             recover(Signal.FALLBACK);
             return;
         }

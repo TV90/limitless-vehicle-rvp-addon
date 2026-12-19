@@ -311,7 +311,8 @@ public final class RVP_DriveLink {
     }
 
     boolean admitMotion(int tick, boolean active, int observerPeriod) {
-        if (observerPeriod > 0) return admit(RVP_DriveDatagram.MOTION_SIZE, observerPeriod, false, true);
+        // 已接管观察用 0 表示续发，避免第二档暂停时把省下的运动再次压回 TCP。
+        if (observerPeriod > 0) return admit(RVP_DriveDatagram.MOTION_SIZE, active ? 0 : observerPeriod, false, true);
         return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0, false, false);
     }
 
