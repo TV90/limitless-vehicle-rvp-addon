@@ -48,6 +48,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     private long since, progress, requested;
     /** 可靠边界生效后才允许 UDP 写入，回退等待中两条路径都不得写旧目标。 */
     private boolean udp, waiting, cooling;
+    /** 仅用于判断回退期间的影子流是否连续，不延长单帧时效和接管后的断流阈值。 */
+    private long shadowGap = LOSS_NS;
     /** 原版绝对包校准时用于区分接地切换与强制纠正。 */
     private boolean tcpGround;
     /** 跟踪器可能早于本次换乘数百刻就已创建，周期不能从接管时刻起算。 */
@@ -75,7 +77,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     boolean receive(RVP_DriveSnapshot sample, long now) {
         if (sample == null || waiting || sample.entity() != binding.entity() || sample.tracking() != binding.tracking()
                 || sample.motion() != motion || sample.tick() <= highest || !sample.fresh(clock.estimate(now)) || !current()) return false;
-        if (progress == 0 || now - progress >= LOSS_NS) {
+        if (progress == 0 || now - progress >= shadowGap) {
             since = now;
             if (!udp) trace("shadow", sample.tick(), "");
         }
@@ -118,6 +120,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         if (marker.reason() == RVP_MotionRoute.Reason.UDP) {
             if (udp || !hooked || requested == 0) return;
             udp = true;
+            shadowGap = LOSS_NS;
             start = state.tick();
             calibration = (long)start + RVP_MotionRoute.CALIBRATION - marker.trackerDelay();
             tcpGround = state.grounded();
@@ -128,6 +131,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         // 可靠数据排在全部旧运动之后、后续原版相对包之前。精确基准独立于当前显示位置。
         udp = waiting = false;
         cooling = true;
+        int interval = RVP_MotionRoute.shadowTicks(marker.reason());
+        shadowGap = interval == 1 ? LOSS_NS : interval * 50_000_000L + LOSS_NS;
         motion = state.motion();
         pending = null;
         highest = state.tick();

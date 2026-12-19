@@ -9,6 +9,13 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_MotionRouteTest {
+    @Test void onlyTransportFallbackReducesShadowCadence() {
+        assertEquals(10, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.LOSS));
+        assertEquals(10, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.STOP));
+        assertEquals(1, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.CORRECTION));
+        assertEquals(1, RVP_MotionRoute.shadowTicks(RVP_MotionRoute.Reason.UDP));
+    }
+
     @Test void restoreUsesTrackingBaseRatherThanDisplayPosition() {
         // 车已移动，服务端跟踪器还以先前位置为原点，零位移轴须保留原始 double。
         var origin = new Vec3(-18.123456789, 2.125, 4);

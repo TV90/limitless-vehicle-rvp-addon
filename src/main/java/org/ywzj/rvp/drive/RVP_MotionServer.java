@@ -25,6 +25,8 @@ final class RVP_MotionServer {
     private long motion;
     /** 上次实际采样的载具刻，停刻时不能生成伪进度。 */
     private int sampled = -1;
+    /** 正常接管和首次观察逐刻发送，故障回退后按载具实际推进的刻数限频。 */
+    private int interval = 1;
     /** 收到影子首帧回执才允许向主连接排入接管标记。 */
     private boolean requested, active;
     /** 首次正常发送影子帧前拒绝提前接管。 */
@@ -59,7 +61,8 @@ final class RVP_MotionServer {
             if (active) recovery = Reason.STOP;
             else return;
         }
-        if (sampled == car.tickCount && recovery == null) return;
+        // 可靠恢复不能等待探测周期。收到接管请求后，下个物理刻就发新快照和标记。
+        if (recovery == null && sampled >= 0 && car.tickCount - sampled < (requested ? 1 : interval)) return;
         var position = car.position();
         var velocity = car.getDeltaMovement();
         // 跳跃超过原版相对包可表示范围时用可靠绝对状态换代。
@@ -90,6 +93,7 @@ final class RVP_MotionServer {
         long before = motion;
         var reason = recovery == null ? Reason.UDP : recovery;
         active = reason == Reason.UDP;
+        interval = RVP_MotionRoute.shadowTicks(reason);
         if (!active) {
             motion = link.nextMotion();
             // 只换代，不再读取第二次物理状态或更改采样时间。

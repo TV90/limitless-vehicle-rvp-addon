@@ -10,6 +10,12 @@ public record RVP_MotionRoute(long link, long previous, Reason reason, Vec3 base
     public static final int CALIBRATION = 401;
     public enum Reason { UDP, LOSS, CORRECTION, STOP }
 
+    /** 两端从同一可靠标记确定观察节奏。回环对照组可保留原频率，线上不接受客户端选速。 */
+    public static int shadowTicks(Reason reason) {
+        if (reason != Reason.LOSS && reason != Reason.STOP) return 1;
+        return RVP_DriveLink.LOCAL && Boolean.getBoolean("rvp.driveFullShadowQA") ? 1 : 10;
+    }
+
     public static void encode(RVP_MotionRoute marker, FriendlyByteBuf out) {
         var s = marker.state;
         out.writeLong(marker.link).writeLong(marker.previous).writeByte(marker.reason.ordinal());
