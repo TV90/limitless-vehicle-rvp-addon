@@ -151,7 +151,10 @@ final class RVP_MotionServer {
         if (!active) unhook(player.connection.connection);
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), marker);
         if (active && Boolean.getBoolean("rvp.driveSuppressMotion"))
-            filter = RVP_MotionFilter.install(player.connection.connection.channel(), binding);
+            // 只有本人驾驶且整车没有武器单元时，本体客户端才一定不读雷达记录。
+            filter = RVP_MotionFilter.install(player.connection.connection.channel(), binding,
+                    !binding.observer() && car.getDriver() == player
+                            && car.getPartUnits().stream().noneMatch(org.ywzj.vehicle.vehicle.part.WeaponUnit.class::isInstance));
         trace(active ? "udp" : "tcp", sample, marker);
     }
 

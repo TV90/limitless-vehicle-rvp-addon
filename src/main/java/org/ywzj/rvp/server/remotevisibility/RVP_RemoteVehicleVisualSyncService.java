@@ -23,6 +23,7 @@ import org.ywzj.rvp.config.RVP_LauncherDeployConfig;
 import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.LauncherDeployPhase;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.LauncherDeployVisualState;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.RotatablePartState;
@@ -250,7 +251,14 @@ public final class RVP_RemoteVehicleVisualSyncService {
             if (entry == null) {
                 continue;
             }
-            entries.add(entry);
+            // 实体已配对时仅在交接边缘预热视觉代理。仍按完整授权更新租约。
+            if (!Boolean.getBoolean("rvp.observerUdp")
+                    || !RVP_TacticalRevealSyncService.isTrackingVehicle(player, target)
+                    || RVP_RemoteVehicleVisibilityPolicy.needsProxy(candidate, target.getDeltaMovement()
+                            .subtract(player.getRootVehicle().getDeltaMovement()).horizontalDistance(),
+                            RVP_CommonConfig.getRemoteVehicleSyncIntervalTicks())) {
+                entries.add(entry);
+            }
             authorizationUnion.computeIfAbsent(
                             target.getUUID(),
                             ignored -> new MutableAuthorization(target.getUUID(), target.getId()))

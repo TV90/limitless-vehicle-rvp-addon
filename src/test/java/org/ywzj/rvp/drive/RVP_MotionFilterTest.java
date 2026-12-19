@@ -3,6 +3,9 @@ package org.ywzj.rvp.drive;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import net.minecraft.resources.ResourceLocation;
+import org.ywzj.vehicle.network.message.ServerBroadcastEntities;
 import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
@@ -23,7 +26,36 @@ class RVP_MotionFilterTest {
         // L1 不启动 Forge，使用映射后的字段名和本次夹具的同步编号。
         var id = ClientboundMoveEntityPacket.class.getDeclaredField("entityId");
         id.setAccessible(true);
-        return new RVP_MotionFilter(9, 1, id, Set.of(3, 4, 5));
+        return new RVP_MotionFilter(9, 1, id, Set.of(3, 4, 5), true);
+    }
+
+    @Test void unarmedDriverKeepsBroadcastClockAndOriginalPacket() throws Exception {
+        var out = new EmbeddedChannel(filter());
+        var message = new ServerBroadcastEntities();
+        message.dimension = new ResourceLocation("minecraft", "overworld");
+        message.tick = 37;
+        message.interval = 5;
+        message.entities = List.of(new ServerBroadcastEntities.BroadcastEntity(3,
+                message.dimension, Vec3.ZERO, Vec3.ZERO, null, null));
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeByte(118);
+        ServerBroadcastEntities.encode(message, buf);
+        var packet = new ClientboundCustomPayloadPacket(new ResourceLocation("ywzj_vehicle", "ywzj_vehicle_channel"), buf);
+        assertTrue(out.writeOutbound(packet));
+        ClientboundCustomPayloadPacket result = out.readOutbound();
+        var copy = result.getData();
+        try {
+            assertEquals(118, copy.readUnsignedByte());
+            var decoded = ServerBroadcastEntities.decode(copy);
+            assertEquals(37, decoded.tick);
+            assertTrue(decoded.entities.isEmpty());
+            assertEquals(118, buf.readUnsignedByte());
+            assertEquals(1, ServerBroadcastEntities.decode(buf).entities.size());
+        } finally {
+            copy.release();
+            buf.release();
+            out.finishAndReleaseAll();
+        }
     }
 
     @Test void onlySuppressesTheRecipientAndPreservesMixedData() throws Exception {
