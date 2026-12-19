@@ -68,8 +68,6 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         highest = (int)binding.baseline();
     }
 
-    boolean observes(long tracking) { return binding.observer() && binding.tracking() == tracking; }
-
     void lost() {
         // 客户端实体被撤销，识别原始绑定而不是中途换代后的运动编号。
         RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(binding.link(), Signal.LOST,
@@ -127,7 +125,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
             if (requested != 0 && now - requested < 1_000_000_000L) return;
             if (!hooked) {
                 // 先排入观察器，再发确认。可靠标记以前 TCP 完整地驱动本体。
-                main.channel().pipeline().addBefore("packet_handler", binding.observer() ? "rvp_observer_motion" : HANDLER, this);
+                main.channel().pipeline().addBefore("packet_handler", binding.observer() ? "rvp_observer_motion_" + binding.tracking() : HANDLER, this);
                 hooked = true;
             }
             requested = now;

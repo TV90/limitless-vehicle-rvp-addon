@@ -10,12 +10,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_MotionRouteTest {
     @Test void observerHasNoInputAndCannotExtendItsRange() {
-        assertTrue(RVP_ObserverMotion.eligible(true, 0, 0, false));
-        assertTrue(RVP_ObserverMotion.eligible(false, 64*64, .05, false));
-        assertFalse(RVP_ObserverMotion.eligible(false, 65*65, .05, false));
-        assertTrue(RVP_ObserverMotion.eligible(false, 65*65, .01, true));
-        assertFalse(RVP_ObserverMotion.eligible(false, 73*73, .05, true));
-        assertFalse(RVP_ObserverMotion.eligible(false, 1, 0, true));
+        var near = RVP_ObserverMotion.Tier.NEAR;
+        var normal = RVP_ObserverMotion.Tier.ORDINARY;
+        assertEquals(RVP_ObserverMotion.Tier.PASSENGER, RVP_ObserverMotion.tier(true, 0, 0, null));
+        assertEquals(near, RVP_ObserverMotion.tier(false, 64*64, .05, null));
+        assertEquals(normal, RVP_ObserverMotion.tier(false, 65*65, .05, null));
+        assertEquals(near, RVP_ObserverMotion.tier(false, 65*65, .01, near));
+        assertEquals(normal, RVP_ObserverMotion.tier(false, 73*73, .05, near));
+        assertEquals(normal, RVP_ObserverMotion.tier(false, 16, .01, normal));
+        assertNull(RVP_ObserverMotion.tier(false, 1, 0, near));
+        assertNull(RVP_ObserverMotion.tier(false, 129*129, 2, normal));
         var b = new RVP_DriveLink.Binding(3, new net.minecraft.resources.ResourceLocation("rvp", "arena"),
                 java.util.UUID.randomUUID(), 14, -1, 0, 5, 6, 8, false);
         var open = new RVP_ObserverMotion.Notice(b, 111, true);

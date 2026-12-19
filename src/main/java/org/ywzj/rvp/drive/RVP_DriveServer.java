@@ -327,20 +327,6 @@ public final class RVP_DriveServer {
         return lastSync == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
     }
 
-    /** 乘员只观察座车。驾驶员已有独立自车通路，可和步兵一样再观察一辆邻车。 */
-    static AbstractVehicle observedCar(ServerPlayer player) {
-        if (player.getVehicle() instanceof AbstractVehicle seat && seat.getDriver() != player)
-            return RVP_ObserverMotion.visible(player, seat, false) ? seat : null;
-        if (player.getVehicle() != null && !driving(player)) return null;
-        AbstractVehicle nearest = null;
-        for (var session : SESSIONS.values()) {
-            var car = session.vehicle;
-            if (session.bound && car != player.getVehicle() && RVP_ObserverMotion.visible(player, car, false)
-                    && (nearest == null || player.distanceToSqr(car) < player.distanceToSqr(nearest))) nearest = car;
-        }
-        return nearest;
-    }
-
     /** 驾驶关系必须仍属于这个玩家及本次座车。 */
     static boolean driving(ServerPlayer player) {
         var session = SESSIONS.get(player);

@@ -138,49 +138,52 @@ public final class RVP_DriveClient {
         }
     }
 
-    /** 当前登录唯一的只读观察，和驾驶授权分开撤销。 */
-    private static RVP_MotionClient observer;
+    /** 同一物理登录内以跟踪代次区分观察，不能按可复用的实体编号接管。 */
+    private static final java.util.Map<Long, RVP_MotionClient> observers = new java.util.HashMap<>();
 
     public static void observation(Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
         var b = notice.binding();
         if (link == null || link.main != connection || link.wire.id != b.link() || !b.observer()) return;
         if (!notice.open()) {
-            if (observer != null && observer.observes(b.tracking())) {
-                observer.close();
-                observer = null;
-            }
+            var old = observers.remove(b.tracking());
+            if (old != null) old.close();
             return;
         }
+        if (observers.containsKey(b.tracking())) return;
         // 收到目标时只认本地现有实体及已安装地形，缺失时保留普通同步。
         var game = Minecraft.getInstance();
-        if (observer != null) observer.close();
-        observer = null;
-        if (game.level != null && game.level.getEntity(b.entity()) instanceof AbstractVehicle car
+        boolean ready = false;
+        if (observers.size() < org.ywzj.rvp.drive.RVP_ObserverMotion.LIMIT
+                && game.level != null && game.level.getEntity(b.entity()) instanceof AbstractVehicle car
                 && b.matches(car) && game.player != null && car.getDriver() != game.player
                 && org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level,
                         car.chunkPosition().x, car.chunkPosition().z) != null) {
             link.clock.sync(notice.stamp(), System.nanoTime());
-            observer = new RVP_MotionClient(connection, car, b, link.clock);
+            observers.put(b.tracking(), new RVP_MotionClient(connection, car, b, link.clock));
+            ready = true;
         }
         RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(b.link(),
-                observer == null ? RVP_DriveLink.Signal.LOST : RVP_DriveLink.Signal.BOUND, 0, b.tracking(), b.motion()));
+                ready ? RVP_DriveLink.Signal.BOUND : RVP_DriveLink.Signal.LOST, 0, b.tracking(), b.motion()));
     }
 
     static void receivePair(RVP_DriveClient driver, org.ywzj.rvp.drive.RVP_DriveDatagram.Pair pair, long now) {
         // 两个绑定独立换代。离开邻车范围时仍可使用自车，观察帧不得进入输入确认。
         if (driver != null) driver.motion(pair.self(), now);
+        var observer = observers.get(pair.observed().tracking());
         if (observer != null) observer.receive(pair.observed(), now);
     }
 
     static void receiveMotion(RVP_DriveClient driver, RVP_DriveSnapshot sample, long now) {
         // 观察包不能刷新驾驶员的输入回执。
         if (sample == null) return;
-        if (observer != null && observer.observes(sample.tracking())) observer.receive(sample, now);
+        var observer = observers.get(sample.tracking());
+        if (observer != null) observer.receive(sample, now);
         else if (driver != null) driver.motion(sample, now);
     }
 
     public static void motionRoute(Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
-        if (observer != null && link != null && link.main == connection && observer.observes(marker.state().tracking())) {
+        var observer = observers.get(marker.state().tracking());
+        if (observer != null && link != null && link.main == connection) {
             observer.route(marker);
             return;
         }
@@ -203,8 +206,8 @@ public final class RVP_DriveClient {
     }
 
     public static void disconnect() {
-        if (observer != null) observer.close();
-        observer = null;
+        observers.values().forEach(RVP_MotionClient::close);
+        observers.clear();
         clear();
         if (link != null) {
             link.close();
@@ -226,11 +229,12 @@ public final class RVP_DriveClient {
             if (active != null) active.edgeBase = null;
             var receiver = active == null ? null : active.motion;
             link.tick(active);
-            if (observer != null) {
+            for (var it = observers.values().iterator(); it.hasNext();) {
+                var observer = it.next();
                 if (observer.current()) observer.tick(System.nanoTime(), link);
                 else {
                     observer.lost();
-                    observer = null;
+                    it.remove();
                 }
             }
             if (receiver != null) {

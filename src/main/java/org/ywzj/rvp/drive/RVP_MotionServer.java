@@ -32,6 +32,10 @@ final class RVP_MotionServer {
     private int sampled = -1;
     /** 首次观察逐刻发送，接管后可调档，回退后另按影子节奏发送。 */
     private int interval = 1;
+    /** 自车为零，只读观察使用服务端按优先级分配的物理刻间隔。 */
+    private int observerPeriod;
+
+    void observerPeriod(int ticks) { observerPeriod = ticks; }
     /** 收到影子首帧回执才允许向主连接排入接管标记。 */
     private boolean requested, active;
     /** 首次正常发送影子帧前拒绝提前接管。 */
@@ -76,7 +80,7 @@ final class RVP_MotionServer {
     }
 
     boolean canPair(AbstractVehicle car) {
-        return binding.observer() && active && recovery == null && car.tickCount - sampled >= 2 && !jumped(car);
+        return binding.observer() && active && recovery == null && car.tickCount - sampled >= observerPeriod && !jumped(car);
     }
 
     RVP_DriveSnapshot paired(AbstractVehicle car) {
@@ -98,13 +102,14 @@ final class RVP_MotionServer {
         if (jumped(car)) recovery = Reason.CORRECTION;
         previous = car.position();
         // 限频只跳过普通快照。每刻仍检查真实跳变，可靠纠正和重新接管都不等下一档。
-        int period = binding.observer() ? Math.max(active && RVP_DriveServer.driving(player) ? 3 : 2, interval) : interval;
+        int period = Math.max(interval, observerPeriod);
+        if (binding.observer() && active && RVP_DriveServer.driving(player)) period = Math.max(period, 3);
         if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < period) return;
         sampled = car.tickCount;
         var sample = snapshot(car, input);
         boolean ready = recovery == null && sample.encodable();
         // 出口未准入只略过当前快照，不能把限频误判为通路故障。
-        if (ready && !link.admitMotion(sample.tick(), active, binding.observer())) return;
+        if (ready && !link.admitMotion(sample.tick(), active, observerPeriod)) return;
         if (ready && link.sendMotion(player, sample, binding.observer())) {
             echoed = input;
             if (!shadow) trace("shadow", sample, null);

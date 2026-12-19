@@ -21,6 +21,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -223,10 +224,12 @@ public final class RVP_DriveLink {
         if (link == null || link.wire == null) return;
         var sender = context.getSender();
         if (reply.driving == 0) {
-            if (link.observation != null && !link.observation.confirm(link, reply)) {
-                link.clearObservation(sender);
+            link.observations.removeIf(watch -> {
+                if (watch.confirm(link, reply)) return false;
+                watch.close(sender);
                 link.nextObservation = sender.server.getTickCount() + 20;
-            }
+                return true;
+            });
         } else if (reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
             // 观察回执不能提升驾驶权限或改变通路。
             RVP_DriveServer.bound(sender, reply, context);
@@ -237,7 +240,7 @@ public final class RVP_DriveLink {
     }
 
     /** 活动观察关系不写入驾驶会话表，认证、收包序号和端点属于当前登录。 */
-    private RVP_ObserverMotion observation;
+    private final ArrayList<RVP_ObserverMotion> observations = new ArrayList<>();
     /** 没有可用车辆或客户端尚未就绪时降低筛选频率。 */
     private int nextObservation;
 
@@ -247,25 +250,52 @@ public final class RVP_DriveLink {
                 || !link.playerId.equals(player.getUUID())) return;
         // 先撤销离开跟踪范围或换座的旧关系，任何时候驾驶员都优先。
         boolean available = enabled && link.canSendMotion() && player.isAlive() && !player.isSpectator();
-        if (link.observation != null) {
-            if (available && link.observation.advance(player)) return;
-            link.clearObservation(player);
+        if (!available) {
+            if (!link.observations.isEmpty()) link.clearObservation(player);
+            return;
         }
+        link.observations.removeIf(watch -> {
+            if (watch.current(player)) return false;
+            watch.close(player);
+            return true;
+        });
         int tick = player.server.getTickCount();
-        if (!available || tick < link.nextObservation) return;
-        link.nextObservation = tick + 5;
-        var car = RVP_DriveServer.observedCar(player);
-        if (car != null) {
-            var b = new Binding(link.id, car.level().dimension().location(), car.getUUID(), car.getId(),
-                    -1, 0, ++link.serial, ++link.serial, car.tickCount, false);
-            link.observation = new RVP_ObserverMotion(player, car, b);
+        if (tick >= link.nextObservation) {
+            link.nextObservation = tick + 5;
+            link.select(player);
         }
+        for (var watch : link.observations) watch.advance(player);
+    }
+
+    private void select(ServerPlayer player) {
+        var cars = RVP_ObserverMotion.select(player, observations);
+        // 先撤销再建立，可靠通知在同一连接内不突破观察上限。
+        observations.removeIf(watch -> {
+            if (cars.contains(watch.vehicle())) return false;
+            watch.close(player);
+            return true;
+        });
+        for (var car : cars) {
+            if (observations.stream().anyMatch(v -> v.vehicle() == car)) continue;
+            var b = new Binding(id, car.level().dimension().location(), car.getUUID(), car.getId(),
+                    -1, 0, ++serial, ++serial, car.tickCount, false);
+            observations.add(new RVP_ObserverMotion(player, car, b));
+        }
+        observations.sort(java.util.Comparator.comparingInt(v -> cars.indexOf(v.vehicle())));
     }
 
     private void clearObservation(ServerPlayer player) {
-        if (observation == null) return;
-        observation.close(player);
-        observation = null;
+        for (var watch : observations) watch.close(player);
+        observations.clear();
+    }
+
+    private RVP_DriveSnapshot paired(ServerPlayer player) {
+        // 把唯一的捎带机会让给当前最高优先级且已经到期的观察者。
+        for (var watch : observations) {
+            var frame = watch.paired(player);
+            if (frame != null) return frame;
+        }
+        return null;
     }
 
     long nextMotion() { return ++serial; }
@@ -280,8 +310,9 @@ public final class RVP_DriveLink {
         return egress == null || egress.admit(main, bytes + headers, ticks, receipt, observer);
     }
 
-    boolean admitMotion(int tick, boolean active, boolean observer) {
-        return admit(RVP_DriveDatagram.MOTION_SIZE, active && !observer ? Math.max(1, tick - lastMotionTick) : 0, false, observer);
+    boolean admitMotion(int tick, boolean active, int observerPeriod) {
+        if (observerPeriod > 0) return admit(RVP_DriveDatagram.MOTION_SIZE, observerPeriod, false, true);
+        return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0, false, false);
     }
 
     /** 头部已由自车准入，只向普通额度申请邻车正文。 */
@@ -293,8 +324,8 @@ public final class RVP_DriveLink {
         if (!canSendMotion()) return false;
         try {
             // 自车已经获得发送机会。没有可用邻车时仍立即单发。
-            var side = observer || observation == null || !Boolean.getBoolean("rvp.observerUdp")
-                    ? null : observation.paired(player);
+            var side = observer || observations.isEmpty() || !Boolean.getBoolean("rvp.observerUdp")
+                    ? null : paired(player);
             var packet = side == null ? wire.sealMotion(sample) : wire.sealPair(sample, side);
             int size = packet.remaining();
             if (channel.send(packet, peer) != size) return false;
