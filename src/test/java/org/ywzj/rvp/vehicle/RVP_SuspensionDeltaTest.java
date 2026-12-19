@@ -18,8 +18,36 @@ class RVP_SuspensionDeltaTest {
 
     private List<SyncDataEntry<?>> send(SyncDataEntry<?>... fields) {
         var list = new ArrayList<>(List.of(fields));
-        delta.filter(list);
+        delta.filter(list, 0, false);
         return list;
+    }
+
+    @Test void sharedTravelFlushesLatestWithoutLosingContactOrLastSample() {
+        var first = new ArrayList<SyncDataEntry<?>>(List.of(travel(0)));
+        delta.filter(first, 10, true);
+        assertEquals(1, first.size());
+        var next = new ArrayList<SyncDataEntry<?>>(List.of(travel(.02f)));
+        delta.filter(next, 11, true);
+        assertTrue(next.isEmpty());
+        var newest = new SyncDataEntry<>(3, null, .03f, 12);
+        next.add(newest);
+        delta.filter(next, 12, true);
+        assertTrue(next.isEmpty());
+        delta.filter(next, 13, true);
+        assertEquals(List.of(newest), next);
+        var end = travel(.05f);
+        next.clear();
+        next.add(end);
+        delta.filter(next, 14, true);
+        var land = new SyncDataEntry<>(4, null, true, 13);
+        next.add(land);
+        delta.filter(next, 15, true);
+        assertEquals(List.of(end, land), next);
+        next.clear();
+        next.add(newest);
+        delta.filter(next, 16, true);
+        delta.filter(next, 17, false);
+        assertEquals(List.of(newest), next);
     }
 
     @Test void cumulativeAndEdges() {

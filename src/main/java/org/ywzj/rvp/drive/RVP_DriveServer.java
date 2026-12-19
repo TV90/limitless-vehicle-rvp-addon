@@ -169,6 +169,13 @@ public final class RVP_DriveServer {
         return session == null ? "tcp" : session.route;
     }
 
+    /** 供专服部件同步查询，只有实际接入共享出口的当前驾驶车辆才合并行程。 */
+    public static boolean sharingMotion(AbstractVehicle vehicle) {
+        if (!RVP_DriveLink.sharedEgress() || !(vehicle.getDriver() instanceof ServerPlayer player)) return false;
+        var session = SESSIONS.get(player);
+        return session != null && session.vehicle == vehicle && session.link != null;
+    }
+
     /** 增强输入已接管后，迟到的原通道包不得越过统一序号。 */
     public static boolean discardOriginal(NetworkEvent.Context incoming) {
         if (!ENABLED) return false;

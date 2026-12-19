@@ -14,11 +14,17 @@ final class RVP_SuspensionDelta {
     private float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
     // 保留本体最新行程条目，接地单独变化时沿用其原始版本。
     private SyncDataEntry<?> latest;
+    /** 下一次可以单独广播行程的载具物理刻。 */
+    private int nextTick;
+    /** 上次被推迟的行程仍需在到期时复查，即使本体没有新的变化。 */
+    private boolean pending;
 
     void reset() {
         low = Float.POSITIVE_INFINITY;
         high = Float.NEGATIVE_INFINITY;
         latest = null;
+        nextTick = 0;
+        pending = false;
     }
 
     void includeFull(List<SyncDataEntry<?>> entries) {
@@ -33,8 +39,8 @@ final class RVP_SuspensionDelta {
         }
     }
 
-    void filter(List<SyncDataEntry<?>> entries) {
-        if (entries.isEmpty()) return;
+    void filter(List<SyncDataEntry<?>> entries, int tick, boolean shared) {
+        if (entries.isEmpty() && !pending) return;
         int travel = -1, contact = -1;
         for (int i = 0; i < entries.size(); i++) {
             int field = entries.get(i).index();
@@ -42,14 +48,23 @@ final class RVP_SuspensionDelta {
             if (field == GROUNDED) contact = i;
         }
         if (travel >= 0) latest = entries.get(travel);
-        if (latest == null || (travel < 0 && contact < 0)) return;
+        if (latest == null || (travel < 0 && contact < 0 && !pending)) return;
         float value = (float) latest.value();
         // 每一位接收者都仍在误差范围内才可省略。只修改本次 packDirty 新建的列表。
         if (contact < 0 && Math.abs(value - low) < LIMIT && Math.abs(value - high) < LIMIT) {
-            entries.remove(travel);
+            if (travel >= 0) entries.remove(travel);
+            pending = false;
             return;
         }
-        if (travel < 0) entries.add(contact, latest);
+        // 仅合并纯行程。接地边沿、混合状态、首次广播保留当刻原值和版本。
+        if (shared && tick < nextTick && (entries.isEmpty() || entries.size() == 1 && travel == 0)) {
+            if (travel >= 0) entries.remove(travel);
+            pending = true;
+            return;
+        }
+        if (travel < 0) entries.add(contact < 0 ? entries.size() : contact, latest);
+        pending = false;
+        nextTick = tick + 3;
         low = high = value;
     }
 }
