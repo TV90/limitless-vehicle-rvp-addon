@@ -21,6 +21,11 @@ public final class RVP_ClientActionsAccess {
 
     private RVP_ClientActionsAccess() {}
 
+    /** 仅由物理客户端处理登录能力协商。 */
+    public static void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {
+        INSTANCE.driveWelcome(connection, offer);
+    }
+
     /** 主连接转交本次驾驶授权，客户端复核实际连接。 */
     public static void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
         INSTANCE.driveOffer(connection, offer);

@@ -12,7 +12,10 @@ public interface RVP_IClientActions {
     default void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {}
     default boolean readyAtv(AbstractVehicle vehicle) { return false; }
 
-    /** 专服不创建客户端测试端点。 */
+    /** 专服不创建客户端通路。 */
+    default void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {}
+
+    /** 接收本次驾驶授权。 */
     default void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {}
 
     /** 仅对当前连接和当前驾驶会话生效。 */

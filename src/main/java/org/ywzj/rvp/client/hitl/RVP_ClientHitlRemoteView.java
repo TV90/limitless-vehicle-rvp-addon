@@ -233,7 +233,8 @@ public final class RVP_ClientHitlRemoteView {
         terrainWasRemote = true;
     }
 
-    private static LevelChunk nativeChunk(ClientLevel level, int x, int z) {
+    /** 仅查身体视距已安装的真实地形，不让远程附加槽位替代自车观察就绪。 */
+    public static LevelChunk nativeChunk(ClientLevel level, int x, int z) {
         boolean before = NATIVE_LOOKUP.get();
         NATIVE_LOOKUP.set(true);
         try {

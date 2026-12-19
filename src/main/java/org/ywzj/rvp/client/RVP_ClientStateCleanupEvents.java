@@ -46,6 +46,8 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_OpticalConfidenceRuntime.setClient(RVP_OpticalConfidenceFormula.DEFAULT);
         // 只有退出连接时才允许从较低的版本重新接收。
         RVP_ClientIff.disconnect();
+        // 只有物理断线才销毁玩家级 UDP 通路。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.disconnect();
         clearClientLevelCaches();
         // 断线/退出世界：单人模式与集成服务端同 JVM，一并清掉共享运行期侧表。
         RVP_StateCleanupEvents.clearAll();

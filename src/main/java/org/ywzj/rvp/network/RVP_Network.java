@@ -6,6 +6,7 @@ import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.drive.RVP_DriveServer;
+import org.ywzj.rvp.drive.RVP_DriveLink;
 import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.countermeasure.network.C2SFireCountermeasure;
 import org.ywzj.rvp.countermeasure.network.S2CCountermeasureHudSync;
@@ -63,7 +64,8 @@ public class RVP_Network {
     /** 协议 72 新增 APS 总开关请求与状态同步（本体雷达键联动 APS、反辐射 HUD 识别 APS 辐射源）。 */
     /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
     /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
-    private static final String PROTOCOL = "74";
+    /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
+    private static final String PROTOCOL = "75";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -584,8 +586,23 @@ public class RVP_Network {
                 .consumerMainThread(org.ywzj.rvp.network.visual.S2CNapalmArea::handle).add();
         // 只在原有登录连接上签发驾驶授权。TCP 和 UDP 在服务器同一刻择新处理。
         CHANNEL.messageBuilder(RVP_DriveServer.Offer.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((m,b) -> { b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeLong(m.stamp()); b.writeBytes(m.key()); })
-                .decoder(b -> new RVP_DriveServer.Offer(b.readUUID(), b.readUnsignedShort(), b.readLong(), readDriveBytes(b, 32)))
+                .encoder((m,b) -> {
+                    b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeLong(m.stamp());
+                    var a = m.binding();
+                    b.writeBoolean(a != null);
+                    if (a != null) {
+                        b.writeLong(a.link()); b.writeResourceLocation(a.dimension());
+                        b.writeInt(a.entity()).writeByte(a.seat()).writeLong(a.driving()).writeLong(a.tracking())
+                                .writeLong(a.motion()).writeLong(a.baseline());
+                    }
+                    b.writeBytes(m.key());
+                })
+                .decoder(b -> {
+                    var vehicle = b.readUUID(); int port = b.readUnsignedShort(); long stamp = b.readLong();
+                    var binding = b.readBoolean() ? new RVP_DriveLink.Binding(b.readLong(), b.readResourceLocation(),
+                            vehicle, b.readInt(), b.readUnsignedByte(), b.readLong(), b.readLong(), b.readLong(), b.readLong()) : null;
+                    return new RVP_DriveServer.Offer(vehicle, port, stamp, readDriveBytes(b, 32), binding);
+                })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveOffer(c.get().getNetworkManager(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveServer.Tcp.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((m,b) -> b.writeBytes(m.bytes()))
@@ -616,6 +633,26 @@ public class RVP_Network {
                 .decoder(S2CUavJamSync::decode)
                 .consumerMainThread(S2CUavJamSync::handle)
                 .add();
+        // 登录能力和实体就绪均须由同一条可靠连接确认。
+        CHANNEL.messageBuilder(RVP_DriveLink.Welcome.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((m,b) -> {
+                    b.writeLong(m.id()); b.writeUUID(m.player()); b.writeUtf(m.host(), 64);
+                    b.writeShort(m.port()).writeBytes(m.keys());
+                })
+                .decoder(b -> new RVP_DriveLink.Welcome(b.readLong(), b.readUUID(), b.readUtf(64),
+                        b.readUnsignedShort(), readDriveBytes(b, 32)))
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveWelcome(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveLink.Confirm.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeLong(m.link()).writeByte(m.signal().ordinal()).writeLong(m.driving())
+                        .writeLong(m.tracking()).writeLong(m.motion()))
+                .decoder(b -> {
+                    if (b.readableBytes() != 33) throw new io.netty.handler.codec.DecoderException("Invalid drive confirmation");
+                    long link = b.readLong();
+                    int signal = b.readUnsignedByte();
+                    if (signal >= RVP_DriveLink.Signal.values().length) throw new io.netty.handler.codec.DecoderException("Invalid drive signal");
+                    return new RVP_DriveLink.Confirm(link, RVP_DriveLink.Signal.values()[signal], b.readLong(), b.readLong(), b.readLong());
+                })
+                .consumerMainThread((m,c) -> RVP_DriveLink.confirm(c.get(), m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

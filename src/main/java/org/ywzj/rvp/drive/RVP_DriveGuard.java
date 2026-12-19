@@ -30,6 +30,18 @@ public final class RVP_DriveGuard {
     /** 超时只触发一次。本体继续计算惯性、油门、总距及姿态阻尼。 */
     public boolean tick(AbstractVehicle vehicle, long nowNanos) {
         if (!expire(nowNanos)) return false;
+        neutralize(vehicle);
+        return true;
+    }
+
+    /** 仅对仍由本次授权控制的手动输入回中，不能清除其他驾驶来源。 */
+    void release(AbstractVehicle vehicle) {
+        if (!armed) return;
+        armed = false;
+        neutralize(vehicle);
+    }
+
+    private void neutralize(AbstractVehicle vehicle) {
         var input = vehicle.controlUnit;
         // 本体 reset 还会取消手动定挡。菜单停发连续输入时只释放按键。
         input.forward = input.backward = input.left = input.right = false;
@@ -45,6 +57,5 @@ public final class RVP_DriveGuard {
             plane.setYawInput(0);
             plane.setRollInput(0);
         }
-        return true;
     }
 }

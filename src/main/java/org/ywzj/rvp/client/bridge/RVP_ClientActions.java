@@ -34,6 +34,11 @@ public final class RVP_ClientActions implements RVP_IClientActions {
         return org.ywzj.rvp.client.state.RVP_ClientAtv.readyOrOpen(vehicle);
     }
 
+    @Override public void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {
+        // 邀请只交给当前游戏连接。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.welcome(connection, offer);
+    }
+
     @Override public void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
         // 将专服邀请交给本机驾驶试验。
         org.ywzj.rvp.client.drive.RVP_DriveClient.offer(connection, offer);

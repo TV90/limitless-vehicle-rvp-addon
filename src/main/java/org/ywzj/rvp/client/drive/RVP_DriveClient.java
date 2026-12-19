@@ -13,6 +13,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.drive.RVP_DriveServer;
+import org.ywzj.rvp.drive.RVP_DriveLink;
 import org.ywzj.rvp.drive.RVP_DriveClock;
 import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.network.RVP_Network;
@@ -36,6 +37,12 @@ public final class RVP_DriveClient {
     private static boolean udp;
     /** 当前物理登录和驾驶关系，离座撤销。 */
     private static RVP_DriveClient active;
+    /** 与登录相连，不随维度或驾驶权更替重开端口。 */
+    private static RVP_DriveClientLink link;
+    /** 本车单独签发的驾驶和观察关系，旧试验不签发此关系。 */
+    private final RVP_DriveLink.Binding binding;
+    /** 客户端确认的真实对象。禁止同 ID 重用复活旧观察资格。 */
+    private AbstractVehicle observed;
     /** 试验签发所在的 TCP 连接。 */
     private final Connection main;
     /** 授权只适用于本车。 */
@@ -59,6 +66,7 @@ public final class RVP_DriveClient {
 
     private RVP_DriveClient(Connection connection, InetSocketAddress peer, RVP_DriveServer.Offer offer) {
         main = connection;
+        binding = offer.binding();
         vehicle = offer.vehicle();
         endpoint = offer.port() == 0 ? null : new InetSocketAddress(peer.getAddress(), offer.port());
         // 以当前主连接签发的专服时间为准，跨机器时不依赖两台主机的系统时间一致。
@@ -66,15 +74,30 @@ public final class RVP_DriveClient {
         wire = new RVP_DriveWire(offer.key());
     }
 
+    public static void welcome(Connection connection, RVP_DriveLink.Welcome offer) {
+        var mc = Minecraft.getInstance();
+        if (mc.getConnection() == null || mc.getConnection().getConnection() != connection
+                || mc.player == null || !mc.player.getUUID().equals(offer.player()) || offer.id() == 0
+                || !(connection.getRemoteAddress() instanceof InetSocketAddress peer) || peer.getAddress() == null
+                || (RVP_DriveLink.LOCAL ? !peer.getAddress().isLoopbackAddress() : !connection.isEncrypted())) return;
+        if (link != null && link.main == connection && link.wire.id == offer.id()) return;
+        disconnect();
+        link = new RVP_DriveClientLink(connection, peer, offer);
+    }
+
     public static void offer(Connection connection, RVP_DriveServer.Offer offer) {
-        if (!RVP_DriveServer.ENABLED || Minecraft.getInstance().getConnection() == null
+        if (Minecraft.getInstance().getConnection() == null
                 || Minecraft.getInstance().getConnection().getConnection() != connection
                 || !(connection.getRemoteAddress() instanceof InetSocketAddress address)
                 || address.getAddress() == null) return;
+        var grant = offer.binding();
+        if (grant != null && (link == null || link.main != connection || link.wire.id != grant.link()
+                || grant.driving() <= 0 || grant.tracking() <= 0 || grant.motion() <= 0 || grant.seat() != 0
+                || offer.port() != 0 || offer.stamp() <= 0)) return;
         if (active != null) active.close();
         active = null;
         // 校验两端模式、主连接和可选数据报端口，未达成一致时不接管本体输入。
-        if (!RVP_DriveServer.MODE.accepts(address.getAddress().isLoopbackAddress(), connection.isEncrypted(),
+        if (grant == null && !RVP_DriveServer.MODE.accepts(address.getAddress().isLoopbackAddress(), connection.isEncrypted(),
                 RVP_DriveServer.PORT, offer.port(), offer.stamp())) return;
         active = new RVP_DriveClient(connection, address, offer);
     }
@@ -88,9 +111,58 @@ public final class RVP_DriveClient {
 
     public static void clear() {
         view.clear();
+        if (active != null && active.observed != null && link != null && link.main == active.main
+                && active.main.isConnected() && Minecraft.getInstance().getConnection() != null
+                && Minecraft.getInstance().getConnection().getConnection() == active.main) {
+            // 若实体在客户端单独丢失，老授权不能一直拦住本体可靠输入。
+            var b = active.binding;
+            RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(b.link(), RVP_DriveLink.Signal.LOST,
+                    b.driving(), b.tracking(), b.motion()));
+        }
         if (active != null) active.close();
         active = null;
         udp = false;
+    }
+
+    public static void disconnect() {
+        clear();
+        if (link != null) {
+            link.close();
+            link = null;
+            LogUtils.getLogger().info("RVP_LINK event=closed");
+        }
+    }
+
+    @SubscribeEvent
+    public static void linkTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || link == null) return;
+        var game = Minecraft.getInstance();
+        if (!link.main.isConnected() || game.getConnection() == null || game.getConnection().getConnection() != link.main) {
+            disconnect();
+            return;
+        }
+        link.tick();
+        if (active == null || active.binding == null) return;
+        var b = active.binding;
+        var player = game.player;
+        if (player == null || !player.isAlive() || player.isSpectator() || game.level == null
+                || !(player.getVehicle() instanceof AbstractVehicle car) || !b.matches(car)
+                || car.level() != game.level || game.level.getEntity(b.entity()) != car || !car.isAlive()
+                || car.isDestroyed() || car.getDriver() != player) {
+            if (active.observed != null) clear();
+            return;
+        }
+        if (active.observed != null) {
+            if (active.observed != car) clear();
+            return;
+        }
+        var pos = car.chunkPosition();
+        // 地形仅查询已装入的区块，不触发加载或创建代理实体。
+        if (org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level, pos.x, pos.z) == null) return;
+        active.observed = car;
+        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(b.link(), RVP_DriveLink.Signal.BOUND,
+                b.driving(), b.tracking(), b.motion()));
+        LogUtils.getLogger().info("RVP_LINK event=bound entity={} generation={} source=tcp", b.entity(), b.driving());
     }
 
     public static void selectUdp(boolean value) {
@@ -173,6 +245,8 @@ public final class RVP_DriveClient {
     public static boolean send(AbstractVehicle vehicle, ControlUnit input) {
         var client = Minecraft.getInstance().getConnection();
         if (active == null || client == null || client.getConnection() != active.main
+                || active.binding != null && (active.observed != vehicle || !active.binding.matches(vehicle)
+                    || vehicle.getDriver() != Minecraft.getInstance().player)
                 || !active.vehicle.equals(vehicle.getUUID())) return false;
         int flags = (input.forward ? 1 : 0) | (input.backward ? 2 : 0)
                 | (input.left ? 4 : 0) | (input.right ? 8 : 0)

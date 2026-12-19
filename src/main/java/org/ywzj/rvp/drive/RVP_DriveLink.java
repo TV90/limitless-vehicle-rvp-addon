@@ -1,0 +1,283 @@
+package org.ywzj.rvp.drive;
+
+import com.google.common.net.InetAddresses;
+import com.mojang.logging.LogUtils;
+import net.minecraft.network.Connection;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.PacketDistributor;
+import org.slf4j.Logger;
+import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+
+import javax.crypto.AEADBadTagException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
+
+/** 专服主线程拥有的玩家通路。3A 只验证端点，驾驶输入和运动仍通过 TCP。 */
+public final class RVP_DriveLink {
+    /** 纯 TCP、历史隔离对照与正式通路互斥，不同时开两个端口。 */
+    static final boolean ENABLED = Boolean.getBoolean("rvp.driveUdp")
+            && !Boolean.getBoolean("rvp.driveTcp") && !Boolean.getBoolean("rvp.driveTest");
+    /** 仅限显式指定的离线回环测试，不能单凭 frpc 来源为本机放宽要求。 */
+    public static final boolean LOCAL = Boolean.getBoolean("rvp.driveLocalQA");
+    /** 从最后一次通过认证的往返计时，独立于驾驶输入超时。 */
+    public static final long TIMEOUT = 1_500_000_000L;
+    /** 每名玩家只占一个路由，重生不改变物理连接身份。 */
+    private static final Map<Connection, RVP_DriveLink> LINKS = new IdentityHashMap<>();
+    /** 先做常数时间查找，再由该连接的身份密钥验证。 */
+    private static final Map<Long, RVP_DriveLink> ROUTES = new HashMap<>();
+    /** 每次登录产生新的通路密钥和挑战值。 */
+    private static final SecureRandom RANDOM = new SecureRandom();
+    /** 只记录状态，不输出分派号、挑战值和密钥。 */
+    private static final Logger LOG = LogUtils.getLogger();
+    /** 读取时多留一字节，截断超长报文也不能通过长度校验。 */
+    private static final ByteBuffer READ = ByteBuffer.allocate(RVP_DriveDatagram.SIZE + 1);
+    /** 仅属于当前专服。 */
+    private static DatagramChannel channel;
+    /** 空字符串表示客户端所连接的游戏地址。 */
+    private static String publicHost;
+    /** 零表示客户端实际连接的游戏端口，允许内外两段端口不同。 */
+    private static int publicPort;
+
+    /** 可靠连接。 */
+    private final Connection main;
+    /** 登录玩家，重生替换玩家对象时继续核对。 */
+    private final UUID playerId;
+    /** 登录级认证和防重放状态，换车绝不重置。 */
+    private final RVP_DriveDatagram wire;
+    /** 已在原连接确认能力，允许签发驾驶凭证。 */
+    private boolean confirmed;
+    /** 客户端接受公布目标后才能接收该会话的数据报。 */
+    private boolean enabled;
+    /** 同一玩家每次签发的身份独立，序号不从数据报序号推导。 */
+    private long serial;
+    /** 已验证的回程地址。 */
+    private SocketAddress peer;
+    /** 最后一次有效上行的单调时刻。 */
+    private long lastUp;
+    /** 待验证端点、一次性挑战和有效期起点。 */
+    private SocketAddress candidate;
+    private long challenge, challengedAt;
+    /** 控制帧只处理最新进度，不能用迟到的心跳回滚地址。 */
+    private long lastControl;
+    /** 同一分派号的单刻验签预算。 */
+    private int attempts;
+
+    /** 主连接私发，端口为零时按实际 TCP 目的端口探测。 */
+    public record Welcome(long id, UUID player, String host, int port, byte[] keys) {}
+    /** 首次确认使用全零关系，观察就绪必须原样匹配当前签发的三种独立身份。 */
+    public record Confirm(long link, Signal signal, long driving, long tracking, long motion) {}
+    /** 前两种只确认登录能力，后两种仅作用于精确匹配的自车关系。 */
+    public enum Signal { TCP, UDP, BOUND, LOST }
+    /** 当前仅签发自车驾驶席，运动来源固定为可靠 TCP，基准为签发时服务端物理刻。 */
+    public record Binding(long link, ResourceLocation dimension, UUID vehicle, int entity, int seat,
+                          long driving, long tracking, long motion, long baseline) {
+        public boolean matches(Confirm reply) {
+            return link == reply.link && driving == reply.driving && tracking == reply.tracking && motion == reply.motion;
+        }
+
+        public boolean matches(AbstractVehicle car) {
+            return car.getId() == entity && vehicle.equals(car.getUUID())
+                    && dimension.equals(car.level().dimension().location()) && seat == 0;
+        }
+    }
+
+    static void start(MinecraftServer server) {
+        try {
+            if (!LOCAL && !server.usesAuthentication()) {
+                LOG.warn("RVP_LINK event=fallback reason=offline_server");
+                return;
+            }
+            String bind = System.getProperty("rvp.driveBind", LOCAL ? "127.0.0.1" : server.getLocalIp());
+            InetAddress address = bind.isBlank() ? null : InetAddresses.forString(bind);
+            int port = Integer.parseInt(System.getProperty("rvp.drivePort", Integer.toString(server.getPort())));
+            publicHost = System.getProperty("rvp.drivePublicHost", "");
+            publicPort = Integer.parseInt(System.getProperty("rvp.drivePublicPort", "0"));
+            if (port < 0 || port > 65535 || publicPort < 0 || publicPort > 65535 || port == 0 && !LOCAL
+                    || LOCAL && (address == null || !address.isLoopbackAddress())
+                    || address != null && address.isMulticastAddress()
+                    || !publicHost.isEmpty() && !validTarget(InetAddresses.forString(publicHost), LOCAL))
+                throw new IllegalArgumentException("invalid drive endpoint");
+            channel = DatagramChannel.open();
+            channel.configureBlocking(false);
+            channel.bind(new InetSocketAddress(address, port));
+            int bound = ((InetSocketAddress) channel.getLocalAddress()).getPort();
+            if (LOCAL && port == 0 && publicPort == 0) publicPort = bound;
+            LOG.info("RVP_LINK event=listening localPort={} publicPort={} localQA={}", bound, publicPort, LOCAL);
+        } catch (IOException | IllegalArgumentException | SecurityException e) {
+            stop();
+            LOG.warn("RVP_LINK event=fallback reason=configuration_or_bind type={}", e.getClass().getSimpleName());
+        }
+    }
+
+    public static boolean validTarget(InetAddress target, boolean local) {
+        return !target.isMulticastAddress() && !target.isAnyLocalAddress() && !target.isLinkLocalAddress()
+                && (local ? target.isLoopbackAddress() : !target.isLoopbackAddress() && !target.isSiteLocalAddress());
+    }
+
+    private RVP_DriveLink(ServerPlayer player) {
+        main = player.connection.connection;
+        playerId = player.getUUID();
+        long id;
+        do { id = RANDOM.nextLong(); } while (id == 0 || ROUTES.containsKey(id));
+        byte[] keys = new byte[32];
+        RANDOM.nextBytes(keys);
+        wire = new RVP_DriveDatagram(id, keys, true);
+        ROUTES.put(id, this);
+        // 只向该登录连接签发通路，步兵阶段也可提前验证地址。
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new Welcome(id, playerId, publicHost, publicPort, keys));
+        LOG.info("RVP_LINK event=offer");
+    }
+
+    static RVP_DriveLink forPlayer(ServerPlayer player) {
+        var main = player.connection.connection;
+        if (!main.isConnected() || player.connection.player != player) return null;
+        if (channel == null) {
+            var previous = LINKS.get(main);
+            return previous != null && previous.confirmed && previous.playerId.equals(player.getUUID()) ? previous : null;
+        }
+        if (LOCAL ? !(main.getRemoteAddress() instanceof InetSocketAddress a && a.getAddress() != null && a.getAddress().isLoopbackAddress())
+                : !main.isEncrypted() || !player.server.usesAuthentication()) return null;
+        var link = LINKS.computeIfAbsent(main, ignored -> new RVP_DriveLink(player));
+        if (!link.playerId.equals(player.getUUID()) || link.wire.expiring()) {
+            close(main);
+            return null;
+        }
+        return link.confirmed ? link : null;
+    }
+
+    public static void confirm(NetworkEvent.Context context, Confirm reply) {
+        var sender = context.getSender();
+        var link = LINKS.get(context.getNetworkManager());
+        if (link == null || sender == null || sender.connection.connection != link.main
+                || sender.connection.player != sender || !link.playerId.equals(sender.getUUID())
+                || reply.link != link.wire.id || !link.main.isConnected()) return;
+        if (!link.confirmed && reply.driving == 0 && reply.tracking == 0 && reply.motion == 0
+                && (reply.signal == Signal.TCP || reply.signal == Signal.UDP)) {
+            link.confirmed = true;
+            link.enabled = reply.signal == Signal.UDP;
+            LOG.info("RVP_LINK event=confirmed udp={}", link.enabled);
+        } else if (link.confirmed && reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
+            // 观察回执不能提升驾驶权限或改变通路。
+            RVP_DriveServer.bound(sender, reply);
+        }
+    }
+
+    Binding grant(AbstractVehicle car) {
+        return new Binding(wire.id, car.level().dimension().location(), car.getUUID(), car.getId(),
+                0, ++serial, ++serial, ++serial, car.tickCount);
+    }
+
+    static void tick() {
+        for (var it = LINKS.values().iterator(); it.hasNext();) {
+            var link = it.next();
+            if (!link.main.isConnected()) {
+                it.remove();
+                ROUTES.remove(link.wire.id);
+                LOG.info("RVP_LINK event=closed");
+            }
+        }
+        if (channel == null) return;
+        long now = System.nanoTime();
+        for (var link : LINKS.values()) {
+            link.attempts = 0;
+            if (link.peer != null && now - link.lastUp >= TIMEOUT) {
+                link.peer = null;
+                LOG.info("RVP_LINK event=timeout direction=up fallback=tcp");
+            }
+        }
+        try {
+            // 未知分派号不分配会话。主线程每刻最多 128 个包、每连接至多 8 次认证。
+            for (int i = 0; i < 128; i++) {
+                READ.clear();
+                var from = channel.receive(READ);
+                if (from == null) break;
+                if (READ.position() != RVP_DriveDatagram.SIZE) continue;
+                var link = ROUTES.get(READ.getLong(0));
+                if (link == null) {
+                    if (i == 0 && LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_unknown");
+                    continue;
+                }
+                if (link.enabled && link.main.isConnected() && ++link.attempts <= 8
+                        && (!LOCAL || ((InetSocketAddress) from).getAddress().isLoopbackAddress()))
+                    link.receive(from, now);
+            }
+        } catch (IOException e) {
+            LOG.warn("RVP_LINK event=fallback reason=socket");
+            // 数据报监听损坏时保留已确认的 TCP 关系与连续输入序号。
+            closeChannel();
+        }
+    }
+
+    private void receive(SocketAddress from, long now) {
+        try {
+            var frame = wire.open(READ.flip());
+            if (frame == null || frame.sequence() <= lastControl) {
+                if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_replay");
+                return;
+            }
+            lastControl = frame.sequence();
+            if (frame.kind() == Kind.PING && !from.equals(peer)) {
+                if (!from.equals(candidate) || now - challengedAt >= TIMEOUT) {
+                    candidate = from;
+                    challengedAt = now;
+                    challenge = RANDOM.nextLong();
+                    LOG.info("RVP_LINK event=revalidate");
+                }
+                channel.send(wire.seal(Kind.CHALLENGE, challenge), from);
+                return;
+            }
+            if (frame.kind() == Kind.PROOF) {
+                if (!from.equals(candidate) || now - challengedAt >= TIMEOUT || frame.value() != challenge) return;
+                peer = candidate;
+                candidate = null;
+                LOG.info("RVP_LINK event=ready direction=up");
+            }
+            lastUp = now;
+            channel.send(wire.seal(Kind.READY, frame.sequence()), peer);
+        } catch (AEADBadTagException bad) {
+            if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_auth");
+        } catch (IOException | GeneralSecurityException e) {
+            // 单个不可达回程不影响共用同一端口的其他玩家。
+            peer = null;
+            LOG.debug("RVP_LINK event=fallback reason=datagram");
+        }
+    }
+
+    static void close(Connection main) {
+        var link = LINKS.remove(main);
+        if (link != null) {
+            ROUTES.remove(link.wire.id);
+            LOG.info("RVP_LINK event=closed");
+        }
+    }
+
+    private static void closeChannel() {
+        if (channel != null) {
+            try { channel.close(); } catch (IOException ignored) {}
+            channel = null;
+        }
+    }
+
+    static void stop() {
+        closeChannel();
+        LINKS.clear();
+        ROUTES.clear();
+    }
+}

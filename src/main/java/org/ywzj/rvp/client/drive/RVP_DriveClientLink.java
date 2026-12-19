@@ -1,0 +1,126 @@
+package org.ywzj.rvp.client.drive;
+
+import com.google.common.net.InetAddresses;
+import com.mojang.logging.LogUtils;
+import net.minecraft.network.Connection;
+import org.ywzj.rvp.drive.RVP_DriveDatagram;
+import org.ywzj.rvp.drive.RVP_DriveLink;
+import org.ywzj.rvp.network.RVP_Network;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.security.GeneralSecurityException;
+import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
+
+/** 与本次登录同寿命，换车和切换世界只撤销车的绑定。 */
+final class RVP_DriveClientLink {
+    /** 物理主连接。 */
+    final Connection main;
+    /** 双向认证器与登录级进度。 */
+    final RVP_DriveDatagram wire;
+    /** 经客户端策略校验的唯一目的地址。 */
+    private final InetSocketAddress target;
+    /** 固定长度，拒绝截断的超长报文。 */
+    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveDatagram.SIZE + 1);
+    /** 套接字失败后可重新打开，认证序号不重置。 */
+    private DatagramChannel socket;
+    /** 最近一次已证实的回程进度，独立于上行。 */
+    private long lastDown;
+    /** 探测节奏使用本机单调时钟。 */
+    private long nextPing, started;
+    /** 最近的挑战回复和下行控制序号，过期回执不得重新激活。 */
+    private long confirmedThrough, lastControl;
+    /** 当前是否有双向进度，以及是否已对本轮故障报过警。 */
+    private boolean ready, reported;
+
+    RVP_DriveClientLink(Connection main, InetSocketAddress tcp, RVP_DriveLink.Welcome offer) {
+        this.main = main;
+        wire = new RVP_DriveDatagram(offer.id(), offer.keys(), false);
+        target = target(tcp, offer);
+        nextPing = started = System.nanoTime();
+        // 只通过原登录 TCP 确认能力。强制 TCP 也能接收可靠驾驶授权。
+        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(wire.id,
+                target != null ? RVP_DriveLink.Signal.UDP : RVP_DriveLink.Signal.TCP, 0, 0, 0));
+        if (target == null) LogUtils.getLogger().info("RVP_LINK event=fallback reason=client_policy");
+    }
+
+    private static InetSocketAddress target(InetSocketAddress tcp, RVP_DriveLink.Welcome offer) {
+        if (Boolean.getBoolean("rvp.driveTcp") || Boolean.getBoolean("rvp.driveTest")) return null;
+        var address = tcp.getAddress();
+        if (!offer.host().isEmpty()) {
+            // 不为服务器指定的目标解析域名。跨地址映射须由本机显式批准该 IP。
+            if (!InetAddresses.isInetAddress(offer.host())) return null;
+            var other = InetAddresses.forString(offer.host());
+            if (!other.equals(address) && !offer.host().equals(System.getProperty("rvp.driveAllowedHost"))) return null;
+            address = other;
+        }
+        if (!RVP_DriveLink.validTarget(address, RVP_DriveLink.LOCAL)) return null;
+        return new InetSocketAddress(address, offer.port() == 0 ? tcp.getPort() : offer.port());
+    }
+
+    void tick() {
+        if (target == null || wire.expiring()) return;
+        long now = System.nanoTime();
+        try {
+            if (!reported && now - (ready ? lastDown : started) >= RVP_DriveLink.TIMEOUT) {
+                ready = false;
+                reported = true;
+                confirmedThrough = wire.sent();
+                LogUtils.getLogger().info("RVP_LINK event=timeout direction=down fallback=tcp");
+            }
+            if (socket != null) {
+                for (int n = 0; n < 8; n++) {
+                    read.clear();
+                    if (socket.read(read) <= 0) break;
+                    if (read.position() != RVP_DriveDatagram.SIZE) continue;
+                    RVP_DriveDatagram.Frame frame;
+                    try { frame = wire.open(read.flip()); }
+                    catch (javax.crypto.AEADBadTagException invalid) { continue; }
+                    if (frame == null || frame.sequence() <= lastControl) continue;
+                    lastControl = frame.sequence();
+                    if (frame.kind() == Kind.CHALLENGE) {
+                        if (ready) started = now;
+                        ready = false;
+                        confirmedThrough = wire.sent();
+                        send(Kind.PROOF, frame.value());
+                    } else if (frame.value() > confirmedThrough && frame.value() <= wire.sent()) {
+                        if (!ready) LogUtils.getLogger().info("RVP_LINK event=ready direction=down");
+                        ready = true;
+                        reported = false;
+                        lastDown = now;
+                        confirmedThrough = frame.value();
+                    }
+                }
+            }
+            if (now >= nextPing) {
+                if (socket == null) {
+                    socket = DatagramChannel.open();
+                    socket.configureBlocking(false);
+                    socket.connect(target);
+                }
+                send(Kind.PING, 0);
+                nextPing = now + (reported ? 1_000_000_000L : 500_000_000L);
+            }
+        } catch (IOException | GeneralSecurityException | SecurityException failure) {
+            if (!reported) LogUtils.getLogger().info("RVP_LINK event=fallback reason=socket");
+            close();
+            reported = true;
+            nextPing = now + 1_000_000_000L;
+        }
+    }
+
+    private void send(Kind type, long value) throws GeneralSecurityException, IOException {
+        socket.write(wire.seal(type, value));
+    }
+
+    void close() {
+        ready = false;
+        confirmedThrough = wire.sent();
+        if (socket != null) {
+            try { socket.close(); } catch (IOException ignored) {}
+            socket = null;
+        }
+    }
+}
