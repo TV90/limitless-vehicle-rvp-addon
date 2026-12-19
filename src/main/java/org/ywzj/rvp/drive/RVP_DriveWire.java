@@ -54,24 +54,35 @@ public final class RVP_DriveWire {
 
     /** 连续按键位、俯仰及偏航均对应本体同一次采样。 */
     public record Input(long sequence, long sentMs, int flags, float pitch, float yaw) {
+        /** 两路使用同一份采样格式和同一序号上界。 */
+        ByteBuffer write(ByteBuffer out) {
+            return out.putLong(sequence).putLong(sentMs).putShort((short)flags).putFloat(pitch).putFloat(yaw);
+        }
+
+        static Input read(ByteBuffer in) {
+            return new Input(in.getLong(), in.getLong(), Short.toUnsignedInt(in.getShort()), in.getFloat(), in.getFloat());
+        }
+
+        boolean valid(long last, long nowMs) {
+            return sequence > last && fresh(nowMs) && flags >= 0 && flags < (1 << 14)
+                    && Float.isFinite(pitch) && Float.isFinite(yaw);
+        }
+
         public boolean fresh(long nowMs) {
             return sentMs > 0 && sentMs <= nowMs && nowMs - sentMs < RVP_DriveGuard.TIMEOUT_MS;
         }
     }
 
     public byte[] encode(Input input) {
-        return sign(ByteBuffer.allocate(BYTES).putLong(session).putLong(input.sequence).putLong(input.sentMs)
-                .putShort((short) input.flags).putFloat(input.pitch).putFloat(input.yaw));
+        return sign(input.write(ByteBuffer.allocate(BYTES).putLong(session)));
     }
 
     public Input read(byte[] bytes, long last, long nowMs) {
         if (bytes.length != BYTES || !valid(bytes)) return null;
         ByteBuffer data = ByteBuffer.wrap(bytes);
         if (data.getLong() != session) return null;
-        Input input = new Input(data.getLong(), data.getLong(), Short.toUnsignedInt(data.getShort()),
-                data.getFloat(), data.getFloat());
-        return input.sequence > last && input.fresh(nowMs) && input.flags < (1 << 14)
-                && Float.isFinite(input.pitch) && Float.isFinite(input.yaw) ? input : null;
+        var input = Input.read(data);
+        return input.valid(last, nowMs) ? input : null;
     }
 
     public byte[] ack(long sequence) {

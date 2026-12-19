@@ -29,6 +29,10 @@ final class RVP_MotionServer {
     private boolean requested, active;
     /** 首次正常发送影子帧前拒绝提前接管。 */
     private boolean shadow;
+    /** 最近一次确实写入运动数据报的输入进度。 */
+    private long echoed;
+
+    boolean carries(long input) { return echoed == input; }
     /** 需要可靠恢复的原因，优先于接管。 */
     private Reason recovery;
     /** 用于区分连续运动和超出相对位移范围的跳变。 */
@@ -65,6 +69,7 @@ final class RVP_MotionServer {
         sampled = car.tickCount;
         var sample = snapshot(car, input);
         if (recovery == null && sample.encodable() && link.sendMotion(sample)) {
+            echoed = input;
             if (!shadow) trace("shadow", sample, null);
             shadow = true;
             trace("tx", sample, null);

@@ -4,6 +4,8 @@ import com.google.common.net.InetAddresses;
 import com.mojang.logging.LogUtils;
 import net.minecraft.network.Connection;
 import org.ywzj.rvp.drive.RVP_DriveDatagram;
+import org.ywzj.rvp.drive.RVP_DriveAction;
+import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.drive.RVP_DriveLink;
 import org.ywzj.rvp.network.RVP_Network;
 
@@ -60,7 +62,28 @@ final class RVP_DriveClientLink {
         return new InetSocketAddress(address, offer.port() == 0 ? tcp.getPort() : offer.port());
     }
 
-    void tick(RVP_MotionClient motion) {
+    /** 只沿已验证地址发往当前登录专服。故障后至少需要一次新的往返证明。 */
+    boolean usable(long since) {
+        return ready && socket != null && !wire.expiring() && (since == 0 || lastDown > since);
+    }
+
+    boolean send(long driving, RVP_DriveWire.Input input) {
+        try {
+            return socket.write(wire.sealInput(driving, input)) == RVP_DriveDatagram.INPUT_SIZE;
+        } catch (IOException | GeneralSecurityException failure) {
+            return false;
+        }
+    }
+
+    boolean send(RVP_DriveAction action) {
+        try {
+            return socket.write(wire.sealAction(action)) == RVP_DriveDatagram.ACTION_SIZE;
+        } catch (IOException | GeneralSecurityException failure) {
+            return false;
+        }
+    }
+
+    void tick(RVP_DriveClient driver) {
         if (target == null || wire.expiring()) return;
         long now = System.nanoTime();
         try {
@@ -74,10 +97,17 @@ final class RVP_DriveClientLink {
                 for (int n = 0; n < 8; n++) {
                     read.clear();
                     if (socket.read(read) <= 0) break;
+                    if (read.position() == RVP_DriveDatagram.APPLIED_SIZE) {
+                        try {
+                            var ack = wire.openApplied(read.flip());
+                            if (driver != null && ack != null) driver.applied(ack.driving(), ack.sequence(), now);
+                        } catch (javax.crypto.AEADBadTagException invalid) { continue; }
+                        continue;
+                    }
                     if (read.position() == RVP_DriveDatagram.MOTION_SIZE) {
                         // 与通路控制共用认证窗口。没有可靠绑定时丢弃，不按数据报创建实体。
-                        if (motion != null) {
-                            try { motion.receive(wire.openMotion(read.flip()), now); }
+                        if (driver != null) {
+                            try { driver.motion(wire.openMotion(read.flip()), now); }
                             catch (javax.crypto.AEADBadTagException invalid) { continue; }
                         }
                         continue;

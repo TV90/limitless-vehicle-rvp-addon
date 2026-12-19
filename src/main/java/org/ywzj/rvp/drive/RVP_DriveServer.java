@@ -78,12 +78,18 @@ public final class RVP_DriveServer {
     private long lastSync;
     /** 持续按键中断时释放旧输入。 */
     private final RVP_DriveGuard guard = new RVP_DriveGuard();
-    /** 首个认证 TCP 输入所属的真实 Forge 上下文，仅用其向本体提供当前操作者。 */
+    /** 可靠绑定或首个认证 TCP 输入所属的 Forge 上下文，仅用其向本体提供当前操作者。 */
     private NetworkEvent.Context context;
     /** 两条路径共用的已接收序号上界。 */
     private long latest;
     /** 最后交给控制器的输入序号，不能用尚未执行的收包进度代替。 */
     private long applied;
+    /** 当前待提交采样是否来自正式 UDP。 */
+    private boolean datagram;
+    /** 同一次采纳最多确认一次。 */
+    private long acknowledged;
+    /** 末次单次操作的有符号结果，正为已交本体，负为过期拒绝。 */
+    private long actionResult;
     /** 仅在驾驶员确认观察就绪后建立。 */
     private RVP_MotionServer downlink;
     /** 每刻只提交最新采样。 */
@@ -95,8 +101,8 @@ public final class RVP_DriveServer {
 
     /** 端口 0 配合正时间戳签发纯 TCP 授权，两者同时为 0 撤销。密钥只在主连接下发。 */
     public record Offer(UUID vehicle, int port, long stamp, byte[] key, RVP_DriveLink.Binding binding) {}
-    /** 只校准当前驾驶会话，不重发密钥或重置序号。 */
-    public record Sync(long session, long stamp) {}
+    /** 校准当前驾驶会话，并可靠确认已处理的单次动作。 */
+    public record Sync(long session, long stamp, long action) {}
     /** 主连接试验包与 UDP 使用完全相同的字节格式。 */
     public record Tcp(byte[] bytes) {}
 
@@ -176,7 +182,7 @@ public final class RVP_DriveServer {
                 && (session.binding == null || session.bound) && session.collect(tcp.bytes(), null)) session.context = context;
     }
 
-    static void bound(ServerPlayer player, RVP_DriveLink.Confirm reply) {
+    static void bound(ServerPlayer player, RVP_DriveLink.Confirm reply, NetworkEvent.Context context) {
         var session = SESSIONS.get(player);
         if (session == null || session.binding == null || !session.binding.matches(reply)
                 || !session.current(player)) return;
@@ -190,6 +196,7 @@ public final class RVP_DriveServer {
         }
         if (session.bound) return;
         session.bound = true;
+        session.context = context;
         session.downlink = new RVP_MotionServer(session.link, session.binding);
         LOGGER.info("RVP_LINK event=bound entity={} generation={} source=tcp", session.vehicle.getId(), reply.driving());
     }
@@ -207,14 +214,66 @@ public final class RVP_DriveServer {
                 && (binding == null || binding.matches(vehicle) && !locked(vehicle));
     }
 
+    /** 数据报只引用当前连接已确认的授权，不能指定其他玩家、座位或实体。 */
+    private static RVP_DriveServer driver(ServerPlayer player, RVP_DriveLink link, long driving) {
+        var session = SESSIONS.get(player);
+        return session != null && session.bound && session.binding.uplink() && session.binding.driving() == driving
+                && (link == null || session.link == link) && session.current(player)
+                && session.vehicle.controlUnit.getOperator() == player ? session : null;
+    }
+
+    static void input(ServerPlayer player, RVP_DriveLink link, RVP_DriveDatagram.Command command) {
+        var session = driver(player, link, command.driving());
+        if (session == null) return;
+        // 与增强 TCP 共享采纳上界，迟到包不能覆盖新松键或延长断流计时。
+        if (command.input().valid(session.latest, session.nowMs())) session.queue(command.input(), null, true);
+        else if (TRACE) LOGGER.info("RVP_DRIVE reject seq={} latest={}", command.input().sequence(), session.latest);
+    }
+
+    public static void action(ServerPlayer player, RVP_DriveLink link, RVP_DriveAction action) {
+        var session = driver(player, link, action.driving());
+        if (session == null) return;
+        long now = session.nowMs();
+        long last = Math.abs(session.actionResult);
+        if (action.number() == last + 1) {
+            boolean valid = action.sentMs() <= now && now - action.sentMs() < RVP_DriveGuard.TIMEOUT_MS;
+            session.actionResult = valid ? action.number() : -action.number();
+            // 原处理器保留换挡、起落架手动接管及各车种原有校验。重复事件只重发结果。
+            if (valid) org.ywzj.vehicle.network.message.ClientVehicleAction.onClientMessageReceived(
+                    action.message(session.vehicle.getId()), () -> session.context);
+            if (TRACE) LOGGER.info("RVP_DRIVE action={} number={} result={} route={} entity={}",
+                    action.type(), action.number(), session.actionResult, link == null ? "tcp" : "udp", session.vehicle.getId());
+        } else if (action.number() != last) return;
+        else if (TRACE) LOGGER.info("RVP_DRIVE duplicate_action={} entity={}", last, session.vehicle.getId());
+        session.sync(player, now);
+    }
+
     private boolean collect(byte[] bytes, SocketAddress source) {
         // 乱序的两路输入共用序号，旧报文不能延长保护时间。
         var input = wire.read(bytes, latest, nowMs());
         if (input == null) return false;
+        queue(input, source, false);
+        return true;
+    }
+
+    private void queue(RVP_DriveWire.Input input, SocketAddress source, boolean udp) {
         pending = input;
         latest = input.sequence();
         reply = source;
-        return true;
+        datagram = udp;
+    }
+
+    private void sync(ServerPlayer player, long now) {
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Sync(wire.session, now, actionResult));
+        lastSync = now;
+    }
+
+    private void motionTick(ServerPlayer player) {
+        downlink.tick(player, vehicle, applied);
+        if (!route.equals("udp") || applied == acknowledged) return;
+        // 没有运动快照时当刻回执。跨刻合并会叠加两端轮询延迟，误触发断流。
+        if (!downlink.carries(applied)) link.applied(binding.driving(), applied);
+        acknowledged = applied;
     }
 
     private long nowMs() {
@@ -230,7 +289,7 @@ public final class RVP_DriveServer {
             // 物理计算和原版跟踪器的当刻更新均已完成。
             if (RVP_DriveLink.ENABLED) SESSIONS.forEach((player, session) -> {
                 if (session.downlink != null && session.current(player))
-                    session.downlink.tick(player, session.vehicle, session.applied);
+                    session.motionTick(player);
             });
             return;
         }
@@ -299,19 +358,18 @@ public final class RVP_DriveServer {
         long now = nowMs();
         if (lastSync != 0 && now - lastSync >= 1000) {
             // 即使首个授权赶上积压，也允许后续采样恢复，不要求重新上车。
-            RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Sync(wire.session, now));
-            lastSync = now;
+            sync(player, now);
         }
-        if (input != null && input.fresh(now) && context.getSender() == player
+        if (input != null && input.fresh(now) && context.getSender() == player && vehicle.controlUnit.getOperator() == player
                 && player.connection.connection == context.getNetworkManager()) {
             // 复用本体驾驶员、换挡及 RVP 自动飞行校验，不复制物理控制逻辑。
             ControlUnit.onClientMessageReceived(message(input), () -> context);
             if (!locked) applied = input.sequence();
             // 已在主路排队的时间必须计入超时，不能因旧消息刚到而再延长一个完整窗口。
             if (!locked) guard.accepted(System.nanoTime() - (now - input.sentMs()) * 1_000_000L);
-            route = reply == null ? "tcp" : "udp";
-            if (TRACE) LOGGER.info("RVP_DRIVE route={} seq={} sent={} applied={} flags={} locked={}",
-                    route, latest, input.sentMs(), now, input.flags(), locked);
+            route = datagram || reply != null ? "udp" : "tcp";
+            if (TRACE) LOGGER.info("RVP_DRIVE route={} seq={} sent={} applied={} flags={} locked={} entity={} generation={}",
+                    route, applied, input.sentMs(), now, input.flags(), locked, vehicle.getId(), binding == null ? 0 : binding.driving());
             if (reply != null && channel != null) {
                 try { channel.send(ByteBuffer.wrap(wire.ack(latest)), reply); }
                 catch (IOException e) {
@@ -320,7 +378,8 @@ public final class RVP_DriveServer {
                 }
             }
         } else if (!locked && guard.tick(vehicle, System.nanoTime())) {
-            if (TRACE) LOGGER.info("RVP_DRIVE timeout seq={} at={}", latest, now);
+            if (TRACE) LOGGER.info("RVP_DRIVE timeout seq={} at={} entity={} neutral={}", latest, now, vehicle.getId(),
+                    !vehicle.controlUnit.forward && !vehicle.controlUnit.backward && !vehicle.controlUnit.left && !vehicle.controlUnit.right);
         }
     }
 

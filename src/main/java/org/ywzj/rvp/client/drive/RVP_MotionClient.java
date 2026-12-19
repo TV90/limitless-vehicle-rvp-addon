@@ -64,7 +64,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         highest = (int)binding.baseline();
     }
 
-    private boolean current() {
+    boolean current() {
         var mc = Minecraft.getInstance();
         return !closed && main.isConnected() && mc.getConnection() != null && mc.getConnection().getConnection() == main
                 && mc.level == car.level() && mc.player != null && mc.player.isAlive() && !mc.player.isSpectator()
@@ -72,9 +72,9 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
                 && binding.matches(car) && mc.level.getEntity(binding.entity()) == car;
     }
 
-    void receive(RVP_DriveSnapshot sample, long now) {
+    boolean receive(RVP_DriveSnapshot sample, long now) {
         if (sample == null || waiting || sample.entity() != binding.entity() || sample.tracking() != binding.tracking()
-                || sample.motion() != motion || sample.tick() <= highest || !sample.fresh(clock.estimate(now)) || !current()) return;
+                || sample.motion() != motion || sample.tick() <= highest || !sample.fresh(clock.estimate(now)) || !current()) return false;
         if (progress == 0 || now - progress >= LOSS_NS) {
             since = now;
             if (!udp) trace("shadow", sample.tick(), "");
@@ -82,6 +82,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         highest = sample.tick();
         progress = now;
         pending = sample;
+        return true;
     }
 
     void tick(long now) {
@@ -198,9 +199,9 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
                 var delta = pos.subtract(codec.decode(0, 0, 0));
                 boolean sameCell = codec.encodeX(pos) == 0 && codec.encodeY(pos) == 0 && codec.encodeZ(pos) == 0;
                 codec.setBase(pos);
-                // TCP 可能比同刻 UDP 先处理。原点未跨量化格或周期到期时只校准解码器。
+                // 可靠校准可能先于最近几刻 UDP 被处理。仅在有效运动窗口内允许这个偏差。
                 boolean jump = Math.max(Math.abs(delta.x), Math.max(Math.abs(delta.y), Math.abs(delta.z))) >= 8;
-                if (jump || !sameCell && tcpGround == tp.isOnGround() && highest + 1L < calibration)
+                if (jump || !sameCell && tcpGround == tp.isOnGround() && highest + LOSS_NS / 50_000_000L < calibration)
                     recover(Signal.CORRECT);
                 else trace("calibrate", highest, " stationary=" + sameCell);
                 calibration = highest + (long)RVP_MotionRoute.CALIBRATION;

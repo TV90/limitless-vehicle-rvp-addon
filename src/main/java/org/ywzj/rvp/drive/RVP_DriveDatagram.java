@@ -12,8 +12,14 @@ public final class RVP_DriveDatagram {
     private static final int HEADER = 17;
     /** 8 字节挑战或回显，16 字节认证标签。 */
     public static final int SIZE = HEADER + 8 + 16;
-    /** 控制帧固定为类型 0～3，类型 4 仅允许服务端发送运动状态。 */
-    private static final int MOTION = 4;
+    /** 控制帧固定为类型 0～3。输入和单次操作只允许上行，运动和采纳回执只允许下行。 */
+    private static final int MOTION = 4, INPUT = 5, APPLIED = 6, ACTION = 7;
+    /** 同一登录下用驾驶代次区分换车。输入正文另含序号、时间、按键与两轴。 */
+    public static final int INPUT_SIZE = HEADER + 34 + 16;
+    /** 无可捎带的运动快照时单独确认驾驶代次及已采纳序号。 */
+    public static final int APPLIED_SIZE = HEADER + 16 + 16;
+    /** 单次操作与连续输入独立确认。 */
+    public static final int ACTION_SIZE = HEADER + RVP_DriveAction.BYTES + 16;
     /** 同一认证封装，固定长度，额外字节和截断均拒绝。 */
     public static final int MOTION_SIZE = HEADER + RVP_DriveSnapshot.BYTES + 16;
     /** 单个密钥到达保守上限前换新会话，绝不归零复用。 */
@@ -35,6 +41,8 @@ public final class RVP_DriveDatagram {
 
     public enum Kind { PING, PROOF, CHALLENGE, READY }
     public record Frame(Kind kind, long sequence, long value) {}
+    public record Command(long driving, RVP_DriveWire.Input input) {}
+    public record Applied(long driving, long sequence) {}
 
     public RVP_DriveDatagram(long id, byte[] keys, boolean server) {
         if (id == 0 || keys.length != 32) throw new IllegalArgumentException("drive link");
@@ -67,8 +75,24 @@ public final class RVP_DriveDatagram {
         return seal(MOTION, value.encode());
     }
 
+    public ByteBuffer sealInput(long driving, RVP_DriveWire.Input input) throws GeneralSecurityException {
+        return seal(INPUT, input.write(ByteBuffer.allocate(34).putLong(driving)).array());
+    }
+
+    public ByteBuffer sealAction(RVP_DriveAction action) throws GeneralSecurityException {
+        return seal(ACTION, action.encode());
+    }
+
+    ByteBuffer sealApplied(long driving, long sequence) throws GeneralSecurityException {
+        return seal(APPLIED, ByteBuffer.allocate(16).putLong(driving).putLong(sequence).array());
+    }
+
+    private static boolean down(int kind) {
+        return kind == 2 || kind == 3 || kind == MOTION || kind == APPLIED;
+    }
+
     private ByteBuffer seal(int kind, byte[] payload) throws GeneralSecurityException {
-        if (sent >= LIMIT || (kind >= 2) != server) throw new GeneralSecurityException("drive direction or sequence");
+        if (sent >= LIMIT || down(kind) != server) throw new GeneralSecurityException("drive direction or sequence");
         var out = ByteBuffer.allocate(HEADER + payload.length + 16).putLong(id).putLong(++sent).put((byte)kind);
         var c = cipher(Cipher.ENCRYPT_MODE, tx, server, sent);
         c.updateAAD(out.array(), 0, HEADER);
@@ -78,23 +102,38 @@ public final class RVP_DriveDatagram {
 
     public Frame open(ByteBuffer packet) throws GeneralSecurityException {
         int start = packet.position();
-        var value = open(packet, SIZE);
+        var value = open(packet, SIZE, -1);
         return value == null ? null : new Frame(Kind.values()[packet.get(start + 16)], packet.getLong(start + 8), value.getLong());
     }
 
     public RVP_DriveSnapshot openMotion(ByteBuffer packet) throws GeneralSecurityException {
-        var value = open(packet, MOTION_SIZE);
+        var value = open(packet, MOTION_SIZE, MOTION);
         // 确认长度、方向与认证标签后才解码车辆字段。
         return value == null ? null : RVP_DriveSnapshot.decode(value);
     }
 
+    Command openInput(ByteBuffer packet) throws GeneralSecurityException {
+        var value = open(packet, INPUT_SIZE, INPUT);
+        return value == null ? null : new Command(value.getLong(), RVP_DriveWire.Input.read(value));
+    }
+
+    RVP_DriveAction openAction(ByteBuffer packet) throws GeneralSecurityException {
+        var value = open(packet, ACTION_SIZE, ACTION);
+        return value == null ? null : RVP_DriveAction.decode(value);
+    }
+
+    public Applied openApplied(ByteBuffer packet) throws GeneralSecurityException {
+        var value = open(packet, APPLIED_SIZE, APPLIED);
+        return value == null ? null : new Applied(value.getLong(), value.getLong());
+    }
+
     /** 仅在认证成功后移动窗口。返回空表示拒绝，坏标签与重放分开计数。 */
-    private ByteBuffer open(ByteBuffer packet, int size) throws GeneralSecurityException {
+    private ByteBuffer open(ByteBuffer packet, int size, int expected) throws GeneralSecurityException {
         if (packet.remaining() != size || packet.getLong() != id) return null;
         long sequence = packet.getLong();
         int kind = Byte.toUnsignedInt(packet.get());
-        if (sequence <= 0 || sequence > LIMIT || (kind < 2) != server
-                || (size == SIZE ? kind >= MOTION : kind != MOTION)) return null;
+        if (sequence <= 0 || sequence > LIMIT || down(kind) == server
+                || (expected < 0 ? kind >= MOTION : kind != expected)) return null;
         long behind = highest - sequence;
         if (behind >= 64 || behind >= 0 && (seen & (1L << behind)) != 0) return null;
         var c = cipher(Cipher.DECRYPT_MODE, rx, !server, sequence);

@@ -46,7 +46,7 @@ public final class RVP_DriveLink {
     /** 只记录状态，不输出分派号、挑战值和密钥。 */
     private static final Logger LOG = LogUtils.getLogger();
     /** 读取时多留一字节，截断超长报文也不能通过长度校验。 */
-    private static final ByteBuffer READ = ByteBuffer.allocate(RVP_DriveDatagram.SIZE + 1);
+    private static final ByteBuffer READ = ByteBuffer.allocate(RVP_DriveDatagram.INPUT_SIZE + 1);
     /** 仅属于当前专服。 */
     private static DatagramChannel channel;
     /** 空字符串表示客户端所连接的游戏地址。 */
@@ -86,7 +86,7 @@ public final class RVP_DriveLink {
     public enum Signal { TCP, UDP, BOUND, LOST, TAKEOVER, FALLBACK, CORRECT }
     /** 当前仅签发自车驾驶席，初始来源为可靠 TCP，基准为签发时载具刻。 */
     public record Binding(long link, ResourceLocation dimension, UUID vehicle, int entity, int seat,
-                          long driving, long tracking, long motion, long baseline) {
+                          long driving, long tracking, long motion, long baseline, boolean uplink) {
         public boolean matches(Confirm reply) {
             return link == reply.link && driving == reply.driving && tracking == reply.tracking && motion == reply.motion;
         }
@@ -175,7 +175,7 @@ public final class RVP_DriveLink {
             LOG.info("RVP_LINK event=confirmed udp={}", link.enabled);
         } else if (link.confirmed && reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
             // 观察回执不能提升驾驶权限或改变通路。
-            RVP_DriveServer.bound(sender, reply);
+            RVP_DriveServer.bound(sender, reply, context);
         } else if (link.confirmed && link.enabled && (reply.signal == Signal.TAKEOVER
                 || reply.signal == Signal.FALLBACK || reply.signal == Signal.CORRECT)) {
             RVP_DriveServer.motion(sender, reply);
@@ -202,7 +202,19 @@ public final class RVP_DriveLink {
 
     Binding grant(AbstractVehicle car) {
         return new Binding(wire.id, car.level().dimension().location(), car.getUUID(), car.getId(),
-                0, ++serial, ++serial, ++serial, car.tickCount);
+                0, ++serial, ++serial, ++serial, car.tickCount,
+                enabled && Boolean.parseBoolean(System.getProperty("rvp.driveUplink", "true")));
+    }
+
+    /** 运动未捎带进度时才需要独立回执。写失败不会重放已经采纳的输入。 */
+    void applied(long driving, long sequence) {
+        if (!canSendMotion()) return;
+        try {
+            channel.send(wire.sealApplied(driving, sequence), peer);
+        } catch (IOException | GeneralSecurityException failure) {
+            LOG.debug("RVP_LINK event=fallback reason=input_ack");
+            peer = null;
+        }
     }
 
     static void tick() {
@@ -229,7 +241,8 @@ public final class RVP_DriveLink {
                 READ.clear();
                 var from = channel.receive(READ);
                 if (from == null) break;
-                if (READ.position() != RVP_DriveDatagram.SIZE) continue;
+                if (READ.position() != RVP_DriveDatagram.SIZE && READ.position() != RVP_DriveDatagram.INPUT_SIZE
+                        && READ.position() != RVP_DriveDatagram.ACTION_SIZE) continue;
                 var link = ROUTES.get(READ.getLong(0));
                 if (link == null) {
                     if (i == 0 && LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_unknown");
@@ -248,6 +261,21 @@ public final class RVP_DriveLink {
 
     private void receive(SocketAddress from, long now) {
         try {
+            if (READ.position() != RVP_DriveDatagram.SIZE) {
+                // 业务包不能更换地址、签发授权或绕过回程挑战。玩家始终从当前主连接取得。
+                if (!from.equals(peer) || !(main.getPacketListener() instanceof net.minecraft.server.network.ServerGamePacketListenerImpl listener))
+                    return;
+                if (READ.position() == RVP_DriveDatagram.INPUT_SIZE) {
+                    var command = wire.openInput(READ.flip());
+                    if (command != null) RVP_DriveServer.input(listener.player, this, command);
+                    else if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_input_replay");
+                } else {
+                    var action = wire.openAction(READ.flip());
+                    if (action != null) RVP_DriveServer.action(listener.player, this, action);
+                    else if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_action_replay");
+                }
+                return;
+            }
             var frame = wire.open(READ.flip());
             if (frame == null || frame.sequence() <= lastControl) {
                 if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_replay");
@@ -272,7 +300,7 @@ public final class RVP_DriveLink {
             }
             lastUp = now;
             channel.send(wire.seal(Kind.READY, frame.sequence()), peer);
-        } catch (AEADBadTagException bad) {
+        } catch (AEADBadTagException | IllegalArgumentException bad) {
             if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_auth");
         } catch (IOException | GeneralSecurityException e) {
             // 单个不可达回程不影响共用同一端口的其他玩家。

@@ -65,8 +65,8 @@ public class RVP_Network {
     /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
     /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
     /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
-    /** 协议 76 增加自车运动来源标记、恢复请求和可靠全量基准。 */
-    private static final String PROTOCOL = "76";
+    /** 协议 77 协商驾驶上行，并为一次性驾驶操作提供可靠补交和确认。 */
+    private static final String PROTOCOL = "77";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -594,14 +594,15 @@ public class RVP_Network {
                     if (a != null) {
                         b.writeLong(a.link()); b.writeResourceLocation(a.dimension());
                         b.writeInt(a.entity()).writeByte(a.seat()).writeLong(a.driving()).writeLong(a.tracking())
-                                .writeLong(a.motion()).writeLong(a.baseline());
+                                .writeLong(a.motion()).writeLong(a.baseline()).writeBoolean(a.uplink());
                     }
                     b.writeBytes(m.key());
                 })
                 .decoder(b -> {
                     var vehicle = b.readUUID(); int port = b.readUnsignedShort(); long stamp = b.readLong();
                     var binding = b.readBoolean() ? new RVP_DriveLink.Binding(b.readLong(), b.readResourceLocation(),
-                            vehicle, b.readInt(), b.readUnsignedByte(), b.readLong(), b.readLong(), b.readLong(), b.readLong()) : null;
+                            vehicle, b.readInt(), b.readUnsignedByte(), b.readLong(), b.readLong(), b.readLong(), b.readLong(),
+                            b.readBoolean()) : null;
                     return new RVP_DriveServer.Offer(vehicle, port, stamp, readDriveBytes(b, 32), binding);
                 })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveOffer(c.get().getNetworkManager(), m)).add();
@@ -610,12 +611,17 @@ public class RVP_Network {
                 .decoder(b -> new RVP_DriveServer.Tcp(readDriveBytes(b, RVP_DriveWire.BYTES)))
                 .consumerMainThread((m,c) -> RVP_DriveServer.receive(c.get(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveServer.Sync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((m,b) -> { b.writeLong(m.session()); b.writeLong(m.stamp()); })
+                .encoder((m,b) -> b.writeLong(m.session()).writeLong(m.stamp()).writeLong(m.action()))
                 .decoder(b -> {
-                    if (b.readableBytes() != 16) throw new io.netty.handler.codec.DecoderException("Invalid drive clock");
-                    return new RVP_DriveServer.Sync(b.readLong(), b.readLong());
+                    if (b.readableBytes() != 24) throw new io.netty.handler.codec.DecoderException("Invalid drive clock");
+                    return new RVP_DriveServer.Sync(b.readLong(), b.readLong(), b.readLong());
                 })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveSync(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_DriveAction.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeBytes(m.encode()))
+                .decoder(b -> org.ywzj.rvp.drive.RVP_DriveAction.decode(java.nio.ByteBuffer.wrap(
+                        readDriveBytes(b, org.ywzj.rvp.drive.RVP_DriveAction.BYTES))))
+                .consumerMainThread((m,c) -> RVP_DriveServer.action(c.get().getSender(), null, m)).add();
         id = RVP_AtvPacket.register(id, org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess::acceptAtv);
         // APS 总开关：客户端请求写入服务端整车状态，服务端向追踪玩家广播权威开关。
         CHANNEL.messageBuilder(C2SApsPowerToggle.class, id++, NetworkDirection.PLAY_TO_SERVER)

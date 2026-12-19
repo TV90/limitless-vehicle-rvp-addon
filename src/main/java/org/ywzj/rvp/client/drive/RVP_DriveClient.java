@@ -16,6 +16,8 @@ import org.ywzj.rvp.drive.RVP_DriveServer;
 import org.ywzj.rvp.drive.RVP_DriveLink;
 import org.ywzj.rvp.drive.RVP_DriveClock;
 import org.ywzj.rvp.drive.RVP_DriveWire;
+import org.ywzj.rvp.drive.RVP_DriveAction;
+import org.ywzj.rvp.drive.RVP_DriveSnapshot;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.control.ControlUnit;
@@ -65,6 +67,11 @@ public final class RVP_DriveClient {
     private long acknowledged;
     /** 首个 UDP 包或最近一次确认的单调时间。 */
     private long progress;
+    /** 正式输入的进度与快照接管、心跳及旧试验完全独立。 */
+    private final Uplink uplink = new Uplink();
+    /** 单次操作独立编号，只有队首可以走 UDP。后续事件排在原事件的可靠补交之后。 */
+    private long actionNumber, actionAck, actionStart;
+    private RVP_DriveAction unconfirmed;
 
     private RVP_DriveClient(Connection connection, InetSocketAddress peer, RVP_DriveServer.Offer offer) {
         main = connection;
@@ -108,6 +115,12 @@ public final class RVP_DriveClient {
         if (active != null && active.main == connection && active.wire.session == sample.session()) {
             // 校准只影响后续采样，未收到校准也不等待。
             active.clock.sync(sample.stamp(), System.nanoTime());
+            long number = Math.abs(sample.action());
+            if (number > active.actionAck && number <= active.actionNumber) {
+                active.actionAck = number;
+                if (active.unconfirmed != null && active.unconfirmed.number() <= number) active.unconfirmed = null;
+                if (Boolean.getBoolean("rvp.driveTrace")) LogUtils.getLogger().info("RVP_DRIVE confirmed_action={}", sample.action());
+            }
         }
     }
 
@@ -149,8 +162,12 @@ public final class RVP_DriveClient {
         }
         if (event.phase == TickEvent.Phase.START) {
             var receiver = active == null ? null : active.motion;
-            link.tick(receiver);
-            if (receiver != null) receiver.tick(System.nanoTime());
+            link.tick(active);
+            if (receiver != null) {
+                long now = System.nanoTime();
+                receiver.tick(now);
+                if (active.unconfirmed != null && now - active.actionStart >= 150_000_000L) active.retryAction();
+            }
             return;
         }
         if (active == null || active.binding == null) return;
@@ -179,11 +196,11 @@ public final class RVP_DriveClient {
 
     public static void selectUdp(boolean value) {
         udp = value && RVP_DriveServer.MODE == RVP_DriveWire.Mode.UDP_TEST;
-        if (!udp && active != null) active.close();
+        if (!udp && active != null && active.binding == null) active.close();
     }
 
     public static String route() {
-        return active != null && active.channel != null ? "udp" : "tcp";
+        return active != null && (active.channel != null || active.uplink.sending) ? "udp" : "tcp";
     }
 
     @SubscribeEvent
@@ -272,9 +289,87 @@ public final class RVP_DriveClient {
         return true;
     }
 
+    /** 接管前后的快照都可以证明采纳进度，但只有本授权的真实新输入能推进上行时钟。 */
+    void motion(RVP_DriveSnapshot sample, long now) {
+        if (motion == null || sample == null) return;
+        if (motion.receive(sample, now)) applied(binding.driving(), sample.input(), now);
+    }
+
+    void applied(long driving, long seen, long now) {
+        if (binding != null && driving == binding.driving()) uplink.applied(seen, sequence, now);
+    }
+
+    static final class Uplink {
+        /** 首次尝试及最后采纳时刻，回退时刻，以及本轮已确认的序号。 */
+        private long last, failed, seen;
+        private boolean sending;
+
+        boolean start(long now, long sequence, boolean ready) {
+            if (sending && (!ready || now - last >= 250_000_000L)) fail(now);
+            if (!ready || failed != 0 && now - failed < 2_000_000_000L) return false;
+            if (!sending) {
+                last = now;
+                seen = sequence - 1;
+                sending = true;
+            }
+            return true;
+        }
+
+        void applied(long ack, long sent, long now) {
+            if (!sending || ack <= seen || ack > sent) return;
+            last = now;
+            seen = ack;
+        }
+
+        void fail(long now) {
+            failed = now;
+            sending = false;
+        }
+    }
+
+    /** 仅从本体驾驶动作的发包点进入。未接管或其他座位继续执行原发送。 */
+    public static boolean action(org.ywzj.vehicle.network.message.ClientVehicleAction packet) {
+        var driver = active;
+        if (driver == null || driver.binding == null || !driver.binding.uplink() || driver.motion == null
+                || packet.vehicleEntityId != driver.binding.entity() || !driver.motion.current()) return false;
+        RVP_DriveAction.Type type;
+        if (packet.toggleEngine) type = RVP_DriveAction.Type.ENGINE;
+        else if (packet.gearShift == 1) type = RVP_DriveAction.Type.GEAR_UP;
+        else if (packet.gearShift == -1) type = RVP_DriveAction.Type.GEAR_DOWN;
+        else if (packet.toggleLandingGear) type = RVP_DriveAction.Type.LANDING;
+        else if (packet.toggleAirbrake) type = RVP_DriveAction.Type.AIRBRAKE;
+        else if (packet.toggleHoverMode) type = RVP_DriveAction.Type.HOVER;
+        else return false;
+        driver.retryAction();
+        long now = System.nanoTime();
+        var action = new RVP_DriveAction(driver.binding.driving(), ++driver.actionNumber, driver.clock.estimate(now), type);
+        if (driver.uplink.sending && driver.actionNumber == driver.actionAck + 1 && link.usable(0) && link.send(action)) {
+            driver.unconfirmed = action;
+            driver.actionStart = now;
+        } else RVP_Network.CHANNEL.sendToServer(action);
+        return true;
+    }
+
+    private void retryAction() {
+        if (unconfirmed == null) return;
+        if (motion.current()) RVP_Network.CHANNEL.sendToServer(unconfirmed);
+        unconfirmed = null;
+    }
+
     private void write(int flags, float pitch, float yaw) {
-        // 首包绑定真实 TCP 上下文，之后的回执只做连通性判断。
-        byte[] data = wire.encode(new RVP_DriveWire.Input(++sequence, clock.estimate(System.nanoTime()), flags, pitch, yaw));
+        long now = System.nanoTime();
+        var input = new RVP_DriveWire.Input(++sequence, clock.estimate(now), flags, pitch, yaw);
+        // 首包走有序 TCP，之后按采纳进度独立选路。回退当刻只发当前状态。
+        if (binding != null && binding.uplink() && sequence > 1) {
+            boolean previous = uplink.sending;
+            if (uplink.start(now, sequence, link.usable(uplink.failed))) {
+                if (link.send(binding.driving(), input)) return;
+                uplink.fail(now);
+            }
+            if (previous && Boolean.getBoolean("rvp.driveTrace"))
+                LogUtils.getLogger().info("RVP_DRIVE fallback=tcp seq={} ms={} entity={}", sequence, System.currentTimeMillis(), binding.entity());
+        }
+        byte[] data = wire.encode(input);
         if (udp && endpoint != null && sequence > 1) {
             try {
                 if (transmit(data)) return;

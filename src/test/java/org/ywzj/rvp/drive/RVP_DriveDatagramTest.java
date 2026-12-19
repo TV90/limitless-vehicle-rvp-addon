@@ -50,9 +50,33 @@ class RVP_DriveDatagramTest {
         assertNull(server.open(oldest));
     }
 
+    @Test void authenticatedUplinkSharesReplayWindowButKeepsInputAndEventsIndependent() throws Exception {
+        var client = new RVP_DriveDatagram(1, keys, false);
+        var server = new RVP_DriveDatagram(1, keys, true);
+        var held = new RVP_DriveWire.Input(31, 100, 5, 4, -30);
+        var late = client.sealInput(2, held);
+        assertEquals(67, late.remaining());
+        var release = new RVP_DriveWire.Input(32, 150, 0, 4, -30);
+        var newest = client.sealInput(2, release);
+        var corrupt = java.nio.ByteBuffer.wrap(newest.array().clone());
+        corrupt.put(20, (byte)(corrupt.get(20) ^ 1));
+        assertThrows(AEADBadTagException.class, () -> server.openInput(corrupt));
+        assertEquals(new RVP_DriveDatagram.Command(2, release), server.openInput(newest.duplicate()));
+        assertNull(server.openInput(newest));
+        assertFalse(server.openInput(late).input().valid(32, 180));
+        assertFalse(release.valid(31, 500));
+        assertFalse(new RVP_DriveWire.Input(33, 150, 0, Float.NaN, 0).valid(32, 155));
+        assertEquals(new RVP_DriveDatagram.Applied(2, 32), client.openApplied(server.sealApplied(2, 32)));
+        var event = new RVP_DriveAction(2, 1, 170, RVP_DriveAction.Type.ENGINE);
+        var packet = client.sealAction(event);
+        assertEquals(event, server.openAction(packet.duplicate()));
+        assertNull(server.openAction(packet));
+        assertThrows(java.security.GeneralSecurityException.class, () -> server.sealInput(2, release));
+    }
+
     @Test void aConfirmationCannotCrossAnyBindingGeneration() {
         var b = new RVP_DriveLink.Binding(21, ResourceLocation.fromNamespaceAndPath("test","arena"),
-                UUID.randomUUID(), 30, 0, 1, 2, 3, 4);
+                UUID.randomUUID(), 30, 0, 1, 2, 3, 4, true);
         assertTrue(b.matches(new RVP_DriveLink.Confirm(21, RVP_DriveLink.Signal.BOUND, 1,2,3)));
         assertFalse(b.matches(new RVP_DriveLink.Confirm(22, RVP_DriveLink.Signal.BOUND, 1,2,3)));
         assertFalse(b.matches(new RVP_DriveLink.Confirm(21, RVP_DriveLink.Signal.BOUND, 4,2,3)));
