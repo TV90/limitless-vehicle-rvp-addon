@@ -83,7 +83,19 @@ public final class RVP_DriveLink {
     /** 首次确认使用全零关系，观察就绪必须原样匹配当前签发的三种独立身份。 */
     public record Confirm(long link, Signal signal, long driving, long tracking, long motion) {}
     /** 前两种只确认登录能力，其他操作仅作用于精确匹配的自车关系。 */
-    public enum Signal { TCP, UDP, BOUND, LOST, TAKEOVER, FALLBACK, CORRECT }
+    public enum Signal {
+        TCP, UDP, BOUND, LOST, TAKEOVER, FALLBACK, CORRECT, RATE_20, RATE_10, RATE_5;
+
+        /** 只允许选择三档物理刻间隔，其他确认不调速。 */
+        public int motionTicks() {
+            return switch (this) {
+                case RATE_20 -> 1;
+                case RATE_10 -> 2;
+                case RATE_5 -> 4;
+                default -> 0;
+            };
+        }
+    }
     /** 当前仅签发自车驾驶席，初始来源为可靠 TCP，基准为签发时载具刻。 */
     public record Binding(long link, ResourceLocation dimension, UUID vehicle, int entity, int seat,
                           long driving, long tracking, long motion, long baseline, boolean uplink) {
@@ -177,7 +189,7 @@ public final class RVP_DriveLink {
             // 观察回执不能提升驾驶权限或改变通路。
             RVP_DriveServer.bound(sender, reply, context);
         } else if (link.confirmed && link.enabled && (reply.signal == Signal.TAKEOVER
-                || reply.signal == Signal.FALLBACK || reply.signal == Signal.CORRECT)) {
+                || reply.signal == Signal.FALLBACK || reply.signal == Signal.CORRECT || reply.signal.motionTicks() != 0)) {
             RVP_DriveServer.motion(sender, reply);
         }
     }

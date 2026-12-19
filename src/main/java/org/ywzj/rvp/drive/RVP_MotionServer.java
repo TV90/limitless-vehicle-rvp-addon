@@ -25,7 +25,7 @@ final class RVP_MotionServer {
     private long motion;
     /** 上次实际采样的载具刻，停刻时不能生成伪进度。 */
     private int sampled = -1;
-    /** 正常接管和首次观察逐刻发送，故障回退后按载具实际推进的刻数限频。 */
+    /** 首次观察逐刻发送，接管后可调档，回退后另按影子节奏发送。 */
     private int interval = 1;
     /** 收到影子首帧回执才允许向主连接排入接管标记。 */
     private boolean requested, active;
@@ -51,6 +51,13 @@ final class RVP_MotionServer {
                 || reply.tracking() != binding.tracking() || reply.motion() != motion) return;
         if (reply.signal() == RVP_DriveLink.Signal.TAKEOVER) {
             if (shadow && !active) requested = true;
+        } else if (reply.signal().motionTicks() != 0) {
+            // 迟到的调速不能改变影子节奏或撤销待发送的可靠基准。
+            if (!active || recovery != null || interval == reply.signal().motionTicks()) return;
+            interval = reply.signal().motionTicks();
+            if (Boolean.getBoolean("rvp.driveTrace"))
+                LogUtils.getLogger().info("RVP_PACE server ms={} entity={} motion={} step={}",
+                        System.currentTimeMillis(), binding.entity(), motion, interval);
         } else if (active) {
             recovery = reply.signal() == RVP_DriveLink.Signal.CORRECT ? Reason.CORRECTION : Reason.LOSS;
         }
@@ -61,14 +68,15 @@ final class RVP_MotionServer {
             if (active) recovery = Reason.STOP;
             else return;
         }
-        // 可靠恢复不能等待探测周期。收到接管请求后，下个物理刻就发新快照和标记。
-        if (recovery == null && sampled >= 0 && car.tickCount - sampled < (requested ? 1 : interval)) return;
+        if (recovery == null && sampled == car.tickCount) return;
         var position = car.position();
         var velocity = car.getDeltaMovement();
         // 跳跃超过原版相对包可表示范围时用可靠绝对状态换代。
         if (active && previous != null && position.subtract(previous).subtract(velocity).lengthSqr() >= 64)
             recovery = Reason.CORRECTION;
         previous = position;
+        // 限频只跳过普通快照。每刻仍检查真实跳变，可靠纠正和重新接管都不等下一档。
+        if (recovery == null && !requested && sampled >= 0 && car.tickCount - sampled < interval) return;
         sampled = car.tickCount;
         var sample = snapshot(car, input);
         if (recovery == null && sample.encodable() && link.sendMotion(sample)) {

@@ -15,7 +15,7 @@
 
 ## 1. 首期设计基线与实施进度
 
-原始设计基线为 RVP `4293932d`、Minecraft 1.20.1、Forge、Java 17，协议为 74。阶段 3A 引入登录通路和独立身份，协议升至 75。阶段 3B 加入运动来源标记与可靠恢复，协议为 76。阶段 3C 增加上行协商和单次动作确认，[双端网络注册](../../../src/main/java/org/ywzj/rvp/network/RVP_Network.java)使用协议 **77**。
+原始设计基线为 RVP `4293932d`、Minecraft 1.20.1、Forge、Java 17，协议为 74。阶段 3A 引入登录通路和独立身份，协议升至 75。阶段 3B 加入运动来源标记与可靠恢复，协议为 76。阶段 3C 增加上行协商和单次动作确认（协议 77）。接管期调速增加三档可靠反馈，[双端网络注册](../../../src/main/java/org/ywzj/rvp/network/RVP_Network.java)使用协议 **78**。
 
 - **默认路径**为本体 TCP。[驾驶通道试验](../../现状/开发与验证/调试与验证.md#驾驶通道试验)另有增强 TCP 与 UDP 对照。试验 TCP 带序号和时效保护，须与原生 TCP 分列。
 - **已有上行**从 [InputHandlerDriveMixin](../../../src/main/java/org/ywzj/rvp/mixin/InputHandlerDriveMixin.java) 接入。首个已认证的 TCP 输入绑定驾驶上下文，两路共用序号，服务端只采纳新鲜的合法输入。当前试验输入帧 66 B、UDP 回签 40 B。回签报告输入进度，不能证明车体已运动或驾驶员已经看到变化。

@@ -50,6 +50,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     private boolean udp, waiting, cooling;
     /** 仅用于判断回退期间的影子流是否连续，不延长单帧时效和接管后的断流阈值。 */
     private long shadowGap = LOSS_NS;
+    /** 仅对本客户端已接管的自车反馈。未开启时不发调速消息。 */
+    private final Pace pace = Boolean.getBoolean("rvp.driveMotionPacing") ? new Pace() : null;
     /** 原版绝对包校准时用于区分接地切换与强制纠正。 */
     private boolean tcpGround;
     /** 跟踪器可能早于本次换乘数百刻就已创建，周期不能从接管时刻起算。 */
@@ -93,6 +95,18 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
             recover(Signal.FALLBACK);
             return;
         }
+        if (udp && pace != null) {
+            // 控制包和影子帧都不能推动升档。
+            long age = pending == null || pending.tick() < start ? Long.MIN_VALUE : clock.estimate(now) - pending.sentMs();
+            var rate = pace.update(age, (now - progress) / 1_000_000L);
+            if (rate != null) {
+                signal(rate);
+                if (Boolean.getBoolean("rvp.driveTrace"))
+                    LogUtils.getLogger().info("RVP_PACE client ms={} entity={} motion={} step={} age={} gap={}",
+                            System.currentTimeMillis(), binding.entity(), motion, rate.motionTicks(), age,
+                            (now - progress) / 1_000_000L);
+            }
+        }
         if (pending == null) return;
         if (!udp) {
             if (now - progress >= LOSS_NS || !pending.fresh(clock.estimate(now))) return;
@@ -120,6 +134,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         if (marker.reason() == RVP_MotionRoute.Reason.UDP) {
             if (udp || !hooked || requested == 0) return;
             udp = true;
+            if (pace != null) pace.reset();
             shadowGap = LOSS_NS;
             start = state.tick();
             calibration = (long)start + RVP_MotionRoute.CALIBRATION - marker.trackerDelay();
@@ -141,6 +156,32 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         apply(state, marker.reason() == RVP_MotionRoute.Reason.CORRECTION);
         var base = car.getPositionCodec().decode(0, 0, 0);
         trace("tcp", highest, " base=" + base.x + "," + base.y + "," + base.z + " reason=" + marker.reason());
+    }
+
+    /** 只在换档时沿主路反馈，连续四份新鲜采样才上调一档。 */
+    static final class Pace {
+        /** 当前请求档位和连续低延迟样本数。 */
+        private Signal rate = Signal.RATE_20;
+        private int good;
+
+        void reset() {
+            rate = Signal.RATE_20;
+            good = 0;
+        }
+
+        Signal update(long ageMs, long gapMs) {
+            Signal next = rate;
+            if (ageMs >= 150 || gapMs >= 150 && rate != Signal.RATE_5) next = Signal.RATE_5;
+            else if (rate == Signal.RATE_20 && (ageMs >= 80 || gapMs >= 100)) next = Signal.RATE_10;
+            else if (ageMs == Long.MIN_VALUE) return null;
+            else if (ageMs > 60 || rate == Signal.RATE_20) good = 0;
+            else if (++good == 4) next = rate == Signal.RATE_5 ? Signal.RATE_10 : Signal.RATE_20;
+            else return null;
+            good = 0;
+            if (next == rate) return null;
+            rate = next;
+            return next;
+        }
     }
 
     private void recover(Signal reason) {

@@ -66,7 +66,8 @@ public class RVP_Network {
     /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
     /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
     /** 协议 77 协商驾驶上行，并为一次性驾驶操作提供可靠补交和确认。 */
-    private static final String PROTOCOL = "77";
+    /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
+    private static final String PROTOCOL = "78";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
