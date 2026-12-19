@@ -10,6 +10,7 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.PacketDistributor;
@@ -86,8 +87,8 @@ public final class RVP_DriveServer {
     private long applied;
     /** 当前待提交采样是否来自正式 UDP。 */
     private boolean datagram;
-    /** 仅在本次驾驶授权内累计进度，不跨车或跨座位。 */
-    private final Receipts receipts = new Receipts(Boolean.getBoolean("rvp.driveCumulativeAck"));
+    /** 共享出口复用累计回执，避免限频省下的快照被逐刻独立回执占满。 */
+    private final Receipts receipts = new Receipts(RVP_DriveLink.sharedEgress() || Boolean.getBoolean("rvp.driveCumulativeAck"));
     /** 末次单次操作的有符号结果，正为已交本体，负为过期拒绝。 */
     private long actionResult;
     /** 仅在驾驶员确认观察就绪后建立。 */
@@ -319,16 +320,27 @@ public final class RVP_DriveServer {
         return lastSync == 0 ? System.currentTimeMillis() : RVP_DriveClock.serverNow();
     }
 
+    private static void sendProgress() {
+        SESSIONS.forEach((player, session) -> {
+            if (session.downlink != null && session.current(player))
+                session.motionTick(player);
+        });
+    }
+
+    /** 世界物理已完成，先发当前进度，再让 BFMC 在普通优先级写出本刻区块正文。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void sharedProgress(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && RVP_DriveLink.ENABLED && RVP_DriveLink.sharedEgress()
+                && event.getServer().isDedicatedServer()) sendProgress();
+    }
+
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
         if (!ENABLED || !event.getServer().isDedicatedServer()
                 || (MODE == RVP_DriveWire.Mode.UDP_TEST && endpoint == null)) return;
         if (event.phase == TickEvent.Phase.END) {
-            // 物理计算和原版跟踪器的当刻更新均已完成。
-            if (RVP_DriveLink.ENABLED) SESSIONS.forEach((player, session) -> {
-                if (session.downlink != null && session.current(player))
-                    session.motionTick(player);
-            });
+            // 独立运行沿用原顺序，共享出口已在高优先级处理。
+            if (RVP_DriveLink.ENABLED && !RVP_DriveLink.sharedEgress()) sendProgress();
             return;
         }
         var players = event.getServer().getPlayerList().getPlayers();

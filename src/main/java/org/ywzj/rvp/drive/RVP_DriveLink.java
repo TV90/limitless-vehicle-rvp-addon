@@ -30,15 +30,17 @@ import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
 
 /** 专服主线程拥有的玩家通路。控制报文与自车运动共用经过双向认证的端点。 */
 public final class RVP_DriveLink {
-    /** 服务器主线程按物理连接申请本次数据报。间隔为 0 时是影子帧或独立采纳回执。 */
+    /** 服务器主线程按物理连接申请本次数据报，独立采纳回执与影子帧分开准入。 */
     @FunctionalInterface
     public interface Egress {
-        boolean admit(Connection main, int bytes, int motionTicks);
+        boolean admit(Connection main, int bytes, int motionTicks, boolean receipt);
     }
     /** BFMC 可选共享出口。独立运行时沿用本地发送节奏。 */
     private static Egress egress;
 
     public static void setEgress(Egress budget) { egress = budget; }
+
+    static boolean sharedEgress() { return egress != null; }
 
     /** 纯 TCP、历史隔离对照与正式通路互斥，不同时开两个端口。 */
     static final boolean ENABLED = Boolean.getBoolean("rvp.driveUdp")
@@ -232,14 +234,14 @@ public final class RVP_DriveLink {
         return channel != null && enabled && peer != null && !wire.expiring() && main.isConnected();
     }
 
-    private boolean admit(int bytes, int ticks) {
+    private boolean admit(int bytes, int ticks, boolean receipt) {
         // 仅按应用可见的 UDP/IP 封装计费，代理内段开销单独实测。
         int headers = peer instanceof InetSocketAddress addr && addr.getAddress() instanceof java.net.Inet6Address ? 48 : 28;
-        return egress == null || egress.admit(main, bytes + headers, ticks);
+        return egress == null || egress.admit(main, bytes + headers, ticks, receipt);
     }
 
     boolean admitMotion(int tick, boolean active) {
-        return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0);
+        return admit(RVP_DriveDatagram.MOTION_SIZE, active ? Math.max(1, tick - lastMotionTick) : 0, false);
     }
 
     boolean sendMotion(RVP_DriveSnapshot sample) {
@@ -264,7 +266,7 @@ public final class RVP_DriveLink {
 
     /** 运动未捎带进度时才需要独立回执。写失败不会重放已经采纳的输入。 */
     boolean applied(long driving, long sequence) {
-        if (!canSendMotion() || !admit(RVP_DriveDatagram.APPLIED_SIZE, 0)) return false;
+        if (!canSendMotion() || !admit(RVP_DriveDatagram.APPLIED_SIZE, 0, true)) return false;
         try {
             return channel.send(wire.sealApplied(driving, sequence), peer) == RVP_DriveDatagram.APPLIED_SIZE;
         } catch (IOException | GeneralSecurityException failure) {

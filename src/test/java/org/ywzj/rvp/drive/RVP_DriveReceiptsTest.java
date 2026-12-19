@@ -4,6 +4,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_DriveReceiptsTest {
+    @Test void aBlockedReceiptKeepsOnlyTheNewestProgressUntilAnActualWrite() {
+        var a = new RVP_DriveServer.Receipts(true);
+        assertFalse(a.due(10, 5, true));
+        assertFalse(a.due(11, 6, false));
+        assertTrue(a.due(12, 7, false));
+        // 本刻预算拒绝，没有调用 sent。下一刻快照携带更新的采纳序号后不补旧回执。
+        assertFalse(a.due(14, 8, true));
+        assertFalse(a.due(12, 9, false));
+        assertTrue(a.due(15, 10, false));
+        assertTrue(a.due(15, 11, false));
+        a.sent(15, 11);
+        assertFalse(a.due(15, 13, false));
+    }
+
     @Test void cumulativeKeepsOnlyLatestAndFlushesLastRelease() {
         var a = new RVP_DriveServer.Receipts(true);
         assertFalse(a.due(0, 1, false));
