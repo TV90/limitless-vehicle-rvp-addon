@@ -13,6 +13,30 @@ class RVP_DriveDatagramTest {
     /** 两个方向分别使用不同测试密钥。 */
     private final byte[] keys = new byte[32];
 
+    @Test void loginExchangesOnlyPublicKeysAndDerivesBothRoutes() throws Exception {
+        var server = new RVP_DriveKeys();
+        var client = new RVP_DriveKeys();
+        byte[] offer = server.publicKey();
+        byte[] reply = client.publicKey();
+        assertEquals(RVP_DriveKeys.PUBLIC_BYTES, offer.length);
+        var up = client.agree(17, offer, false);
+        var down = server.agree(17, reply, true);
+        assertEquals(42, down.open(up.seal(PING, 42)).value());
+        assertEquals(43, up.open(down.seal(CHALLENGE, 43)).value());
+        assertThrows(java.security.GeneralSecurityException.class, () -> server.agree(17, reply, true));
+        assertThrows(java.security.GeneralSecurityException.class,
+                () -> new RVP_DriveKeys().agree(17, new byte[RVP_DriveKeys.PUBLIC_BYTES], false));
+
+        // 主连接可见的上车随机数不能直接充当签名密钥，换车后旧输入应无效。
+        byte[] nonce = new byte[32];
+        var input = new RVP_DriveWire.Input(1, 100, 8, 1, 2);
+        var bytes = client.driving(nonce).encode(input);
+        assertEquals(input, server.driving(nonce).read(bytes, 0, 101));
+        assertNull(new RVP_DriveWire(nonce).read(bytes, 0, 101));
+        nonce[0] = 1;
+        assertNull(server.driving(nonce).read(bytes, 0, 101));
+    }
+
     @Test void onlyAuthenticatedProgressMovesTheWindow() throws Exception {
         keys[31] = 1;
         var client = new RVP_DriveDatagram(23, keys, false);

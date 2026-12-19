@@ -99,7 +99,7 @@ public final class RVP_DriveServer {
     /** 服务端探针记录最近实际应用的路径。 */
     private String route = "tcp";
 
-    /** 端口 0 配合正时间戳签发纯 TCP 授权，两者同时为 0 撤销。密钥只在主连接下发。 */
+    /** 两个零撤销授权。正式通路的 key 是每次驾驶的随机数，旧试验才直接传签名密钥。 */
     public record Offer(UUID vehicle, int port, long stamp, byte[] key, RVP_DriveLink.Binding binding) {}
     /** 校准当前驾驶会话，并可靠确认已处理的单次动作。 */
     public record Sync(long session, long stamp, long action) {}
@@ -118,7 +118,8 @@ public final class RVP_DriveServer {
         RVP_DriveWire candidate;
         do {
             RANDOM.nextBytes(key);
-            candidate = new RVP_DriveWire(key);
+            // 正式通路使用本次登录协商的密钥，旧试验沿用原授权。
+            candidate = link == null ? new RVP_DriveWire(key) : link.keys.driving(key);
         } while (ROUTES.containsKey(candidate.session));
         wire = candidate;
         // 纯 TCP 和固定端口试验统一按专服单调时钟计算有效期。

@@ -4,6 +4,7 @@ import com.google.common.net.InetAddresses;
 import com.mojang.logging.LogUtils;
 import net.minecraft.network.Connection;
 import org.ywzj.rvp.drive.RVP_DriveDatagram;
+import org.ywzj.rvp.drive.RVP_DriveKeys;
 import org.ywzj.rvp.drive.RVP_DriveAction;
 import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.drive.RVP_DriveLink;
@@ -20,6 +21,8 @@ import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
 final class RVP_DriveClientLink {
     /** 物理主连接。 */
     final Connection main;
+    /** 当前登录协商的密钥，换车时派生新的签名密钥。 */
+    final RVP_DriveKeys keys;
     /** 双向认证器与登录级进度。 */
     final RVP_DriveDatagram wire;
     /** 同一专服登录只用一条单调时间线。换车时主路积压的授权不能倒拨校时。 */
@@ -39,14 +42,16 @@ final class RVP_DriveClientLink {
     /** 当前是否有双向进度，以及是否已对本轮故障报过警。 */
     private boolean ready, reported;
 
-    RVP_DriveClientLink(Connection main, InetSocketAddress tcp, RVP_DriveLink.Welcome offer) {
+    RVP_DriveClientLink(Connection main, InetSocketAddress tcp, RVP_DriveLink.Welcome offer) throws GeneralSecurityException {
         this.main = main;
-        wire = new RVP_DriveDatagram(offer.id(), offer.keys(), false);
+        // 只交换公钥，UDP 和可靠驾驶输入各用自己的密钥。
+        keys = new RVP_DriveKeys();
+        byte[] publicKey = keys.publicKey();
+        wire = keys.agree(offer.id(), offer.publicKey(), false);
         target = target(tcp, offer);
         nextPing = started = System.nanoTime();
         // 只通过原登录 TCP 确认能力。强制 TCP 也能接收可靠驾驶授权。
-        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(wire.id,
-                target != null ? RVP_DriveLink.Signal.UDP : RVP_DriveLink.Signal.TCP, 0, 0, 0));
+        RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Accept(wire.id, target != null, publicKey));
         if (target == null) LogUtils.getLogger().info("RVP_LINK event=fallback reason=client_policy");
     }
 

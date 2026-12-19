@@ -88,7 +88,8 @@ public final class RVP_DriveClient {
         clock.sync(offer.stamp(), now);
         if (binding != null && RVP_DriveLink.LOCAL && Boolean.getBoolean("rvp.driveTrace"))
             LogUtils.getLogger().info("RVP_DRIVE clock entity={} leadMs={}", binding.entity(), clock.estimate(now) - offer.stamp());
-        wire = new RVP_DriveWire(offer.key());
+        // 正式通路按登录密钥和本次授权的随机数派生签名密钥。
+        wire = binding == null ? new RVP_DriveWire(offer.key()) : link.keys.driving(offer.key());
     }
 
     public static void welcome(Connection connection, RVP_DriveLink.Welcome offer) {
@@ -96,10 +97,15 @@ public final class RVP_DriveClient {
         if (mc.getConnection() == null || mc.getConnection().getConnection() != connection
                 || mc.player == null || !mc.player.getUUID().equals(offer.player()) || offer.id() == 0
                 || !(connection.getRemoteAddress() instanceof InetSocketAddress peer) || peer.getAddress() == null
-                || (RVP_DriveLink.LOCAL ? !peer.getAddress().isLoopbackAddress() : !connection.isEncrypted())) return;
+                || RVP_DriveLink.LOCAL && !peer.getAddress().isLoopbackAddress()) return;
         if (link != null && link.main == connection && link.wire.id == offer.id()) return;
         disconnect();
-        link = new RVP_DriveClientLink(connection, peer, offer);
+        try {
+            // 仅在当前登录连接完成密钥协商，失败时不接管本体输入。
+            link = new RVP_DriveClientLink(connection, peer, offer);
+        } catch (java.security.GeneralSecurityException failure) {
+            LogUtils.getLogger().warn("RVP_LINK event=fallback reason=key_agreement");
+        }
     }
 
     public static void offer(Connection connection, RVP_DriveServer.Offer offer) {

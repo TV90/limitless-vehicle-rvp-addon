@@ -6,7 +6,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 
-/** 主连接独立签发两把密钥，每个方向的探测和运动共用序号空间与防重放窗口。 */
+/** 登录时协商两把方向密钥，每个方向的探测和运动共用序号空间与防重放窗口。 */
 public final class RVP_DriveDatagram {
     /** 固定头为连接分派号、方向内序号与消息种类，全部参与认证。 */
     private static final int HEADER = 17;

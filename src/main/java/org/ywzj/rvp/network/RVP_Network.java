@@ -7,6 +7,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.drive.RVP_DriveServer;
 import org.ywzj.rvp.drive.RVP_DriveLink;
+import org.ywzj.rvp.drive.RVP_DriveKeys;
 import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.countermeasure.network.C2SFireCountermeasure;
 import org.ywzj.rvp.countermeasure.network.S2CCountermeasureHudSync;
@@ -67,7 +68,8 @@ public class RVP_Network {
     /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
     /** 协议 77 协商驾驶上行，并为一次性驾驶操作提供可靠补交和确认。 */
     /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
-    private static final String PROTOCOL = "78";
+    /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
+    private static final String PROTOCOL = "79";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -645,11 +647,16 @@ public class RVP_Network {
         CHANNEL.messageBuilder(RVP_DriveLink.Welcome.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((m,b) -> {
                     b.writeLong(m.id()); b.writeUUID(m.player()); b.writeUtf(m.host(), 64);
-                    b.writeShort(m.port()).writeBytes(m.keys());
+                    b.writeShort(m.port()).writeBytes(m.publicKey());
                 })
                 .decoder(b -> new RVP_DriveLink.Welcome(b.readLong(), b.readUUID(), b.readUtf(64),
-                        b.readUnsignedShort(), readDriveBytes(b, 32)))
+                        b.readUnsignedShort(), readDriveBytes(b, RVP_DriveKeys.PUBLIC_BYTES)))
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveWelcome(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveLink.Accept.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeLong(m.link()).writeBoolean(m.udp()).writeBytes(m.publicKey()))
+                .decoder(b -> new RVP_DriveLink.Accept(b.readLong(), b.readBoolean(),
+                        readDriveBytes(b, RVP_DriveKeys.PUBLIC_BYTES)))
+                .consumerMainThread((m,c) -> RVP_DriveLink.accept(c.get(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveLink.Confirm.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((m,b) -> b.writeLong(m.link()).writeByte(m.signal().ordinal()).writeLong(m.driving())
                         .writeLong(m.tracking()).writeLong(m.motion()))
