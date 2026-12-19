@@ -4,6 +4,30 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_DriveUplinkTest {
+    @Test void movementEdgesKeepFunctionKeysAndAimModes() {
+        int held = 0x3100;
+        assertEquals(held | 5, RVP_DriveClient.edgeFlags(held | 8, 5));
+        assertEquals(held, RVP_DriveClient.edgeFlags(held | 5, 0));
+        assertEquals(held | 128, RVP_DriveClient.edgeFlags(held | 128, 128));
+    }
+
+    @Test void onlyProgressFromBeforeReliableRescueCanCancelCooldown() {
+        long ms = 1_000_000L;
+        var path = new RVP_DriveClient.Uplink();
+        assertTrue(path.start(0, 2, true));
+        assertFalse(path.start(250 * ms, 7, true));
+        assertEquals(0, path.proofAfter(260 * ms));
+        assertFalse(path.applied(7, 7, 260 * ms));
+        assertFalse(path.start(300 * ms, 8, true));
+        assertTrue(path.applied(6, 8, 320 * ms));
+        assertTrue(path.start(350 * ms, 9, true));
+        path.applied(8, 9, 400 * ms);
+        assertFalse(path.start(570 * ms, 14, true));
+        assertEquals(570 * ms, path.proofAfter(670 * ms));
+        assertFalse(path.applied(13, 14, 670 * ms));
+        assertFalse(path.start(710 * ms, 15, true));
+    }
+
     @Test void lateOrDuplicateProgressCannotKeepOldInputAlive() {
         var path = new RVP_DriveClient.Uplink();
         long ms = 1_000_000L;

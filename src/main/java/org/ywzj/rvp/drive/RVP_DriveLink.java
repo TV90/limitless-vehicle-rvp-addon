@@ -267,7 +267,10 @@ public final class RVP_DriveLink {
                     return;
                 if (READ.position() == RVP_DriveDatagram.INPUT_SIZE) {
                     var command = wire.openInput(READ.flip());
-                    if (command != null) RVP_DriveServer.input(listener.player, this, command);
+                    if (command != null) {
+                        // 合法新输入也证明原端点仍在上行。不能只按半秒一次的探测认定失联。
+                        if (RVP_DriveServer.input(listener.player, this, command)) lastUp = now;
+                    }
                     else if (LOCAL && Boolean.getBoolean("rvp.driveTrace")) LOG.info("RVP_LINK event=reject_input_replay");
                 } else {
                     var action = wire.openAction(READ.flip());

@@ -22,6 +22,8 @@ final class RVP_DriveClientLink {
     final Connection main;
     /** 双向认证器与登录级进度。 */
     final RVP_DriveDatagram wire;
+    /** 同一专服登录只用一条单调时间线。换车时主路积压的授权不能倒拨校时。 */
+    final org.ywzj.rvp.drive.RVP_DriveClock clock = new org.ywzj.rvp.drive.RVP_DriveClock();
     /** 经客户端策略校验的唯一目的地址。 */
     private final InetSocketAddress target;
     /** 固定长度，拒绝截断的超长报文。 */
@@ -67,6 +69,11 @@ final class RVP_DriveClientLink {
         return ready && socket != null && !wire.expiring() && (since == 0 || lastDown > since);
     }
 
+    /** 仅有效 UDP 输入的采纳回程可续期，已失效的端点仍须按原流程重新验证。 */
+    void confirmInput(long now) {
+        if (ready) lastDown = now;
+    }
+
     boolean send(long driving, RVP_DriveWire.Input input) {
         try {
             return socket.write(wire.sealInput(driving, input)) == RVP_DriveDatagram.INPUT_SIZE;
@@ -87,12 +94,6 @@ final class RVP_DriveClientLink {
         if (target == null || wire.expiring()) return;
         long now = System.nanoTime();
         try {
-            if (!reported && now - (ready ? lastDown : started) >= RVP_DriveLink.TIMEOUT) {
-                ready = false;
-                reported = true;
-                confirmedThrough = wire.sent();
-                LogUtils.getLogger().info("RVP_LINK event=timeout direction=down fallback=tcp");
-            }
             if (socket != null) {
                 for (int n = 0; n < 8; n++) {
                     read.clear();
@@ -131,6 +132,13 @@ final class RVP_DriveClientLink {
                         confirmedThrough = frame.value();
                     }
                 }
+            }
+            // 先消费已排队的回程证明，避免与恰好到期的探测错过一刻。
+            if (!reported && now - (ready ? lastDown : started) >= RVP_DriveLink.TIMEOUT) {
+                ready = false;
+                reported = true;
+                confirmedThrough = wire.sent();
+                LogUtils.getLogger().info("RVP_LINK event=timeout direction=down fallback=tcp");
             }
             if (now >= nextPing) {
                 if (socket == null) {

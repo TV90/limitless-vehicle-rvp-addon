@@ -19,7 +19,9 @@ import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.drive.RVP_DriveAction;
 import org.ywzj.rvp.drive.RVP_DriveSnapshot;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.vehicle.all.AllKeys;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.control.ControlUnit;
 
 import java.io.IOException;
@@ -55,8 +57,8 @@ public final class RVP_DriveClient {
     private final RVP_DriveWire wire;
     /** 只能发往当前主连接对端，跨机时端口也必须由本机显式指定。 */
     private final InetSocketAddress endpoint;
-    /** 每次重新驾驶独立校准，不沿用上辆车的时间基准。 */
-    private final RVP_DriveClock clock = new RVP_DriveClock();
+    /** 正式通路仅复用登录时钟，车辆、输入序号和观察关系仍逐次签发。 */
+    private final RVP_DriveClock clock;
     /** 按需打开，退出 UDP 时关闭。 */
     private DatagramChannel channel;
     /** 额外一字节用于检测截断。 */
@@ -69,6 +71,8 @@ public final class RVP_DriveClient {
     private long progress;
     /** 正式输入的进度与快照接管、心跳及旧试验完全独立。 */
     private final Uplink uplink = new Uplink();
+    /** 只有本刻已经正常发送过驾驶输入，才允许在下一刻前提前交一次方向键变化。 */
+    private RVP_DriveWire.Input edgeBase;
     /** 单次操作独立编号，只有队首可以走 UDP。后续事件排在原事件的可靠补交之后。 */
     private long actionNumber, actionAck, actionStart;
     private RVP_DriveAction unconfirmed;
@@ -79,7 +83,11 @@ public final class RVP_DriveClient {
         vehicle = offer.vehicle();
         endpoint = offer.port() == 0 ? null : new InetSocketAddress(peer.getAddress(), offer.port());
         // 以当前主连接签发的专服时间为准，跨机器时不依赖两台主机的系统时间一致。
-        clock.sync(offer.stamp(), System.nanoTime());
+        clock = binding == null ? new RVP_DriveClock() : link.clock;
+        long now = System.nanoTime();
+        clock.sync(offer.stamp(), now);
+        if (binding != null && RVP_DriveLink.LOCAL && Boolean.getBoolean("rvp.driveTrace"))
+            LogUtils.getLogger().info("RVP_DRIVE clock entity={} leadMs={}", binding.entity(), clock.estimate(now) - offer.stamp());
         wire = new RVP_DriveWire(offer.key());
     }
 
@@ -152,7 +160,8 @@ public final class RVP_DriveClient {
         }
     }
 
-    @SubscribeEvent
+    // 本体在普通优先级的 START 采样。先读本刻已到的回执，避免用上一刻的进度判断断流。
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
     public static void linkTick(TickEvent.ClientTickEvent event) {
         if (link == null) return;
         var game = Minecraft.getInstance();
@@ -161,6 +170,7 @@ public final class RVP_DriveClient {
             return;
         }
         if (event.phase == TickEvent.Phase.START) {
+            if (active != null) active.edgeBase = null;
             var receiver = active == null ? null : active.motion;
             link.tick(active);
             if (receiver != null) {
@@ -289,6 +299,33 @@ public final class RVP_DriveClient {
         return true;
     }
 
+    /** 本体只在刻首采样。帧间按下或松开若等到下刻，可能再错过一次专服取包。 */
+    @SubscribeEvent
+    public static void movementEdge(TickEvent.RenderTickEvent event) {
+        var driver = active;
+        if (event.phase != TickEvent.Phase.START || driver == null || driver.edgeBase == null) return;
+        var game = Minecraft.getInstance();
+        var local = LocalVehiclePlayer.instance;
+        if (game.screen != null || game.isPaused() || local == null || local.lostControl
+                || local.vehicle != driver.observed || AllKeys.LEAVE_VEHICLE.isDown() || AllKeys.CHANGE_SEAT.isDown()) return;
+        var base = driver.edgeBase;
+        // 仅更新移动键。两轴、姿态保持和功能键沿用本体本刻的采样，不重入射击或换座逻辑。
+        int keys = (AllKeys.FORWARD.isDown() ? 1 : 0) | (AllKeys.BACKWARD.isDown() ? 2 : 0)
+                | (AllKeys.LEFT.isDown() ? 4 : 0) | (AllKeys.RIGHT.isDown() ? 8 : 0)
+                | (AllKeys.UP.isDown() ? 16 : 0) | (AllKeys.DOWN.isDown() ? 32 : 0)
+                | (AllKeys.LEFT_YAW.isDown() ? 64 : 0) | (AllKeys.RIGHT_YAW.isDown() ? 128 : 0);
+        int flags = edgeFlags(base.flags(), keys);
+        if (flags == base.flags() || !driver.motion.current()
+                || driver.observed.controlUnit.getOperator() != game.player
+                || driver.clock.estimate(System.nanoTime()) - base.sentMs() >= 50) return;
+        driver.write(flags, base.pitch(), base.yaw());
+        driver.edgeBase = null;
+    }
+
+    static int edgeFlags(int sampled, int movement) {
+        return (sampled & ~255) | (movement & 255);
+    }
+
     /** 接管前后的快照都可以证明采纳进度，但只有本授权的真实新输入能推进上行时钟。 */
     void motion(RVP_DriveSnapshot sample, long now) {
         if (motion == null || sample == null) return;
@@ -296,18 +333,35 @@ public final class RVP_DriveClient {
     }
 
     void applied(long driving, long seen, long now) {
-        if (binding != null && driving == binding.driving()) uplink.applied(seen, sequence, now);
+        if (binding != null && driving == binding.driving() && uplink.applied(seen, sequence, now)) {
+            link.confirmInput(now);
+            if (RVP_DriveLink.LOCAL && Boolean.getBoolean("rvp.driveTrace"))
+                LogUtils.getLogger().info("RVP_DRIVE progress ms={} entity={} seq={}", System.currentTimeMillis(), binding.entity(), seen);
+        }
     }
 
     static final class Uplink {
+        /** 到期立即用 TCP 交当前输入，最多再给此前的 UDP 回执两个刻的到达余量。 */
+        private static final long SILENCE = 250_000_000L, GRACE = 100_000_000L;
         /** 首次尝试及最后采纳时刻，回退时刻，以及本轮已确认的序号。 */
         private long last, failed, seen;
+        /** 第一个可靠补交的序号。快照回显此序号或之后的进度不能证明 UDP 上行健康。 */
+        private long firstTcp;
         private boolean sending;
 
         boolean start(long now, long sequence, boolean ready) {
-            if (sending && (!ready || now - last >= 250_000_000L)) fail(now);
-            if (!ready || failed != 0 && now - failed < 2_000_000_000L) return false;
+            if (!ready) {
+                if (sending) fail(now);
+                firstTcp = 0;
+                return false;
+            }
+            if (sending && now - last >= SILENCE) {
+                fail(now);
+                firstTcp = sequence;
+            }
+            if (failed != 0 && now - failed < 2_000_000_000L) return false;
             if (!sending) {
+                firstTcp = 0;
                 last = now;
                 seen = sequence - 1;
                 sending = true;
@@ -315,14 +369,27 @@ public final class RVP_DriveClient {
             return true;
         }
 
-        void applied(long ack, long sent, long now) {
-            if (!sending || ack <= seen || ack > sent) return;
+        /** 短暂转交期间仍检查原通路；进入冷却后才要求新的探测往返。 */
+        long proofAfter(long now) {
+            return firstTcp != 0 && now - last < SILENCE + GRACE ? 0 : failed;
+        }
+
+        boolean applied(long ack, long sent, long now) {
+            if (ack <= seen || ack > sent) return false;
+            if (!sending) {
+                if (firstTcp == 0 || ack >= firstTcp || now - last >= SILENCE + GRACE) return false;
+                // 已确认真实 UDP 仍在推进。跳过过渡期 TCP 序号，后续必须有新 UDP 进度。
+                firstTcp = failed = 0;
+                sending = true;
+                seen = sent;
+            } else seen = ack;
             last = now;
-            seen = ack;
+            return true;
         }
 
         void fail(long now) {
             failed = now;
+            firstTcp = 0;
             sending = false;
         }
     }
@@ -362,8 +429,14 @@ public final class RVP_DriveClient {
         // 首包走有序 TCP，之后按采纳进度独立选路。回退当刻只发当前状态。
         if (binding != null && binding.uplink() && sequence > 1) {
             boolean previous = uplink.sending;
-            if (uplink.start(now, sequence, link.usable(uplink.failed))) {
-                if (link.send(binding.driving(), input)) return;
+            if (uplink.start(now, sequence, link.usable(uplink.proofAfter(now)))) {
+                if (link.send(binding.driving(), input)) {
+                    edgeBase = input;
+                    if (RVP_DriveLink.LOCAL && Boolean.getBoolean("rvp.driveTrace"))
+                        LogUtils.getLogger().info("RVP_DRIVE write ms={} entity={} seq={} flags={}",
+                                System.currentTimeMillis(), binding.entity(), sequence, flags);
+                    return;
+                }
                 uplink.fail(now);
             }
             if (previous && Boolean.getBoolean("rvp.driveTrace"))

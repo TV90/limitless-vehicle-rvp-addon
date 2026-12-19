@@ -222,12 +222,19 @@ public final class RVP_DriveServer {
                 && session.vehicle.controlUnit.getOperator() == player ? session : null;
     }
 
-    static void input(ServerPlayer player, RVP_DriveLink link, RVP_DriveDatagram.Command command) {
+    static boolean input(ServerPlayer player, RVP_DriveLink link, RVP_DriveDatagram.Command command) {
         var session = driver(player, link, command.driving());
-        if (session == null) return;
+        if (session == null) return false;
         // 与增强 TCP 共享采纳上界，迟到包不能覆盖新松键或延长断流计时。
-        if (command.input().valid(session.latest, session.nowMs())) session.queue(command.input(), null, true);
-        else if (TRACE) LOGGER.info("RVP_DRIVE reject seq={} latest={}", command.input().sequence(), session.latest);
+        var input = command.input();
+        if (!input.valid(session.latest, session.nowMs())) {
+            if (TRACE) LOGGER.info("RVP_DRIVE reject seq={} latest={}", input.sequence(), session.latest);
+            return false;
+        }
+        if (TRACE && RVP_DriveLink.LOCAL) LOGGER.info("RVP_DRIVE receive ms={} entity={} seq={} replaced={}",
+                System.currentTimeMillis(), session.vehicle.getId(), input.sequence(), session.pending != null);
+        session.queue(input, null, true);
+        return true;
     }
 
     public static void action(ServerPlayer player, RVP_DriveLink link, RVP_DriveAction action) {
