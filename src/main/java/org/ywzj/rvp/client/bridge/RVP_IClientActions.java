@@ -8,6 +8,8 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 公共弹体可安全调用的客户端动作接口；服务端实现不引用任何纯客户端类型。 */
 public interface RVP_IClientActions {
+    /** 可靠的自车运动来源切换，专服不加载客户端类。 */
+    default void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {}
     /** 图鉴同步与未装订时的界面入口。 */
     default void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {}
     default boolean readyAtv(AbstractVehicle vehicle) { return false; }

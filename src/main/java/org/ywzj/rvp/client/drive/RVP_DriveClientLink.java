@@ -23,7 +23,7 @@ final class RVP_DriveClientLink {
     /** 经客户端策略校验的唯一目的地址。 */
     private final InetSocketAddress target;
     /** 固定长度，拒绝截断的超长报文。 */
-    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveDatagram.SIZE + 1);
+    private final ByteBuffer read = ByteBuffer.allocate(RVP_DriveDatagram.MOTION_SIZE + 1);
     /** 套接字失败后可重新打开，认证序号不重置。 */
     private DatagramChannel socket;
     /** 最近一次已证实的回程进度，独立于上行。 */
@@ -60,7 +60,7 @@ final class RVP_DriveClientLink {
         return new InetSocketAddress(address, offer.port() == 0 ? tcp.getPort() : offer.port());
     }
 
-    void tick() {
+    void tick(RVP_MotionClient motion) {
         if (target == null || wire.expiring()) return;
         long now = System.nanoTime();
         try {
@@ -74,6 +74,14 @@ final class RVP_DriveClientLink {
                 for (int n = 0; n < 8; n++) {
                     read.clear();
                     if (socket.read(read) <= 0) break;
+                    if (read.position() == RVP_DriveDatagram.MOTION_SIZE) {
+                        // 与通路控制共用认证窗口。没有可靠绑定时丢弃，不按数据报创建实体。
+                        if (motion != null) {
+                            try { motion.receive(wire.openMotion(read.flip()), now); }
+                            catch (javax.crypto.AEADBadTagException invalid) { continue; }
+                        }
+                        continue;
+                    }
                     if (read.position() != RVP_DriveDatagram.SIZE) continue;
                     RVP_DriveDatagram.Frame frame;
                     try { frame = wire.open(read.flip()); }

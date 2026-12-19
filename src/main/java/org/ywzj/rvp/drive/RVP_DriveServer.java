@@ -35,7 +35,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** 专服增强 TCP 和可选 UDP 对照。服务器主线程复核驾驶权并提交每刻最新输入。 */
+/** 主线程在刻首核对驾驶权限并提交输入，刻末采样自车运动。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
 public final class RVP_DriveServer {
     /** 双端独立读取开关。若同时指定两种模式，优先纯 TCP，防止意外开放数据报端口。 */
@@ -82,6 +82,10 @@ public final class RVP_DriveServer {
     private NetworkEvent.Context context;
     /** 两条路径共用的已接收序号上界。 */
     private long latest;
+    /** 最后交给控制器的输入序号，不能用尚未执行的收包进度代替。 */
+    private long applied;
+    /** 仅在驾驶员确认观察就绪后建立。 */
+    private RVP_MotionServer downlink;
     /** 每刻只提交最新采样。 */
     private RVP_DriveWire.Input pending;
     /** 仅对认证通过且实际采纳的 UDP 报文回签。 */
@@ -186,7 +190,13 @@ public final class RVP_DriveServer {
         }
         if (session.bound) return;
         session.bound = true;
+        session.downlink = new RVP_MotionServer(session.link, session.binding);
         LOGGER.info("RVP_LINK event=bound entity={} generation={} source=tcp", session.vehicle.getId(), reply.driving());
+    }
+
+    static void motion(ServerPlayer player, RVP_DriveLink.Confirm reply) {
+        var session = SESSIONS.get(player);
+        if (session != null && session.downlink != null && session.current(player)) session.downlink.request(reply);
     }
 
     /** 握手、收包和提交前均按实际实体重新检查，不靠客户端提供的 ID 选择载具。 */
@@ -214,8 +224,16 @@ public final class RVP_DriveServer {
 
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
-        if (!ENABLED || event.phase != TickEvent.Phase.START || !event.getServer().isDedicatedServer()
+        if (!ENABLED || !event.getServer().isDedicatedServer()
                 || (MODE == RVP_DriveWire.Mode.UDP_TEST && endpoint == null)) return;
+        if (event.phase == TickEvent.Phase.END) {
+            // 物理计算和原版跟踪器的当刻更新均已完成。
+            if (RVP_DriveLink.ENABLED) SESSIONS.forEach((player, session) -> {
+                if (session.downlink != null && session.current(player))
+                    session.downlink.tick(player, session.vehicle, session.applied);
+            });
+            return;
+        }
         var players = event.getServer().getPlayerList().getPlayers();
         if (RVP_DriveLink.ENABLED) RVP_DriveLink.tick();
         for (var player : java.util.List.copyOf(SESSIONS.keySet())) {
@@ -288,6 +306,7 @@ public final class RVP_DriveServer {
                 && player.connection.connection == context.getNetworkManager()) {
             // 复用本体驾驶员、换挡及 RVP 自动飞行校验，不复制物理控制逻辑。
             ControlUnit.onClientMessageReceived(message(input), () -> context);
+            if (!locked) applied = input.sequence();
             // 已在主路排队的时间必须计入超时，不能因旧消息刚到而再延长一个完整窗口。
             if (!locked) guard.accepted(System.nanoTime() - (now - input.sentMs()) * 1_000_000L);
             route = reply == null ? "tcp" : "udp";

@@ -26,7 +26,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.util.UUID;
 
-/** 通过原版主连接维持驾驶员观察中心。连续驾驶输入仅在试验中接管。 */
+/** 通过原版主连接维持驾驶员观察中心，按已确认的驾驶授权分别处理输入和运动下行。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT)
 public final class RVP_DriveClient {
     /** 独立于试验通道，客户端可关闭补发以对照原版行为。 */
@@ -43,6 +43,8 @@ public final class RVP_DriveClient {
     private final RVP_DriveLink.Binding binding;
     /** 客户端确认的真实对象。禁止同 ID 重用复活旧观察资格。 */
     private AbstractVehicle observed;
+    /** 每个跟踪代次独立的运动来源，车级撤销时释放。 */
+    private RVP_MotionClient motion;
     /** 试验签发所在的 TCP 连接。 */
     private final Connection main;
     /** 授权只适用于本车。 */
@@ -109,6 +111,10 @@ public final class RVP_DriveClient {
         }
     }
 
+    public static void motionRoute(Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
+        if (active != null && active.main == connection && active.motion != null) active.motion.route(marker);
+    }
+
     public static void clear() {
         view.clear();
         if (active != null && active.observed != null && link != null && link.main == active.main
@@ -135,13 +141,18 @@ public final class RVP_DriveClient {
 
     @SubscribeEvent
     public static void linkTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || link == null) return;
+        if (link == null) return;
         var game = Minecraft.getInstance();
         if (!link.main.isConnected() || game.getConnection() == null || game.getConnection().getConnection() != link.main) {
             disconnect();
             return;
         }
-        link.tick();
+        if (event.phase == TickEvent.Phase.START) {
+            var receiver = active == null ? null : active.motion;
+            link.tick(receiver);
+            if (receiver != null) receiver.tick(System.nanoTime());
+            return;
+        }
         if (active == null || active.binding == null) return;
         var b = active.binding;
         var player = game.player;
@@ -160,6 +171,7 @@ public final class RVP_DriveClient {
         // 地形仅查询已装入的区块，不触发加载或创建代理实体。
         if (org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level, pos.x, pos.z) == null) return;
         active.observed = car;
+        active.motion = new RVP_MotionClient(active.main, car, b, active.clock);
         RVP_Network.CHANNEL.sendToServer(new RVP_DriveLink.Confirm(b.link(), RVP_DriveLink.Signal.BOUND,
                 b.driving(), b.tracking(), b.motion()));
         LogUtils.getLogger().info("RVP_LINK event=bound entity={} generation={} source=tcp", b.entity(), b.driving());
@@ -299,6 +311,7 @@ public final class RVP_DriveClient {
     }
 
     private void close() {
+        if (motion != null) motion.close();
         if (channel == null) return;
         try { channel.close(); }
         catch (IOException e) { LogUtils.getLogger().warn("RVP drive UDP close failed", e); }

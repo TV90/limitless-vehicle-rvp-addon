@@ -21,6 +21,11 @@ public final class RVP_ClientActionsAccess {
 
     private RVP_ClientActionsAccess() {}
 
+    /** 按物理侧分派可靠运动标记。 */
+    public static void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
+        INSTANCE.motionRoute(connection, marker);
+    }
+
     /** 仅由物理客户端处理登录能力协商。 */
     public static void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {
         INSTANCE.driveWelcome(connection, offer);

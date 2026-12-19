@@ -1,0 +1,132 @@
+package org.ywzj.rvp.drive;
+
+import com.mojang.logging.LogUtils;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.minecraft.network.protocol.game.VecDeltaCodec;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerEntity;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
+import net.minecraftforge.network.PacketDistributor;
+import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+
+import java.util.Set;
+import static org.ywzj.rvp.drive.RVP_MotionRoute.Reason;
+
+/** 单一接收者的一辆自车。只由服务器主线程访问，不修改原版跟踪器或共享广播。 */
+final class RVP_MotionServer {
+    /** 此关系所属的可靠绑定，驾驶代次和跟踪代次不随运动选路重置。 */
+    private final RVP_DriveLink.Binding binding;
+    /** 登录连接确认的端点及本次连接的序号分配器。 */
+    private final RVP_DriveLink link;
+    /** 当前运动代次。 */
+    private long motion;
+    /** 上次实际采样的载具刻，停刻时不能生成伪进度。 */
+    private int sampled = -1;
+    /** 收到影子首帧回执才允许向主连接排入接管标记。 */
+    private boolean requested, active;
+    /** 首次正常发送影子帧前拒绝提前接管。 */
+    private boolean shadow;
+    /** 需要可靠恢复的原因，优先于接管。 */
+    private Reason recovery;
+    /** 用于区分连续运动和超出相对位移范围的跳变。 */
+    private Vec3 previous;
+
+    RVP_MotionServer(RVP_DriveLink link, RVP_DriveLink.Binding binding) {
+        this.link = link;
+        this.binding = binding;
+        motion = binding.motion();
+    }
+
+    void request(RVP_DriveLink.Confirm reply) {
+        if (reply.link() != binding.link() || reply.driving() != binding.driving()
+                || reply.tracking() != binding.tracking() || reply.motion() != motion) return;
+        if (reply.signal() == RVP_DriveLink.Signal.TAKEOVER) {
+            if (shadow && !active) requested = true;
+        } else if (active) {
+            recovery = reply.signal() == RVP_DriveLink.Signal.CORRECT ? Reason.CORRECTION : Reason.LOSS;
+        }
+    }
+
+    void tick(ServerPlayer player, AbstractVehicle car, long input) {
+        if (!Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true")) || !link.canSendMotion()) {
+            if (active) recovery = Reason.STOP;
+            else return;
+        }
+        if (sampled == car.tickCount && recovery == null) return;
+        var position = car.position();
+        var velocity = car.getDeltaMovement();
+        // 跳跃超过原版相对包可表示范围时用可靠绝对状态换代。
+        if (active && previous != null && position.subtract(previous).subtract(velocity).lengthSqr() >= 64)
+            recovery = Reason.CORRECTION;
+        previous = position;
+        sampled = car.tickCount;
+        var sample = snapshot(car, input);
+        if (recovery == null && sample.encodable() && link.sendMotion(sample)) {
+            if (!shadow) trace("shadow", sample, null);
+            shadow = true;
+            trace("tx", sample, null);
+            if (!requested) return;
+        } else if (active) {
+            if (recovery == null) recovery = Reason.STOP;
+        } else {
+            requested = false;
+            return;
+        }
+        // 每次切换都从当前实体对应的 ServerEntity 读取，不使用 entity.getPositionCodec()。
+        var tracker = tracker(player, car);
+        if (tracker == null) return;
+        VecDeltaCodec codec = ObfuscationReflectionHelper.getPrivateValue(ServerEntity.class, tracker, "f_214995_");
+        var base = codec.decode(0, 0, 0);
+        int delay = ObfuscationReflectionHelper.getPrivateValue(ServerEntity.class, tracker, "f_8522_");
+        if (!RVP_MotionRoute.finite(base, sample)) return;
+        long before = motion;
+        var reason = recovery == null ? Reason.UDP : recovery;
+        active = reason == Reason.UDP;
+        if (!active) {
+            motion = link.nextMotion();
+            // 只换代，不再读取第二次物理状态或更改采样时间。
+            sample = new RVP_DriveSnapshot(sample.entity(), sample.tracking(), motion, sample.tick(), sample.sentMs(),
+                    sample.input(), sample.x(), sample.y(), sample.z(), sample.vx(), sample.vy(), sample.vz(),
+                    sample.pitch(), sample.yaw(), sample.bank(), sample.grounded());
+            shadow = false;
+        }
+        requested = false;
+        recovery = null;
+        var marker = new RVP_MotionRoute(binding.link(), before, reason, base, sample, delay);
+        RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), marker);
+        trace(active ? "udp" : "tcp", sample, marker);
+    }
+
+    private RVP_DriveSnapshot snapshot(AbstractVehicle car, long input) {
+        var v = car.getDeltaMovement();
+        return new RVP_DriveSnapshot(car.getId(), binding.tracking(), motion, car.tickCount, RVP_DriveClock.serverNow(), input,
+                car.getX(), car.getY(), car.getZ(), v.x, v.y, v.z, car.getXRot(), car.getYRot(), car.getZRot(), car.onGround());
+    }
+
+    private static ServerEntity tracker(ServerPlayer player, AbstractVehicle car) {
+        var map = player.serverLevel().getChunkSource().chunkMap;
+        Int2ObjectMap<?> tracked = ObfuscationReflectionHelper.getPrivateValue(ChunkMap.class, map, "f_140150_");
+        Object entry = tracked.get(car.getId());
+        if (entry == null) return null;
+        try {
+            Class<?> type = entry.getClass();
+            if (ObfuscationReflectionHelper.findField(type, "f_140472_").get(entry) != car
+                    || !((Set<?>)ObfuscationReflectionHelper.findField(type, "f_140475_").get(entry)).contains(player.connection))
+                return null;
+            return (ServerEntity)ObfuscationReflectionHelper.findField(type, "f_140471_").get(entry);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("vehicle tracker unavailable", e);
+        }
+    }
+
+    private static void trace(String event, RVP_DriveSnapshot sample, RVP_MotionRoute marker) {
+        if (!Boolean.getBoolean("rvp.driveTrace")) return;
+        var extra = marker == null ? "" : " base=" + marker.base().x + "," + marker.base().y + "," + marker.base().z
+                + " reason=" + marker.reason();
+        LogUtils.getLogger().info("RVP_MOTION event={} ms={} entity={} tick={} motion={} input={}{}",
+                event, System.currentTimeMillis(), sample.entity(), sample.tick(), sample.motion(), sample.input(), extra);
+    }
+}

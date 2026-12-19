@@ -65,7 +65,8 @@ public class RVP_Network {
     /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
     /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
     /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
-    private static final String PROTOCOL = "75";
+    /** 协议 76 增加自车运动来源标记、恢复请求和可靠全量基准。 */
+    private static final String PROTOCOL = "76";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -653,6 +654,10 @@ public class RVP_Network {
                     return new RVP_DriveLink.Confirm(link, RVP_DriveLink.Signal.values()[signal], b.readLong(), b.readLong(), b.readLong());
                 })
                 .consumerMainThread((m,c) -> RVP_DriveLink.confirm(c.get(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_MotionRoute.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(org.ywzj.rvp.drive.RVP_MotionRoute::encode)
+                .decoder(org.ywzj.rvp.drive.RVP_MotionRoute::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.motionRoute(c.get().getNetworkManager(), m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

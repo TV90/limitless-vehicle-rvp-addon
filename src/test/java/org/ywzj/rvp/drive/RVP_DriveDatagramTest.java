@@ -59,4 +59,62 @@ class RVP_DriveDatagramTest {
         assertFalse(b.matches(new RVP_DriveLink.Confirm(21, RVP_DriveLink.Signal.BOUND, 1,5,3)));
         assertFalse(b.matches(new RVP_DriveLink.Confirm(21, RVP_DriveLink.Signal.BOUND, 1,2,6)));
     }
+
+    private static RVP_DriveSnapshot sample(double x, double vx, float yaw) {
+        return new RVP_DriveSnapshot(31, 0x100000001L, 0x200000002L, 45, 0x300000003L, 0x400000004L,
+                x, 100.25, -1024, vx, 0.25, -32, -10.5f, yaw, 359.999f, true);
+    }
+
+    @Test void controlAndMotionShareDownlinkProgress() throws Exception {
+        keys[31] = 1;
+        var client = new RVP_DriveDatagram(23, keys, false);
+        var server = new RVP_DriveDatagram(23, keys, true);
+        var state = sample(-524288, 31.999, 179.999f);
+        assertThrows(java.security.GeneralSecurityException.class, () -> client.sealMotion(state));
+        var packet = server.sealMotion(state);
+        assertEquals(98, packet.remaining());
+        assertNull(server.openMotion(packet.duplicate()));
+        assertNull(client.open(packet.duplicate()));
+        assertNull(client.openMotion(packet.duplicate().limit(packet.limit() - 1)));
+        assertNull(client.openMotion(ByteBuffer.wrap(Arrays.copyOf(packet.array(), packet.limit() + 1))));
+        var changed = packet.array().clone();
+        changed[17] ^= 1;
+        assertThrows(AEADBadTagException.class, () -> client.openMotion(ByteBuffer.wrap(changed)));
+        // 先到探测，后到运动。已认证的快照仍在窗口内，但同一数据报只准消费一次。
+        var ready = client.open(server.seal(READY, 1));
+        assertEquals(2, ready.sequence());
+        var received = client.openMotion(packet.duplicate());
+        assertEquals(state.entity(), received.entity());
+        assertEquals(state.tracking(), received.tracking());
+        assertEquals(state.motion(), received.motion());
+        assertEquals(state.tick(), received.tick());
+        assertEquals(state.sentMs(), received.sentMs());
+        assertEquals(state.input(), received.input());
+        assertEquals(state.grounded(), received.grounded());
+        assertEquals(state.x(), received.x());
+        assertEquals(state.vx(), received.vx(), .5 / 1024);
+        assertEquals(0, Math.IEEEremainder(received.yaw() - state.yaw(), 360), 180.0 / 65536);
+        assertEquals(0, received.bank(), 180.0 / 65536);
+        assertNull(client.openMotion(packet));
+        // 后续控制报文也会淘汰窗口之外的运动帧。
+        var stale = server.sealMotion(state);
+        for (int i = 0; i < 64; i++) client.open(server.seal(READY, i));
+        assertNull(client.openMotion(stale));
+    }
+
+    @Test void invalidOrStaleMotionCannotWrap() {
+        var state = sample(123.456, -32, -180);
+        var body = state.encode();
+        assertEquals(state.x(), RVP_DriveSnapshot.decode(ByteBuffer.wrap(body)).x(), .5 / 4096);
+        body[body.length - 1] = 2;
+        assertNull(RVP_DriveSnapshot.decode(ByteBuffer.wrap(body)));
+        assertThrows(IllegalArgumentException.class, () -> sample(524288, 0, 0).encode());
+        assertFalse(sample(0, 32, 0).encodable());
+        assertFalse(sample(Double.NaN, 0, 0).encodable());
+        assertFalse(sample(0, 0, Float.POSITIVE_INFINITY).encodable());
+        assertTrue(state.fresh(state.sentMs() - 100));
+        assertFalse(state.fresh(state.sentMs() - 101));
+        assertTrue(state.fresh(state.sentMs() + 250));
+        assertFalse(state.fresh(state.sentMs() + 251));
+    }
 }

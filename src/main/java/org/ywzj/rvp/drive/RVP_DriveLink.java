@@ -28,7 +28,7 @@ import java.util.UUID;
 
 import static org.ywzj.rvp.drive.RVP_DriveDatagram.Kind;
 
-/** 专服主线程拥有的玩家通路。3A 只验证端点，驾驶输入和运动仍通过 TCP。 */
+/** 专服主线程拥有的玩家通路。控制报文与自车运动共用经过双向认证的端点。 */
 public final class RVP_DriveLink {
     /** 纯 TCP、历史隔离对照与正式通路互斥，不同时开两个端口。 */
     static final boolean ENABLED = Boolean.getBoolean("rvp.driveUdp")
@@ -82,9 +82,9 @@ public final class RVP_DriveLink {
     public record Welcome(long id, UUID player, String host, int port, byte[] keys) {}
     /** 首次确认使用全零关系，观察就绪必须原样匹配当前签发的三种独立身份。 */
     public record Confirm(long link, Signal signal, long driving, long tracking, long motion) {}
-    /** 前两种只确认登录能力，后两种仅作用于精确匹配的自车关系。 */
-    public enum Signal { TCP, UDP, BOUND, LOST }
-    /** 当前仅签发自车驾驶席，运动来源固定为可靠 TCP，基准为签发时服务端物理刻。 */
+    /** 前两种只确认登录能力，其他操作仅作用于精确匹配的自车关系。 */
+    public enum Signal { TCP, UDP, BOUND, LOST, TAKEOVER, FALLBACK, CORRECT }
+    /** 当前仅签发自车驾驶席，初始来源为可靠 TCP，基准为签发时载具刻。 */
     public record Binding(long link, ResourceLocation dimension, UUID vehicle, int entity, int seat,
                           long driving, long tracking, long motion, long baseline) {
         public boolean matches(Confirm reply) {
@@ -176,6 +176,27 @@ public final class RVP_DriveLink {
         } else if (link.confirmed && reply.driving > 0 && (reply.signal == Signal.BOUND || reply.signal == Signal.LOST)) {
             // 观察回执不能提升驾驶权限或改变通路。
             RVP_DriveServer.bound(sender, reply);
+        } else if (link.confirmed && link.enabled && (reply.signal == Signal.TAKEOVER
+                || reply.signal == Signal.FALLBACK || reply.signal == Signal.CORRECT)) {
+            RVP_DriveServer.motion(sender, reply);
+        }
+    }
+
+    long nextMotion() { return ++serial; }
+
+    boolean canSendMotion() {
+        return channel != null && enabled && peer != null && !wire.expiring() && main.isConnected();
+    }
+
+    boolean sendMotion(RVP_DriveSnapshot sample) {
+        if (!canSendMotion()) return false;
+        try {
+            // 不缓存积压快照，只尝试本刻。认证与心跳共用下行序号。
+            return channel.send(wire.sealMotion(sample), peer) == RVP_DriveDatagram.MOTION_SIZE;
+        } catch (IOException | GeneralSecurityException failure) {
+            LOG.debug("RVP_LINK event=fallback reason=motion_write");
+            peer = null;
+            return false;
         }
     }
 

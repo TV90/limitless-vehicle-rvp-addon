@@ -6,12 +6,16 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 
-/** 3A 只传通路探测。主连接独立签发两把密钥，每个方向各有一个发送序号空间。 */
+/** 主连接独立签发两把密钥，每个方向的探测和运动共用序号空间与防重放窗口。 */
 public final class RVP_DriveDatagram {
     /** 固定头为连接分派号、方向内序号与消息种类，全部参与认证。 */
     private static final int HEADER = 17;
     /** 8 字节挑战或回显，16 字节认证标签。 */
     public static final int SIZE = HEADER + 8 + 16;
+    /** 控制帧固定为类型 0～3，类型 4 仅允许服务端发送运动状态。 */
+    private static final int MOTION = 4;
+    /** 同一认证封装，固定长度，额外字节和截断均拒绝。 */
+    public static final int MOTION_SIZE = HEADER + RVP_DriveSnapshot.BYTES + 16;
     /** 单个密钥到达保守上限前换新会话，绝不归零复用。 */
     private static final long LIMIT = 0xffff_ffffL;
     /** 主连接签发的分派号，不能据此授予驾驶权。 */
@@ -55,30 +59,52 @@ public final class RVP_DriveDatagram {
     public long sent() { return sent; }
 
     public ByteBuffer seal(Kind kind, long value) throws GeneralSecurityException {
-        if (sent >= LIMIT || (kind.ordinal() >= 2) != server) throw new GeneralSecurityException("drive direction or sequence");
-        var out = ByteBuffer.allocate(SIZE).putLong(id).putLong(++sent).put((byte)kind.ordinal());
+        return seal(kind.ordinal(), ByteBuffer.allocate(8).putLong(value).array());
+    }
+
+    public ByteBuffer sealMotion(RVP_DriveSnapshot value) throws GeneralSecurityException {
+        // 超范围时交回可靠通道，不产生有损回绕的运动报文。
+        return seal(MOTION, value.encode());
+    }
+
+    private ByteBuffer seal(int kind, byte[] payload) throws GeneralSecurityException {
+        if (sent >= LIMIT || (kind >= 2) != server) throw new GeneralSecurityException("drive direction or sequence");
+        var out = ByteBuffer.allocate(HEADER + payload.length + 16).putLong(id).putLong(++sent).put((byte)kind);
         var c = cipher(Cipher.ENCRYPT_MODE, tx, server, sent);
         c.updateAAD(out.array(), 0, HEADER);
-        out.put(c.doFinal(ByteBuffer.allocate(8).putLong(value).array()));
+        out.put(c.doFinal(payload));
         return out.flip();
     }
 
-    /** 仅在认证成功后移动窗口。返回空表示拒绝，坏标签与重放分开计数。 */
     public Frame open(ByteBuffer packet) throws GeneralSecurityException {
-        if (packet.remaining() != SIZE || packet.getLong() != id) return null;
+        int start = packet.position();
+        var value = open(packet, SIZE);
+        return value == null ? null : new Frame(Kind.values()[packet.get(start + 16)], packet.getLong(start + 8), value.getLong());
+    }
+
+    public RVP_DriveSnapshot openMotion(ByteBuffer packet) throws GeneralSecurityException {
+        var value = open(packet, MOTION_SIZE);
+        // 确认长度、方向与认证标签后才解码车辆字段。
+        return value == null ? null : RVP_DriveSnapshot.decode(value);
+    }
+
+    /** 仅在认证成功后移动窗口。返回空表示拒绝，坏标签与重放分开计数。 */
+    private ByteBuffer open(ByteBuffer packet, int size) throws GeneralSecurityException {
+        if (packet.remaining() != size || packet.getLong() != id) return null;
         long sequence = packet.getLong();
         int kind = Byte.toUnsignedInt(packet.get());
-        if (sequence <= 0 || sequence > LIMIT || kind >= 4 || (kind < 2) != server) return null;
+        if (sequence <= 0 || sequence > LIMIT || (kind < 2) != server
+                || (size == SIZE ? kind >= MOTION : kind != MOTION)) return null;
         long behind = highest - sequence;
         if (behind >= 64 || behind >= 0 && (seen & (1L << behind)) != 0) return null;
         var c = cipher(Cipher.DECRYPT_MODE, rx, !server, sequence);
         c.updateAAD(packet.slice(packet.position() - HEADER, HEADER));
-        var value = ByteBuffer.allocate(8);
+        var value = ByteBuffer.allocate(size - HEADER - 16);
         c.doFinal(packet, value);
         if (behind < 0) {
             seen = behind <= -64 ? 1 : (seen << -behind) | 1;
             highest = sequence;
         } else seen |= 1L << behind;
-        return new Frame(Kind.values()[kind], sequence, value.getLong(0));
+        return value.flip();
     }
 }
