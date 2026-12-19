@@ -86,8 +86,8 @@ public final class RVP_DriveServer {
     private long applied;
     /** 当前待提交采样是否来自正式 UDP。 */
     private boolean datagram;
-    /** 同一次采纳最多确认一次。 */
-    private long acknowledged;
+    /** 仅在本次驾驶授权内累计进度，不跨车或跨座位。 */
+    private final Receipts receipts = new Receipts(Boolean.getBoolean("rvp.driveCumulativeAck"));
     /** 末次单次操作的有符号结果，正为已交本体，负为过期拒绝。 */
     private long actionResult;
     /** 仅在驾驶员确认观察就绪后建立。 */
@@ -275,12 +275,42 @@ public final class RVP_DriveServer {
         lastSync = now;
     }
 
+    /** 回执始终表示最新实际采纳的序号。待确认状态由 applied 与 through 的差表达，不缓存旧包。 */
+    static final class Receipts {
+        /** 正常 20 TPS 下，累计模式每两刻最多一次独立确认。 */
+        private final int interval;
+        /** 最近成功写出的采纳进度及其服务端刻，包含运动快照捎带的进度。 */
+        private long through;
+        private int tick;
+
+        Receipts(boolean cumulative) {
+            interval = cumulative ? 2 : 1;
+        }
+
+        boolean due(long applied, int now, boolean carried) {
+            if (applied <= through) return false;
+            if (carried) {
+                sent(applied, now);
+                return false;
+            }
+            return through == 0 || now - tick >= interval;
+        }
+
+        void sent(long applied, int now) {
+            through = applied;
+            tick = now;
+        }
+    }
+
     private void motionTick(ServerPlayer player) {
         downlink.tick(player, vehicle, applied);
-        if (!route.equals("udp") || applied == acknowledged) return;
-        // 没有运动快照时当刻回执。跨刻合并会叠加两端轮询延迟，误触发断流。
-        if (!downlink.carries(applied)) link.applied(binding.driving(), applied);
-        acknowledged = applied;
+        if (!route.equals("udp")) return;
+        // 先让快照捎带。即使松键后没有下一次输入，到期也会确认最后一次采纳。
+        int now = player.server.getTickCount();
+        if (!receipts.due(applied, now, downlink.carries(applied)) || !link.applied(binding.driving(), applied)) return;
+        receipts.sent(applied, now);
+        if (TRACE && RVP_DriveLink.LOCAL) LOGGER.info("RVP_DRIVE ack ms={} entity={} generation={} tick={} seq={}",
+                System.currentTimeMillis(), vehicle.getId(), binding.driving(), now, applied);
     }
 
     private long nowMs() {

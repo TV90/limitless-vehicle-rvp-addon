@@ -219,13 +219,14 @@ public final class RVP_DriveLink {
     }
 
     /** 运动未捎带进度时才需要独立回执。写失败不会重放已经采纳的输入。 */
-    void applied(long driving, long sequence) {
-        if (!canSendMotion()) return;
+    boolean applied(long driving, long sequence) {
+        if (!canSendMotion()) return false;
         try {
-            channel.send(wire.sealApplied(driving, sequence), peer);
+            return channel.send(wire.sealApplied(driving, sequence), peer) == RVP_DriveDatagram.APPLIED_SIZE;
         } catch (IOException | GeneralSecurityException failure) {
             LOG.debug("RVP_LINK event=fallback reason=input_ack");
             peer = null;
+            return false;
         }
     }
 
