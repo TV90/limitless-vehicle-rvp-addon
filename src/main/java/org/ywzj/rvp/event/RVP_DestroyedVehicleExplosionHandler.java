@@ -2,17 +2,25 @@ package org.ywzj.rvp.event;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.ornament.RVP_OrnamentFireworkManager;
+import org.ywzj.rvp.uav.RVP_LinkedUavStateTable;
+import org.ywzj.rvp.uav.RVP_NativeUavReturnService;
+import org.ywzj.rvp.weapon.effects.RVP_ExplosionDamageFactor;
 import org.ywzj.rvp.weapon.visual.RVP_AutomaticShockwaveService;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
+import org.ywzj.vehicle.all.AllConfigs;
+import org.ywzj.vehicle.all.AllDamageTypes;
 import org.ywzj.vehicle.api.event.VehicleAttackEvent;
 import org.ywzj.vehicle.entity.misc.VehiclePart;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -26,7 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 把本体载具被击毁时的 {@code VehicleExplosion} 接入 RVP 自动球形冲击波。
+ * 在本体载具击毁爆炸时独立结算在座乘员伤害，并追加自动球形冲击波。
  *
  * <p>本体的击毁爆炸没有公开“爆炸所属载具”字段：它先在
  * {@code AbstractVehicle.hurt()} 中调用 {@code setDestroyed()}，再发布
@@ -37,11 +45,25 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_DestroyedVehicleExplosionHandler {
 
-    /** 当前服务端 tick 内进入载具伤害流程的候选载具，tick 末统一清理。 */
-    private static final Map<UUID, AbstractVehicle> ATTACK_CANDIDATES = new HashMap<>();
+    /**
+     * @param vehicle 本次受击的完整载具
+     * @param source 原始攻击来源，保留发射者和武器信息
+     * @param crew 强制离座前的实际乘员，遥控载具不记录操作员
+     */
+    private record Attack(AbstractVehicle vehicle, DamageSource source, List<Entity> crew) {}
 
-    /** 当前服务端 tick 内最近一次伤害对应载具的伤害源（烟花饰品归因用），tick 末统一清理。 */
-    private static final Map<UUID, DamageSource> ATTACK_SOURCES = new HashMap<>();
+    /**
+     * @param attacker 触发击毁的攻击者，环境伤害可为空
+     * @param center 本体击毁爆心
+     * @param remaining 仍在爆炸范围内、等待拦截本体预发事件的原乘员
+     */
+    private record PendingBlast(Entity attacker, Vec3 center, List<Entity> remaining) {}
+
+    /** 同车后一次受击覆盖前一次，避免把已经离座的乘员计入击毁。 */
+    private static final Map<UUID, Attack> ATTACK_CANDIDATES = new HashMap<>();
+
+    /** 本体随后会对范围内实体预发 LivingHurtEvent，每名原乘员只拦截一次。 */
+    private static final Map<AbstractVehicle, PendingBlast> PENDING_BLASTS = new HashMap<>();
 
     /** 本 tick 识别为被击毁、待 tick 末补发自爆炸药的完整载具。 */
     private static final List<AbstractVehicle> SELF_DESTRUCT_COOK_OFF = new ArrayList<>();
@@ -57,7 +79,7 @@ public final class RVP_DestroyedVehicleExplosionHandler {
      *
      * @param event 本体在 {@code DamageSystem.hurt} 前发布的载具受击事件
      */
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onVehicleAttack(VehicleAttackEvent event) {
         // 调用本体事件接口取得受击载具，作为后续识别击毁爆炸的候选对象。
         AbstractVehicle vehicle = event.getVehicle();
@@ -76,10 +98,12 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         if (vehicle.isDestroyed()) {
             return;
         }
-        // 调用本体实体接口读取稳定 UUID，按实体去重保存本 tick 的候选对象。
-        ATTACK_CANDIDATES.put(vehicle.getUUID(), vehicle);
-        // 记录本次伤害源，供击毁确认后解析攻击载具（烟花饰品战果归因）。
-        ATTACK_SOURCES.put(vehicle.getUUID(), event.getSource());
+        // 复用自爆回传的分类，部署子车即使没有原生 uav 标记也保留回传保护。
+        var mode = RVP_NativeUavReturnService.classify(vehicle.uav,
+                RVP_LinkedUavStateTable.isDeployableUavInstance(vehicle));
+        // 原版乘客表不可变，stopRiding 会替换整张表。
+        List<Entity> crew = mode == RVP_NativeUavReturnService.ReturnMode.MANNED ? vehicle.getPassengers() : List.of();
+        ATTACK_CANDIDATES.put(vehicle.getUUID(), new Attack(vehicle, event.getSource(), crew));
     }
 
     /**
@@ -97,13 +121,13 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         // 调用本体爆炸接口读取权威爆心；击毁爆炸的爆心就是被击毁载具的实体位置。
         Explosion explosion = event.getExplosion();
         var explosionPosition = explosion.getPosition();
-        AbstractVehicle destroyedVehicle = findDestroyedVehicle(explosionPosition, serverLevel);
-        if (destroyedVehicle == null) {
+        Attack attack = findDestroyedVehicle(explosionPosition, serverLevel);
+        if (attack == null) {
             return;
         }
+        AbstractVehicle destroyedVehicle = attack.vehicle();
         // 调用饰品烟花管理器：解析击毁该车的攻击载具，挂有烟花饰品的攻击载具广播一枚小烟花。
-        AbstractVehicle fireworkAttacker = RVP_OrnamentFireworkManager.resolveAttackerVehicle(
-                ATTACK_SOURCES.remove(destroyedVehicle.getUUID()));
+        AbstractVehicle fireworkAttacker = RVP_OrnamentFireworkManager.resolveAttackerVehicle(attack.source());
         if (fireworkAttacker != null && fireworkAttacker != destroyedVehicle
                 && fireworkAttacker.isAlive() && !fireworkAttacker.isDestroyed() && !fireworkAttacker.isRemoved()) {
             RVP_OrnamentFireworkManager.trigger(fireworkAttacker);
@@ -117,6 +141,8 @@ public final class RVP_DestroyedVehicleExplosionHandler {
             return;
         }
         float radius = (float) mainCube.depth / 2.0F;
+        // 伤害覆盖全部在座乘员，半径只用于识别随后会被本体再次命中的人。
+        hurtCrew(serverLevel, attack, explosionPosition, radius);
 
         // 调用 RVP 载具击毁专用入口，复用地形采样和网络事件构造但跳过 radius >= 8 门槛。
         RVP_VisualEffectEvent automaticShockwave =
@@ -124,6 +150,44 @@ public final class RVP_DestroyedVehicleExplosionHandler {
                         serverLevel, explosionPosition, radius);
         // 调用 RVP 自动冲击波服务发布附加效果；击毁爆炸没有主 RVP 冲击波，因此不去重。
         RVP_AutomaticShockwaveService.publish(serverLevel, automaticShockwave, false);
+    }
+
+    private static void hurtCrew(ServerLevel level, Attack attack, Vec3 center, float radius) {
+        if (attack.crew().isEmpty()) return;
+        // 沿用本体击毁爆炸的直接实体和攻击者，BFMC 据此查回车体击毁记录及武器归属。
+        DamageSource blast = AllDamageTypes.Sources.explosion(level.registryAccess(), attack.vehicle(),
+                attack.source().getEntity(), center);
+        // 乘员基础伤害只读本体配置，不能继承击毁这辆车的弹药爆炸倍率。
+        float damage = AllConfigs.common.vehicleExplosionHurtPassengerDamage.get().floatValue();
+        if (damage > 0) {
+            RVP_ExplosionDamageFactor.run(null, () -> {
+                for (Entity passenger : attack.crew()) {
+                    if (passenger instanceof LivingEntity living && living.isAlive() && living.level() == level) {
+                        living.hurt(blast, damage);
+                    }
+                }
+            });
+        }
+        // 复用本体 VehicleExplosion.hurt 的距离边界，范围外不留标记，避免拦下同刻独立殉爆。
+        var remaining = new ArrayList<>(attack.crew());
+        remaining.removeIf(p -> p.level() != level || p.position().distanceTo(center) > radius);
+        if (!remaining.isEmpty()) {
+            PENDING_BLASTS.put(attack.vehicle(), new PendingBlast(blast.getEntity(), center, remaining));
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void skipDuplicateBlast(LivingHurtEvent event) {
+        DamageSource source = event.getSource();
+        if (event.getEntity().level().isClientSide() || !(source.getDirectEntity() instanceof AbstractVehicle vehicle)
+                || !source.is(AllDamageTypes.EXPLOSION)) return;
+        // 只拦同车、同攻击者、同爆心的本体预发事件，其他载具连爆和附近步兵仍走原结算。
+        PendingBlast pending = PENDING_BLASTS.get(vehicle);
+        if (pending != null && source.getEntity() == pending.attacker()
+                && pending.center().equals(source.getSourcePosition()) && pending.remaining().remove(event.getEntity())) {
+            event.setCanceled(true);
+            if (pending.remaining().isEmpty()) PENDING_BLASTS.remove(vehicle);
+        }
     }
 
     /**
@@ -148,7 +212,7 @@ public final class RVP_DestroyedVehicleExplosionHandler {
         SELF_DESTRUCT_COOK_OFF.clear();
         // 清理本 tick 的候选表，避免下一个 tick 的普通爆炸复用旧状态。
         ATTACK_CANDIDATES.clear();
-        ATTACK_SOURCES.clear();
+        PENDING_BLASTS.clear();
     }
 
     /**
@@ -156,13 +220,13 @@ public final class RVP_DestroyedVehicleExplosionHandler {
      *
      * @param explosionPosition 爆炸权威爆心
      * @param serverLevel       当前服务端世界
-     * @return 匹配的击毁载具；没有匹配时返回 {@code null}
+     * @return 匹配的击毁前快照；没有匹配时返回 {@code null}
      */
-    private static AbstractVehicle findDestroyedVehicle(Vec3 explosionPosition, ServerLevel serverLevel) {
-        Iterator<Map.Entry<UUID, AbstractVehicle>> iterator = ATTACK_CANDIDATES.entrySet().iterator();
+    private static Attack findDestroyedVehicle(Vec3 explosionPosition, ServerLevel serverLevel) {
+        Iterator<Attack> iterator = ATTACK_CANDIDATES.values().iterator();
         while (iterator.hasNext()) {
-            Map.Entry<UUID, AbstractVehicle> entry = iterator.next();
-            AbstractVehicle vehicle = entry.getValue();
+            Attack attack = iterator.next();
+            AbstractVehicle vehicle = attack.vehicle();
             // 调用本体部件类型判断：只允许完整 AbstractVehicle 进入击毁爆炸声音路径。
             if (vehicle instanceof VehiclePart) {
                 iterator.remove();
@@ -182,7 +246,7 @@ public final class RVP_DestroyedVehicleExplosionHandler {
             }
             // 调用本体实体接口移除已消费候选，保证同一次击毁爆炸不会重复追加。
             iterator.remove();
-            return vehicle;
+            return attack;
         }
         return null;
     }
