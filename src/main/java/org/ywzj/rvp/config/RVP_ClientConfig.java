@@ -64,9 +64,9 @@ public class RVP_ClientConfig {
     /** 已注册的客户端配置规格；用于判断配置是否已加载，避免服务端读到未加载的值。 */
     private static ForgeConfigSpec CLIENT_SPEC;
 
-    /** 是否让大块不透明 mesh 使用 AR 已有的 dense 提交；只影响已安装 AR 的客户端。 */
+    /** AR dense 提交及 SBM 共享几何的总开关。 */
     private final ForgeConfigSpec.BooleanValue acceleratedDenseMesh;
-    /** 大块不透明刚性 mesh 复用 SBM 常驻几何，减少多车每帧展开的显存占用。 */
+    /** 大块不透明刚性 mesh 复用 SBM 常驻几何，减少多车每帧重复提交。 */
     private final ForgeConfigSpec.BooleanValue sharedOpaqueMesh;
     /** 启用 dense 的单个 mesh 最小顶点记录数，不是模型总面数。 */
     private final ForgeConfigSpec.IntValue acceleratedDenseMinVertices;
@@ -120,15 +120,16 @@ public class RVP_ClientConfig {
         builder.push("mesh");
         acceleratedDenseMesh = builder
                 .comment("让较大的不透明 mesh 使用 AR 的 dense 提交，减少 sparse 路径逐顶点 CPU 写入。",
-                        "仅安装并启用 AcceleratedRendering 时生效；false 恢复原提交路径。")
+                        "未安装 AcceleratedRendering 时也作为共享网格的总开关。false 恢复原提交路径。")
                 .define("acceleratedDenseMesh", true);
         sharedOpaqueMesh = builder
-                .comment("大块不透明刚性 mesh 共享 SBM 常驻顶点缓冲，降低多车同屏的 AR 临时缓冲占用。",
+                .comment("大块不透明刚性 mesh 共享 SBM 常驻顶点缓冲，减少多车同屏时重复写入顶点。",
                         "需要 acceleratedDenseMesh；世界实体与 RVP 命中展板共用几何，无活动光影且姿势受支持时使用。",
                         "false 保留世界 dense 优化并恢复 AR 展开，展板恢复原 SBM 提交，用于对照或兼容回退。")
                 .define("sharedOpaqueMesh", true);
         acceleratedDenseMinVertices = builder
-                .comment("单个 mesh 的最小顶点记录数（不是面数）；默认 8192。",
+                .comment("普通世界车体开批、展板及 AR dense 使用的单块顶点记录阈值，默认 8192。",
+                        "无 AR 的普通世界车体开批后，同批其他部件使用一半阈值，最低 1024。",
                         "小 mesh 继续遵从 AR 自身的 sparse/dense 策略，不改全局阈值。")
                 .defineInRange("acceleratedDenseMinVertices", 8192, 1024, 1000000);
         builder.pop();

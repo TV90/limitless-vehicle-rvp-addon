@@ -21,6 +21,26 @@ public final class RVP_ClientActionsAccess {
 
     private RVP_ClientActionsAccess() {}
 
+    /** 仅在物理客户端分派可靠悬挂更新。 */
+    public static void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {
+        INSTANCE.suspension(connection, frame);
+    }
+
+    /** 分派可靠观察通知。 */
+    public static void observation(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
+        INSTANCE.observation(connection, notice);
+    }
+
+    /** 按物理侧分派可靠运动标记。 */
+    public static void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
+        INSTANCE.motionRoute(connection, marker);
+    }
+
+    /** 仅由物理客户端处理登录能力协商。 */
+    public static void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {
+        INSTANCE.driveWelcome(connection, offer);
+    }
+
     /** 主连接转交本次驾驶授权，客户端复核实际连接。 */
     public static void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {
         INSTANCE.driveOffer(connection, offer);

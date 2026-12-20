@@ -3133,9 +3133,9 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | `lod.lodZoomFovRatio` | “缩放中”判定阈值：当前渲染 FOV 低于基础 FOV 的该比例时视为缩放中。范围 `0.1–0.99`。 | `0.75` |
 | `lod.lodZoomDistanceMultiplier` | 缩放中 LOD 距离阈值倍率（`1.0` = 不变，`>1` = 缩放中 LOD 更晚生效）。范围 `1.0–10.0`。 | `1.5` |
 | `opticalSight.sensitivity` | 观瞄鼠标灵敏度倍率，范围 0.05～10。 | `1.0` |
-| `mesh.acceleratedDenseMesh` | 可用时为高密度模型启用 Accelerated Rendering 网格路径。 | `true` |
+| `mesh.acceleratedDenseMesh` | 高密度网格总开关，控制 Accelerated Rendering 路径和 SBM 共享几何。 | `true` |
 | `mesh.acceleratedDenseMinVertices` | 进入高密度模型路径的最小顶点数，范围 1024～1000000。 | `8192` |
-| `mesh.sharedOpaqueMesh` | 允许满足条件的不透明网格共用上传和绘制路径。 | `true` |
+| `mesh.sharedOpaqueMesh` | 允许不透明刚性网格共用几何，未安装 AR 时也可在普通世界使用。详见[共享网格](../现状/渲染与声音/共享Mesh与热成像性能验证.md#普通世界的车体绘制)。 | `true` |
 | `thermobaric.thermobaricQuality` | 温压粒子质量，可选 `LOW`、`MEDIUM`、`HIGH`，分别保留 50%、75%、100% 的配置密度。 | `HIGH` |
 | `thermobaric.thermobaricSoundVolume` | 温压音量倍率，范围 0～1。 | `1.0` |
 | `thermobaric.thermobaricFlashIntensity` | 温压闪光强度倍率，范围 0～1。 | `1.0` |

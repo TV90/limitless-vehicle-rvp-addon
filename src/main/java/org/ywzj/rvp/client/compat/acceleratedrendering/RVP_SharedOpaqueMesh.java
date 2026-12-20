@@ -9,10 +9,14 @@ import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.debug.MeshRen
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.baked.BakedGeometryChunk;
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.baked.BakedVertexData;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.Minecraft;
+import net.minecraftforge.fml.ModList;
+import org.lwjgl.opengl.GL30;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix3f;
@@ -42,6 +46,16 @@ public final class RVP_SharedOpaqueMesh {
     }
 
     private RVP_SharedOpaqueMesh() { }
+
+    /** 车身已达到开批阈值，同材质的中型部件可共用批次。小件沿用原顶点流。 */
+    static int worldBatchMinVertices(int minimum) {
+        return Math.max(1024, minimum / 2);
+    }
+
+    /** 普通世界的附属部件与加载页预热使用同一阈值，保留独立模型原有的开批条件。 */
+    public static int worldBatchMinVertices() {
+        return worldBatchMinVertices(RVP_ClientConfig.getAcceleratedDenseMinVertices());
+    }
 
     /** 返回 true 表示 SBM 已接管本次提交，包括正在按预算上传的 PENDING 状态。 */
     static boolean tryDraw(BakedGeometryChunk chunk, RenderType material, Matrix4fc transform,
@@ -98,8 +112,20 @@ public final class RVP_SharedOpaqueMesh {
                 && !RVP_LightingCompatibility.shadersActive() && StaticMeshRenderer.isOwnerEnabled(OWNER);
     }
 
+    /** 加载页只准备几何，不要求此刻已绑定世界绘制目标。 */
+    public static boolean canPrepareWorld() {
+        return !ModList.get().isLoaded("acceleratedrendering") && !RVP_EodasRenderer.submittingOwnship()
+                && StaticMeshRenderer.isOwnerEnabled(OWNER);
+    }
+
+    /** 标准世界缓冲没有 AR 消费者时才由 SBM 直接绘制，保留本机深度裁剪和离屏渲染。 */
+    public static boolean canBatchWorld() {
+        return canPrepareWorld() && Minecraft.getInstance().getMainRenderTarget().frameBufferId
+                == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+    }
+
     /** 在单次车体绘制中复用材质状态；SBM 调试绘制仍使用支持其属性的即时接口。 */
-    public static StaticMeshBufferSource openThermalBatch() {
+    public static StaticMeshBufferSource openOpaqueBatch() {
         // 每批只有一个车身材质，已按骨序提交；无需再为每块建分组表和列表。
         return MeshRenderDebug.attributes == null
                 ? StaticMeshRenderer.openBatch(OWNER, StaticMeshRenderer.BatchOrder.SUBMISSION)
@@ -107,12 +133,12 @@ public final class RVP_SharedOpaqueMesh {
     }
 
     /** 只提交完整三角网格；调用方已用本体材质绘制同骨上的方块。 */
-    public static boolean submitThermal(StaticMeshBufferSource batch, BakedGeometryChunk chunk, RenderType material,
+    public static boolean submitOpaque(StaticMeshBufferSource batch, BakedGeometryChunk chunk, RenderType material,
                                         PoseStack pose, int light) {
         if (!chunk.hasVertices()) return false;
         // 对同向均匀缩放的骨直接复用原姿态，避免每个刚性块往返更新两次全局视图矩阵。
         if (canUseThermalPoseDirectly(pose.last().pose(), pose.last().normal())) {
-            return submitThermalPose(batch, chunk, material, pose, light);
+            return submitOpaquePose(batch, chunk, material, pose, light);
         }
         // 调用共用矩阵拆分，保留原始顶点变换与法线，热缓冲继续使用正在绑定的深度。
         PanelTransform split = panelTransform(pose.last().pose(), pose.last().normal());
@@ -124,7 +150,7 @@ public final class RVP_SharedOpaqueMesh {
         try {
             view.last().pose().mul(split.viewSuffix());
             RenderSystem.applyModelViewMatrix();
-            return submitThermalPose(batch, chunk, material, local, light);
+            return submitOpaquePose(batch, chunk, material, local, light);
         } finally {
             view.popPose();
             RenderSystem.applyModelViewMatrix();
@@ -140,7 +166,7 @@ public final class RVP_SharedOpaqueMesh {
         return new Matrix3f(pose).scale(scale).equals(normal, TRANSFORM_EPSILON * (float) Math.sqrt(normalX2));
     }
 
-    private static boolean submitThermalPose(StaticMeshBufferSource batch, BakedGeometryChunk chunk,
+    private static boolean submitOpaquePose(StaticMeshBufferSource batch, BakedGeometryChunk chunk,
                                              RenderType material, PoseStack pose, int light) {
         if (batch != null) {
             // SBM 在提交时保存矩阵。待上传的几何仍走原顶点流。

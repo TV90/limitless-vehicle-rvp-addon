@@ -85,42 +85,28 @@ public final class RVP_DisplayTransparentModeManager extends SimplePreparableRel
         if (model == null || bone == null || bone.isEmpty()) {
             return false;
         }
-        Set<String> bound = cockpitDepthFixBonesByModel.get(model);
-        if (bound == null) {
-            bindKnownDisplays();
-            bound = cockpitDepthFixBonesByModel.get(model);
-        }
-        return bound != null && bound.contains(bone);
+        return depthFixBones(model).contains(bone);
     }
 
     public boolean hasCockpitDepthFix(VehicleBedrockModel model) {
-        if (model == null) {
-            return false;
-        }
-        Set<String> bound = cockpitDepthFixBonesByModel.get(model);
-        if (bound == null) {
-            bindKnownDisplays();
-            bound = cockpitDepthFixBonesByModel.get(model);
-        }
-        return bound != null && !bound.isEmpty();
+        return model != null && !depthFixBones(model).isEmpty();
     }
 
-    private void bindKnownDisplays() {
+    private Set<String> depthFixBones(VehicleBedrockModel model) {
+        Set<String> bound = cockpitDepthFixBonesByModel.get(model);
+        if (bound != null) return bound;
         Map<ResourceLocation, BaseDisplay> displays = ClientAssetsManager.INSTANCE.getVehicleDisplays();
-        if (displays == null || displays.isEmpty()) {
-            return;
-        }
+        if (displays == null || displays.isEmpty()) return Set.of();
+        // 普通车同样缓存空规则，避免每台车每帧重扫全部 display。资源重载时随正向记录清空。
         for (var entry : displays.entrySet()) {
             Set<String> bones = cockpitDepthFixBonesByDisplayId.get(entry.getKey());
-            if (bones == null || bones.isEmpty()) {
-                continue;
-            }
-            // 规则索引只记录当前已创建的模型，避免为其他座舱预先加载网格。
-            VehicleBedrockModel model = RVP_DeferredDisplay.loadedModel(entry.getValue());
-            if (model != null) {
-                cockpitDepthFixBonesByModel.put(model, bones);
+            if (bones != null && RVP_DeferredDisplay.loadedModel(entry.getValue()) == model) {
+                bound = bones;
             }
         }
+        if (bound == null) bound = Set.of();
+        cockpitDepthFixBonesByModel.put(model, bound);
+        return bound;
     }
 
     public static String modeField() {

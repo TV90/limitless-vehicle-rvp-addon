@@ -109,6 +109,13 @@ public final class RVP_TacticalRevealSyncService {
         return TRACKED.getOrDefault(player.getUUID(), Set.of()).contains(vehicle.getId());
     }
 
+    /** 仅枚举 Forge 已配对的本维度载具，不遍历世界或拉取新地形。 */
+    public static java.util.stream.Stream<AbstractVehicle> trackedVehicles(ServerPlayer player) {
+        return TRACKED.getOrDefault(player.getUUID(), Set.of()).stream()
+                .map(id -> player.serverLevel().getEntity(id))
+                .filter(AbstractVehicle.class::isInstance).map(AbstractVehicle.class::cast);
+    }
+
     private RVP_TacticalRevealSyncService() {}
 
     @SubscribeEvent

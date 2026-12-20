@@ -8,11 +8,20 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 公共弹体可安全调用的客户端动作接口；服务端实现不引用任何纯客户端类型。 */
 public interface RVP_IClientActions {
+    /** 只读运动观察，专服不接触客户端实体。 */
+    default void observation(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {}
+    /** 可靠的自车运动来源切换，专服不加载客户端类。 */
+    default void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {}
+    /** 专服不访问客户端世界。 */
+    default void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {}
     /** 图鉴同步与未装订时的界面入口。 */
     default void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {}
     default boolean readyAtv(AbstractVehicle vehicle) { return false; }
 
-    /** 专服不创建客户端测试端点。 */
+    /** 专服不创建客户端通路。 */
+    default void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {}
+
+    /** 接收本次驾驶授权。 */
     default void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {}
 
     /** 仅对当前连接和当前驾驶会话生效。 */

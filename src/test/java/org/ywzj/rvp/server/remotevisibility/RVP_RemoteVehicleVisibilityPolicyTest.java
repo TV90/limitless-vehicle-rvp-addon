@@ -16,6 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RVP_RemoteVehicleVisibilityPolicyTest {
+    @Test
+    void trackedVehiclesKeepEdgeAndHighSpeedWarmup() {
+        var near = new Candidate(1, VehicleCategory.GROUND_VEHICLES, 63 * 63, false, 96);
+        var edge = new Candidate(2, VehicleCategory.GROUND_VEHICLES, 64 * 64, false, 96);
+        assertTrue(!RVP_RemoteVehicleVisibilityPolicy.needsProxy(near, 0, 5));
+        assertTrue(RVP_RemoteVehicleVisibilityPolicy.needsProxy(edge, 0, 5));
+        assertTrue(RVP_RemoteVehicleVisibilityPolicy.needsProxy(near, 4, 5));
+    }
+
     /** 正式配置与首包前的默认名单必须一致，覆盖步行及四类载具观察者。 */
     @Test
     void defaultMatrixMatchesConfiguredAuthority() {

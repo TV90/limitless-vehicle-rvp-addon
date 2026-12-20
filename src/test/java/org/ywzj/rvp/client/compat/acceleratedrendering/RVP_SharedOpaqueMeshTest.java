@@ -16,6 +16,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_SharedOpaqueMeshTest {
     @Test
+    void existingWorldBatchSharesMediumPartsButKeepsSmallMeshesStreamed() {
+        assertEquals(4096, RVP_SharedOpaqueMesh.worldBatchMinVertices(8192));
+        assertEquals(1024, RVP_SharedOpaqueMesh.worldBatchMinVertices(1024));
+        assertEquals(8192, RVP_SharedOpaqueMesh.worldBatchMinVertices(16384));
+    }
+
+    @Test
     void rigidAnimationAndUniformScaleCanShareUnchangedGeometry() {
         for (float scale : new float[]{1, 0.1F, 2, -1}) {
             Matrix4f pose = new Matrix4f().translate(100, -20, 30).rotateXYZ(0.2F, 1.5F, -0.8F).scale(scale);

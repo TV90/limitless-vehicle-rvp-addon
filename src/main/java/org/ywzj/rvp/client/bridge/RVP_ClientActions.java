@@ -26,12 +26,39 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    @Override public void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {
+        var mc = Minecraft.getInstance();
+        if (mc.getConnection() == null || mc.getConnection().getConnection() != connection || mc.level == null
+                || !(mc.level.getEntity(frame.entity()) instanceof AbstractVehicle car)
+                || !car.getUUID().equals(frame.vehicle())) return;
+        // 按原部件索引交回本体。销毁或换图后的消息不进入其他实体。
+        for (var row : frame.wheels()) {
+            var part = car.getPartUnit(row.part()).orElse(null);
+            if (part instanceof org.ywzj.vehicle.vehicle.part.SuspensionUnit<?>) part.onUpdateReceived(row.fields());
+        }
+    }
+
     /** 图鉴同步与未装订时的界面入口。 */
     @Override public void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) {
         org.ywzj.rvp.client.state.RVP_ClientAtv.receive(message);
     }
     @Override public boolean readyAtv(AbstractVehicle vehicle) {
         return org.ywzj.rvp.client.state.RVP_ClientAtv.readyOrOpen(vehicle);
+    }
+
+    @Override public void observation(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_ObserverMotion.Notice notice) {
+        // 客户端只接受当前登录上的观察关系。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.observation(connection, notice);
+    }
+
+    @Override public void motionRoute(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_MotionRoute marker) {
+        // 再由客户端核对连接与当前受控实体。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.motionRoute(connection, marker);
+    }
+
+    @Override public void driveWelcome(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveLink.Welcome offer) {
+        // 邀请只交给当前游戏连接。
+        org.ywzj.rvp.client.drive.RVP_DriveClient.welcome(connection, offer);
     }
 
     @Override public void driveOffer(net.minecraft.network.Connection connection, org.ywzj.rvp.drive.RVP_DriveServer.Offer offer) {

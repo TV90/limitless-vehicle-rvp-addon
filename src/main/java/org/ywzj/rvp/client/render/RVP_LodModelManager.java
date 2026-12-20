@@ -123,7 +123,8 @@ public final class RVP_LodModelManager {
      */
     private static Map<?, BaseDisplay> boundVehicleDisplays;
 
-    private static void ensureBound() {
+    /** 供渲染线程在加载页提前绑定低模。沿用首次绘制的检查，已绑定的资源无需重建。 */
+    public static void ensureBound() {
         if (!bound) {
             rebindAll();
             return;

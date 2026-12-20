@@ -6,6 +6,8 @@ import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.drive.RVP_DriveServer;
+import org.ywzj.rvp.drive.RVP_DriveLink;
+import org.ywzj.rvp.drive.RVP_DriveKeys;
 import org.ywzj.rvp.drive.RVP_DriveWire;
 import org.ywzj.rvp.countermeasure.network.C2SFireCountermeasure;
 import org.ywzj.rvp.countermeasure.network.S2CCountermeasureHudSync;
@@ -63,7 +65,12 @@ public class RVP_Network {
     /** 协议 72 新增 APS 总开关请求与状态同步（本体雷达键联动 APS、反辐射 HUD 识别 APS 辐射源）。 */
     /** 协议 73 新增部署式车载无人机主动 ECM 干扰状态同步（客户端倒计时与雪花滤镜）。 */
     /** 协议 74 新增饰品烟花战果事件（车载击杀/撞击/拦截触发客户端原版小烟花）；双端须一同更新。 */
-    private static final String PROTOCOL = "74";
+    /** 协议 75 增加独立玩家通路协商和自车关系确认。 */
+    /** 协议 77 协商驾驶上行，并为一次性驾驶操作提供可靠补交和确认。 */
+    /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
+    /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
+    /** 协议 80 增加同车同刻的可靠悬挂合包。 */
+    private static final String PROTOCOL = "83";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -584,20 +591,41 @@ public class RVP_Network {
                 .consumerMainThread(org.ywzj.rvp.network.visual.S2CNapalmArea::handle).add();
         // 只在原有登录连接上签发驾驶授权。TCP 和 UDP 在服务器同一刻择新处理。
         CHANNEL.messageBuilder(RVP_DriveServer.Offer.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((m,b) -> { b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeLong(m.stamp()); b.writeBytes(m.key()); })
-                .decoder(b -> new RVP_DriveServer.Offer(b.readUUID(), b.readUnsignedShort(), b.readLong(), readDriveBytes(b, 32)))
+                .encoder((m,b) -> {
+                    b.writeUUID(m.vehicle()); b.writeShort(m.port()); b.writeLong(m.stamp());
+                    var a = m.binding();
+                    b.writeBoolean(a != null);
+                    if (a != null) {
+                        b.writeLong(a.link()); b.writeResourceLocation(a.dimension());
+                        b.writeInt(a.entity()).writeByte(a.seat()).writeLong(a.driving()).writeLong(a.tracking())
+                                .writeLong(a.motion()).writeLong(a.baseline()).writeBoolean(a.uplink());
+                    }
+                    b.writeBytes(m.key());
+                })
+                .decoder(b -> {
+                    var vehicle = b.readUUID(); int port = b.readUnsignedShort(); long stamp = b.readLong();
+                    var binding = b.readBoolean() ? new RVP_DriveLink.Binding(b.readLong(), b.readResourceLocation(),
+                            vehicle, b.readInt(), b.readUnsignedByte(), b.readLong(), b.readLong(), b.readLong(), b.readLong(),
+                            b.readBoolean()) : null;
+                    return new RVP_DriveServer.Offer(vehicle, port, stamp, readDriveBytes(b, 32), binding);
+                })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveOffer(c.get().getNetworkManager(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveServer.Tcp.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((m,b) -> b.writeBytes(m.bytes()))
                 .decoder(b -> new RVP_DriveServer.Tcp(readDriveBytes(b, RVP_DriveWire.BYTES)))
                 .consumerMainThread((m,c) -> RVP_DriveServer.receive(c.get(), m)).add();
         CHANNEL.messageBuilder(RVP_DriveServer.Sync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((m,b) -> { b.writeLong(m.session()); b.writeLong(m.stamp()); })
+                .encoder((m,b) -> b.writeLong(m.session()).writeLong(m.stamp()).writeLong(m.action()))
                 .decoder(b -> {
-                    if (b.readableBytes() != 16) throw new io.netty.handler.codec.DecoderException("Invalid drive clock");
-                    return new RVP_DriveServer.Sync(b.readLong(), b.readLong());
+                    if (b.readableBytes() != 24) throw new io.netty.handler.codec.DecoderException("Invalid drive clock");
+                    return new RVP_DriveServer.Sync(b.readLong(), b.readLong(), b.readLong());
                 })
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveSync(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_DriveAction.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeBytes(m.encode()))
+                .decoder(b -> org.ywzj.rvp.drive.RVP_DriveAction.decode(java.nio.ByteBuffer.wrap(
+                        readDriveBytes(b, org.ywzj.rvp.drive.RVP_DriveAction.BYTES))))
+                .consumerMainThread((m,c) -> RVP_DriveServer.action(c.get().getSender(), null, m)).add();
         id = RVP_AtvPacket.register(id, org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess::acceptAtv);
         // APS 总开关：客户端请求写入服务端整车状态，服务端向追踪玩家广播权威开关。
         CHANNEL.messageBuilder(C2SApsPowerToggle.class, id++, NetworkDirection.PLAY_TO_SERVER)
@@ -616,6 +644,42 @@ public class RVP_Network {
                 .decoder(S2CUavJamSync::decode)
                 .consumerMainThread(S2CUavJamSync::handle)
                 .add();
+        // 登录能力和实体就绪均须由同一条可靠连接确认。
+        CHANNEL.messageBuilder(RVP_DriveLink.Welcome.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((m,b) -> {
+                    b.writeLong(m.id()); b.writeUUID(m.player()); b.writeUtf(m.host(), 64);
+                    b.writeShort(m.port()).writeBytes(m.publicKey());
+                })
+                .decoder(b -> new RVP_DriveLink.Welcome(b.readLong(), b.readUUID(), b.readUtf(64),
+                        b.readUnsignedShort(), readDriveBytes(b, RVP_DriveKeys.PUBLIC_BYTES)))
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.driveWelcome(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveLink.Accept.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeLong(m.link()).writeBoolean(m.udp()).writeBytes(m.publicKey()))
+                .decoder(b -> new RVP_DriveLink.Accept(b.readLong(), b.readBoolean(),
+                        readDriveBytes(b, RVP_DriveKeys.PUBLIC_BYTES)))
+                .consumerMainThread((m,c) -> RVP_DriveLink.accept(c.get(), m)).add();
+        CHANNEL.messageBuilder(RVP_DriveLink.Confirm.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((m,b) -> b.writeLong(m.link()).writeByte(m.signal().ordinal()).writeLong(m.driving())
+                        .writeLong(m.tracking()).writeLong(m.motion()))
+                .decoder(b -> {
+                    if (b.readableBytes() != 33) throw new io.netty.handler.codec.DecoderException("Invalid drive confirmation");
+                    long link = b.readLong();
+                    int signal = b.readUnsignedByte();
+                    if (signal >= RVP_DriveLink.Signal.values().length) throw new io.netty.handler.codec.DecoderException("Invalid drive signal");
+                    return new RVP_DriveLink.Confirm(link, RVP_DriveLink.Signal.values()[signal], b.readLong(), b.readLong(), b.readLong());
+                })
+                .consumerMainThread((m,c) -> RVP_DriveLink.confirm(c.get(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_MotionRoute.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(org.ywzj.rvp.drive.RVP_MotionRoute::encode)
+                .decoder(org.ywzj.rvp.drive.RVP_MotionRoute::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.motionRoute(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(S2CSuspensionFrame.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CSuspensionFrame::encode).decoder(S2CSuspensionFrame::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.suspension(c.get().getNetworkManager(), m)).add();
+        CHANNEL.messageBuilder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::encode)
+                .decoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.observation(c.get().getNetworkManager(), m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {
