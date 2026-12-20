@@ -47,6 +47,16 @@ public final class RVP_SharedOpaqueMesh {
 
     private RVP_SharedOpaqueMesh() { }
 
+    /** 车身已达到开批阈值，同材质的中型部件可共用批次。小件沿用原顶点流。 */
+    static int worldBatchMinVertices(int minimum) {
+        return Math.max(1024, minimum / 2);
+    }
+
+    /** 普通世界的附属部件与加载页预热使用同一阈值，保留独立模型原有的开批条件。 */
+    public static int worldBatchMinVertices() {
+        return worldBatchMinVertices(RVP_ClientConfig.getAcceleratedDenseMinVertices());
+    }
+
     /** 返回 true 表示 SBM 已接管本次提交，包括正在按预算上传的 PENDING 状态。 */
     static boolean tryDraw(BakedGeometryChunk chunk, RenderType material, Matrix4fc transform,
                            Matrix3fc normal, int light, int overlay, int color, int minVertices,
@@ -102,11 +112,15 @@ public final class RVP_SharedOpaqueMesh {
                 && !RVP_LightingCompatibility.shadersActive() && StaticMeshRenderer.isOwnerEnabled(OWNER);
     }
 
+    /** 加载页只准备几何，不要求此刻已绑定世界绘制目标。 */
+    public static boolean canPrepareWorld() {
+        return !ModList.get().isLoaded("acceleratedrendering") && !RVP_EodasRenderer.submittingOwnship()
+                && StaticMeshRenderer.isOwnerEnabled(OWNER);
+    }
+
     /** 标准世界缓冲没有 AR 消费者时才由 SBM 直接绘制，保留本机深度裁剪和离屏渲染。 */
     public static boolean canBatchWorld() {
-        return !ModList.get().isLoaded("acceleratedrendering") && !RVP_EodasRenderer.submittingOwnship()
-                && StaticMeshRenderer.isOwnerEnabled(OWNER)
-                && Minecraft.getInstance().getMainRenderTarget().frameBufferId
+        return canPrepareWorld() && Minecraft.getInstance().getMainRenderTarget().frameBufferId
                 == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
     }
 

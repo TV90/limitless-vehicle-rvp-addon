@@ -1,9 +1,12 @@
 package org.ywzj.rvp.client.resource.vehicle;
 
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.vehicle.BaseDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
+import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -22,6 +25,15 @@ public final class RVP_DisplayBackendUtil {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     private RVP_DisplayBackendUtil() {}
+
+    /** 加载页只提供候选 display，模型后端、贴图和座舱的准备由渲染线程负责。 */
+    public static void warmVehicle(VehicleDisplay<?, ?> display) {
+        var texture = display.getTexture();
+        if (texture != null) Minecraft.getInstance().getTextureManager().preload(texture, Util.backgroundExecutor());
+        // 触发原有按需建模，仅为使用 RVP 后端的车身提前捕获共享几何。
+        if (display.getModel() instanceof RVP_VehicleBedrockModel body && texture != null) body.warmWorldMeshes(texture);
+        if (display.getCabinDisplay() != null) display.getCabinDisplay().getModel();
+    }
 
     public static void clearCache() {
         MODEL_BACKENDS.clear();

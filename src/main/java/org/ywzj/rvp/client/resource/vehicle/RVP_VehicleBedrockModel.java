@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
@@ -88,6 +89,25 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
         this.specialBoneIndices = hasBakedModel() ? effects.stream().filter(SpecialBoneEffect::isValid)
                 .mapToInt(effect -> getBakedModel().getIndex(effect.bone)).filter(index -> index >= 0)
                 .distinct().toArray() : new int[0];
+    }
+
+    /** 加载页在目标维度预备几何。关闭批次仅释放临时提交，不绘制车辆，也不占用动画实例。 */
+    void warmWorldMeshes(ResourceLocation texture) {
+        if (bodyModel == null || unconditionalSharedMesh || !RVP_SharedOpaqueMesh.isEnabled()
+                || largestMeshVertexCount < RVP_ClientConfig.getAcceleratedDenseMinVertices()
+                || !RVP_SharedOpaqueMesh.canPrepareWorld()) return;
+        // 沿用 SBM 的捕获与上传预算。缺少批次时不得走即时绘制。
+        try (var batch = RVP_SharedOpaqueMesh.openOpaqueBatch()) {
+            if (batch == null) return;
+            var material = RVP_RenderTypes.polyMeshCutout(texture);
+            var pose = new PoseStack();
+            int minimum = RVP_SharedOpaqueMesh.worldBatchMinVertices();
+            for (var chunk : bodyModel.meshChunks()) {
+                if (chunk.vertices().vertexCount() >= minimum) {
+                    RVP_SharedOpaqueMesh.submitOpaque(batch, chunk, material, pose, LightTexture.FULL_BRIGHT);
+                }
+            }
+        }
     }
 
     @Override
@@ -199,7 +219,9 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
 
     private void renderSharedMeshes(RVP_BakedMeshPass.Prepared prepared, MultiBufferSource source, RenderType material,
                                     int light, Target target, RVP_ThermalVehicleFrame.Scope frame) {
-        int threshold = target == Target.THERMAL || unconditionalSharedMesh ? 0 : RVP_ClientConfig.getAcceleratedDenseMinVertices();
+        int threshold = target == Target.THERMAL || unconditionalSharedMesh ? 0
+                : target == Target.SHARED_WORLD ? RVP_SharedOpaqueMesh.worldBatchMinVertices()
+                : RVP_ClientConfig.getAcceleratedDenseMinVertices();
         // 在本车绘制结束前冲刷共享网格，特殊骨与透明件继续使用本体的绘制时序。
         try (var batch = target == Target.PANEL ? null : RVP_SharedOpaqueMesh.openOpaqueBatch()) {
             // 提交可见几何，亮度按本次目标计算。
