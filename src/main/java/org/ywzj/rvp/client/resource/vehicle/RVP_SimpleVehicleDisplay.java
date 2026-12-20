@@ -3,7 +3,7 @@ package org.ywzj.rvp.client.resource.vehicle;
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.animation.BedrockAnimation;
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.BedrockModelPOJO;
 import org.ywzj.vehicle.api.scripts.ScriptContextFactory;
-import org.ywzj.vehicle.client.resource.ScriptManager;
+import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
@@ -90,16 +90,16 @@ public class RVP_SimpleVehicleDisplay extends SimpleVehicleDisplay implements RV
     }
 
     @Override
-    public VehicleAnimationInstance<VehicleContext<AbstractVehicle>> createAnimationInstance(AbstractVehicle entity) {
+    public VehicleAnimationInstance<VehicleContext<AbstractVehicle, ?>> createAnimationInstance(AbstractVehicle entity) {
         // 本体创建动画实例前先就绪该车的模型和控制器。
         getModel();
-        VehicleAnimationInstance<VehicleContext<AbstractVehicle>> result = super.createAnimationInstance(entity);
+        VehicleAnimationInstance<VehicleContext<AbstractVehicle, ?>> result = super.createAnimationInstance(entity);
         if (result == null) {
             return null;
         }
 
-        VehicleContext<AbstractVehicle> context = result.getContext();
-        AnimationController<VehicleContext<AbstractVehicle>> controller = animationController;
+        VehicleContext<AbstractVehicle, ?> context = result.getContext();
+        AnimationController<VehicleContext<AbstractVehicle, ?>> controller = animationController;
         if (controller == null) {
             return result;
         }

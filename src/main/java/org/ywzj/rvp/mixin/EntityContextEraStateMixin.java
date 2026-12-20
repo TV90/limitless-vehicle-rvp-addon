@@ -27,7 +27,7 @@ public abstract class EntityContextEraStateMixin {
 
     @Unique
     public boolean rvp_isEraActive(String boneName) {
-        EntityContext<?> self = (EntityContext<?>) (Object) this;
+        EntityContext<?, ?> self = (EntityContext<?, ?>) (Object) this;
         Entity entity = self.getEntity();
         if (!(entity instanceof AbstractVehicle vehicle)) {
             return true;
@@ -42,7 +42,7 @@ public abstract class EntityContextEraStateMixin {
             // 未知模块名视为激活（不隐藏），避免脚本误用导致骨块消失
             return true;
         }
-        EntityContext<?> self = (EntityContext<?>) (Object) this;
+        EntityContext<?, ?> self = (EntityContext<?, ?>) (Object) this;
         Entity entity = self.getEntity();
         if (!(entity instanceof AbstractVehicle vehicle)) {
             return true;

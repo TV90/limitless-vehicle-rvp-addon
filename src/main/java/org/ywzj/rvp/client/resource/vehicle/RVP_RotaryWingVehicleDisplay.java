@@ -3,7 +3,7 @@ package org.ywzj.rvp.client.resource.vehicle;
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.animation.BedrockAnimation;
 import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.BedrockModelPOJO;
 import org.ywzj.vehicle.api.scripts.ScriptContextFactory;
-import org.ywzj.vehicle.client.resource.ScriptManager;
+import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;

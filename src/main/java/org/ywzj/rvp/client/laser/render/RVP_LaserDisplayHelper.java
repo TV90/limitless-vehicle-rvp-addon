@@ -26,7 +26,7 @@ public final class RVP_LaserDisplayHelper {
         BedrockModel model = null;
         ResourceLocation texture = null;
         if (weaponId != null) {
-            Optional<BaseDisplay> displayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(weaponId);
+            var displayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(weaponId);
             if (displayOptional.isPresent()) {
                 BaseDisplay display = displayOptional.get();
                 if (display.getModel() != null) {

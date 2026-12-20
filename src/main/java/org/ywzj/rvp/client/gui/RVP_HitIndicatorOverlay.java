@@ -949,7 +949,7 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
             return;
         }
         try {
-            Optional<BaseDisplay> display = ClientAssetsManager.INSTANCE
+            var display = ClientAssetsManager.INSTANCE
                     .getWeaponDisplay(new ResourceLocation(weaponId));
             if (display.isPresent()) {
                 VehicleBedrockModel m = display.get().getModel();

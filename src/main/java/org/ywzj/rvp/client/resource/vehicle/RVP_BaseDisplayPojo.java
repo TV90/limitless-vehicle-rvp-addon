@@ -1,7 +1,9 @@
 package org.ywzj.rvp.client.resource.vehicle;
 
 import com.google.gson.annotations.SerializedName;
+import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory.RadarScanGate;
+import org.ywzj.vehicle.client.resource.vehicle.AmmoDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplayPojo;
 
 import java.util.List;
@@ -31,4 +33,20 @@ public class RVP_BaseDisplayPojo extends VehicleDisplayPojo {
 
     @SerializedName("lod_models")
     public List<RVP_LodModel.Pojo> lodModels = List.of();
+
+    /** 弹药/武器光源开关，对应本体 AmmoDisplayPojo；默认开启。 */
+    @SerializedName("has_light")
+    public boolean hasLight = true;
+
+    /** 光源颜色，默认沿用本体 AmmoDisplay 默认颜色。 */
+    @SerializedName("light_color")
+    public Vec3 lightColor = AmmoDisplay.DEFAULT_LIGHT.color();
+
+    /** 光源半径，null 时由本体按口径计算。 */
+    @SerializedName("light_radius")
+    public Float lightRadius;
+
+    /** 光源强度，默认沿用本体 AmmoDisplay 默认强度。 */
+    @SerializedName("light_intensity")
+    public float lightIntensity = AmmoDisplay.DEFAULT_LIGHT.intensity();
 }

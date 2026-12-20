@@ -188,7 +188,7 @@ final class VehicleProjectileRenderLogic {
         // 保存当前 display，独立显示对象没有生成包，绘制层负责创建专用模型运行时。
         BaseDisplay currentDisplay = null;
         if (weaponId != null) {
-            Optional<BaseDisplay> weaponDisplayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(weaponId);
+            var weaponDisplayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(weaponId);
             if (weaponDisplayOptional.isPresent()) {
                 BaseDisplay weaponDisplay = weaponDisplayOptional.get();
                 currentDisplay = weaponDisplay;

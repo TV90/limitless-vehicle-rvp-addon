@@ -2406,6 +2406,17 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `volume` | `1` | 播放音量倍率。样本距离衰减由 `sounds.json` 配置。 |
 | `pitch` | `1` | 播放音调倍率。 |
 
+#### 弹药光源 `has_light` / `light_color` / `light_radius` / `light_intensity`
+
+写在 `assets/<命名空间>/display/weapon/<武器 ID>.json` 顶层，对应本体 `AmmoDisplayPojo` 光源字段；RVP 的武器显示继承本体 `AmmoDisplay`，用于本体 0.6.4 动态光照的枪口闪光与弹体光源。写在载具 display 中不生效。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `has_light` | `true` | 是否启用该弹药的光源；`false` 时开火与弹体均不产生动态光。 |
+| `light_color` | `[1, 0.72, 0.32]` | 光源颜色（线性 RGB，`[r, g, b]` 每分量 0–1）；任一分量越界时回退默认颜色。 |
+| `light_radius` | 按口径自动 | 光源半径（格）。省略时按口径自动取 `clamp(sqrt(口径mm × 0.54), 2, 12)`；显式值须在 0–64 之间，越界回退默认 5 格。 |
+| `light_intensity` | `0.32` | 光源强度，范围 0–8；越界回退默认值。半径或强度 ≤ 0、颜色为零向量时不发光。 |
+
 #### `state_hidden_bones[]`（`RVP_StateHiddenBone`）
 
 | 字段 | 说明 | 默认值 |

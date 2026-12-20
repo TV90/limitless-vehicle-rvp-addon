@@ -133,7 +133,7 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
     }
 
     public SoundEvent getChargeSound() {
-        Optional<BaseDisplay> displayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(getData().getWeaponId());
+        var displayOptional = ClientAssetsManager.INSTANCE.getWeaponDisplay(getData().getWeaponId());
         return displayOptional.map(display -> display.getSoundEvents().get("charge")).orElse(null);
     }
 
