@@ -883,7 +883,7 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
     }
 
     /**
-     * 渲染来袭弹体模型（有模型的弹药，如导弹/火箭）：模型 +Z 轴对齐来袭方向。
+     * 渲染来袭弹体，模型 +Z 轴沿飞行方向，弹尖落在当前回放点。
      * <p>display 配了 {@code animations} 时用预烘"末帧姿态"实例渲染（弹翼展开类动画定格最后一帧，
      * 飞入到命中全程不变，不播动画）；未配时走绑定姿态静态渲染（现状行为）。</p>
      */
@@ -891,19 +891,11 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
         PoseStack pose = gg.pose();
         pose.pushPose();
         pose.translate(pos.x, pos.y, pos.z);
-        Vector3f dirV = new Vector3f((float) dir.x, (float) dir.y, (float) dir.z);
-        float len = dirV.length();
-        if (len > 1.0E-4) {
-            dirV.normalize();
-            // 链内 z 是镜像（scale z=-1），取反使模型前端朝飞行方向
-            pose.mulPose(new Quaternionf().rotateTo(new Vector3f(0, 0, -1), dirV));
-            // 弹头一般不在模型原点：旋转后沿模型局部 +Z（= 飞行反方向）后拉弹头前点距离，
-            // 让弹头指向命中点，避免命中瞬间弹药模型整体"穿模"进命中点/载具。
-            pose.translate(0, 0, cachedBackOffset);
-        }
         VehicleBedrockModel model = projectileModel(eventCacheWeaponId);
         ResourceLocation tex = projectileTexture(eventCacheWeaponId);
         if (model != null && tex != null) {
+            // 使用本次弹种的展开姿态确定弹尖位置，直击与爆点回放共用。
+            RVP_ProjectileTip.align(pose, dir.toVector3f(), cachedBackOffset);
             if (cachedDeployedInstance != null) {
                 model.renderToBuffer(cachedDeployedInstance, pose, gg.bufferSource(), tex, 15728880);
             } else {
@@ -956,8 +948,8 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
                 if (m != null && m.hasBakedModel()) {
                     cachedModel = m;
                     cachedTexture = display.get().getTexture();
-                    cachedBackOffset = computeProjectileBackOffset(m);
                     cachedDeployedInstance = buildDeployPoseInstance(display.get(), m);
+                    cachedBackOffset = computeProjectileBackOffset(m, cachedDeployedInstance);
                 }
             }
         } catch (Exception ignored) {
@@ -990,26 +982,16 @@ public final class RVP_HitIndicatorOverlay implements IGuiOverlay {
         }
     }
 
-    /**
-     * 计算弹药模型弹头最前点距模型原点的距离（米）：模型局部 -Z 方向即飞行前向
-     * （渲染时 rotateTo 把局部 -Z 对齐来袭方向），弹头即包围盒最小 Z；渲染时沿
-     * 飞行反方向后拉该距离，让弹头贴住命中点。读作者声明的渲染包围盒
-     * （{@link com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.baked.BakedBedrockModel#getRenderBoundingBox}），
-     * 读不到/异常回退 {@link #PROJECTILE_BACK_FALLBACK}。
-     */
-    private static float computeProjectileBackOffset(VehicleBedrockModel model) {
-        if (model == null || !model.hasBakedModel()) {
+    /** 仅在切换弹种时测量一次。可见包围盒是剔除范围，无法代表弹尖位置。 */
+    private static float computeProjectileBackOffset(VehicleBedrockModel model, BakedModelInstance deployed) {
+        if (!model.hasBakedModel()) return PROJECTILE_BACK_FALLBACK;
+        try {
+            var instance = deployed != null ? deployed : model.getDefaultModelInstance();
+            return RVP_ProjectileTip.offset(model.getBakedModel(), instance, PROJECTILE_BACK_FALLBACK);
+        } catch (RuntimeException ex) {
+            LOGGER.warn("[RVP-HitUI] Cannot measure projectile {}", eventCacheWeaponId, ex);
             return PROJECTILE_BACK_FALLBACK;
         }
-        try {
-            AABB bounds = model.getBakedModel().getRenderBoundingBox();
-            double nose = -bounds.minZ;
-            if (nose > 0 && nose < 128) {
-                return (float) nose;
-            }
-        } catch (Exception ignored) {
-        }
-        return PROJECTILE_BACK_FALLBACK;
     }
 
     /** 该命中事件对应弹药是否有模型 */
