@@ -19,6 +19,27 @@ class RVP_GuidanceModelResolverTest {
     private final Gson gson = new Gson();
 
     @Test
+    void timedTrackAngleUsesFlightTicksAndKeepsLaunchAndSearchAngles() {
+        for (String type : new String[]{"ARH", "AIR"}) {
+            var data = parse("""
+                    {"guidance_type":"%s","max_guidance_angle":140,"max_lock_angle":12,
+                     "max_off_axis_lock_angle":60,"guidance_angle_switch_tick":100,"late_max_guidance_angle":80}
+                    """.formatted(type));
+            var active = RVP_GuidanceModelResolver.resolveActive(data, RVP_GuidancePhase.MAIN);
+            assertEquals(140, active.trackAngleAt(0));
+            assertEquals(140, active.trackAngleAt(99));
+            assertEquals(80, active.trackAngleAt(100));
+            assertEquals(80, active.trackAngleAt(500));
+            assertEquals(6f, active.resolveSeekerSearchHalfAngle());
+            assertEquals(60, data.getMaxOffAxisLockAngle().intValue());
+        }
+        var fixed = parse("""
+                {"guidance_type":"ARH","max_guidance_angle":75}
+                """);
+        assertEquals(75, RVP_GuidanceModelResolver.resolveActive(fixed, RVP_GuidancePhase.MAIN).trackAngleAt(101));
+    }
+
+    @Test
     void launchConfigUsesOnlyMainFireControlFields() {
         RVP_GuidanceData guidance = parse("""
                 {

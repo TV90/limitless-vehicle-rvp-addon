@@ -434,6 +434,21 @@ class RVP_TerminalSeekerHandoffTest {
         }
     }
 
+    @Test void armFuseTracksOnlyTheSilentVehicleCapturedByTheTerminalSeeker() {
+        Fixture f = new Fixture("ARM", "ARH", ",\"retain_main_guidance_until_capture\":true");
+        var target = f.vehicle(0, 80);
+        f.m.setTargetEntity(target);
+        assertFalse(f.m.tracksSilentArmTarget(target));
+        f.m.getGuidancePhaseState().restore(RVP_GuidancePhase.TERMINAL);
+        f.m.setAutonomousSeekerOn(true);
+        assertFalse(f.m.tracksSilentArmTarget(target));
+        f.m.markTerminalSeekerCaptured();
+        assertTrue(f.m.tracksSilentArmTarget(target));
+        assertFalse(f.m.tracksSilentArmTarget(f.vehicle(1, 80)));
+        f.m.setAutonomousSeekerOn(false);
+        assertFalse(f.m.tracksSilentArmTarget(target));
+    }
+
     private static final class Fixture {
         final RVP_ProjectileSimulationLevel level = RVP_ProjectileSimulationLevel.create(0, null);
         final TestUnit unit = RVP_ProjectileSimulationBootstrap.environment(TestUnit.class);

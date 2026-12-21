@@ -31,13 +31,6 @@ void main() {
 
     vec2 capturedPixel = gl_FragCoord.xy - CaptureOrigin;
     ivec2 pixelIndex = ivec2(capturedPixel);
-    if (Mode == 3) {
-        // 与热像共用圆角边界，只还原窗口内被该 HUD 层覆盖的颜色。
-        fragColor = texelFetch(Sampler0, pixelIndex, 0);
-        gl_FragDepth = gl_FragCoord.z;
-        return;
-    }
-
     float threshold = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (Mode != 0) {
         // 安装和恢复窗口时使用同一图案，确保每个被遮挡的深度像素都原样归还。

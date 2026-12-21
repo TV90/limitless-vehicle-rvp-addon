@@ -23,10 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *       载具 yRot 前向单位向量与"载具→观察者"水平连线向量的夹角，段内（0~90°、90~180°）
  *       按 sin³ 缓动插值（左右对称、无俯仰维度），单档钳 [0.01,10000]；</li>
  *   <li>弹舱部件条目 {@code open_radar_rcs_multiplier}：该弹舱<b>开启时</b>的 RCS 增幅倍率
- *       （逐弹舱独立，如隐身化侧弹舱小、主弹舱大），取所有开启弹舱倍率的连乘。</li>
+ *       （逐弹舱独立，如隐身化侧弹舱小、主弹舱大），取所有开启弹舱倍率之和。</li>
  * </ul>
  *
- * <p>{@link #combinedFactor} = 分角度因子 × 弹舱增幅连乘，<b>2026-10-03 定版：综合值不封顶
+ * <p>{@link #combinedFactor} = 分角度因子 × 弹舱倍率之和，<b>2026-10-03 定版：综合值不封顶
  * 1</b>——保留原始量级作 scan_sea 大型目标判定（≥ {@code SCAN_SEA_RCS_THRESHOLD} 绕过最低
  * 扫描高度门）等标识用途；与雷达扫描距离相乘的距离类消费方（发现距离/烧穿门/感知半径/
  * ARH 获取距离）一律改用 {@link #detectionFactor}（封顶 1.0），确保距离不超标称量程。本体
@@ -108,7 +108,7 @@ public final class RVP_AspectRcs {
     }
 
     /**
-     * 综合隐身因子 = 分角度因子（front/side/rear 按方位插值）× 开启弹舱增幅连乘。
+     * 综合隐身因子 = 分角度因子（front/side/rear 按方位插值）× 开启弹舱倍率之和。
      * 未配置剖面的载具返回 1.0。
      *
      * @param vehicle     被观察的载具
@@ -149,13 +149,13 @@ public final class RVP_AspectRcs {
         } else {
             aspect = profile.side() + (profile.rear() - profile.side()) * eased;
         }
-        // 弹舱开启增幅：所有开启弹舱倍率连乘（isOn 为同步数据，双端一致）
-        double bayFactor = 1.0D;
+        // 弹舱开启增幅：先累加开启舱的倍率，全部关闭或未配置时保留原值。
+        double openBaySum = 0.0D;
         for (PartUnit<?> partUnit : vehicle.getPartUnits()) {
             if (partUnit instanceof WeaponBayUnit bayUnit && bayUnit.isOn()) {
                 Float multiplier = profile.bayMultipliers().get(bayUnit.getId());
                 if (multiplier != null) {
-                    bayFactor *= multiplier;
+                    openBaySum += multiplier;
                 }
             }
         }
@@ -163,7 +163,7 @@ public final class RVP_AspectRcs {
         // 大型目标判定（≥ SCAN_SEA_RCS_THRESHOLD 绕过最低扫描高度门）等标识用途；
         // 与扫描距离相乘的距离类消费方必须改用 detectionFactor（封顶 1.0）。
         // 下限 0.01 防零/负。
-        return Math.max(aspect * bayFactor, 0.01D);
+        return Math.max(aspect * (openBaySum > 0.0D ? openBaySum : 1.0D), 0.01D);
     }
 
     /**

@@ -157,7 +157,7 @@ public final class RVP_GuidanceRuntimeMath {
             if (!withinGuidanceAngle && !irGrace) {
                 desired = RVP_GuidanceRuntimeGeometry.clampToAngle(
                         current.lengthSqr() > 1.0E-8 ? current : projectile.getLookAngle(),
-                        desired, context.active().maxGuidanceAngle());
+                        desired, context.active().trackAngleAt(projectile.getFlightTickCount()));
             }
             // 调用本项目直控转向入口；入口内部同样按 rvp_maxg 优先规则选择钳制算法。
             RVP_WireGuidanceSteering.applyFromDirection(projectile, desired, factor);
@@ -755,7 +755,7 @@ public final class RVP_GuidanceRuntimeMath {
         return RVP_GuidanceRuntimeGeometry.withinAngle(
                 axis,
                 steeringTarget.subtract(projectile.position()),
-                config.maxGuidanceAngle()
+                config.trackAngleAt(projectile.getFlightTickCount())
         );
     }
 
@@ -916,7 +916,7 @@ public final class RVP_GuidanceRuntimeMath {
                 () -> "branch=" + branch + " reason=" + reason
                         + " source=" + context.active().guidanceType()
                         + " targetDistance=" + RVP_ProjectileLifecycleDebug.decimal(projectile.position().distanceTo(target))
-                        + " guidanceMaxAngle=" + context.active().maxGuidanceAngle()
+                        + " guidanceMaxAngle=" + context.active().trackAngleAt(projectile.getFlightTickCount())
                         + (ppn == null ? "" : " ppnStatus=" + ppn.status()
                             + " ppnGain=" + context.active().predictTargetPosGain()
                             + " losRate=" + RVP_ProjectileLifecycleDebug.formatVec(ppn.lineOfSightRate())

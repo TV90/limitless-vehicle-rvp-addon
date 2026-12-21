@@ -17,6 +17,8 @@ public record RVP_GuidanceActiveConfig(
         /** 末段自主搜索半角，单位度；null 时使用基础锁定半角。 */
         Float seekerSearchHalfAngle,
         int maxGuidanceAngle,
+        Integer guidanceAngleSwitchTick,
+        Integer lateMaxGuidanceAngle,
         Integer scanIntervalTick,
         boolean predictTargetPos,
         float predictTargetPosGain,
@@ -118,6 +120,12 @@ public record RVP_GuidanceActiveConfig(
                 ? Math.max(0f, Math.min(90f, seekerAngleGateAfterburnerHeadOn)) : 0f;
         seekerAngleGateAfterburnerTailChase = Float.isFinite(seekerAngleGateAfterburnerTailChase)
                 ? Math.max(0f, Math.min(90f, seekerAngleGateAfterburnerTailChase)) : 0f;
+    }
+
+    public int trackAngleAt(int flightTick) {
+        return guidanceAngleSwitchTick != null && guidanceAngleSwitchTick >= 0
+                && flightTick >= guidanceAngleSwitchTick && lateMaxGuidanceAngle != null
+                ? Math.max(0, lateMaxGuidanceAngle) : maxGuidanceAngle;
     }
 
     public float maxLockHalfAngle() {

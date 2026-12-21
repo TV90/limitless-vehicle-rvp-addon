@@ -3922,7 +3922,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && (antiTorpedo ? isTorpedoAmmoTarget(targetEntity)
                         : (armIgnoresGround || !isProximityFuseTargetTooLow(targetEntity, fuseHeight)
                             || isMissileOrRocketAmmoTarget(targetEntity)))
-                && (!rvpData.isAntiRadiationMissile() || hasActiveRadar(targetEntity))
+                && acceptsArmProximityTarget(targetEntity)
                 && !isProximityDamageImmune(targetEntity)
                 && !(targetEntity instanceof RVP_Decoy) // 干扰物不触发近炸
                 && !isAmmoIgnoredByProximityFuse(targetEntity) // 机枪弹丸不触发近炸（精确按弹种过滤）
@@ -3944,8 +3944,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && (antiTorpedo ? isTorpedoAmmoTarget(e)
                         : (armIgnoresGround || !isProximityFuseTargetTooLow(e, fuseHeight)
                             || isMissileOrRocketAmmoTarget(e)))
-                && (!rvpData.isAntiRadiationMissile() || (hasActiveRadar(e)
-                    && e instanceof AbstractVehicle armEmitter && org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, armEmitter)))
+                && acceptsArmProximityTarget(e)
                 && !isProximityDamageImmune(e)
                 && !isAmmoIgnoredByProximityFuse(e) // 机枪弹丸不触发近炸（精确按弹种过滤）
                 && (!fuse.isProximityFuseRequireRadarLock() || isRadarIlluminatedTarget(e));
@@ -4257,9 +4256,26 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     /**
-     * ARM 导弹近炸引信只对仍有活跃辐射源的目标生效。
+     * ARM 近炸可由活跃辐射源或已接管的末段导引头锁定的载具触发。
      * 辐射源包括：开机且雷达骨完好的常规雷达，或开启且至少有一个完好探测器的 APS。
      */
+    private boolean acceptsArmProximityTarget(Entity entity) {
+        if (!rvpData.isAntiRadiationMissile()) return true;
+        if (!(entity instanceof AbstractVehicle vehicle) || vehicle.isDestroyed()
+                || !org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, vehicle)) return false;
+        return hasActiveRadar(vehicle) || tracksSilentArmTarget(vehicle);
+    }
+
+    boolean tracksSilentArmTarget(Entity entity) {
+        // 末段接管后只放宽当前锁定目标，附近其他静默车辆不能触发近炸。
+        if (entity == null || entity != targetEntity || !guidancePhaseState.isTerminal()) return false;
+        return switch (resolveEffectiveGuidanceType()) {
+            case ARM, NONE, IOG, GPS -> false;
+            case ARH, AIR -> isAutonomousSeekerOn();
+            default -> true;
+        };
+    }
+
     private static boolean hasActiveRadar(Entity entity) {
         if (!(entity instanceof AbstractVehicle vehicle) || vehicle.isDestroyed()) {
             return false;
@@ -4649,8 +4665,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 && (antiTorpedo ? isTorpedoAmmoTarget(entity)
                         : (armIgnoresGround || !isProximityFuseTargetTooLow(entity, fuseHeight)
                             || isMissileOrRocketAmmoTarget(entity)))
-                && (!rvpData.isAntiRadiationMissile() || (hasActiveRadar(entity)
-                    && entity instanceof AbstractVehicle armEmitter && org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, armEmitter)))
+                && acceptsArmProximityTarget(entity)
                 && !isProximityDamageImmune(entity)
                 && !isAmmoIgnoredByProximityFuse(entity) // 机枪弹丸不触发近炸（精确按弹种过滤）
                 && (!rvpData.getFuseData().isProximityFuseRequireRadarLock()

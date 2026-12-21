@@ -49,6 +49,7 @@ final class RVP_WorkshopPreview {
     /** 平移按画面比例保存，调整窗口后仍对准同一区域。 */
     private float panX, panY;
 
+    private final long openedAt = net.minecraft.Util.getMillis();
     private final boolean fixedWing;
     /** 辅助载具独立按屏幕中心取景，复位时使用同一默认倍率。 */
     private final boolean auxiliary;
@@ -237,7 +238,7 @@ final class RVP_WorkshopPreview {
             RenderSystem.setShaderLights(KEY_LIGHT, FILL_LIGHT);
             RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
             // 直接调用注册的实体渲染器绘制当前涂装和挂件，跳过世界投影、实体火焰以及调试调度器。
-            RenderSystem.runAsFancy(() -> RVP_WorkshopAmmo.renderFull(vehicle,
+            RenderSystem.runAsFancy(() -> RVP_WorkshopAmmo.renderFull(vehicle, net.minecraft.Util.getMillis() - openedAt,
                     () -> dispatcher.getRenderer(vehicle).render(vehicle, 0, 1f, pose, gui.bufferSource(), LightTexture.FULL_BRIGHT)));
             gui.flush();
         } finally {

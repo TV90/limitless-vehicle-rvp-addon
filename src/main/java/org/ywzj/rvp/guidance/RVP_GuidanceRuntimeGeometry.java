@@ -27,7 +27,7 @@ public final class RVP_GuidanceRuntimeGeometry {
         return withinAngle(
                 resolveTrackAxis(projectile, config),
                 target.subtract(projectile.position()),
-                config.maxGuidanceAngle());
+                config.trackAngleAt(projectile.getFlightTickCount()));
     }
 
     public static boolean passesTrackEnvelope(
@@ -69,7 +69,7 @@ public final class RVP_GuidanceRuntimeGeometry {
         if (!passesTrackEnvelope(projectile, target, config)) return false;
         // 调用同一瞄准点与角度规则，目标为虚拟记录时只替换地面高度来源。
         Vec3 center = org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(target);
-        return withinAngle(resolveTrackAxis(projectile, config), center.subtract(projectile.position()), config.maxGuidanceAngle());
+        return withinAngle(resolveTrackAxis(projectile, config), center.subtract(projectile.position()), config.trackAngleAt(projectile.getFlightTickCount()));
     }
 
     public static boolean passesTrackEnvelope(

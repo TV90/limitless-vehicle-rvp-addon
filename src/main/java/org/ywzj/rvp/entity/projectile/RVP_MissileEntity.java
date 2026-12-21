@@ -29,7 +29,7 @@ import org.ywzj.rvp.guidance.RVP_HitlSteeringMath;
 import org.ywzj.rvp.guidance.RVP_TvVideoModeMask;
 import org.ywzj.rvp.guidance.runtime.RVP_ActiveSeekerRelayPolicy;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
-import org.ywzj.rvp.radar.RVP_AspectRcs;
+import org.ywzj.rvp.guidance.RVP_ArhRange;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.radar.RVP_RadarScanHelper;
@@ -403,7 +403,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
 
         // 目的：分角度 RCS 双阈值相位（2026-09-16）——
         // 干扰判定段：dist ≤ 原定开机距离即开始箔条判定与 MSL 告警，但制导仍为 TWS 中继
-        // （载具雷达断中继照样丢目标转惯性）；主动段：dist ≤ 原定 × combined（目标 RCS 隐身
+        // （载具雷达断中继照样丢目标转惯性）；主动段：dist ≤ 原定 × ARH 距离因子（目标 RCS 隐身
         // 因子 = 分角度 × 开启弹舱增幅，隐身缩减后的真开机距离）才 setAutonomousSeekerOn。
         // 非隐身目标（combined≈1）两阈值重合，行为与现状一致。
         if (!activeRadarOn) {
@@ -415,12 +415,8 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 notifyActiveSeekerOnline(type);
             } else {
                 double distToRef = activationReference.distanceTo(position());
-                double effectiveActivation = activeRadarActivationRange;
                 Entity rcsReference = targetEntity != null ? targetEntity : designated;
-                if (rcsReference instanceof AbstractVehicle rcsVehicle) {
-                    effectiveActivation = activeRadarActivationRange
-                            * RVP_AspectRcs.detectionFactor(rcsVehicle, position());
-                }
+                double effectiveActivation = activeRadarActivationRange * RVP_ArhRange.factor(rcsReference, position());
                 // 干扰判定段：进入原定开机距离、尚未到有效开机距离
                 countermeasurePhaseActive = distToRef <= activeRadarActivationRange;
                 if (countermeasurePhaseActive && designated != null) {

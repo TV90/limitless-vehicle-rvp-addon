@@ -13,6 +13,7 @@ import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceActiveConfig;
 import org.ywzj.rvp.guidance.RVP_SeekerTargetFilter;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
+import org.ywzj.rvp.guidance.RVP_ArhRange;
 import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.radar.RVP_RadarScanHelper;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -177,9 +178,6 @@ final class RVP_RuntimeSeekerSupport {
                 continue;
             }
             // 弹药归属已由上方统一过滤器判定，不能再按 owner 重复排除独立炮火支援。
-            // 目的：分角度 RCS + 弹舱开启增幅（2026-09-16）——载具目标的导引头截获距离
-            // 按"扫描半径 × 综合隐身因子"缩放（正面隐身机要贴近才可被截获）。
-            // 仅雷达导引头分支生效；AIR 主动红外不受 RCS 影响。非载具（HBM 导弹）因子 1。
             // 反舰导引头（2026-10-05）：主动段开机自由扫描也只能寻的 RCS 综合值 ≥500 的大型
             // 目标（舰船）——非载具与小型目标直接跳过，不进入评分候选。
             if (config.antiShipSeeker()
@@ -189,7 +187,9 @@ final class RVP_RuntimeSeekerSupport {
                 continue;
             }
             double effectiveRange = range;
-            if (entity instanceof AbstractVehicle targetVehicle) {
+            if (config.guidanceType() == RVP_EnumGuidanceType.ARH) {
+                effectiveRange *= RVP_ArhRange.factor(entity, pos);
+            } else if (entity instanceof AbstractVehicle targetVehicle) {
                 effectiveRange = range * RVP_AspectRcs.detectionFactor(targetVehicle, pos);
             } else if (entity instanceof RVP_BaseBullet bullet) {
                 // 调用实体弹体的分角度信号计算；虚拟对象也按迎头/侧向/尾向缩放截获距离。

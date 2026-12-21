@@ -12,19 +12,32 @@ import java.util.Map;
 /** 为工坊绘制期间读取弹量的挂架渲染器和骨骼脚本提供满挂载数据。 */
 public final class RVP_WorkshopAmmo {
     /** 当前渲染线程正在绘制的工坊预览载具。 */
-    private static final ThreadLocal<AbstractVehicle> PREVIEW_VEHICLE = new ThreadLocal<>();
+    private record Preview(AbstractVehicle vehicle, long elapsedMillis) {}
+    private static final ThreadLocal<Preview> PREVIEW_VEHICLE = new ThreadLocal<>();
 
     private RVP_WorkshopAmmo() {
     }
 
     static boolean isRendering(AbstractVehicle vehicle) {
-        return PREVIEW_VEHICLE.get() == vehicle;
+        var current = PREVIEW_VEHICLE.get();
+        return current != null && current.vehicle() == vehicle;
     }
 
-    public static void renderFull(AbstractVehicle vehicle, Runnable draw) {
+    public static long bayTime(AbstractVehicle vehicle) {
+        var current = PREVIEW_VEHICLE.get();
+        return current != null && current.vehicle() == vehicle ? current.elapsedMillis() : -1;
+    }
+
+    public static float baySampleSeconds(long elapsed, float duration, boolean inverted) {
+        float time = Math.min(duration, (elapsed % 7000L) / 1000f);
+        boolean opening = (elapsed / 7000L) % 2 == 0;
+        return opening != inverted ? time : duration - time;
+    }
+
+    public static void renderFull(AbstractVehicle vehicle, long elapsedMillis, Runnable draw) {
         var previous = PREVIEW_VEHICLE.get();
         Map<AbstractVehicleWeapon<?>, Integer> originalAmmo = new IdentityHashMap<>();
-        PREVIEW_VEHICLE.set(vehicle);
+        PREVIEW_VEHICLE.set(new Preview(vehicle, elapsedMillis));
         try {
             for (var part : vehicle.getPartUnits()) {
                 if (part instanceof WeaponUnit unit) {

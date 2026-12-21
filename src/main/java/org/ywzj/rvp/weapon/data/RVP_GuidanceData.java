@@ -116,6 +116,16 @@ public class RVP_GuidanceData {
     @SerializedName("max_guidance_angle")
     private int maxGuidanceAngle = 60;
 
+    /** 从发射起计时。两项均配置时才切换跟踪角，不改变发射和搜索视场。 */
+    @SerializedName("guidance_angle_switch_tick")
+    private Integer guidanceAngleSwitchTick;
+
+    @SerializedName("late_max_guidance_angle")
+    private Integer lateMaxGuidanceAngle;
+
+    public Integer getGuidanceAngleSwitchTick() { return guidanceAngleSwitchTick; }
+    public Integer getLateMaxGuidanceAngle() { return lateMaxGuidanceAngle; }
+
     /**
      * 导引头自主搜索间隔，单位 Tick，默认 null；约定 null 不主动扫描，显式值读取时至少为 1。
      * 当前运行制导源在 null 时回退 2 Tick 扫描，与约定不符，生效范围待核对，见 docs/README.md 的待核对实现偏差。

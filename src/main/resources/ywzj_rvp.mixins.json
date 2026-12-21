@@ -97,6 +97,7 @@
     "BedrockModelRenderTypesMixin",
     "EntityRenderDispatcherPhysicsOnlyMixin",
     "EntityRenderDispatcherEodasMixin",
+    "WorkshopBayMixin",
     "GameRendererEodasMixin",
     "LevelRendererEodasMixin",
     "AbstractVehicleClientMixin",

@@ -11,7 +11,6 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.util.Mth;
@@ -46,8 +45,6 @@ public final class RVP_EodasRenderer {
     private static final int COMPOSITE = 0;
     private static final int OCCLUDE_OWNSHIP = 1;
     private static final int RESTORE_DEPTH = 2;
-    /** 裁剪 HUD 时恢复窗口中原有的颜色。 */
-    private static final int RESTORE_HUD_COLOR = 3;
     private static final Runnable BEFORE_ACCELERATED_OWNSHIP = RVP_EodasRenderer::beginAcceleratedOwnship;
     private static final Runnable AFTER_ACCELERATED_OWNSHIP = RVP_EodasRenderer::endAcceleratedOwnship;
     private static ShaderInstance windowShader;
@@ -243,43 +240,6 @@ public final class RVP_EodasRenderer {
         return windowDrawn && RVP_EodasState.activeAircraft() == aircraft;
     }
 
-    /** HUD 即将绘制时，只保存窗口下已有的画面和图层。 */
-    public static boolean captureBeforeHud(GuiGraphics graphics) {
-        if (!isHudMaskAvailable()) return false;
-        flushHud(graphics);
-        captureWindow(targets.scene, GL11.GL_COLOR_BUFFER_BIT);
-        return true;
-    }
-
-    /** 只还原窗口覆盖的像素，保住窗口外原有的 HUD 以及整个场景的深度。 */
-    public static void restoreAfterHud(GuiGraphics graphics) {
-        if (!isHudMaskAvailable()) return;
-        flushHud(graphics);
-        try (var state = new WindowDrawState()) {
-            targets.main.bindWrite(true);
-            RVP_GlStateSync.scissor(false);
-            RVP_GlStateSync.colorMask(true, true, true, true);
-            RVP_GlStateSync.depthMask(false);
-            RVP_GlStateSync.depthTest(false);
-            drawWindow(RESTORE_HUD_COLOR);
-        }
-    }
-
-    private static boolean isHudMaskAvailable() {
-        return windowDrawn() && targets != null
-                && GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) == targets.main.frameBufferId;
-    }
-
-    private static void flushHud(GuiGraphics graphics) {
-        boolean depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        // 先提交字体等延迟批次，避免它们在颜色还原之后才落到窗口上。
-        try {
-            graphics.flush();
-        } finally {
-            RVP_GlStateSync.depthTest(depthTest);
-        }
-    }
-
     private static void drawWindow(int mode) {
         RVP_EodasViewport viewport = targets.viewport;
         windowShader.safeGetUniform("OutputSize").set((float) targets.width, (float) targets.height);
@@ -292,7 +252,7 @@ public final class RVP_EodasRenderer {
         RVP_GlStateSync.blend(false);
         RenderSystem.setShader(() -> windowShader);
         boolean composite = mode == COMPOSITE;
-        RenderSystem.setShaderTexture(0, composite || mode == RESTORE_HUD_COLOR
+        RenderSystem.setShaderTexture(0, composite
                 ? targets.scene.getColorTextureId() : targets.scene.getDepthTextureId());
         RenderSystem.setShaderTexture(1, composite ? targets.terrain.getDepthTextureId() : 0);
         RenderSystem.setShaderTexture(2, composite ? targets.entities.getDepthTextureId() : 0);

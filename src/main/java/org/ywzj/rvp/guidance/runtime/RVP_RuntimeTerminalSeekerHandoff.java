@@ -4,8 +4,7 @@ import net.minecraft.world.entity.Entity;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.*;
-import org.ywzj.rvp.radar.RVP_AspectRcs;
-import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.rvp.guidance.RVP_ArhRange;
 
 /** 末段搜索与主段操纵并行；只有真实捕获才一次性交出主段制导权。 */
 public final class RVP_RuntimeTerminalSeekerHandoff {
@@ -72,8 +71,7 @@ public final class RVP_RuntimeTerminalSeekerHandoff {
             if (context.active().activeRadarActivationRange() > 0) {
                 range = Math.min(range, context.active().activeRadarActivationRange());
             }
-            if (candidate instanceof AbstractVehicle vehicle) range *= RVP_AspectRcs.detectionFactor(vehicle, projectile.position());
-            else if (candidate instanceof RVP_BaseBullet ammo) range *= ammo.getRadarSignatureTowards(projectile.position());
+            range *= RVP_ArhRange.factor(candidate, projectile.position());
             if (candidate.distanceToSqr(projectile) > range * range) return null;
         }
         // 调用既有截获判定，继续执行烟雾、遮挡、诱饵及反制规则。
