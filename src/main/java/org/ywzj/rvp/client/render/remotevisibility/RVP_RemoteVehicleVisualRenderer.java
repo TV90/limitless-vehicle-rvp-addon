@@ -113,6 +113,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             return;
         }
+        // 地形编译与服务端实体配对独立，不能让邻块光照延迟藏掉近处已配对的车辆。
+        renderPendingTerrainVehicles(event);
         if (RVP_DistantHorizonsCompatBootstrap.shouldPrepareDhRoute()) {
             // 调用本项目帧协调器：已由 DH 合成的帧跳过，CURRENT_PASS 降级只消费一次。
             RVP_DhVehicleFrameCoordinator.finishCurrentPassFallback(event);
@@ -125,6 +127,30 @@ public final class RVP_RemoteVehicleVisualRenderer {
         if (framePlan != null) {
             // 调用普通共用入口，在 AFTER_ENTITIES 用匹配投影的世界遮挡绘制。
             renderPrepared(framePlan, event.getCamera());
+        }
+    }
+
+    /** 仅补画原版因地形段尚未编译而跳过的近车。编译完成后由原版接回。 */
+    private static void renderPendingTerrainVehicles(RenderLevelStageEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || event.getFrustum() == null) return;
+        Vec3 camera = event.getCamera().getPosition();
+        float partial = event.getPartialTick();
+        for (var driver : mc.level.players()) {
+            if (!(driver.getVehicle() instanceof AbstractVehicle car) || car.getDriver() != driver
+                    || car.isRemoved() || car.isInvisible() || car.isDestroyed()
+                    || car.distanceToSqr(camera) > 128 * 128 || mc.levelRenderer.isChunkCompiled(car.blockPosition())
+                    || !mc.level.hasChunkAt(car.blockPosition()) || mc.level.getEntity(car.getId()) != car) continue;
+            // 复用真实实体的显示许可、近远交接和视锥，排除本机座车和远距代理已经绘制的目标。
+            if (RVP_ClientRemoteViewDistance.isLocalVehicle(car) || ownsLoadedEntity(car)
+                    || !RVP_ClientRemoteViewDistance.allowsNativeVehicle(car)
+                    || !car.shouldRender(camera.x, camera.y, camera.z)
+                    || !event.getFrustum().isVisible(car.getBoundingBoxForCulling().inflate(0.5))) continue;
+            Vec3 pos = car.getPosition(partial).subtract(camera);
+            var dispatcher = mc.getEntityRenderDispatcher();
+            // 沿用本体模型、贴图、光照和世界深度测试，不创建代理实体。
+            dispatcher.render(car, pos.x, pos.y, pos.z, car.getViewYRot(partial), partial,
+                    event.getPoseStack(), mc.renderBuffers().bufferSource(), dispatcher.getPackedLightCoords(car, partial));
         }
     }
 
