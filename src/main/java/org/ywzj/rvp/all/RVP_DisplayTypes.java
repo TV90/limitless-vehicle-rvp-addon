@@ -4,6 +4,7 @@ import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.RegistryObject;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.render.animation.RVP_FixedWingAnimationContext;
 import org.ywzj.rvp.client.resource.vehicle.RVP_BaseDisplay;
 import org.ywzj.rvp.client.resource.vehicle.RVP_BaseDisplayPojo;
 import org.ywzj.rvp.client.resource.vehicle.RVP_FixedWingVehicleDisplay;
@@ -18,6 +19,7 @@ import org.ywzj.vehicle.all.ModRegistries;
 import org.ywzj.vehicle.client.render.animation.context.AnimationContextFactory;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplayType;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 
 public final class RVP_DisplayTypes {
 
@@ -57,7 +59,8 @@ public final class RVP_DisplayTypes {
     public static final RegistryObject<VehicleDisplayType<RVP_FixedWingVehicleDisplay>> FIXED_WING_VEHICLE = register(
             "fixed_wing_vehicle",
             json -> new RVP_FixedWingVehicleDisplay(GsonUtil.GSON.fromJson(json, RVP_FixedWingVehicleDisplayPojo.class)),
-            AnimationContextFactory.fixedWingVehicle()
+            // 固定翼脚本通过本机动画上下文读取观瞄状态。
+            (AnimationContextFactory<FixedWingVehicle, RVP_FixedWingAnimationContext>) RVP_FixedWingAnimationContext::new
     );
 
     private static <D extends org.ywzj.vehicle.client.resource.vehicle.BaseDisplay> RegistryObject<VehicleDisplayType<D>> register(
