@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-font-mode" content="web">
+    <meta name="aui-viewport" content="mode=browser, zoom=1, min-zoom=1, max-zoom=1, user-scalable=false">
+    <style>
+        * { box-sizing:border-box; }
+        html, body { width:100%; height:100%; margin:0; overflow:hidden; background-color:transparent; }
+        body { display:flex; justify-content:center; align-items:center; font-family:"Microsoft YaHei","Segoe UI",sans-serif;
+            color:#f4f4f2; background-color:rgba(8,10,14,.44); }
+        #frame { width:88%; max-width:1480px; height:84%; max-height:940px; display:flex; flex-direction:column; gap:6px; font-size:var(--base,18px); }
+        .bar, .columns, .row { display:flex; align-items:center; gap:8px; }
+        .bar { flex:0 0 auto; min-height:52px; padding:7px 12px; background-color:rgba(24,26,32,.97); }
+        #title { flex:1 1 auto; font-size:var(--heading,23px); font-weight:bold; }
+        #search { width:38%; background-color:#101218; color:#fff; border:1px solid #686b72; padding:7px; }
+        .columns { flex:1 1 0; min-height:0; align-items:stretch; }
+        #nav, #rows { min-height:0; overflow-y:auto; overflow-x:hidden; background-color:rgba(19,21,27,.94); }
+        #nav { flex:0 0 22%; }
+        #rows { flex:1 1 0; min-width:0; }
+        button, input { font-family:inherit; font-size:inherit; }
+        button { color:inherit; padding:7px; border:1px solid #575b64; cursor:pointer;
+            background-image:linear-gradient(180deg,#41454e,#272a31); text-align:center; overflow-wrap:anywhere; }
+        button:hover, button:focus, #search:focus { border-color:#e5d5a8; color:#fff; }
+        .category { display:block; width:100%; text-align:left; border:0; border-bottom:1px solid #444850; padding:14px; }
+        .category:hover, .category:focus { background-image:linear-gradient(180deg,#595d66,#393e46); }
+        .active, .category.active:hover, .category.active:focus { color:#15171c; font-weight:bold;
+            background-image:linear-gradient(180deg,#fafaf8,#c7c9cf); }
+        .row { width:100%; min-height:58px; padding:10px 12px; border-bottom:1px solid #454851; }
+        .row:hover { background-color:#32363e; }
+        .info, #hint { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
+        .shared, .warning { font-size:var(--detail,15px); margin-top:4px; }
+        .shared { color:#e6c58c; }
+        .warning { color:#ff998f; }
+        .unbound { color:#bec1c8; }
+        .bind { flex:0 0 24%; }
+        .action { flex:0 0 12%; }
+        button:disabled { opacity:.46; cursor:default; }
+        #hint, .empty { color:#d1d4da; font-size:var(--detail,15px); }
+        .empty { padding:20px; }
+        #done { min-width:92px; }
+        @media (max-width:850px) {
+            #frame { width:97%; height:94%; }
+            .row, .category, button { padding:6px 4px; }
+            .row, .columns { gap:4px; }
+            .action { flex-basis:14%; }
+        }
+    </style>
+</head>
+<body>
+<div id="frame">
+    <div class="bar"><div id="title"></div><input type="text" id="search"></div>
+    <div class="columns"><div id="nav"></div><div id="rows"></div></div>
+    <div class="bar"><div id="hint"></div><button id="reset"></button><button id="done"></button></div>
+</div>
+</body>
+</html>
