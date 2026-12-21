@@ -157,6 +157,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
             return;
         }
         // 可靠数据排在全部旧运动之后、后续原版相对包之前。精确基准独立于当前显示位置。
+        boolean advanced = state.tick() > highest;
         udp = waiting = false;
         cooling = true;
         int interval = RVP_MotionRoute.shadowTicks(marker.reason());
@@ -167,6 +168,8 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         requested = since = progress = 0;
         car.getPositionCodec().setBase(marker.base());
         apply(state, marker.reason() == RVP_MotionRoute.Reason.CORRECTION);
+        // 同一物理刻的可靠回退可以校正位置，不能重新启用已过期的速度。
+        if (!advanced) car.setDeltaMovement(Vec3.ZERO);
         var base = car.getPositionCodec().decode(0, 0, 0);
         trace("tcp", highest, " base=" + base.x + "," + base.y + "," + base.z + " reason=" + marker.reason());
     }
@@ -201,8 +204,18 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
         if (waiting) return;
         pending = null;
         waiting = true;
+        stopExtrapolation();
         trace("request", highest, " reason=" + (reason == Signal.CORRECT ? "correction" : "loss"));
         signal(reason);
+    }
+
+    /** 本体在插值之后仍按速度逐刻移动。只停本次接管的旧实体，保留原版相对包基准。 */
+    private void stopExtrapolation() {
+        var game = Minecraft.getInstance();
+        if (!udp || closed || game.level != car.level() || binding.observer() && car.getDriver() == game.player
+                || car.isRemoved() || car.level().getEntity(binding.entity()) != car) return;
+        car.setDeltaMovement(Vec3.ZERO);
+        car.lerpTo(car.getX(), car.getY(), car.getZ(), car.getYRot(), car.getXRot(), 0, false);
     }
 
     private void signal(Signal signal) {
@@ -279,6 +292,7 @@ final class RVP_MotionClient extends ChannelInboundHandlerAdapter {
     }
 
     void close() {
+        stopExtrapolation();
         closed = true;
         pending = null;
         if (hooked && main.channel().pipeline().context(this) != null) main.channel().pipeline().remove(this);

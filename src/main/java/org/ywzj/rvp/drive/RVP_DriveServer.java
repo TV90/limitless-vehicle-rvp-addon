@@ -3,7 +3,9 @@ package org.ywzj.rvp.drive;
 import com.mojang.logging.LogUtils;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.network.Connection;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityMountEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -34,6 +36,7 @@ import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /** 主线程在刻首核对驾驶权限并提交输入，刻末采样自车运动。 */
@@ -52,6 +55,10 @@ public final class RVP_DriveServer {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** 登录实体引用隔离重登和重生。 */
     private static final Map<ServerPlayer, RVP_DriveServer> SESSIONS = new IdentityHashMap<>();
+    /** 距离 2 只让中心区块达到实体更新等级，按当前驾驶员分别撤销。 */
+    private static final TicketType<Integer> DRIVER = TicketType.create("rvp_driver", Integer::compare);
+    /** 随驾驶席跨区块移动，不依赖客户端发包或载具自身还能推进物理刻。 */
+    private ChunkPos drivingChunk;
     /** 共享端口仅按随机会话标记查找，不信任 UDP 来源声明的驾驶身份。 */
     private static final Map<Long, RVP_DriveServer> ROUTES = new HashMap<>();
     /** 每个隔离专服共用一个非阻塞数据报端口。 */
@@ -129,6 +136,7 @@ public final class RVP_DriveServer {
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new Offer(vehicle.getUUID(), link != null || endpoint == null ? 0 : endpoint.getPort(), lastSync, key, binding));
         if (endpoint != null) ROUTES.put(wire.session, this);
+        trackChunk(player, vehicle.chunkPosition());
     }
 
     @SubscribeEvent
@@ -404,6 +412,15 @@ public final class RVP_DriveServer {
         }
     }
 
+    private void trackChunk(ServerPlayer player, ChunkPos next) {
+        if (Objects.equals(next, drivingChunk)) return;
+        var chunks = level.getChunkSource();
+        // 跨界先取得新位置的模拟票据，再交还旧位置；同一驾驶员最多持有一个中心。
+        if (next != null) chunks.addRegionTicket(DRIVER, next, 2, player.getId());
+        if (drivingChunk != null) chunks.removeRegionTicket(DRIVER, drivingChunk, 2, player.getId());
+        drivingChunk = next;
+    }
+
     private static boolean allowsPeer(boolean loopback, boolean authenticated, boolean encrypted) {
         // 纯 TCP 跨机要求认证专服及加密连接。只有回环 QA 可以离线运行。
         if (MODE == RVP_DriveWire.Mode.TCP_ONLY) return loopback || (authenticated && encrypted);
@@ -425,6 +442,8 @@ public final class RVP_DriveServer {
     }
 
     private void advance(ServerPlayer player) {
+        // 刻首使用专服实体位置，先于世界的实体更新范围判定。
+        trackChunk(player, vehicle.chunkPosition());
         // 自动接管仍由已有 ControlUnitMixin 裁决，超时保护不得覆盖其输入。
         boolean locked = locked(vehicle);
         if (locked) guard.reset();
@@ -492,6 +511,7 @@ public final class RVP_DriveServer {
     private static void remove(ServerPlayer player, boolean revoke) {
         var session = SESSIONS.remove(player);
         if (session == null) return;
+        session.trackChunk(player, null);
         ROUTES.remove(session.wire.session);
         if (session.binding != null) LOGGER.info("RVP_LINK event=unbind entity={} generation={}",
                 session.binding.entity(), session.binding.driving());
@@ -524,6 +544,7 @@ public final class RVP_DriveServer {
     }
 
     @SubscribeEvent public static void stop(ServerStoppingEvent event) {
+        SESSIONS.forEach((player, session) -> session.trackChunk(player, null));
         RVP_DriveLink.stop();
         closeChannel();
         SESSIONS.clear();

@@ -3,6 +3,7 @@ package org.ywzj.rvp.drive;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.VecDeltaCodec;
@@ -22,6 +23,8 @@ import static org.ywzj.rvp.drive.RVP_MotionRoute.Reason;
 
 /** 单一接收者的一辆车。只由服务器主线程访问，不修改原版跟踪器或共享广播。 */
 final class RVP_MotionServer {
+    /** 20 TPS 下对应自车的 250 ms 失联窗口。 */
+    private static final int STALL_TICKS = 5;
     /** 此关系所属的可靠绑定，驾驶代次和跟踪代次不随运动选路重置。 */
     private final RVP_DriveLink.Binding binding;
     /** 登录连接确认的端点及本次连接的序号分配器。 */
@@ -30,6 +33,8 @@ final class RVP_MotionServer {
     private long motion;
     /** 上次实际采样的载具刻，停刻时不能生成伪进度。 */
     private int sampled = -1;
+    /** 自车连续未推进的服务器刻数，独立输入回执不能代替物理进度。 */
+    private int stalledTicks;
     /** 首次观察逐刻发送，接管后可调档，回退后另按影子节奏发送。 */
     private int interval = 1;
     /** 自车为零，只读观察使用服务端按优先级分配的物理刻间隔。 */
@@ -93,6 +98,15 @@ final class RVP_MotionServer {
     }
 
     void tick(ServerPlayer player, AbstractVehicle car, long input) {
+        if (!binding.observer()) {
+            stalledTicks = sampled == car.tickCount ? stalledTicks + 1 : 0;
+            if (stalledTicks == STALL_TICKS) {
+                LogUtils.getLogger().warn("RVP_MOTION event=stalled entity={} tick={} chunk={} ticking={} center={}",
+                        car.getId(), car.tickCount, car.chunkPosition(),
+                        player.serverLevel().isPositionEntityTicking(car.blockPosition()), player.getLastSectionPos());
+                if (active && recovery == null) recovery = Reason.STOP;
+            }
+        }
         if (!Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true")) || !link.canSendMotion()) {
             if (active) recovery = Reason.STOP;
             else return;
@@ -165,12 +179,15 @@ final class RVP_MotionServer {
     }
 
     void revoke(Connection main, ServerPlayer player, AbstractVehicle car) {
-        if (filter == null) return;
+        if (filter == null && !active && stalledTicks < STALL_TICKS) return;
         unhook(main);
         // 撤权后客户端不再接收运动基准。仍在跟踪的旧车按普通观察者补齐速度和三轴。
         if (!main.isConnected() || player.connection.connection != main || player.connection.player != player
                 || player.level() != car.level() || !car.isAlive() || tracker(player, car) == null) return;
-        player.connection.send(new ClientboundSetEntityMotionPacket(car));
+        // 相对位移已追平，用零增量让原版立即采用跟踪原点，无需等下一次周期校正。
+        player.connection.send(new ClientboundMoveEntityPacket.Pos(car.getId(), (short)0, (short)0, (short)0, car.onGround()));
+        player.connection.send(stalledTicks >= STALL_TICKS ? new ClientboundSetEntityMotionPacket(car.getId(), Vec3.ZERO)
+                : new ClientboundSetEntityMotionPacket(car));
         player.connection.send(new ClientboundSetEntityDataPacket(car.getId(), List.of(
                 DataValue.create(AbstractVehicle.X_ROT, car.getXRot()),
                 DataValue.create(AbstractVehicle.Y_ROT, car.getYRot()),
@@ -178,7 +195,8 @@ final class RVP_MotionServer {
     }
 
     private RVP_DriveSnapshot snapshot(AbstractVehicle car, long input) {
-        var v = car.getDeltaMovement();
+        // 停刻回退只传真实位置，不能让本体按停刻前的速度继续移动。
+        var v = stalledTicks >= STALL_TICKS ? Vec3.ZERO : car.getDeltaMovement();
         return new RVP_DriveSnapshot(car.getId(), binding.tracking(), motion, car.tickCount, RVP_DriveClock.serverNow(), input,
                 car.getX(), car.getY(), car.getZ(), v.x, v.y, v.z, car.getXRot(), car.getYRot(), car.getZRot(), car.onGround());
     }
