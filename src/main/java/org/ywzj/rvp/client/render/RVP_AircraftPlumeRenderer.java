@@ -37,7 +37,7 @@ public final class RVP_AircraftPlumeRenderer {
                 double cell = Math.exp(-2.2 * (1 + Math.cos(phase - 1.35 * r * r))) * fade;
                 double rim = Math.exp(-34 * Math.pow(Math.abs(r) - 0.81, 2)) * fade;
                 double pink = cell * Math.exp(-1.15 * r * r);
-                double hot = Math.exp(-11 * t - 2.35 * r * r) * edge;
+                double hot = .48 * Math.exp(-11 * t - 2.35 * r * r) * edge;
                 image.setPixelRGBA(x, y, rgb(hot + core + .53 * envelope + .92 * pink + .20 * rim,
                         hot + core + .48 * envelope + .53 * pink + .20 * rim,
                         hot + core + .94 * envelope + .16 * pink + .39 * rim));
@@ -45,8 +45,8 @@ public final class RVP_AircraftPlumeRenderer {
             for (int x = 0; x < 64; x++) {
                 double u = (x - 31.5) / 31.5;
                 double r2 = u * u + v * v;
-                double center = 1.65 * Math.exp(-4.3 * r2 * r2);
-                double rim = Math.exp(-48 * Math.pow(r2 - .48, 2));
+                double center = 1.23 * Math.exp(-4.5 * r2 * r2);
+                double rim = Math.exp(-64 * Math.pow(r2 - .54, 2));
                 image.setPixelRGBA(192 + x, y, rgb(center + .63 * rim, center + .31 * rim, center + .15 * rim));
             }
         }
@@ -62,13 +62,18 @@ public final class RVP_AircraftPlumeRenderer {
                 | (int) Math.min(255, g * 255) << 8 | (int) Math.min(255, r * 255);
     }
 
+    private static float ramp(float t) {
+        t = Mth.clamp(t, 0f, 1f);
+        return t * t * (3 - 2 * t);
+    }
+
     public static void draw(Matrix4f m, MultiBufferSource buffers, double distanceSq, float time, float power) {
         var player = Minecraft.getInstance().player;
         boolean enhanced = ThermalHandler.isActive() || RVP_NvgHandler.isActive()
                 || player != null && player.hasEffect(MobEffects.NIGHT_VISION);
         float flicker = Mth.sin(time * 1.83f);
         float fade = (float) Math.min(1, (256 * 256 - distanceSq) / (256 * 256 - 192 * 192));
-        int light = (int) ((enhanced ? 248 : 193) * (1 + .025f * flicker) * power * fade);
+        int light = (int) ((enhanced ? 248 : 193) * (1 + .025f * flicker) * ramp(power * 3.6f) * fade);
         if (light <= 0) return;
         VertexConsumer out = buffers.getBuffer(PLUME);
         // 用相机相对喷口位置在局部 XY 平面的投影求侧面宽度方向，避免交叉贴片的接缝。
@@ -76,29 +81,36 @@ public final class RVP_AircraftPlumeRenderer {
         float y = m.m10() * m.m30() + m.m11() * m.m31() + m.m12() * m.m32();
         float transverse = x * x + y * y;
         float z = m.m20() * m.m30() + m.m21() * m.m31() + m.m22() * m.m32();
-        float length = (6.2f + .08f * flicker) * power;
-        float angleFade = Math.min(1, 5 * transverse / Math.max(.00001f, transverse + z * z));
-        if (transverse > 1e-6f) {
-            int sideLight = (int) (light * angleFade);
-            float width = .78f / Mth.sqrt(transverse);
-            float dx = -y * width, dy = x * width;
-            vertex(out, m, -dx, -dy, 0, .002f, .008f, sideLight);
-            vertex(out, m, dx, dy, 0, .002f, .992f, sideLight);
-            vertex(out, m, dx, dy, -length, .748f, .992f, sideLight);
-            vertex(out, m, -dx, -dy, -length, .748f, .008f, sideLight);
+        // 喷口定位点略靠外。+Z 指向发动机内部。先在管底点火，热芯向出口扩展，再拉长外焰。
+        float jet = ramp((power - .40f) / .60f);
+        float view = z > 0 ? z * z / (transverse + z * z) : 0;
+        if (view > .02f) {
+            // 管底、喉部、出口均保留机体深度测试。斜视时收敛片遮住管内光，不向镜头偏移。
+            int core = (int) (light * Math.min(1f, (view - .02f) * 4f));
+            float near = Mth.clamp((4096f - (float) distanceSq) / 1600f, 0f, 1f);
+            if (near > 0) {
+                disc(out, m, 1.31f, .55f, (int) (core * near));
+                disc(out, m, .72f, .53f, (int) (core * near * .65f * ramp((power - .13f) * 3f)));
+            }
+            disc(out, m, .20f, .51f, (int) (core * (1f - .49f * near)
+                    * ramp((power - .26f * near) * 3.6f)));
+            if (near > 0 && jet > 0) disc(out, m, -.16f * jet, .55f, (int) (core * near * jet * .36f));
         }
-        // 正后方看到喷口和逐渐变暗的热芯。侧视及远景省略额外截面。
-        disc(out, m, -.025f, .72f, light);
-        if (distanceSq < 64 * 64 && z > 0 && transverse < 4 * z * z) {
-            int glow = (int) (light * Math.min(1, (4 - transverse / (z * z)) * .5f)
-                    * Math.min(1, (4096 - distanceSq) / 1600));
-            disc(out, m, -.08f * length, .67f, glow * 2 / 3);
-            disc(out, m, -.22f * length, .60f, glow / 3);
-            disc(out, m, -.36f * length, .53f, glow / 6);
-        }
+        if (jet <= 0 || transverse <= 1e-6f) return;
+        float length = (6.2f + .08f * flicker) * jet;
+        int sideLight = (int) (light * ramp(jet * 3f) * Math.min(1f, 8f * (1f - view)));
+        if (sideLight == 0) return;
+        float width = .78f / Mth.sqrt(transverse);
+        float dx = -y * width, dy = x * width;
+        // 根部收窄并接入管内，避免宽贴片切穿瓣片。加色混合不写深度，两个喷口互不遮挡。
+        vertex(out, m, -.72f * dx, -.72f * dy, .20f, .002f, .008f, sideLight);
+        vertex(out, m, .72f * dx, .72f * dy, .20f, .002f, .992f, sideLight);
+        vertex(out, m, dx, dy, -length, .748f, .992f, sideLight);
+        vertex(out, m, -dx, -dy, -length, .748f, .008f, sideLight);
     }
 
     private static void disc(VertexConsumer out, Matrix4f m, float z, float radius, int light) {
+        if (light <= 0) return;
         vertex(out, m, -radius, -radius, z, .752f, .008f, light);
         vertex(out, m,  radius, -radius, z, .998f, .008f, light);
         vertex(out, m,  radius,  radius, z, .998f, .992f, light);

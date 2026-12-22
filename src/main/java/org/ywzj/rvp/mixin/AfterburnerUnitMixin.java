@@ -26,16 +26,16 @@ public abstract class AfterburnerUnitMixin {
     @Shadow @Final private float scale;
     @Shadow private FixedWingVehicleDisplay getFixedWingDisplay() { throw new AssertionError(); }
 
-    /** 上一游戏刻的加力强度，供渲染插值。 */
+    /** 上一游戏刻的点火进度，供渲染插值。 */
     @Unique private float rvp$previous;
-    /** 当前加力强度，仅存在于对应的客户端喷口实例。 */
+    /** 当前点火进度，仅存在于对应的客户端喷口实例。 */
     @Unique private float rvp$power;
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void rvp$updatePlume(CallbackInfo ci) {
         AfterburnerUnit unit = (AfterburnerUnit) (Object) this;
         rvp$previous = rvp$power;
-        rvp$power = unit.isOn() ? Math.min(1f, rvp$power + 0.2f) : Math.max(0f, rvp$power - 0.25f);
+        rvp$power = unit.isOn() ? Math.min(1f, rvp$power + 1f / 24f) : Math.max(0f, rvp$power - 1f / 9f);
     }
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)

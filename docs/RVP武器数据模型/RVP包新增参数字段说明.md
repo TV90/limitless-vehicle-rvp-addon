@@ -2379,7 +2379,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
-| `rvp_procedural_afterburner` | RVP 固定翼外观可选。开启时按载具的 `attributes.afterburner_offsets`、喷口转角和加力状态绘制自发光喷流，夜视和热成像下增强亮度，热源轮廓随推力淡出，不照亮环境。每喷口近景最多 5 个四边形，64 格外最多 2 个，192 至 256 格淡出。关闭时使用原加力模型。 | `false` |
+| `rvp_procedural_afterburner` | RVP 固定翼外观可选。开启时按载具的 `attributes.afterburner_offsets`、喷口转角和加力状态绘制自发光喷流，夜视和热成像下增强亮度，点火时先亮内焰再伸展外焰（24 刻），关断时用 9 刻淡出，不照亮环境。每喷口近景最多 5 个四边形，64 格外最多 2 个，192 至 256 格淡出。关闭时使用原加力模型。 | `false` |
 | `bedrock_backend` | Bedrock 模型渲染后端：`vehicle`（默认，本体后端）/ `rvp`（RVP 增强后端）。 | `vehicle` |
 | `no_cull_bones` | 骨骼名列表：渲染时对这些骨骼**不做面剔除**（半透明/镂空模型防误剔）。 | `[]` |
 | `state_hidden_bones` | 状态机隐藏骨骼规则数组（见下）。 | `[]` |
