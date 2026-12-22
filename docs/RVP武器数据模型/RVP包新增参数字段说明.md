@@ -2379,6 +2379,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
+| `rvp_procedural_afterburner` | RVP 固定翼外观可选。开启时按载具的 `attributes.afterburner_offsets`、喷口转角和加力状态绘制自发光喷流，夜视和热成像下增强亮度，热源轮廓随推力淡出，不照亮环境。每喷口近景最多 5 个四边形，64 格外最多 2 个，192 至 256 格淡出。关闭时使用原加力模型。 | `false` |
 | `bedrock_backend` | Bedrock 模型渲染后端：`vehicle`（默认，本体后端）/ `rvp`（RVP 增强后端）。 | `vehicle` |
 | `no_cull_bones` | 骨骼名列表：渲染时对这些骨骼**不做面剔除**（半透明/镂空模型防误剔）。 | `[]` |
 | `state_hidden_bones` | 状态机隐藏骨骼规则数组（见下）。 | `[]` |
@@ -2951,7 +2952,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `scan_period_tick` | 扫描周期（tick）。 | `0` |
 | `scan_line_when_locked` | 锁定时是否显示扫描线。 | `false` |
 | `contact_hold_tick` | 脱锁后目标保持显示的 tick。 | `0` |
-| `enable_hms` | 头盔瞄准具（HMS）开关：`false` / `true` / `onlyACM`（仅格斗模式）。未写时视为 `FULL`（启用）。 | 未写 |
+| `enable_hms` | 头盔瞄准具（HMS）开关：`false` / `true` / `onlyACM`（仅格斗模式）。固定翼在仅格斗模式下使用机头方向，转动观瞄和自由视角不改变雷达捕获轴。未写时视为 `FULL`（启用）。 | 未写 |
 | `scan_min_height` | 目标包围盒中心相对于地表的最小扫描高度，单位格。相控阵用实际已加载的地形和服务端雷达高度样本判定远距载具目标，包括无人载具。 | `25` |
 | `scan_max_height` | 扫描最大高度（格）。 | `10000` |
 | `chaff_resistance` | 雷达对箔条目标的锁定抗性（0~1）：箔条可作为雷达锁定目标，但按此值对箔条施加锁定候选评分罚分（越大优先级越低，非完全不可锁）。默认 `0.5`，具备相当的抗箔条能力。 | `0.5` |

@@ -7,6 +7,10 @@ import java.util.List;
 
 public class RVP_FixedWingVehicleDisplayPojo extends FixedWingVehicleDisplayPojo {
 
+    /** 开启后只绘制 RVP 程序尾焰，缺省沿用原有加力模型。 */
+    @SerializedName("rvp_procedural_afterburner")
+    public boolean proceduralAfterburner;
+
     @SerializedName("bedrock_backend")
     public String bedrockBackend = "vehicle";
 

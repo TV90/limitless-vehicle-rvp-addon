@@ -15,6 +15,20 @@ public class RVP_RenderTypes extends RenderType {
         super(pName, pFormat, pMode, pBufferSize, pAffectsCrumbling, pSortOnUpload, pSetupState, pClearState);
     }
 
+    /** 加力喷流只叠加颜色，保留深度测试并禁用写深度，免去透明面排序和光照采样。 */
+    static RenderType aircraftPlume(ResourceLocation texture) {
+        var state = CompositeState.builder()
+                .setTextureState(new TextureStateShard(texture, true, false))
+                .setShaderState(new ShaderStateShard(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader))
+                .setTransparencyState(ADDITIVE_TRANSPARENCY)
+                .setDepthTestState(LEQUAL_DEPTH_TEST)
+                .setCullState(NO_CULL)
+                .setWriteMaskState(COLOR_WRITE)
+                .createCompositeState(false);
+        return create("ywzj_rvp:aircraft_plume", DefaultVertexFormat.POSITION_TEX_COLOR,
+                VertexFormat.Mode.QUADS, 2048, false, false, state);
+    }
+
     private static final Function<ResourceLocation, RenderType> POLY_MESH_CUTOUT_CULLED = Util.memoize((location) -> {
         RenderStateShard.TextureStateShard shard = new RenderStateShard.TextureStateShard(location, false, false);
         RenderType.CompositeState state = RenderType.CompositeState.builder()

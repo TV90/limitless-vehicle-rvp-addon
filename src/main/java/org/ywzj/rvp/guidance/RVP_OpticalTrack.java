@@ -55,7 +55,8 @@ public final class RVP_OpticalTrack {
         boolean automatic = type == RVP_EnumGuidanceType.ATV;
         var distance = context.active().targetDistanceRange();
         var view = new RVP_OpticalTargeting.View(missile.position(), RVP_OpticalTargeting.forward(missile));
-        double angle = context.active().maxGuidanceAngle() * 0.5;
+        // TV、ATV 维持角已经是单侧角，与飞行中的制导判定使用相同的分段值。
+        double angle = context.active().trackAngleAt(missile.getFlightTickCount());
         RVP_OpticalTargeting.Contact contact = null;
         if (!automatic && ground != null && RVP_OpticalTargeting.inView(view, ground, distance, angle)
                 && RVP_OpticalTargeting.groundVisible(missile, view.origin(), ground)

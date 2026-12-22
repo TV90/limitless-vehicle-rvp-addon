@@ -75,7 +75,7 @@ public class RVP_HmdOverlay {
         if (weaponUnit == null) return;
         var radarUnit = state.getRadarHmdUnit(weaponUnit);
 
-        // 观瞄模式：屏幕中心，非观瞄：跟随头盔方向（同 IR HMD 逻辑）
+        // 仅格斗模式把捕获框投到实际捕获轴，独立观瞄转动时也保持一致。
         boolean isScope = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE;
         if (isScope && !state.isRadarOnlyAcm(radarUnit)) {
             cx = mc.getWindow().getGuiScaledWidth() / 2;

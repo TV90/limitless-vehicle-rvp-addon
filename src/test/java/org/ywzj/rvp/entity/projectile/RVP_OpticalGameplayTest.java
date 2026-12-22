@@ -176,6 +176,50 @@ class RVP_OpticalGameplayTest {
     }
 
     @Test
+    void tvBombTracksAtSeventyDegreesButKeepsBombMotion() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var data = GsonUtil.GSON.fromJson("""
+                {"type":"rvp:bomb","life":300,"projectile_data":{"velocity":1,"max_speed":3,"gravity":-0.02},
+                 "guidance_data":{"guidance_type":"TV","guidance_tick_range":"[[5,inf]]",
+                  "guidance_target_distance_range":"[[0,120]]","max_guidance_angle":80,
+                  "allow_missile_view":true,"enable_inertial_guidance":false}}
+                """, RVP_WeaponData.class);
+        data.setWeaponKind(RVP_EnumWeaponKind.BOMB);
+        data.setWeaponId(ResourceLocation.tryParse("rvp:tv_bomb_probe"));
+        // 按游戏生成路径传入炸弹注册类型，核对服务端跟踪能力和客户端生成类型。
+        var projectile = org.ywzj.rvp.weapon.core.RVP_ProjectileEntityFactory.create(
+                RVP_EnumWeaponKind.BOMB, RVP_Entities.RVP_BOMB.get(), level, data);
+        var shot = assertInstanceOf(RVP_MissileEntity.class, projectile);
+        assertSame(RVP_Entities.RVP_MISSILE.get(), shot.getType());
+        shot.initFromWeapon(data, RVP_EnumWeaponKind.BOMB, null, null, new Vec3(0, 9, 0),
+                new RVP_BaseBullet.AimRot(0, 0), new Vec3(0, 0, 1));
+        assertFalse(shot.isMissile());
+        assertEquals(-0.02f, shot.getResolvedWeaponConfig().getGravity());
+        var point = new Vec3(55, 9, 20);
+        shot.initializeLaunchTarget(null, point, null);
+        shot.tickCount = 5;
+        level.observeTick(5);
+        shot.tickGuidance();
+        assertEquals(point, shot.getTargetPos());
+        assertEquals(org.ywzj.rvp.guidance.RVP_EnumGuidanceType.TV, shot.getActiveSourceType());
+    }
+
+    /** 夹角 45° 的地面点位于单侧 60° 内，若再次把维持角折半，本用例会丢失该点。 */
+    @Test
+    void tvMaintainsAcrossTheFullConfiguredHalfAngle() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var inside = new Missile(level, "TV");
+        var outside = new Missile(level, "TV");
+        var point = new Vec3(35, 9, 35);
+        inside.opticalTrack().designate(null, point, false);
+        outside.opticalTrack().designate(null, new Vec3(50, 9, 20), false);
+        inside.guide(5);
+        outside.guide(5);
+        assertEquals(point, inside.getTargetPos());
+        assertNull(outside.getTargetPos());
+    }
+
+    @Test
     void dircmClearsTvEntityAndGroundLocksWithoutAffectingTheOtherShot() throws ReflectiveOperationException {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var target = vehicle(level, 0, 40, false);

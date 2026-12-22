@@ -356,7 +356,8 @@ public final class RVP_ClientOpticalState {
             contacts = RVP_OpticalTargeting.scanDisplayed(observing ? observed : mc.player,
                     observing ? observed.getShooterVehicle() : tvUnit.getVehicle(), view,
                     observing ? data.getGuidanceTargetDistanceRange() : RVP_OpticalTargeting.lockRange(data),
-                    observing ? data.getMaxGuidanceAngle() * 0.5 : data.getMaxLockHalfAngle(), thermal,
+                    // 观察 TV / ATV 时按单侧维持角筛选，发射前仍用锁定半角。
+                    observing ? data.getMaxGuidanceAngle() : data.getMaxLockHalfAngle(), thermal,
                     entity -> {
                         // 调用已有投影边界，按实际屏幕中的识别框中心距准星排序。
                         ProjectedBox projected = screenBox(entity, projection, width, height);

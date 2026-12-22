@@ -1,10 +1,12 @@
 package org.ywzj.rvp.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
@@ -16,6 +18,30 @@ import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
  * RVP 通用载具渲染器：在 {@link VehicleRender} 的完整渲染管线之后追加 RVP 自有视觉层。
  */
 public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<T> {
+
+    /** 仅补画原版因地形段尚未编译而跳过的近车。编译完成后由原版接回。 */
+    public static void renderPendingTerrainVehicles(RenderLevelStageEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || event.getFrustum() == null) return;
+        Vec3 camera = event.getCamera().getPosition();
+        float partial = event.getPartialTick();
+        for (var driver : mc.level.players()) {
+            if (!(driver.getVehicle() instanceof AbstractVehicle car) || car.getDriver() != driver
+                    || car.isRemoved() || car.isInvisible() || car.isDestroyed()
+                    || car.distanceToSqr(camera) > 128 * 128 || mc.levelRenderer.isChunkCompiled(car.blockPosition())
+                    || !mc.level.hasChunkAt(car.blockPosition()) || mc.level.getEntity(car.getId()) != car) continue;
+            // 复用真实实体的显示许可、近远交接和视锥，排除本机座车和远距代理已经绘制的目标。
+            if (RVP_ClientRemoteViewDistance.isLocalVehicle(car) || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(car)
+                    || !RVP_ClientRemoteViewDistance.allowsNativeVehicle(car)
+                    || !car.shouldRender(camera.x, camera.y, camera.z)
+                    || !event.getFrustum().isVisible(car.getBoundingBoxForCulling().inflate(0.5))) continue;
+            Vec3 pos = car.getPosition(partial).subtract(camera);
+            var dispatcher = mc.getEntityRenderDispatcher();
+            // 沿用本体模型、贴图、光照和世界深度测试，不创建代理实体。
+            dispatcher.render(car, pos.x, pos.y, pos.z, car.getViewYRot(partial), partial,
+                    event.getPoseStack(), mc.renderBuffers().bufferSource(), dispatcher.getPackedLightCoords(car, partial));
+        }
+    }
 
     public RVP_VehicleRender(EntityRendererProvider.Context context) {
         super(context);

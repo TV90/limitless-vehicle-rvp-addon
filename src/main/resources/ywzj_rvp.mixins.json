@@ -44,6 +44,7 @@
     "CommonAssetsManagerAccessor"
   ],
   "client": [
+    "AfterburnerUnitMixin",
     "tacz.TaczLocalPlayerAimMixin",
     "tacz.TaczCameraSetupEventMixin",
     "tacz.TaczRenderCrosshairEventMixin",

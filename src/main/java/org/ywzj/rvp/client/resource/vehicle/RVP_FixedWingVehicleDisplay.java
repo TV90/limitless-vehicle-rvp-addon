@@ -34,6 +34,8 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
 
     protected final List<RVP_LodModel> lodModels;
 
+    /** 每个外观单独选择加力效果，资源重载后随外观一起更新。 */
+    private final boolean proceduralAfterburner;
     private final VehicleBedrockModel afterburnerModel;
     private final ResourceLocation afterburnerTexture;
     private final Map<String, BedrockAnimation> afterburnerAnimations;
@@ -60,7 +62,8 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
             this.modelPath = pojo.model;
         }
 
-        if (pojo.afterburnerModel != null) {
+        this.proceduralAfterburner = pojo.proceduralAfterburner;
+        if (!proceduralAfterburner && pojo.afterburnerModel != null) {
             var modelPojo = ClientAssetsManager.INSTANCE.getModel(pojo.afterburnerModel);
             this.afterburnerModel = modelPojo
                     .map(bedrockModelPOJO -> RVP_VehicleModelFactory.createEffectlessModel(bedrockModelPOJO, bedrockBackend))
@@ -87,6 +90,10 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
         } else {
             this.afterburnerAnimations = Map.of();
         }
+    }
+
+    public boolean usesProceduralAfterburner() {
+        return proceduralAfterburner;
     }
 
     @Override

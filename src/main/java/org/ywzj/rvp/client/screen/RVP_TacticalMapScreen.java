@@ -4710,7 +4710,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         RVP_ClientHmdState hmdState = RVP_ClientHmdState.getInstance();
         if (hmdState.isRadarHmd()) {
             if (radarUnit.getData() instanceof RadarUnitDataExt ext && ext.ywzj_rvp$isEnableHms()) {
-                Vec3 aimDir = VectorUtil.rotToVec(hmdState.getSmoothPitch(), hmdState.getSmoothYaw()).normalize();
+                Vec3 aimDir = hmdState.resolveRadarAimDir(localWeaponUnit(), radarUnit);
                 Vec3 radarPos = radarUnit.worldRadarPosition();
                 Vec3 radarToHead = radarPos.add(aimDir.scale(100)).subtract(radarPos);
                 Vec2 localRot = radarUnit.worldVecToLocalRot(radarToHead);

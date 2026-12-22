@@ -12,6 +12,7 @@ import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_DispensedEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.entity.projectile.RVP_RocketEntity;
+import org.ywzj.rvp.guidance.RVP_OpticalTargeting;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 
@@ -60,6 +61,12 @@ public final class RVP_ProjectileEntityFactory {
                                         @Nullable EntityType<? extends Projectile> explicitType,
                                         Level level, RVP_WeaponData data) {
         if (!supports(kind) || level == null || data == null) return null;
+        // TV / ATV 光学跟踪和视频会话由 MissileEntity 承载，客户端也必须按同一实体类型生成。
+        // 生成器仍按 BOMB 初始化挂架、重力及弹道，其他制导和人在回路弹种保持原分派。
+        if (kind == RVP_EnumWeaponKind.BOMB
+                && RVP_OpticalTargeting.isOptical(data.getGuidanceData().getGuidanceType())) {
+            return new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level, data.getWeaponId());
+        }
         EntityType<? extends Projectile> type = explicitType != null ? explicitType : entityTypeFor(kind);
         if (type == null) return null;
         ResourceLocation weaponId = data.getWeaponId();

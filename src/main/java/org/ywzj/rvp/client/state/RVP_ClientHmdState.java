@@ -142,9 +142,20 @@ public class RVP_ClientHmdState {
                 || vehicle instanceof org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
     }
 
-    /** 按载具类型选雷达 HMD 文案键：航空器用头瞄文案，其它载具用自动雷达搜索文案。 */
+    /** 按操作模式区分机头格斗、头瞄和自动雷达搜索提示。 */
     public static net.minecraft.network.chat.Component radarHmdMessage(@Nullable AbstractVehicle vehicle,
                                                                        HmdMessageType type) {
+        // 根据当前武器站所关联的雷达判断是否只支持机头格斗。
+        WeaponUnit active = LocalVehiclePlayer.instance.getWeaponUnit();
+        if (vehicle instanceof org.ywzj.vehicle.entity.vehicle.FixedWingVehicle
+                && active != null && active.getVehicle() == vehicle && INSTANCE.isRadarOnlyAcm(findHmdRadar(active))) {
+            return net.minecraft.network.chat.Component.translatable(switch (type) {
+                case ON -> "message.ywzj_rvp.acm.on";
+                case OFF -> "message.ywzj_rvp.acm.off";
+                case LOCKED -> "message.ywzj_rvp.acm.locked";
+                case OUT_OF_BOUNDS -> "message.ywzj_rvp.acm.out_of_bounds";
+            });
+        }
         boolean aircraft = isAircraftVehicle(vehicle);
         return net.minecraft.network.chat.Component.translatable(switch (type) {
             case ON -> aircraft ? "message.ywzj_rvp.hmd.on" : "message.ywzj_rvp.hmd.radar_on";
@@ -354,15 +365,7 @@ public class RVP_ClientHmdState {
     }
 
     public Vec3 resolveRadarAimDir(WeaponUnit weaponUnit, RadarUnit radarUnit) {
-        if (weaponUnit == null) {
-            return VectorUtil.rotToVec(smoothPitch, smoothYaw).normalize();
-        }
-        boolean scope = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE;
-        if (scope || isRadarOnlyAcm(radarUnit)) {
-            Vec3 boresight = weaponUnit.worldVec();
-            return boresight.lengthSqr() > 1.0E-6 ? boresight.normalize() : VectorUtil.rotToVec(smoothPitch, smoothYaw).normalize();
-        }
-        return VectorUtil.rotToVec(smoothPitch, smoothYaw).normalize();
+        return resolveRadarScanDir(weaponUnit, radarUnit, VectorUtil.rotToVec(smoothPitch, smoothYaw));
     }
 
     public boolean toggleRadarHmd() {
@@ -1124,11 +1127,15 @@ public class RVP_ClientHmdState {
     }
 
     /**
-     * 解析雷达 HMD 的实际捕获方向：普通视角使用原始头瞄，观瞄/仅 ACM 模式保持武器轴线语义。
+     * 捕获框、雷达扫描和地图共用方向。固定翼仅格斗模式跟随机头，独立观瞄可自由转动。
      */
     private Vec3 resolveRadarScanDir(WeaponUnit weaponUnit, RadarUnit radarUnit, Vec3 rawHeadLook) {
+        boolean acm = isRadarOnlyAcm(radarUnit);
+        if (acm && radarUnit.getVehicle() instanceof org.ywzj.vehicle.entity.vehicle.FixedWingVehicle aircraft) {
+            return aircraft.getLookAngle();
+        }
         boolean scope = LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE;
-        if (scope || isRadarOnlyAcm(radarUnit)) {
+        if (weaponUnit != null && (scope || acm)) {
             Vec3 boresight = weaponUnit.worldVec();
             return boresight.lengthSqr() > 1.0E-6 ? boresight.normalize() : rawHeadLook;
         }
