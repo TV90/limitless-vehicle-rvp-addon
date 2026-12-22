@@ -69,10 +69,26 @@ public final class RVP_TurretTraverseHandler {
     public static void constrainLevel(Level level) {
         if (level == null) return;
         var limited = level.isClientSide() ? CLIENT_LIMITED : SERVER_LIMITED;
-        limited.forEach((vehicle, partIds) -> {
-            if (vehicle.level() != level || vehicle.isRemoved()) return;
-            constrainVehicle(vehicle, partIds);
-        });
+        // 持续遍历弱键会让旧车在并发标记期间反复存活。漏发离场事件时也要摘掉条目。
+        for (var it = limited.entrySet().iterator(); it.hasNext(); ) {
+            var entry = it.next();
+            var vehicle = entry.getKey();
+            if (vehicle.isRemoved()) it.remove();
+            else if (vehicle.level() == level) constrainVehicle(vehicle, entry.getValue());
+        }
+    }
+
+    static void forget(AbstractVehicle vehicle) {
+        (vehicle.level().isClientSide() ? CLIENT_LIMITED : SERVER_LIMITED).remove(vehicle);
+    }
+
+    static void clearLevel(Level level) {
+        var limited = level.isClientSide() ? CLIENT_LIMITED : SERVER_LIMITED;
+        limited.keySet().removeIf(vehicle -> vehicle.level() == level);
+    }
+
+    static void clearServer() {
+        SERVER_LIMITED.clear();
     }
 
     /** RVP 武器读取姿态前校正本车受损站；包含承载该武器的父炮塔，不限制独立站自身的旋转。 */
