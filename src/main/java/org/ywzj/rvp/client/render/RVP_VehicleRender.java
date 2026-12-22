@@ -12,6 +12,9 @@ import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRender
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.rvp.client.resource.vehicle.RVP_FixedWingVehicleDisplay;
+import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 
 /**
@@ -62,6 +65,11 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
                 || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(vehicle)) {
             return;
         }
+        // 只在本机实际使用机腹光电镜头时跳过整架飞机。座舱和外部相机不继承动画骨骼的隐藏状态。
+        var local = LocalVehiclePlayer.instance;
+        if (local.vehicle == vehicle && local.viewType == LocalVehiclePlayer.ViewType.SCOPE
+                && Minecraft.getInstance().options.getCameraType().isFirstPerson()
+                && !RVP_ClientHitlState.isActive() && RVP_FixedWingVehicleDisplay.sharesSight(vehicle)) return;
         // 本体热重绘使用同帧主画面的实体原点与插值，包含主体、部件及附属模型。
         try (var frame = RVP_ThermalVehicleFrame.open(vehicle, poseStack, bufferSource, partialTick)) {
             super.render(vehicle, entityYaw, frame == null ? partialTick : frame.partialTick(),

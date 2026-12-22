@@ -36,6 +36,14 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
 
     /** 每个外观单独选择加力效果，资源重载后随外观一起更新。 */
     private final boolean proceduralAfterburner;
+    private final float afterburnerHeightRatio;
+    private final boolean sharedAircraftSight;
+
+    public static boolean sharesSight(org.ywzj.vehicle.entity.vehicle.AbstractVehicle vehicle) {
+        return vehicle instanceof FixedWingVehicle
+                && ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).orElse(null)
+                instanceof RVP_FixedWingVehicleDisplay display && display.sharedAircraftSight;
+    }
     private final VehicleBedrockModel afterburnerModel;
     private final ResourceLocation afterburnerTexture;
     private final Map<String, BedrockAnimation> afterburnerAnimations;
@@ -62,7 +70,11 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
             this.modelPath = pojo.model;
         }
 
+        this.sharedAircraftSight = pojo.sharedAircraftSight;
         this.proceduralAfterburner = pojo.proceduralAfterburner;
+        this.afterburnerHeightRatio = Float.isFinite(pojo.afterburnerHeightRatio)
+                && pojo.afterburnerHeightRatio > 0f && pojo.afterburnerHeightRatio <= 1f
+                ? pojo.afterburnerHeightRatio : 1f;
         if (!proceduralAfterburner && pojo.afterburnerModel != null) {
             var modelPojo = ClientAssetsManager.INSTANCE.getModel(pojo.afterburnerModel);
             this.afterburnerModel = modelPojo
@@ -90,6 +102,10 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
         } else {
             this.afterburnerAnimations = Map.of();
         }
+    }
+
+    public float getAfterburnerHeightRatio() {
+        return afterburnerHeightRatio;
     }
 
     public boolean usesProceduralAfterburner() {

@@ -8,6 +8,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.ywzj.rvp.client.state.RVP_ViewRestriction;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.rvp.client.resource.vehicle.RVP_FixedWingVehicleDisplay;
 
 /**
  * 被标记座位（{@code rvp_no_cockpit_view: true}）禁止进入座舱第一人称（OPERATOR）。
@@ -29,6 +32,25 @@ import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
  */
 @Mixin(value = LocalVehiclePlayer.class, remap = false)
 public class LocalVehiclePlayerViewTypeRestrictMixin {
+
+    /** 同机换座时沿用原光轴，清除上一席位的相机插值和稳定器缓存。 */
+    @Inject(method = "toSeat", at = @At("HEAD"))
+    private void rvp$transferSight(AbstractVehicle.Seat seat, AbstractVehicle vehicle, CallbackInfo ci) {
+        var local = (LocalVehiclePlayer) (Object) this;
+        if (seat == null || local.vehicle != vehicle || local.seat == null
+                || local.seat.partUnit == seat.partUnit || !(local.seat.partUnit instanceof WeaponUnit from)
+                || !(seat.partUnit instanceof WeaponUnit to) || !RVP_FixedWingVehicleDisplay.sharesSight(vehicle)) return;
+        RVP_ClientActionsAccess.beforeVehicleViewChange(false, local.viewType == LocalVehiclePlayer.ViewType.OPERATOR);
+        if (local.viewType != LocalVehiclePlayer.ViewType.SCOPE) return;
+        float pitch = from.getXRot(), yaw = from.getYRot();
+        to.setXRot(pitch);
+        to.setYRot(yaw);
+        to.xRotO = pitch;
+        to.yRotO = yaw;
+        to.setXAimRot(pitch);
+        to.setYAimRot(yaw);
+        to.updateWorldAimVec();
+    }
 
     @Inject(method = "switchViewType",
             at = @At(value = "FIELD",

@@ -58,8 +58,8 @@ public abstract class AfterburnerUnitMixin {
         pose.scale(scale, scale, scale);
         if (unit.getYRot() != 0) pose.mulPose(Axis.YP.rotationDegrees(unit.getYRot()));
         if (unit.getXRot() != 0) pose.mulPose(Axis.XP.rotationDegrees(unit.getXRot()));
-        RVP_AircraftPlumeRenderer.draw(pose.last().pose(), buffers, distanceSq,
-                aircraft.tickCount + partial, intensity);
+        RVP_AircraftPlumeRenderer.submit(pose.last().pose(), buffers, distanceSq,
+                aircraft.tickCount + partial, intensity, display.getAfterburnerHeightRatio());
         pose.popPose();
     }
 }

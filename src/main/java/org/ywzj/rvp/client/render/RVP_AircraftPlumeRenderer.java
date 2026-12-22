@@ -2,6 +2,13 @@ package org.ywzj.rvp.client.render;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import org.ywzj.rvp.RVP_MOD;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -67,7 +74,52 @@ public final class RVP_AircraftPlumeRenderer {
         return t * t * (3 - 2 * t);
     }
 
+    /**
+     * 先收集世界画面的喷流顶点，待透明方块阶段完成后一次绘制，兼容延迟提交的实体批次。
+     * 让加速渲染先写完机身深度，避免后提交的发动机底面覆盖发光片。
+     * 热像重绘使用独立帧缓冲，仍在原通道内提交。
+     */
+    @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT)
+    public static final class WorldPass {
+        private static boolean collecting;
+        private static boolean started;
+        private static final BufferBuilder VERTICES = new BufferBuilder(16384);
+        private static final MultiBufferSource SOURCE = type -> {
+            if (!started) {
+                VERTICES.begin(type.mode(), type.format());
+                started = true;
+            }
+            return VERTICES;
+        };
+
+        @SubscribeEvent(priority = EventPriority.HIGHEST)
+        public static void stage(RenderLevelStageEvent event) {
+            var stage = event.getStage();
+            if (stage == RenderLevelStageEvent.Stage.AFTER_SKY) {
+                if (started) {
+                    VERTICES.end().release();
+                    started = false;
+                }
+                collecting = true;
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+                collecting = false;
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS && started) {
+                started = false;
+                PLUME.end(VERTICES, com.mojang.blaze3d.vertex.VertexSorting.DISTANCE_TO_ORIGIN);
+            }
+        }
+    }
+
+    public static void submit(Matrix4f m, MultiBufferSource buffers, double distanceSq, float time, float power, float heightRatio) {
+        draw(m, WorldPass.collecting ? WorldPass.SOURCE : buffers, distanceSq, time, power, heightRatio);
+    }
+
     public static void draw(Matrix4f m, MultiBufferSource buffers, double distanceSq, float time, float power) {
+        draw(m, buffers, distanceSq, time, power, 1f);
+    }
+
+    private static void draw(Matrix4f m, MultiBufferSource buffers, double distanceSq, float time, float power,
+                             float heightRatio) {
         var player = Minecraft.getInstance().player;
         boolean enhanced = ThermalHandler.isActive() || RVP_NvgHandler.isActive()
                 || player != null && player.hasEffect(MobEffects.NIGHT_VISION);
@@ -89,19 +141,21 @@ public final class RVP_AircraftPlumeRenderer {
             int core = (int) (light * Math.min(1f, (view - .02f) * 4f));
             float near = Mth.clamp((4096f - (float) distanceSq) / 1600f, 0f, 1f);
             if (near > 0) {
-                disc(out, m, 1.31f, .55f, (int) (core * near));
-                disc(out, m, .72f, .53f, (int) (core * near * .65f * ramp((power - .13f) * 3f)));
+                disc(out, m, heightRatio, 1.31f, .55f, (int) (core * near));
+                disc(out, m, heightRatio, .72f, .53f, (int) (core * near * .65f * ramp((power - .13f) * 3f)));
             }
-            disc(out, m, .20f, .51f, (int) (core * (1f - .49f * near)
+            disc(out, m, heightRatio, .20f, .51f, (int) (core * (1f - .49f * near)
                     * ramp((power - .26f * near) * 3.6f)));
-            if (near > 0 && jet > 0) disc(out, m, -.16f * jet, .55f, (int) (core * near * jet * .36f));
+            if (near > 0 && jet > 0) disc(out, m, heightRatio, -.16f * jet, .55f, (int) (core * near * jet * .36f));
         }
         if (jet <= 0 || transverse <= 1e-6f) return;
         float length = (6.2f + .08f * flicker) * jet;
         int sideLight = (int) (light * ramp(jet * 3f) * Math.min(1f, 8f * (1f - view)));
         if (sideLight == 0) return;
-        float width = .78f / Mth.sqrt(transverse);
-        float dx = -y * width, dy = x * width;
+        // 椭圆截面沿视线法向的支撑点。侧视压低高度，俯视保持宽度。
+        float h2 = heightRatio * heightRatio;
+        float width = .78f / Mth.sqrt(y * y + h2 * x * x);
+        float dx = -y * width, dy = x * h2 * width;
         // 根部收窄并接入管内，避免宽贴片切穿瓣片。加色混合不写深度，两个喷口互不遮挡。
         vertex(out, m, -.72f * dx, -.72f * dy, .20f, .002f, .008f, sideLight);
         vertex(out, m, .72f * dx, .72f * dy, .20f, .002f, .992f, sideLight);
@@ -109,12 +163,12 @@ public final class RVP_AircraftPlumeRenderer {
         vertex(out, m, -dx, -dy, -length, .748f, .008f, sideLight);
     }
 
-    private static void disc(VertexConsumer out, Matrix4f m, float z, float radius, int light) {
+    private static void disc(VertexConsumer out, Matrix4f m, float heightRatio, float z, float radius, int light) {
         if (light <= 0) return;
-        vertex(out, m, -radius, -radius, z, .752f, .008f, light);
-        vertex(out, m,  radius, -radius, z, .998f, .008f, light);
-        vertex(out, m,  radius,  radius, z, .998f, .992f, light);
-        vertex(out, m, -radius,  radius, z, .752f, .992f, light);
+        vertex(out, m, -radius, -radius * heightRatio, z, .752f, .008f, light);
+        vertex(out, m,  radius, -radius * heightRatio, z, .998f, .008f, light);
+        vertex(out, m,  radius,  radius * heightRatio, z, .998f, .992f, light);
+        vertex(out, m, -radius,  radius * heightRatio, z, .752f, .992f, light);
     }
 
     private static void vertex(VertexConsumer out, Matrix4f m, float x, float y, float z, float u, float v, int light) {

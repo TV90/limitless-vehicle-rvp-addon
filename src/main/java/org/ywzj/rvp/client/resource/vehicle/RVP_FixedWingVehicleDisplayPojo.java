@@ -11,6 +11,14 @@ public class RVP_FixedWingVehicleDisplayPojo extends FixedWingVehicleDisplayPojo
     @SerializedName("rvp_procedural_afterburner")
     public boolean proceduralAfterburner;
 
+    /** 喷口局部高度与宽度之比，圆形为 1。 */
+    @SerializedName("rvp_afterburner_height_ratio")
+    public float afterburnerHeightRatio = 1f;
+
+    /** 并列双座共用光轴，在本机观瞄中同时隐藏机体和外部挂载。 */
+    @SerializedName("rvp_shared_aircraft_sight")
+    public boolean sharedAircraftSight;
+
     @SerializedName("bedrock_backend")
     public String bedrockBackend = "vehicle";
 
