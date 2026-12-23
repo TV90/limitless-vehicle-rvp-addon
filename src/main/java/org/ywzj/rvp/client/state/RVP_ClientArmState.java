@@ -326,6 +326,11 @@ public class RVP_ClientArmState {
     }
 
     private static boolean isScanRadiatingToSeekerClient(RadarUnit radarUnit, Vec3 seekerPos, int tickCount) {
+        // 本体 118 号广播克隆不带载具与部件朝向，克隆雷达朝向恒为零；继续按扇区判定会把
+        // 超视距辐射源整段滤掉。克隆目标以雷达开机并处于导引头距离/视场为准。
+        if (radarUnit.getVehicle().remote) {
+            return true;
+        }
         int periodTick = 20;
         if (radarUnit.getData() instanceof org.ywzj.rvp.ext.RadarUnitDataExt ext) {
             int scanPeriodTick = ext.ywzj_rvp$getScanPeriodTick();
