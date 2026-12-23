@@ -253,13 +253,10 @@ public final class RVP_NearSmokeParticle extends SingleQuadParticle {
         float lower = -1.0f;
         float upper = lower + 2.0f * interpolatedHeight;
         // 复制相机旋转后叠加粒子自身滚转，避免修改渲染器持有的相机四元数。
-        Quaternionf rotation = new Quaternionf(renderInfo.rotation());
+        var scratch = RVP_ParticleQuad.LOCAL.get();
+        Quaternionf rotation = scratch.rotation.set(renderInfo.rotation());
         rotation.rotateZ(Mth.lerp(partialTicks, this.oRoll, this.roll));
-        Vector3f[] corners = new Vector3f[]{
-                new Vector3f(-1.0f, lower, 0.0f),
-                new Vector3f(-1.0f, upper, 0.0f),
-                new Vector3f(1.0f, upper, 0.0f),
-                new Vector3f(1.0f, lower, 0.0f)};
+        Vector3f[] corners = scratch.reset(lower, upper);
         for (Vector3f corner : corners) {
             corner.rotate(rotation);
             corner.mul(size);

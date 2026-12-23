@@ -326,12 +326,11 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         float size = this.getQuadSize(partialTick);
         float halfLength = size + (float) length * 0.5f;
         float centerX = -(float) trail.x * 0.5f, centerY = -(float) trail.y * 0.5f;
-        Vector3f[] corners = {
-                new Vector3f(centerX - dx * halfLength + dy * size, centerY - dy * halfLength - dx * size, 0),
-                new Vector3f(centerX - dx * halfLength - dy * size, centerY - dy * halfLength + dx * size, 0),
-                new Vector3f(centerX + dx * halfLength - dy * size, centerY + dy * halfLength + dx * size, 0),
-                new Vector3f(centerX + dx * halfLength + dy * size, centerY + dy * halfLength - dx * size, 0)
-        };
+        Vector3f[] corners = RVP_ParticleQuad.LOCAL.get().corners;
+        corners[0].set(centerX - dx * halfLength + dy * size, centerY - dy * halfLength - dx * size, 0);
+        corners[1].set(centerX - dx * halfLength - dy * size, centerY - dy * halfLength + dx * size, 0);
+        corners[2].set(centerX + dx * halfLength - dy * size, centerY + dy * halfLength + dx * size, 0);
+        corners[3].set(centerX + dx * halfLength + dy * size, centerY + dy * halfLength - dx * size, 0);
         Vec3 cameraPosition = camera.getPosition();
         float x = (float) (Mth.lerp(partialTick, this.xo, this.x) - cameraPosition.x);
         float y = (float) (Mth.lerp(partialTick, this.yo, this.y) - cameraPosition.y);
