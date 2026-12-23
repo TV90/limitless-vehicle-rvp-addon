@@ -27,32 +27,34 @@ public final class RVP_AircraftPlumeRenderer {
     private RVP_AircraftPlumeRenderer() {}
 
     private static RenderType createPlume() {
-        // Keep the 3:1 atlas split used by the side and end quads.
-        final int size = 128;
-        NativeImage image = new NativeImage(4 * size, size, false);
-        for (int y = 0; y < size; y++) {
-            double v = 2.0 * y / (size - 1) - 1;
-            double edge = ramp((float) ((1 - Math.abs(v)) * 3.5));
-            for (int x = 0; x < 3 * size; x++) {
-                double t = x / (3.0 * size - 1);
-                double drift = t * (.045 * Math.sin(13 * t) + .022 * Math.sin(26 * t));
-                double r = (v - drift) / (.68 - .24 * t);
-                double ripple = Math.sin(16 * v + 5 * t) + .5 * Math.sin(31 * v - 9 * t);
-                double fade = edge * ramp((float) ((1 - t) * (1.25 + .24 * t * ripple)));
-                double envelope = Math.exp(-1.85 * r * r - .94 * t) * fade;
-                double core = Math.exp(-4 * r * r - 7 * t) * edge;
-                double phase = 2 * Math.PI * (6 * t + t * t) - 2 * r * r;
-                double diamond = (.5 - .5 * Math.cos(phase)) * Math.exp(-3 * t) * envelope;
-                double glow = core + .24 * diamond;
-                image.setPixelRGBA(x, y, rgb(glow + .64 * envelope + .30 * diamond,
-                        glow + .55 * envelope + .12 * diamond, core + .99 * envelope));
+        // 左侧 192 列是纵向喷流，右侧 64 列是径向亮斑。边缘保留黑色，叠加时没有矩形边界。
+        NativeImage image = new NativeImage(256, 64, false);
+        for (int y = 0; y < 64; y++) {
+            double v = (y - 31.5) / 31.5;
+            for (int x = 0; x < 192; x++) {
+                double t = x / 191.0;
+                double phase = 2 * Math.PI * (7.2 * t + 1.7 * t * t);
+                double wave = Math.cos(phase);
+                double radius = (0.69 + 0.035 * wave) * (1 - 0.42 * t);
+                double r = v / radius;
+                double edge = Math.min(1, (1 - Math.abs(v)) * 5);
+                double fade = Math.pow(1 - t, .96) * edge;
+                double envelope = Math.exp(-1.55 * r * r) * fade;
+                double core = .55 * Math.exp(-4 * r * r - 8 * t) * edge;
+                double cell = Math.exp(-2.2 * (1 + Math.cos(phase - 1.35 * r * r))) * fade;
+                double rim = Math.exp(-34 * Math.pow(Math.abs(r) - 0.81, 2)) * fade;
+                double pink = cell * Math.exp(-1.15 * r * r);
+                double hot = .48 * Math.exp(-11 * t - 2.35 * r * r) * edge;
+                image.setPixelRGBA(x, y, rgb(hot + core + .53 * envelope + .92 * pink + .20 * rim,
+                        hot + core + .48 * envelope + .53 * pink + .20 * rim,
+                        hot + core + .94 * envelope + .16 * pink + .39 * rim));
             }
-            for (int x = 0; x < size; x++) {
-                double u = 2.0 * x / (size - 1) - 1;
+            for (int x = 0; x < 64; x++) {
+                double u = (x - 31.5) / 31.5;
                 double r2 = u * u + v * v;
                 double center = 1.23 * Math.exp(-4.5 * r2 * r2);
                 double rim = Math.exp(-64 * Math.pow(r2 - .54, 2));
-                image.setPixelRGBA(3 * size + x, y, rgb(center + .63 * rim, center + .31 * rim, center + .15 * rim));
+                image.setPixelRGBA(192 + x, y, rgb(center + .63 * rim, center + .31 * rim, center + .15 * rim));
             }
         }
         // TextureManager 托管动态纹理。绘制时只读取纹理，夜视和推力均通过顶点颜色调制。
@@ -147,12 +149,12 @@ public final class RVP_AircraftPlumeRenderer {
             if (near > 0 && jet > 0) disc(out, m, heightRatio, -.16f * jet, .55f, (int) (core * near * jet * .36f));
         }
         if (jet <= 0 || transverse <= 1e-6f) return;
-        float length = (10.8f + .14f * flicker) * jet;
+        float length = (6.2f + .08f * flicker) * jet;
         int sideLight = (int) (light * ramp(jet * 3f) * Math.min(1f, 8f * (1f - view)));
         if (sideLight == 0) return;
         // 椭圆截面沿视线法向的支撑点。侧视压低高度，俯视保持宽度。
         float h2 = heightRatio * heightRatio;
-        float width = 1.10f / Mth.sqrt(y * y + h2 * x * x);
+        float width = .78f / Mth.sqrt(y * y + h2 * x * x);
         float dx = -y * width, dy = x * h2 * width;
         // 根部收窄并接入管内，避免宽贴片切穿瓣片。加色混合不写深度，两个喷口互不遮挡。
         vertex(out, m, -.72f * dx, -.72f * dy, .20f, .002f, .008f, sideLight);
