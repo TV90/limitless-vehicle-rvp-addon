@@ -7,6 +7,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
@@ -32,6 +33,11 @@ public final class RVP_DecalProviders {
         var providers = new RegisterParticleProvidersEvent(Minecraft.getInstance().particleEngine);
         providers.registerSpriteSet(AllParticleTypes.TRACK.get(), sprites ->
                 (type, level, x, y, z, scale, yaw, speed) -> new Track(level, x, y, z, scale, yaw, speed, sprites));
+        // 复用原版两套烟雾贴图，碰撞范围明确为空时省去逐方块查询。
+        providers.registerSpriteSet(ParticleTypes.CAMPFIRE_COSY_SMOKE, sprites ->
+                (type, level, x, y, z, vx, vy, vz) -> new RVP_CampfireSmoke(level, x, y, z, vx, vy, vz, false, sprites));
+        providers.registerSpriteSet(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, sprites ->
+                (type, level, x, y, z, vx, vy, vz) -> new RVP_CampfireSmoke(level, x, y, z, vx, vy, vz, true, sprites));
         var original = new BulletHoleParticle.Provider();
         providers.registerSpecial(AllParticleTypes.BULLET_HOLE.get(), (hit, level, x, y, z, dx, dy, dz) -> {
             // 车体弹孔由本体骨骼矩阵驱动，不能按静态方块缓存。
@@ -82,6 +88,8 @@ public final class RVP_DecalProviders {
 
         Track(ClientLevel level, double x, double y, double z, double scale, double yaw, double speed, SpriteSet sprites) {
             super(level, x, y, z, scale, yaw, speed);
+            // 地面履带印按 20 刻每秒淡出，持续 10 秒。
+            lifetime = 10 * 20;
             pickSprite(sprites);
             support = BlockPos.containing(x, y - .01f, z);
             quad = new Quad(new Quaternionf().rotateY((float)-Math.toRadians((float)yaw + 180f))
@@ -90,7 +98,7 @@ public final class RVP_DecalProviders {
 
         @Override public void tick() {
             // 印迹静止，无运动积分。仍在每刻确认接地，地面爆破后立即消失。
-            if (age++ >= lifetime || level.getBlockState(support).isAir()) {
+            if (++age >= lifetime || level.getBlockState(support).isAir()) {
                 remove();
                 return;
             }
