@@ -1,9 +1,14 @@
 package org.ywzj.rvp.virtualflight.server;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** 实体运动链的跨刻记忆；与位置/姿态快照一起保存，恢复时不能重新推算或清零。 */
 public record RVP_VirtualMissileKinematics(
@@ -18,7 +23,9 @@ public record RVP_VirtualMissileKinematics(
         /** 冷发射窗口内是否已经由 PRESET 接管过运动。 */ boolean presetGuidanceAppliedDuringLaunch,
         /** 发射时固化的风偏方向；风场扰动仍由同一飞行 UUID 和飞行刻生成。 */ Vec3 inheritedWindDirection,
         /** 发射瞬间载机世界速度，格/刻。 */ Vec3 launchVehicleVelocity,
-        /** 武器单元配置的局部冷发射速度，格/刻。 */ Vec3 coldLaunchVelocity) {
+        /** 武器单元配置的局部冷发射速度，格/刻。 */ Vec3 coldLaunchVelocity,
+        /** 二段推力是否已因过载熄火，恢复后不得重新点燃。 */ boolean secondPulseExtinguished,
+        /** 二段燃烧期转向角窗口样本（度/Tick，时间顺序）。 */ List<Double> secondPulseManeuverTurnSamples) {
 
     /** 编码实体运动记忆，不保存实体引用、区块或客户端状态。 */
     public CompoundTag save() {
@@ -36,6 +43,14 @@ public record RVP_VirtualMissileKinematics(
         putVector(tag, "inheritedWindDirection", inheritedWindDirection);
         putVector(tag, "launchVehicleVelocity", launchVehicleVelocity);
         putVector(tag, "coldLaunchVelocity", coldLaunchVelocity);
+        tag.putBoolean("secondPulseExtinguished", secondPulseExtinguished);
+        ListTag samples = new ListTag();
+        if (secondPulseManeuverTurnSamples != null) {
+            for (Double value : secondPulseManeuverTurnSamples) {
+                samples.add(DoubleTag.valueOf(value == null ? 0.0 : value));
+            }
+        }
+        tag.put("secondPulseManeuverTurnSamples", samples);
         return tag;
     }
 
@@ -50,16 +65,32 @@ public record RVP_VirtualMissileKinematics(
             throw new IllegalArgumentException("虚拟导弹缺失实体运动记忆");
         }
         // 调用本类向量解码器；必需向量缺失时保留 null，由统一校验拒绝记录。
+        List<Double> samples = new ArrayList<>();
+        if (tag.contains("secondPulseManeuverTurnSamples", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("secondPulseManeuverTurnSamples", Tag.TAG_DOUBLE);
+            for (int i = 0; i < list.size(); i++) {
+                samples.add(list.getDouble(i));
+            }
+        }
         return new RVP_VirtualMissileKinematics(tag.getDouble("currentFlightSpeed"), tag.getInt("updateCount"),
                 tag.getDouble("previousVerticalSpeed"), tag.getBoolean("previousVerticalSpeedValid"),
                 vector(tag, "presetLaunchPosition"), vector(tag, "presetAscentPosition"),
                 vector(tag, "presetOverheadPosition"), tag.getBoolean("presetInitialized"),
                 tag.getBoolean("presetGuidanceAppliedDuringLaunch"), vector(tag, "inheritedWindDirection"),
-                vector(tag, "launchVehicleVelocity"), vector(tag, "coldLaunchVelocity"));
+                vector(tag, "launchVehicleVelocity"), vector(tag, "coldLaunchVelocity"),
+                tag.getBoolean("secondPulseExtinguished"), List.copyOf(samples));
     }
 
     /** 防止坏存档把非有限速度、缺失风向或不完整 PRESET 参考点交给实体运动链。 */
     public boolean isValid() {
+        if (secondPulseManeuverTurnSamples == null || secondPulseManeuverTurnSamples.size() > 1200) {
+            return false;
+        }
+        for (Double sample : secondPulseManeuverTurnSamples) {
+            if (sample == null || !Double.isFinite(sample) || sample < 0.0) {
+                return false;
+            }
+        }
         return Double.isFinite(currentFlightSpeed) && currentFlightSpeed >= 0.0 && updateCount >= 0
                 && Double.isFinite(previousVerticalSpeed)
                 && finite(inheritedWindDirection) && finite(launchVehicleVelocity) && finite(coldLaunchVelocity)

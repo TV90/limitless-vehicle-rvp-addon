@@ -547,7 +547,7 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
             }
             int start = this.entityData.get(DATA_SECOND_PULSE_START_TICK);
             int burn = this.entityData.get(DATA_SECOND_PULSE_BURN_TIME_TICK);
-            if (start >= 0 && burn > 0) {
+            if (start >= 0 && burn > 0 && !isSecondPulseExtinguished()) {
                 int t2 = clientVisualFlightTickCount() - start;
                 return t2 >= 0 && t2 <= burn;
             }

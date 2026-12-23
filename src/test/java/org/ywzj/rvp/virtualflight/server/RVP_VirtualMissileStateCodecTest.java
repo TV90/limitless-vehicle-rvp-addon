@@ -8,6 +8,7 @@ import org.ywzj.rvp.guidance.RVP_GuidancePhase;
 import org.ywzj.rvp.virtualflight.common.RVP_VirtualFlightPhase;
 import org.ywzj.rvp.guidance.trajectorymath.virtualguidance.RVP_VirtualTrajectoryState;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +46,8 @@ class RVP_VirtualMissileStateCodecTest {
         assertEquals(original.launchPosition, loaded.launchPosition);
         assertEquals(original.trajectory(), loaded.trajectory());
         assertEquals(original.kinematics, loaded.kinematics);
+        assertTrue(loaded.kinematics.secondPulseExtinguished());
+        assertEquals(List.of(1.5, 2.25), loaded.kinematics.secondPulseManeuverTurnSamples());
         assertEquals(RVP_GuidancePhase.TERMINAL, loaded.snapshot.guidancePhase());
         assertEquals(345, loaded.snapshot.motorBurnEndTick());
         assertEquals(42, loaded.snapshot.secondPulseBurnTimeTick());
@@ -152,10 +155,11 @@ class RVP_VirtualMissileStateCodecTest {
                 flight, dimension, new ResourceLocation("rvp", "test_gps"),
                 UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), null,
                 Vec3.ZERO, snapshot,
-                // 调用运动记忆构造器，编码测试覆盖点火参考点、顶点历史和非默认风向。
+                // 调用运动记忆构造器，编码测试覆盖点火参考点、顶点历史、非默认风向与二段过载熄火状态。
                 new RVP_VirtualMissileKinematics(8.1, 205, 1.2, true,
                         new Vec3(0, 90, 0), new Vec3(20, 300, 0), new Vec3(5000, 300, 6000),
-                        true, true, new Vec3(1, 0, 0), new Vec3(0.2, 0, 0.1), new Vec3(0, 2, 0)),
+                        true, true, new Vec3(1, 0, 0), new Vec3(0.2, 0, 0.1), new Vec3(0, 2, 0),
+                        true, List.of(1.5, 2.25)),
                 77, 10, 1000, 1050,
                 RVP_EntityTrajectoryIntegrator.ID, RVP_EntityTrajectoryIntegrator.VERSION,
                 RVP_VirtualFlightPhase.RESTORE_WAITING_CHUNKS, 50, 12, 2, 1038);

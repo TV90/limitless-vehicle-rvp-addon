@@ -38,6 +38,37 @@ class RVP_ProjectileMotionTest {
         assertFalse(RVP_ProjectileMotion.resolvePIPMotorState(data, 31, 8, 25, true).burning());
     }
 
+    /** 过载熄火后的二脉冲即使仍在原燃烧窗口内也停止推力，且不可在 PIP 试算中恢复。 */
+    @Test
+    void extinguishedSecondPulseStopsPipMotor() {
+        var data = new Gson().fromJson("""
+                {"has_rocket_engine":true,"mass":100,
+                  "thrust":10,"motor_burn_time":10,"ignition_delay_tick":5,
+                  "second_pulse":true,"second_pulse_thrust":4,"second_pulse_burn_time":20,
+                  "second_pulse_trigger_speed":3,
+                  "second_pulse_overload_shutdown":true,"second_pulse_overload_limit":2.0}
+                """, RVP_ProjectileData.class);
+        var burning = RVP_ProjectileMotion.resolvePIPMotorState(data, 25, 8, 25, true, false);
+        assertTrue(burning.burning());
+        assertEquals(4.0, burning.thrust());
+        var extinguished = RVP_ProjectileMotion.resolvePIPMotorState(data, 25, 8, 25, true, true);
+        assertFalse(extinguished.burning());
+        assertEquals(0.0, extinguished.thrust());
+    }
+
+    /** 实际速度转角按夹角计算，零速度与非法输入返回 0。 */
+    @Test
+    void velocityTurnAngleMeasuresDirectionChange() {
+        assertEquals(90.0, RVP_ProjectileMotion.velocityTurnAngleDegrees(
+                new Vec3(1, 0, 0), new Vec3(0, 0, 1)), 1.0E-9);
+        assertEquals(180.0, RVP_ProjectileMotion.velocityTurnAngleDegrees(
+                new Vec3(1, 0, 0), new Vec3(-2, 0, 0)), 1.0E-9);
+        assertEquals(0.0, RVP_ProjectileMotion.velocityTurnAngleDegrees(
+                Vec3.ZERO, new Vec3(0, 0, 1)), 1.0E-9);
+        assertEquals(0.0, RVP_ProjectileMotion.velocityTurnAngleDegrees(
+                new Vec3(1, 0, 0), new Vec3(Double.NaN, 0, 0)), 1.0E-9);
+    }
+
     /** 冷发射覆盖点火延迟时，当前 Tick 的 PRESET 制导速度必须完成接管。 */
     @Test
     void overlappingColdLaunchAndIgnitionKeepsPresetGuidance() {

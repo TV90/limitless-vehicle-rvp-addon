@@ -30,6 +30,19 @@ public final class RVP_ProjectileMotion {
 
     private static final double MISSILE_COAST_LERP = 0.2D;
 
+    /** @return 速度方向实际转角，单位度；零速度或非法结果按 0 处理。 */
+    public static double velocityTurnAngleDegrees(Vec3 before, Vec3 after) {
+        if (before == null || after == null
+                || before.lengthSqr() <= 1.0E-12 || after.lengthSqr() <= 1.0E-12) {
+            return 0.0;
+        }
+        double degrees = Math.toDegrees(VectorUtil.angleBetween(before, after));
+        if (!Double.isFinite(degrees)) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(degrees, 180.0));
+    }
+
     /** 新攻角导弹解除发射姿态锁定后的限角时长，单位 Tick；公开供模拟测试核对同一窗口。 */
     public static final int LAUNCH_TURN_LIMIT_TICKS = 16;
     /** 离架初期的航迹转角上限，单位度/Tick；2.5 度/刻 = 50 度/秒（20 TPS）。 */
@@ -122,7 +135,7 @@ public final class RVP_ProjectileMotion {
         RVP_WeaponData data = projectile.getRvpData();
         return resolvePIPMotorState(data == null ? null : data.getProjectileData(), projectile.getFlightTickCount(),
                 projectile.getColdLaunchTimeTick(), projectile.getSecondPulseStartTick(),
-                data != null && isDualPulseSupportedMissile(data));
+                data != null && isDualPulseSupportedMissile(data), projectile.isSecondPulseExtinguished());
     }
 
     /** 惯量独立于是否正在燃烧：点火前为满载质量，燃烧中为剩余质量，燃尽为干质量。 */
@@ -139,6 +152,14 @@ public final class RVP_ProjectileMotion {
     /** 可独立回归的动力快照解析；等待二脉冲期间制导继续，但不预判未来点火。 */
     static RVP_PropulsionMath.MotorState resolvePIPMotorState(RVP_ProjectileData data, int flightTick,
             int coldLaunchTick, int secondPulseStartTick, boolean dualPulseSupported) {
+        return resolvePIPMotorState(data, flightTick, coldLaunchTick, secondPulseStartTick,
+                dualPulseSupported, false);
+    }
+
+    /** 可独立回归的动力快照解析；已过载熄火的二段脉冲不再产生推力。 */
+    static RVP_PropulsionMath.MotorState resolvePIPMotorState(RVP_ProjectileData data, int flightTick,
+            int coldLaunchTick, int secondPulseStartTick, boolean dualPulseSupported,
+            boolean secondPulseExtinguished) {
         // 调用本项目推进资格与点火配置，不给无发动机或点火前的弹体虚构推力。
         if (data == null || !data.usesPropulsion()
                 || flightTick < Math.max(data.getResolvedIgnitionDelayTick(), coldLaunchTick)) {
@@ -147,7 +168,7 @@ public final class RVP_ProjectileMotion {
         int motorTick = flightTick - Math.max(data.getResolvedIgnitionDelayTick(), coldLaunchTick);
         // 调用本项目二脉冲资格与配置出口，沿用运动阶段的闭区间燃烧窗口。
         boolean secondBurning = motorTick > data.getResolvedMotorBurnTime()
-                && dualPulseSupported && data.usesSecondPulse()
+                && dualPulseSupported && data.usesSecondPulse() && !secondPulseExtinguished
                 && secondPulseStartTick >= 0 && flightTick >= secondPulseStartTick
                 && flightTick - secondPulseStartTick <= data.getResolvedSecondPulseBurnTime();
         // 调用共用推进模型读取曲线推力与燃料质量，控制器和运动阶段不各写一套质量公式。
@@ -242,18 +263,33 @@ public final class RVP_ProjectileMotion {
                     && projectile.isMissile()
                     && data.getProjectileData().usesSecondPulse()
                     && isDualPulseSupportedMissile(data)) {
-                if (projectile.secondPulseStartTick < 0 && shouldStartSecondPulse(projectile, data, velocity)) {
+                if (projectile.secondPulseStartTick < 0 && !projectile.isSecondPulseExtinguished()
+                        && shouldStartSecondPulse(projectile, data, velocity)) {
                     projectile.secondPulseStartTick = projectile.getFlightTickCount();
                     projectile.getEntityData().set(RVP_BaseBullet.DATA_SECOND_PULSE_START_TICK, projectile.secondPulseStartTick);
                     projectile.getEntityData().set(
                             RVP_BaseBullet.DATA_SECOND_PULSE_BURN_TIME_TICK,
                             Math.round(data.getProjectileData().getResolvedSecondPulseBurnTime())
                     );
+                    projectile.resetSecondPulseManeuverWindow(
+                            data.getProjectileData().getResolvedSecondPulseOverloadWindowTick());
                     RVP_DualPulseDebug.noteSecondPulseStarted(projectile, data);
                 }
                 if (projectile.secondPulseStartTick >= 0) {
                     int t2 = projectile.getFlightTickCount() - projectile.secondPulseStartTick;
-                    burning2 = t2 >= 0 && t2 <= data.getProjectileData().getResolvedSecondPulseBurnTime();
+                    burning2 = t2 >= 0 && t2 <= data.getProjectileData().getResolvedSecondPulseBurnTime()
+                            && !projectile.isSecondPulseExtinguished();
+                    if (burning2 && data.getProjectileData().isSecondPulseOverloadShutdown()) {
+                        int window = data.getProjectileData().getResolvedSecondPulseOverloadWindowTick();
+                        double average = projectile.recordSecondPulseManeuverTurn(
+                                projectile.getLastManeuverTurnDeg(), window);
+                        if (Double.isFinite(average)
+                                && average > data.getProjectileData().getResolvedSecondPulseOverloadLimit()) {
+                            // 二段燃烧期滑动平均超限：模拟进气紊乱熄火，二段永久结束。
+                            projectile.extinguishSecondPulse();
+                            burning2 = false;
+                        }
+                    }
                 }
             }
             // 调用本项目推进工具：实体导弹统一解析主燃烧、第二脉冲和滑翔阶段的推力与质量。
@@ -296,9 +332,12 @@ public final class RVP_ProjectileMotion {
         // 攻角模式已由制导阶段更新姿态，运动结束不得重新对齐速度。
         if (!usesAttackAngle(projectile) && projectile.getFlightTickCount() >= ignition) {
             int motorTick = projectile.getFlightTickCount() - ignition;
+            boolean secondPulseWindowActive = projectile.secondPulseStartTick >= 0
+                    && !projectile.isSecondPulseExtinguished()
+                    && projectile.getFlightTickCount() - projectile.secondPulseStartTick
+                            <= data.getProjectileData().getResolvedSecondPulseBurnTime();
             boolean coasting = motorTick > data.getResolvedMotorBurnTime()
-                    && (projectile.secondPulseStartTick < 0
-                        || projectile.getFlightTickCount() - projectile.secondPulseStartTick > data.getProjectileData().getResolvedSecondPulseBurnTime())
+                    && !secondPulseWindowActive
                     && projectile.getTargetEntity() == null
                     && projectile.getTargetPos() == null;
             if (data.getProjectileData().isRotateToMotion()) {

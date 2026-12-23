@@ -135,6 +135,8 @@ public final class RVP_ProjectileEntitySimulation {
             // 调用实体攻角兜底，丢失观测时同样推进机头角速度；每刻只结算一次。
             RVP_ProjectileMotion.finishAttackAngleGuidance(projectile);
         }
+        // 与生产制导顺序一致：结算本刻实际转向角，供二段过载熄火窗口统计。
+        if (!(projectile instanceof RVP_BulletEntity)) projectile.finishKinematicGuidanceTick();
         // 直接调用该对象的真实运动方法：包含弹种分派、风漂、恒速、二脉冲、HITL、水中和鱼雷状态机。
         invoke(projectile instanceof RVP_BulletEntity ? CANNON : MOTION, projectile);
         projectile.life--;

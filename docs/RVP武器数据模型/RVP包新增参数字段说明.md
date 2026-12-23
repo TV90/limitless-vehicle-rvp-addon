@@ -287,6 +287,9 @@ JSON 文件本身不能写注释，字段解释以本文档和 `org.ywzj.rvp.wea
 | `second_pulse_trigger_apex_tolerance` | 顶端点火容差，单位格/Tick（竖直速度），默认 `0.05`；`0` 表示严格过零。高抛弹道常不能精确达到理论顶点，正容差让点火略提前。 |
 | `second_pulse_thrust` | 第二段推力（与 `mass` 决定加速度）。 |
 | `second_pulse_burn_time` | 第二段燃烧时间（tick）。 |
+| `second_pulse_overload_shutdown` | 第二段推力过载熄火开关，无单位，默认 `false`。仅 `has_rocket_engine=true` 且 `second_pulse=true` 时生效；开启后，二段燃烧期间按 `second_pulse_overload_window_tick` 统计每 Tick 实际速度方向转角的滑动平均（度/Tick），当窗口满且平均值严格大于 `second_pulse_overload_limit` 时立即结束二段推力且不可重新点燃。 |
+| `second_pulse_overload_limit` | 第二段推力过载熄火阈值，单位度/Tick，默认 `0`（不生效）；仅 `second_pulse_overload_shutdown=true` 且为有限正值时参与判定。 |
+| `second_pulse_overload_window_tick` | 第二段推力过载熄火滑动窗口，单位 Tick，默认 `40`；非正值按默认 `40`，有效范围 `1～1200`。样本只在二段点火后的二段燃烧期累计，窗口满后每 Tick 用最近窗口平均判定。 |
 | `self_destruct_distance` | 自毁距离（米，2026-09-29）：沿弹道累计飞行路程达到该值即自毁。未配置按武器类别取默认——机枪/机炮（`MACHINEGUN`）默认 1024，其它类别 0（不自毁）；显式 `0` = 关闭（含显式关闭机枪默认）。 |
 | `self_destruct_explode` | 自毁行为（仅 `self_destruct_distance` 生效时有意义）：`false`（默认）= 弹体直接消失；`true` = 按弹药自身引信语义在精确越界点引爆（继承 ON_FUSE 子母弹等引信配置；无爆炸配置时退化为消失）。 |
 | `ignition_delay_tick` | 点火延迟，单位 tick，默认 `0`；仅控制火箭发动机何时开始产生推力。延迟期间按普通出弹/载机速度无推力滑行，不会单独启用 `WeaponUnit` 的冷发射速度或点火前姿态锁定。若实际发射位配置了 `cold_launch_time_tick`，发动机实际点火时刻取 `max(cold_launch_time_tick, ignition_delay_tick)`：冷发射结束而该延迟尚未结束的剩余时间属于普通无推力等待段。GPS PRESET 与冷发射窗口重叠时，窗口内一旦生成过 PRESET 制导速度，运动层会持续保留该接管方向，不再被冷发射竖直速度或单 Tick 制导抖动覆盖。带终端段且发射时已落入终端距离门的 PRESET 弹，也会等窗口结束后再切换终端 ARH。 |

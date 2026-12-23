@@ -212,6 +212,22 @@ public class RVP_ProjectileData {
     private float secondPulseBurnTime = 0f;
 
     /**
+     * 无单位；第二脉冲过载熄火开关，默认 false；仅火箭发动机与第二脉冲同时启用时生效。
+     * 开启后，二段燃烧期间按 {@link #secondPulseOverloadWindowTick} 统计每 Tick 实际速度
+     * 转向角的滑动平均（度/Tick），大于 {@link #secondPulseOverloadLimit} 即二段推力结束且不可重新点燃。
+     */
+    @SerializedName("second_pulse_overload_shutdown")
+    private boolean secondPulseOverloadShutdown = false;
+
+    /** 第二脉冲过载熄火阈值，单位度/Tick，默认 0（不生效）；仅过载熄火开关启用且为正值时生效。 */
+    @SerializedName("second_pulse_overload_limit")
+    private float secondPulseOverloadLimit = 0f;
+
+    /** 第二脉冲过载熄火滑动窗口，单位 Tick，默认 40；非正值按默认 40，有效范围 1～1200。 */
+    @SerializedName("second_pulse_overload_window_tick")
+    private int secondPulseOverloadWindowTick = 40;
+
+    /**
      * 无单位。
      * 第二脉冲速度倍率触发阈值，无量纲，默认 0（关闭）；当前速度 ≤ 本值 × 当前生效极速时点火。
      * <p>当前生效极速 = {@code max_speed × altitude_max_speed_factor(当前高度)}，与 {@code clampSpeed}
@@ -759,6 +775,26 @@ public class RVP_ProjectileData {
                 || getResolvedSecondPulseTriggerDistance() > 0f
                 || getResolvedSecondPulseTriggerSpeedRatio() > 0f
                 || isSecondPulseTriggerApex();
+    }
+
+    /** @return 是否启用第二脉冲过载熄火；需火箭发动机、第二脉冲、开关与正有限阈值同时满足。 */
+    public boolean isSecondPulseOverloadShutdown() {
+        return hasRocketEngine && secondPulse && secondPulseOverloadShutdown
+                && Float.isFinite(secondPulseOverloadLimit) && secondPulseOverloadLimit > 0f;
+    }
+
+    /** @return 第二脉冲过载熄火阈值，单位度/Tick；未启用时恒 0。 */
+    public float getResolvedSecondPulseOverloadLimit() {
+        return isSecondPulseOverloadShutdown() ? secondPulseOverloadLimit : 0f;
+    }
+
+    /** @return 第二脉冲过载熄火滑动窗口（Tick）；未启用时恒 0，启用时钳制到 1～1200，默认 40。 */
+    public int getResolvedSecondPulseOverloadWindowTick() {
+        if (!isSecondPulseOverloadShutdown()) {
+            return 0;
+        }
+        int window = secondPulseOverloadWindowTick > 0 ? secondPulseOverloadWindowTick : 40;
+        return Math.min(window, 1200);
     }
 
     public int getResolvedIgnitionDelayTick() {

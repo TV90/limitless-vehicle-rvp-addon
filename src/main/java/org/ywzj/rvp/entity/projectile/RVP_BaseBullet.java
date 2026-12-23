@@ -182,6 +182,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.INT);
     static final EntityDataAccessor<Integer> DATA_SECOND_PULSE_BURN_TIME_TICK =
             SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.INT);
+    /** 二段推力是否因过载熄火；同步后客户端焰效、尾迹与远程快照同步结束二段燃烧。 */
+    static final EntityDataAccessor<Boolean> DATA_SECOND_PULSE_EXTINGUISHED =
+            SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.BOOLEAN);
     static final EntityDataAccessor<Boolean> DATA_ACTIVE_RADAR_ON =
             SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.BOOLEAN);
     static final EntityDataAccessor<Boolean> DATA_ACTIVE_RADAR_CATCH =
@@ -444,6 +447,14 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      */
     protected int motorIgnitionStartTick = 0;
     protected int secondPulseStartTick = -1;
+    /** 二段推力是否因过载熄火；一旦置位，二段结束且不可重新点燃。 */
+    protected boolean secondPulseExtinguished;
+    /** 二段燃烧期转向角滑动窗口（度/Tick），随虚拟中段运动记忆交接。 */
+    private transient final RVP_ManeuverWindow secondPulseManeuverWindow = new RVP_ManeuverWindow();
+    /** 本 Tick 制导实际施加的速度方向转角（度），制导前复位。 */
+    private transient double lastManeuverTurnDeg;
+    /** 本 Tick 制导开始前的速度快照，用于计算实际转向角。 */
+    private transient Vec3 maneuverTurnStartVelocity = Vec3.ZERO;
     /** 上一 Tick 起始的竖直速度（格/Tick）；二脉冲顶端点火用它判断"由爬升转为到达顶点"。 */
     private double previousVerticalSpeed;
     /** previousVerticalSpeed 是否已有一帧历史；生成首 Tick 与复位后为 false，禁止凭空判顶点。 */
@@ -737,6 +748,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用权威飞行时钟，发送已扣除区块等待的显示样本；一级窗口不混用最终燃尽保持期。
         data.putInt("displayFlightTick", getFlightTickCount());
         data.putInt("motorBurnEndTick", motorBurnEndTick);
+        data.putBoolean("secondPulseExtinguished", secondPulseExtinguished);
     }
 
     @Override
@@ -751,6 +763,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         remoteVisualFlightTick = sampledFlight >= 0 ? sampledFlight : Integer.MAX_VALUE;
         int sampledEnd = data.contains("motorBurnEndTick", Tag.TAG_INT) ? data.getInt("motorBurnEndTick") : -1;
         motorBurnEndTick = sampledEnd > 0 ? sampledEnd : Integer.MAX_VALUE;
+        secondPulseExtinguished = data.getBoolean("secondPulseExtinguished");
+        entityData.set(DATA_SECOND_PULSE_EXTINGUISHED, secondPulseExtinguished);
         remoteVisualSampleGameTime = level().getGameTime();
         if (data.contains("weaponId")) {
             ResourceLocation weaponId = ResourceLocation.tryParse(data.getString("weaponId"));
@@ -826,6 +840,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         super.defineSynchedData();
         this.entityData.define(DATA_SECOND_PULSE_START_TICK, -1);
         this.entityData.define(DATA_SECOND_PULSE_BURN_TIME_TICK, 0);
+        this.entityData.define(DATA_SECOND_PULSE_EXTINGUISHED, false);
         this.entityData.define(DATA_ACTIVE_RADAR_ON, false);
         this.entityData.define(DATA_ACTIVE_RADAR_CATCH, false);
         this.entityData.define(DATA_CHUNK_WAITING, false);
@@ -867,6 +882,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         this.secondPulseStartTick = -1;
         this.entityData.set(DATA_SECOND_PULSE_START_TICK, -1);
         this.entityData.set(DATA_SECOND_PULSE_BURN_TIME_TICK, 0);
+        this.secondPulseExtinguished = false;
+        this.entityData.set(DATA_SECOND_PULSE_EXTINGUISHED, false);
+        this.secondPulseManeuverWindow.reset(1);
+        this.lastManeuverTurnDeg = 0.0;
+        this.maneuverTurnStartVelocity = Vec3.ZERO;
         // 调用本项目顶点检测复位入口：新弹没有上一帧竖直速度，首 Tick 不能直接判顶点。
         this.previousVerticalSpeed = 0.0D;
         this.previousVerticalSpeedValid = false;
@@ -2589,9 +2609,21 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         guidanceWireDirectApplied = false;
         presetGuidanceMotionAppliedThisTick = false;
         aeroLoadFactor = 0.0;
+        lastManeuverTurnDeg = 0.0;
+        maneuverTurnStartVelocity = getDeltaMovement();
         attackAngleSolution = null;
         // 调用实体攻角门控；智能引信或瞬转区间接管时清掉上一阶段的角速度。
         if (!RVP_ProjectileMotion.usesAttackAngle(this)) resetAttackAngleRates();
+    }
+
+    /** 记录本 Tick 制导实际施加的速度方向转角，供二段过载熄火窗口统计。 */
+    public final void finishKinematicGuidanceTick() {
+        if (rvpData == null || !rvpData.getProjectileData().isSecondPulseOverloadShutdown()) {
+            lastManeuverTurnDeg = 0.0;
+            return;
+        }
+        lastManeuverTurnDeg = RVP_ProjectileMotion.velocityTurnAngleDegrees(
+                maneuverTurnStartVelocity, getDeltaMovement());
     }
 
     /** 实体态与虚拟态共用的制导顺序；碰撞和区块门仍由真实实体 Tick 单独处理。 */
@@ -2601,6 +2633,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         tickGuidance();
         // 调用本项目攻角兜底：没有有效指令时仍推进残余角速度，智能引信保留独立运动契约。
         if (!smartFuseActive) RVP_ProjectileMotion.finishAttackAngleGuidance(this);
+        finishKinematicGuidanceTick();
     }
 
     /*=======================虚拟中段弹体=======================*/
@@ -2641,7 +2674,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return new RVP_VirtualMissileKinematics(currentFlightSpeed, updateCount,
                 previousVerticalSpeed, previousVerticalSpeedValid, presetLaunchPos, presetAscentPos,
                 presetOverheadPos, presetInitialized, presetGuidanceMotionAppliedDuringLaunch,
-                inheritedWindDirection, launchVehicleVelocity, coldLaunchVelocity);
+                inheritedWindDirection, launchVehicleVelocity, coldLaunchVelocity,
+                secondPulseExtinguished, copySecondPulseManeuverSamples());
     }
 
     /** 恢复完整运动记忆；不重新初始化 PRESET、不用历史峰值覆盖当前速率，也不改写机头姿态。 */
@@ -2659,6 +2693,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         launchVehicleVelocity = state.launchVehicleVelocity();
         coldLaunchVelocity = state.coldLaunchVelocity();
         coldLaunchTimeTick = coldLaunchTick;
+        restoreSecondPulseManeuverState(state.secondPulseExtinguished(), state.secondPulseManeuverTurnSamples());
     }
 
     /**
@@ -6730,7 +6765,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
             int start = this.entityData.get(DATA_SECOND_PULSE_START_TICK);
             int burn = this.entityData.get(DATA_SECOND_PULSE_BURN_TIME_TICK);
-            if (start >= 0 && burn > 0) {
+            if (start >= 0 && burn > 0 && !entityData.get(DATA_SECOND_PULSE_EXTINGUISHED)) {
                 int t2 = clientVisualFlightTickCount() - start;
                 return t2 >= 0 && t2 <= burn;
             }
@@ -6747,7 +6782,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 return true;
             }
             int start = secondPulseStartTick;
-            if (start >= 0) {
+            if (start >= 0 && !isSecondPulseExtinguished()) {
                 int t2 = getFlightTickCount() - start;
                 float burn2 = rvpData.getProjectileData().getResolvedSecondPulseBurnTime();
                 return t2 >= 0 && t2 <= burn2;
@@ -6766,6 +6801,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     /** 只读当前二脉冲燃烧阶段，复用已同步窗口，供灯光调整一级/二级强度；不新增网络字段。 */
     public final boolean isSecondMotorPulseBurningNow() {
+        if (isSecondPulseExtinguished()) {
+            return false;
+        }
         int start = rvpData == null ? entityData.get(DATA_SECOND_PULSE_START_TICK) : secondPulseStartTick;
         float duration = rvpData == null ? entityData.get(DATA_SECOND_PULSE_BURN_TIME_TICK)
                 : rvpData.getProjectileData().getResolvedSecondPulseBurnTime();
@@ -6808,7 +6846,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             // 差值用 clientVisualFlightTickCount（含发包时已飞 tick），防迟生成实体保持期重放
             int start = this.entityData.get(DATA_SECOND_PULSE_START_TICK);
             int burn = this.entityData.get(DATA_SECOND_PULSE_BURN_TIME_TICK);
-            boolean hasSecondPulse = start >= 0 && burn > 0;
+            boolean hasSecondPulse = start >= 0 && burn > 0 && !entityData.get(DATA_SECOND_PULSE_EXTINGUISHED);
             // [RVP] 2026-10-30 修复：非推进弹体（火箭/炮弹）的 motorBurnEndTick 由
             // refreshMotorBurnWindow() 显式写成 Integer.MAX_VALUE 表示"无燃烧期"。
             // 旧写法 min(MAX_VALUE - flight, 1200) 恒等于 1200，被凝结云当成"还要烧 60 秒"，
@@ -6827,7 +6865,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
             lastBurningTick = rvpData.getResolvedIgnitionDelayTick()
                     + (int) Math.ceil(rvpData.getResolvedMotorBurnTime());
-            if (rvpData.getProjectileData().usesSecondPulse() && isMissile() && secondPulseStartTick >= 0) {
+            if (rvpData.getProjectileData().usesSecondPulse() && isMissile()
+                    && secondPulseStartTick >= 0 && !isSecondPulseExtinguished()) {
                 int secondEnd = secondPulseStartTick + (int) Math.ceil(
                         rvpData.getProjectileData().getResolvedSecondPulseBurnTime());
                 lastBurningTick = Math.max(lastBurningTick, secondEnd);
@@ -6838,6 +6877,49 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     public final int getSecondPulseStartTick() {
         return secondPulseStartTick;
+    }
+
+    /** @return 二段推力是否已因过载熄火；一旦为 true 不可重新点燃。 */
+    public final boolean isSecondPulseExtinguished() {
+        return secondPulseExtinguished || entityData.get(DATA_SECOND_PULSE_EXTINGUISHED);
+    }
+
+    /** 二段过载熄火：立刻结束二段推力并同步客户端与远程视觉，禁止重新点燃。 */
+    public final void extinguishSecondPulse() {
+        if (secondPulseExtinguished && entityData.get(DATA_SECOND_PULSE_EXTINGUISHED)) {
+            return;
+        }
+        secondPulseExtinguished = true;
+        entityData.set(DATA_SECOND_PULSE_EXTINGUISHED, true);
+    }
+
+    /** 重置二段过载熄火的转向角滑动窗口；二段点火时调用。 */
+    public final void resetSecondPulseManeuverWindow(int windowTicks) {
+        secondPulseManeuverWindow.reset(windowTicks);
+    }
+
+    /** 记录二段燃烧期本 Tick 转向角，返回窗口满时的平均值；窗口未满返回 NaN。 */
+    public final double recordSecondPulseManeuverTurn(double turnDeg, int windowTicks) {
+        secondPulseManeuverWindow.ensureCapacity(windowTicks);
+        secondPulseManeuverWindow.record(turnDeg);
+        return secondPulseManeuverWindow.isFull() ? secondPulseManeuverWindow.average() : Double.NaN;
+    }
+
+    /** @return 本 Tick 制导实际施加的速度方向转角，单位度。 */
+    public final double getLastManeuverTurnDeg() {
+        return lastManeuverTurnDeg;
+    }
+
+    /** @return 当前二段过载熄火窗口样本（度/Tick，时间顺序），供虚拟中段交接。 */
+    public final List<Double> copySecondPulseManeuverSamples() {
+        return secondPulseManeuverWindow.snapshotList();
+    }
+
+    /** 恢复二段过载熄火状态与窗口样本；虚拟中段返回真实实体时调用。 */
+    public final void restoreSecondPulseManeuverState(boolean extinguished, List<Double> samples) {
+        secondPulseExtinguished = extinguished;
+        entityData.set(DATA_SECOND_PULSE_EXTINGUISHED, extinguished);
+        secondPulseManeuverWindow.restore(samples);
     }
 
     public final double getPreviousVerticalSpeed() {
