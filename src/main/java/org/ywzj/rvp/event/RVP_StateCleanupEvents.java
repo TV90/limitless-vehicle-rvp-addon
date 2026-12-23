@@ -2,12 +2,15 @@ package org.ywzj.rvp.event;
 
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.ModList;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.gunner.ai.RVP_ServerIrSeekerTracker;
 import org.ywzj.rvp.guidance.saclos.RVP_SaclosOperatorSession;
@@ -20,6 +23,7 @@ import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.rvp.weapon.fuse.RVP_AirburstRangeStore;
 import org.ywzj.rvp.weapon.gps.GPSTargetManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.util.HitboxHelper;
 
 /**
  * [RVP] 运行期侧表统一清理入口。
@@ -37,6 +41,7 @@ public final class RVP_StateCleanupEvents {
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
+        RVP_TurretTraverseHandler.clearServer();
         clearAll();
         // 载具索引只在 join 时登记，停服才做全量清空；普通维度卸载改用 clearLevel。
         RVP_ServerVehicleIndex.clearAll();
@@ -45,11 +50,11 @@ public final class RVP_StateCleanupEvents {
     /**
      * 关卡卸载：服务端关卡关闭/单人退出世界时触发。
      *
-     * <p>客户端关卡卸载由 {@code RVP_ClientStateCleanupEvents} 处理；这里不区分
-     * 维度逐个清理，因为本批表都不带维度键，清空后下一 tick 会按当前世界自然重建。</p>
+     * 炮塔限位按世界实例清理，不能清掉其他正在运行的战场。
      */
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof Level level) RVP_TurretTraverseHandler.clearLevel(level);
         if (event.getLevel().isClientSide()) {
             return;
         }
@@ -63,9 +68,11 @@ public final class RVP_StateCleanupEvents {
 
     @SubscribeEvent
     public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) clearHitboxHistory(player);
         if (!(event.getEntity() instanceof AbstractVehicle vehicle)) {
             return;
         }
+        RVP_TurretTraverseHandler.forget(vehicle);
         // 累计进度差分缓存只是"上次已推送快照"的去重表，任何离开原因（含区块卸载/
         // 跨维度）清掉都安全：重新加载后如有累计伤害会整份补发，不收走用户设置。
         RVP_VehicleHitboxFactorManager.clearBoneDamageProgressCache(vehicle);
@@ -74,6 +81,24 @@ public final class RVP_StateCleanupEvents {
         Entity.RemovalReason reason = vehicle.getRemovalReason();
         if (reason == Entity.RemovalReason.KILLED || reason == Entity.RemovalReason.DISCARDED) {
             RVP_AirburstRangeStore.clearVehicle(vehicle.getId());
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerClone(PlayerEvent.Clone event) {
+        // 新旧玩家可共用实体 ID，computeIfAbsent 命中时不会更换旧键。
+        if (event.getOriginal() instanceof ServerPlayer old) clearHitboxHistory(old);
+    }
+
+    private static void clearHitboxHistory(ServerPlayer player) {
+        HitboxHelper.clearCache(player);
+        if (!ModList.get().isLoaded("tacz")) return;
+        try {
+            // TaCZ 为可选模组。仅调用其三张命中历史表的清理方法，不广播退出事件。
+            Class.forName("com.tacz.guns.util.HitboxHelper")
+                    .getMethod("onPlayerLoggedOut", Player.class).invoke(null, player);
+        } catch (ReflectiveOperationException e) {
+            com.mojang.logging.LogUtils.getLogger().warn("无法清理 TaCZ 玩家命中历史", e);
         }
     }
 

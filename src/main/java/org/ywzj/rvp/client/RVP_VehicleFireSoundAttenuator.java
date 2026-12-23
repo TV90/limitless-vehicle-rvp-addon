@@ -1,7 +1,10 @@
 package org.ywzj.rvp.client;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.Sound;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.client.sounds.WeighedSoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
@@ -10,7 +13,6 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.sound.PlaySoundEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.registries.ForgeRegistries;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.vehicle.api.event.VehicleFireEvent;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
@@ -101,18 +103,27 @@ public final class RVP_VehicleFireSoundAttenuator {
         }
         double dist = Math.sqrt(distSq);
         float t = (float) ((dist - NEAR_DIST) / (MAX_DIST - NEAR_DIST));
-        float volume = sound.getVolume() * (1.0f - t) * (1.0f - t);
-        if (volume < 0.01f) {
-            event.setSound(null);
-            return;
-        }
-        // 用注册表把音效 id 还原成 SoundEvent，再构造定位音；拿不到（如自定义音被移除）则保持原样，不冒险。
-        SoundEvent soundEvent = ForgeRegistries.SOUND_EVENTS.getValue(id);
-        if (soundEvent == null) {
-            return;
-        }
-        event.setSound(new SimpleSoundInstance(soundEvent, sound.getSource(), volume, sound.getPitch(),
-                SoundInstance.createUnseededRandom(), sound.getX(), sound.getY(), sound.getZ()));
+        // Forge 此时尚未 resolve，提前读取音量/音高会访问空的 Sound。
+        // 保留最初实例的随机选样、音高和资源包权重，不重新抽取 SoundEvent。
+        event.setSound(new DistantShot(sound, (1.0f - t) * (1.0f - t)));
+    }
+
+    /** 只包装远处的一次性开火音。由 SoundEngine 按原顺序解析资源，再读取音量。 */
+    private record DistantShot(SoundInstance original, float gain) implements SoundInstance {
+        @Override public WeighedSoundEvents resolve(SoundManager manager) { return original.resolve(manager); }
+        @Override public Sound getSound() { return original.getSound(); }
+        @Override public ResourceLocation getLocation() { return original.getLocation(); }
+        @Override public SoundSource getSource() { return original.getSource(); }
+        @Override public boolean isLooping() { return original.isLooping(); }
+        @Override public boolean isRelative() { return original.isRelative(); }
+        @Override public int getDelay() { return original.getDelay(); }
+        @Override public float getVolume() { return Math.min(1f, original.getVolume()) * gain; }
+        @Override public float getPitch() { return original.getPitch(); }
+        @Override public double getX() { return original.getX(); }
+        @Override public double getY() { return original.getY(); }
+        @Override public double getZ() { return original.getZ(); }
+        // 已按实际距离衰减，避免 OpenAL 再按原版 16 格半径将远处声音完全截断。
+        @Override public Attenuation getAttenuation() { return Attenuation.NONE; }
     }
 
     /** 命中登记项则消费掉（一次开火只衰减一次，避免同音效的其它载具被连带处理）。 */

@@ -543,11 +543,7 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             } else {
                 yScale = Mth.lerp(ageRatio, 1.0F, WASH_FLATTEN_END);
             }
-            Vector3f[] corners = new Vector3f[]{
-                    new Vector3f(-1.0F, -1.0F, 0.0F),
-                    new Vector3f(-1.0F, 1.0F, 0.0F),
-                    new Vector3f(1.0F, 1.0F, 0.0F),
-                    new Vector3f(1.0F, -1.0F, 0.0F)};
+            Vector3f[] corners = RVP_ParticleQuad.LOCAL.get().reset(-1, 1);
             // 调用本项目运行时调参入口：在保持 billboard 朝向的前提下，为每个粒子增加稳定随机旋转。
             float randomRotationRadians = (float) Math.toRadians(
                     RVP_RocketFlameRuntimeTuning.resolveRotationRandomDegrees()) * this.rotationRandomFactor;
