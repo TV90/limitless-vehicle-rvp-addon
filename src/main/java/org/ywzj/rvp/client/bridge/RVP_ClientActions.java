@@ -131,6 +131,11 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public void acceptRadarOcclusion(org.ywzj.rvp.network.S2CRadarOcclusion message) {
+        org.ywzj.rvp.client.state.RVP_ClientRadarOcclusion.receive(message);
+    }
+
+    @Override
     public void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {
         // 将服务端确认的暂停原因和余量一起交给本车 HUD。
         org.ywzj.rvp.client.state.RVP_ApsHudState.update(message);

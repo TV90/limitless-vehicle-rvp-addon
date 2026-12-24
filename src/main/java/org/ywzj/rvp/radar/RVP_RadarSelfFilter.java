@@ -44,6 +44,9 @@ public final class RVP_RadarSelfFilter {
         if (!passesPhaseHeight(radar, target)) {
             return;
         }
+        if (RVP_RadarOcclusion.isOccluded(radar, target)) {
+            return;
+        }
         if (RVP_RadarScanHelper.hasRoomForContact(radar, target)) radar.detect(target);
     }
 

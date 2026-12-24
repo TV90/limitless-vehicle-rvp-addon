@@ -141,6 +141,14 @@ public final class RVP_GunnerRadarActions {
             }
             return RVP_GunnerActionResult.GATED;
         }
+        // 雷达遮挡：目标连线被方块挡住时解除本地锁，避免炮手 AI 隔山落锁。
+        if (org.ywzj.rvp.radar.RVP_RadarOcclusion.isOccluded(radar, lockTarget)) {
+            clearLocalLock(weaponUnit, radar);
+            if (FMLEnvironment.dist == Dist.CLIENT) {
+                RVP_GunnerLockDebug.logLocalLock(vehicle, lockTarget, "OCCLUDED", "");
+            }
+            return RVP_GunnerActionResult.GATED;
+        }
         // 调用本体雷达探测，刷新目标对应的雷达告警与探测状态。
         radar.detect(lockTarget);
         // 箔条禁锁期：目标被箔条干扰脱锁后短时间内不可被选中/锁定（仍可被扫描）.

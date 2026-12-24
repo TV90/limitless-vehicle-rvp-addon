@@ -11,6 +11,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.entity.gunner.GunnerEntity;
+import org.ywzj.rvp.network.S2CRadarOcclusion;
 import org.ywzj.rvp.network.S2CRadarTargetHeights;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -53,6 +54,9 @@ public final class RVP_RadarScanService {
             return;
         }
         int tick = server.getTickCount();
+        if (event.phase == TickEvent.Phase.END && tick % RVP_RadarOcclusion.pruneIntervalTicks() == 0) {
+            RVP_RadarOcclusion.prune(tick);
+        }
         for (ServerLevel level : server.getAllLevels()) {
             if (event.phase == TickEvent.Phase.START) {
                 // 调用既有接触检查，在本体 tickTargets 之前续期；END 每两刻执行会被 100ms 寿命抢先清表。
@@ -65,6 +69,9 @@ public final class RVP_RadarScanService {
             }
             if (tick % S2CRadarTargetHeights.INTERVAL_TICKS == 0) {
                 RVP_RadarHeightSync.broadcast(level);
+            }
+            if (tick % S2CRadarOcclusion.INTERVAL_TICKS == 0) {
+                RVP_RadarOcclusion.syncToClients(level);
             }
         }
     }
@@ -135,8 +142,17 @@ public final class RVP_RadarScanService {
                 it.remove();
                 continue;
             }
+            if (RVP_RadarOcclusion.isOccluded(radar, targetEntity)) {
+                RVP_RadarOcclusion.breakLockForOccluded(radar, targetEntity);
+                it.remove();
+                continue;
+            }
             // 仍在扫描体积内：刷新接触时间戳保活（防本体 100ms 寿命清空）
             radar.detect(targetEntity);
+        }
+        Entity locked = radar.getLockedEntity();
+        if (locked != null && locked.isAlive() && RVP_RadarOcclusion.isOccluded(radar, locked)) {
+            RVP_RadarOcclusion.breakLockForOccluded(radar, locked);
         }
     }
 
@@ -202,7 +218,10 @@ public final class RVP_RadarScanService {
                 if (yRotSpeed > 0f && Math.abs(y - radar.getYRot()) > yRotSpeed / 2.0f) {
                     return false;
                 }
-                return !(Math.abs(aimRot.x - radar.getXRot()) > sectorHalf);
+                if (Math.abs(aimRot.x - radar.getXRot()) > sectorHalf) {
+                    return false;
+                }
+                return !RVP_RadarOcclusion.isOccluded(radar, entity);
             });
             RVP_RadarScanHelper.filterUndetectableRvpAmmo(targets);
             // scan_vehicle_only：仅保留载具目标，跳过弹药/干扰物补入（它们都不是载具）
@@ -214,6 +233,7 @@ public final class RVP_RadarScanService {
                 RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
                 RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, targets, allEntities);
             }
+            RVP_RadarOcclusion.filterOccluded(radar, targets);
             RVP_RadarScanHelper.publishScanContacts(radar, targets);
         }
     }

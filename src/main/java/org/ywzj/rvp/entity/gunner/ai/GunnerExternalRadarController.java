@@ -110,6 +110,11 @@ public final class GunnerExternalRadarController {
             return;
         }
 
+        if (org.ywzj.rvp.radar.RVP_RadarOcclusion.isOccluded(relayRadar, lockTarget)) {
+            clearExternalLock(root, relayVehicle);
+            recordRelaySearchContact(launcher, null);
+            return;
+        }
         relayRadar.detect(lockTarget);
         if (searchOnly) {
             // 搜索中继：只喂探测表 + 记录指示接触，不落锁、不写发射授权。

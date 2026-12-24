@@ -19,6 +19,7 @@ import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
+import org.ywzj.rvp.radar.RVP_RadarOcclusion;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.radar.RVP_RadarScanHelper;
 import org.ywzj.rvp.util.RVP_RadarContactHelper;
@@ -133,6 +134,14 @@ public final class RVP_ExternalRadarSyncService {
         RadarUnit relayLockRadar = RVP_ExternalRadarLinkHelper.getPreferredRelayLockRadar(relayVehicle);
         if (relayLockRadar == null) {
             RVP_WeaponLockStateTable.clearExternalRadarLockedEntityId(root);
+            return;
+        }
+        if (RVP_RadarOcclusion.isOccluded(relayLockRadar, target)) {
+            RVP_RadarOcclusion.breakLockForOccluded(relayLockRadar, target);
+            RVP_WeaponLockStateTable.clearExternalRadarRequestedEntityId(root);
+            RVP_WeaponLockStateTable.clearExternalRadarLockedEntityId(root);
+            msg.requestedEntityId = Integer.MIN_VALUE;
+            msg.lockedEntityId = Integer.MIN_VALUE;
             return;
         }
 
@@ -278,13 +287,14 @@ public final class RVP_ExternalRadarSyncService {
         targets.removeIf(entity -> entity instanceof RVP_BaseBullet bullet && !bullet.isRadarDetectableAmmo());
         if (RVP_RadarScanHelper.isVehicleOnly(radarUnit)) {
             targets.removeIf(entity -> !(entity instanceof AbstractVehicle));
-            return targets;
+        } else {
+            // 调用主雷达共用的弹药扫描，真实与虚拟目标均保留相同信号、扫描线和高度限制。
+            RVP_RadarScanHelper.appendRvpAmmoTargets(radarUnit, targets, allEntities, !phaseMode);
+            // 干扰物雷达可扫描性：热焰弹不入表、箔条入表
+            RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
+            RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radarUnit, targets, allEntities);
         }
-        // 调用主雷达共用的弹药扫描，真实与虚拟目标均保留相同信号、扫描线和高度限制。
-        RVP_RadarScanHelper.appendRvpAmmoTargets(radarUnit, targets, allEntities, !phaseMode);
-        // 干扰物雷达可扫描性：热焰弹不入表、箔条入表
-        RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
-        RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radarUnit, targets, allEntities);
+        RVP_RadarOcclusion.filterOccluded(radarUnit, targets);
         return targets;
     }
 

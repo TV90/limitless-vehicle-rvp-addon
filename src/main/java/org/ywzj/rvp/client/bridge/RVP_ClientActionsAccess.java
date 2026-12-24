@@ -102,6 +102,10 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.acceptRadarTargetHeights(message);
     }
 
+    public static void acceptRadarOcclusion(org.ywzj.rvp.network.S2CRadarOcclusion message) {
+        INSTANCE.acceptRadarOcclusion(message);
+    }
+
     public static void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {
         // 按物理端分派本车 APS 快照。
         INSTANCE.acceptApsHud(message);

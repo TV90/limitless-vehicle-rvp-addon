@@ -56,6 +56,9 @@ public interface RVP_IClientActions {
 
     default void acceptRadarTargetHeights(org.ywzj.rvp.network.S2CRadarTargetHeights message) {}
 
+    /** 接收服务端下发的本车雷达遮挡目标名单；专用服务端空操作。 */
+    default void acceptRadarOcclusion(org.ywzj.rvp.network.S2CRadarOcclusion message) {}
+
     /** 服务端忽略本车补给快照。 */
     default void acceptApsHud(org.ywzj.rvp.network.S2CApsHudSync message) {}
 

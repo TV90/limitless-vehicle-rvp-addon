@@ -424,7 +424,8 @@ public final class GunnerWeaponSuitability {
             // 直接设置雷达锁定，不依赖雷达是否已探测到目标
             // 确保 FRIENDLY/TEAM gunner（不经过 tickRadarLock）也能让雷达锁定
             for (RadarUnit radar : root.getRadarUnits()) {
-                if (radar.isOn() && RVP_RadarRoleHelper.canLock(radar)) {
+                if (radar.isOn() && RVP_RadarRoleHelper.canLock(radar)
+                        && !org.ywzj.rvp.radar.RVP_RadarOcclusion.isOccluded(radar, target)) {
                     radar.detect(target);
                     if (radar.getLockedEntity() != target) {
                         radar.setLockedEntity(target);
@@ -443,7 +444,8 @@ public final class GunnerWeaponSuitability {
     private static boolean hasUsableRadar(WeaponUnit weaponUnit, Entity target) {
         WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
         for (RadarUnit radar : root.getRadarUnits()) {
-            if (radar.isOn() && RVP_RadarRoleHelper.canLock(radar)) {
+            if (radar.isOn() && RVP_RadarRoleHelper.canLock(radar)
+                    && !org.ywzj.rvp.radar.RVP_RadarOcclusion.isOccluded(radar, target)) {
                 return true;
             }
         }
@@ -452,7 +454,10 @@ public final class GunnerWeaponSuitability {
             return false;
         }
         return RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle(vehicle)
-                .map(relay -> RVP_ExternalRadarLinkHelper.getPreferredRelayLockRadar(relay) != null)
+                .map(relay -> {
+                    RadarUnit radar = RVP_ExternalRadarLinkHelper.getPreferredRelayLockRadar(relay);
+                    return radar != null && !org.ywzj.rvp.radar.RVP_RadarOcclusion.isOccluded(radar, target);
+                })
                 .orElse(false);
     }
 

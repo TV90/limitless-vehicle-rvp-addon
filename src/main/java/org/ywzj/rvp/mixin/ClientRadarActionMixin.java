@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamState;
+import org.ywzj.rvp.radar.RVP_RadarOcclusion;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.radar.RVP_RadarSelfFilter;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -53,7 +54,8 @@ public class ClientRadarActionMixin {
             }
             // 用服务端实体校验相控阵高度，拒绝客户端原生扫描产生的越界锁定。
             if (target == null || RVP_RadarSelfFilter.isSelf(vehicle, target)
-                    || !RVP_RadarSelfFilter.passesPhaseHeight(lockRadar, target)) {
+                    || !RVP_RadarSelfFilter.passesPhaseHeight(lockRadar, target)
+                    || RVP_RadarOcclusion.isOccluded(lockRadar, target)) {
                 RVP_RadarRoleHelper.clearPendingRadarLock(weaponUnit);
                 RVP_RadarRoleHelper.clearAllRadarLocks(weaponUnit);
                 weaponUnit.setLockedEntity(null);

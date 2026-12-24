@@ -70,7 +70,8 @@ public class RVP_Network {
     /** 协议 78 的可靠驾驶确认增加自车运动调速信号。 */
     /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
     /** 协议 80 增加同车同刻的可靠悬挂合包。 */
-    private static final String PROTOCOL = "83";
+    /** 协议 84：新增 S2CRadarOcclusion（本车各雷达当前被方块遮挡的目标名单）；旧客户端无法连新服。 */
+    private static final String PROTOCOL = "84";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -585,6 +586,10 @@ public class RVP_Network {
                 .encoder(S2CRadarTargetHeights::encode)
                 .decoder(S2CRadarTargetHeights::decode)
                 .consumerMainThread(S2CRadarTargetHeights::handle).add();
+        CHANNEL.messageBuilder(S2CRadarOcclusion.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CRadarOcclusion::encode)
+                .decoder(S2CRadarOcclusion::decode)
+                .consumerMainThread(S2CRadarOcclusion::handle).add();
         CHANNEL.messageBuilder(org.ywzj.rvp.network.visual.S2CNapalmArea.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(org.ywzj.rvp.network.visual.S2CNapalmArea::encode)
                 .decoder(org.ywzj.rvp.network.visual.S2CNapalmArea::decode)

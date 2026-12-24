@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.client.state.RVP_ClientRadarOcclusion;
 import org.ywzj.rvp.countermeasure.RVP_DecoyEntity;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
@@ -184,6 +185,18 @@ class RVP_RadarContactHoldOrderTest {
         RVP_ClientRadarTickHandler.onClientTickStart(new TickEvent.ClientTickEvent(TickEvent.Phase.START));
         radar.tickTargets();
         assertTrue(radar.getDetectedEntities().isEmpty());
+    }
+
+    @Test void clientOcclusionListRemovesContactAndClearsLockBeforeBaseCleanup() {
+        radar.setLockedEntity(target);
+        RVP_ClientRadarOcclusion.applySnapshot(level, vehicle.getId(), level.getGameTime(), Map.of("radar", Set.of(72)));
+        try {
+            RVP_ClientRadarTickHandler.onClientTickStart(new TickEvent.ClientTickEvent(TickEvent.Phase.START));
+            assertTrue(radar.getDetectedEntities().isEmpty());
+            assertNull(radar.getLockedEntity());
+        } finally {
+            RVP_ClientRadarOcclusion.clear();
+        }
     }
 
     @Test void endEventCannotStandInForPreCleanupHold() {

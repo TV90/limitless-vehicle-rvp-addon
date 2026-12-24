@@ -584,6 +584,17 @@ public final class RVP_CountermeasureState {
         return hit.getType() != HitResult.Type.MISS && hit.getLocation().distanceToSqr(targetPos) > 1.0E-4;
     }
 
+    /** 雷达遮挡等只读查询：仅检查已加载区块内的碰撞方块；射线起点未加载时视为无遮挡。 */
+    public static boolean isBlockedByLoadedTerrain(net.minecraft.server.level.ServerLevel level, Vec3 start, Vec3 end, Entity context) {
+        Vec3 clampEnd = clampRayToLoadedChunks(level, start, end);
+        if (clampEnd == null) {
+            return false;
+        }
+        HitResult hit = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess.loadedTerrain(level)
+                .clip(new ClipContext(start, clampEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
+        return hit.getType() != HitResult.Type.MISS;
+    }
+
     /** 把射线终点回退到最后一个已加载区块内；起点即未加载时返回 null（不做方块遮挡判定）。 */
     @Nullable
     private static Vec3 clampRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {

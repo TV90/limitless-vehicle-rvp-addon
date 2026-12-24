@@ -12,6 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.state.RVP_ClientBoneModuleState;
+import org.ywzj.rvp.client.state.RVP_ClientRadarOcclusion;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamHelper;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamState;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureSystemData;
@@ -242,7 +243,8 @@ public final class RVP_ClientRadarTickHandler {
         if (radarLocked != null) {
             Entity canonicalLocked = resolveCanonicalTrackedEntity(radarLocked.getId(), clientLevel);
             if (canonicalLocked != null && canonicalLocked != radarLocked
-                    && RVP_RadarSelfFilter.passesPhaseHeight(radar, canonicalLocked)) {
+                    && RVP_RadarSelfFilter.passesPhaseHeight(radar, canonicalLocked)
+                    && !isClientOccluded(radar, canonicalLocked)) {
                 // 调用本体雷达探测写入接口，先把同 ID 接触切到新对象并刷新接触时间。
                 radar.detect(canonicalLocked);
                 // 调用本体雷达锁定接口，把硬锁从失效的近距实体/旧广播克隆迁移到新对象。
@@ -348,6 +350,16 @@ public final class RVP_ClientRadarTickHandler {
         while (it.hasNext()) {
             RadarUnit.DetectedObject detectedObject = it.next().getValue();
             Entity target = detectedObject.entity;
+            if (target == null) {
+                continue;
+            }
+            if (isClientOccluded(radar, target)) {
+                if (locked != null && locked.getId() == target.getId()) {
+                    RVP_RadarOcclusion.breakLockForOccluded(radar, target);
+                }
+                it.remove();
+                continue;
+            }
             if (!(target instanceof AbstractVehicle targetVehicle) || !target.isAlive()) {
                 continue;
             }
@@ -434,6 +446,11 @@ public final class RVP_ClientRadarTickHandler {
                 it.remove();
                 continue;
             }
+            if (isClientOccluded(radar, targetEntity)) {
+                RVP_RadarOcclusion.breakLockForOccluded(radar, targetEntity);
+                it.remove();
+                continue;
+            }
             if (targetEntity instanceof BulletEntity || targetEntity instanceof RVP_BulletEntity
                     || targetEntity instanceof RVP_BaseBullet bullet && !bullet.isRadarDetectableAmmo()) {
                 it.remove();
@@ -501,6 +518,9 @@ public final class RVP_ClientRadarTickHandler {
         float sectorHalf = radar.getScanSectorAngle() / 2.0f;
         List<Entity> entities = RVP_RadarScanHelper.scanRadarArea(allEntities, radar.getVehicle(), radarPos,
                 radar.getMaxScanDistance(), (entity, entityPos) -> {
+            if (isClientOccluded(radar, entity)) {
+                return false;
+            }
             if (!RVP_RadarScanHelper.isWithinScanHeight(radar, entity, entityPos)) {
                 return false;
             }
@@ -565,6 +585,16 @@ public final class RVP_ClientRadarTickHandler {
             merged.add(serverEntity.entity);
         }
         return merged;
+    }
+
+    /** 客户端按服务端下发的遮挡名单判断本车雷达目标是否被方块挡住。 */
+    private static boolean isClientOccluded(RadarUnit radar, Entity target) {
+        if (radar == null || target == null) {
+            return false;
+        }
+        AbstractVehicle vehicle = radar.getVehicle();
+        return vehicle != null && RVP_ClientRadarOcclusion.isOccluded(
+                vehicle.level(), vehicle.getId(), radar.getId(), target.getId());
     }
 
     /** 复刻原 mixin {@code shouldSkipScan}：phase 雷达按 scanPeriodTick 节流扫描。 */

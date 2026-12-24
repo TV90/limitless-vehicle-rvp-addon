@@ -173,7 +173,7 @@ public final class RVP_ChaffJamHelper {
     }
 
     /** 清除指向目标的所有雷达/武器锁定与 pending/外部锁定。 */
-    private static void breakLock(Entity radarOwnerVehicle, RadarUnit radar, Entity target) {
+    public static void breakLock(Entity radarOwnerVehicle, RadarUnit radar, Entity target) {
         radar.setLockedEntity(null);
         if (radarOwnerVehicle instanceof AbstractVehicle vehicle) {
             for (PartUnit<?> part : vehicle.getPartUnits()) {
