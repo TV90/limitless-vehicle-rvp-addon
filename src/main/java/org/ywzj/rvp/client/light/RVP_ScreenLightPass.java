@@ -284,8 +284,18 @@ public final class RVP_ScreenLightPass {
             }
             plumeTime = ((mc.level.getGameTime() & 0xFFFFL) + event.getPartialTick()) / 20F;
             try {
+                // 纯喷焰显示帧没有灯光/尾烟/预览/光晕：只复制每条喷焰覆盖的深度区域。
+                boolean displayOnly = lights.isEmpty() && trails.isEmpty() && explosion == null
+                        && !RVP_LightingConfig.missileHaloEnabled();
+                List<RVP_ScreenFrameResources.Region> depthRegions = displayOnly && !plumes.isEmpty()
+                        ? RVP_RocketPlumePass.depthRegions(plumes, VIEW, PROJECTION, camera,
+                                mc.getMainRenderTarget().width, mc.getMainRenderTarget().height)
+                        : List.of();
                 // 调用共享帧资源，每帧最多复制一次深度，与本帧矩阵配对。
-                if (!FRAME.captureDepth()) {
+                boolean depthReady = !depthRegions.isEmpty()
+                        ? FRAME.captureDepthRegions(depthRegions)
+                        : FRAME.captureDepth();
+                if (!depthReady) {
                     lights = List.of(); lastFrameStatus = "近景深度暂不可用";
                     RVP_SkyScatterTrace.skip("近景深度暂不可用");
                     diagnostic(lastFrameStatus, null); return;
@@ -328,7 +338,16 @@ public final class RVP_ScreenLightPass {
         // 调用状态作用域，包含绘制/读取目标、视口、采样器和原版渲染状态的完整恢复。
         try (var performance = RVP_RenderPerformance.scope(RVP_RenderStage.SCREEN_COMPOSITE);
              RVP_ScreenFrameResources.State ignored = new RVP_ScreenFrameResources.State()) {
-            if (!FRAME.captureColor()) {
+            // 调用导弹广域橙晕开关：关闭时喷焰不再申请光晕链，纯导弹帧不再启动多尺度光晕。
+            boolean useBloom = RVP_LightingConfig.bloomEnabled() && bloomShader != null && bloomAvailable
+                    && (RVP_LightingConfig.missileHaloEnabled()
+                            && plumes.stream().anyMatch(plume -> plume.haloRadius() > 0)
+                    || lights.stream().anyMatch(light -> light.bloom() && haloEnabled(light.type())
+                            && light.haloRadius() > 0));
+            // 纯喷焰显示不读取场景颜色（显示分支只用深度裁剪并直接叠加主目标），跳过整屏颜色复制。
+            boolean displayOnly = !useBloom && lights.isEmpty() && trails.isEmpty() && explosion == null
+                    && !RVP_LightingConfig.missileHaloEnabled();
+            if (!displayOnly && !FRAME.captureColor()) {
                 RVP_SkyScatterTrace.skip("场景颜色复制失败（目标或窗口变化）");
                 diagnostic("场景目标或窗口发生变化，跳过本帧", null); return;
             }
@@ -353,12 +372,6 @@ public final class RVP_ScreenLightPass {
             }
             // 调用统一几何绑定；数据不可用时保留照亮，不重新启用旧的轮廓投影猜测。
             RVP_LightGeometryPass.upload(lightShader);
-            // 调用导弹广域橙晕开关：关闭时喷焰不再申请光晕链，纯导弹帧不再启动多尺度光晕。
-            boolean useBloom = RVP_LightingConfig.bloomEnabled() && bloomShader != null && bloomAvailable
-                    && (RVP_LightingConfig.missileHaloEnabled()
-                            && plumes.stream().anyMatch(plume -> plume.haloRadius() > 0)
-                    || lights.stream().anyMatch(light -> light.bloom() && haloEnabled(light.type())
-                            && light.haloRadius() > 0));
             if (useBloom) {
                 try { FRAME.ensureBloom(); }
                 catch (RuntimeException exception) {

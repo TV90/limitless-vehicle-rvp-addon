@@ -89,6 +89,8 @@ public class RVP_ClientConfig {
     private final ForgeConfigSpec.DoubleValue explosionShakeIntensity;
     /** 是否启用新的世界轨迹逐像素体积尾烟；默认 false 使用旧贴图尾迹。 */
     private final ForgeConfigSpec.BooleanValue rocketTrailVolume;
+    /** 热诱弹/箔条烟粒子性能模式：后段降频、缩短寿命并按距离降密；false 恢复旧行为用于对照。 */
+    private final ForgeConfigSpec.BooleanValue countermeasureSmokeOptimized;
     /** 客户端每帧允许绘制的最大远距载具数。 */
     private final ForgeConfigSpec.IntValue remoteVehicleMaxRenderedVehicles;
     /** 客户端是否请求显示实际视距外的载具，默认 true；多人服仍受服务端许可钳制。 */
@@ -212,6 +214,16 @@ public class RVP_ClientConfig {
                 .comment("启用新的世界轨迹逐像素体积尾烟（替代旧贴图尾迹与贴地烟浪）。",
                         "默认 false（旧版）；改为 true 后新起飞的 rvp_rocket_flame 弹体走新通道。")
                 .define("newVolumeTrail", false);
+
+        builder.pop();
+
+        builder.push("countermeasure");
+
+        countermeasureSmokeOptimized = builder
+                .comment("热诱弹/箔条烟粒子性能模式：后段降低生成频率、缩短单颗烟寿命，并按镜头距离降低生成密度。",
+                        "64 格内保持原密度，64~128/128~256/更远分别约 1/2、1/4、1/8；关闭后恢复旧行为用于 A/B 对照。",
+                        "默认 true。")
+                .define("smokeOptimized", true);
 
         builder.pop();
 
@@ -431,6 +443,12 @@ public class RVP_ClientConfig {
     public static boolean isRocketTrailVolumeEnabled() {
         return INSTANCE != null && CLIENT_SPEC != null && CLIENT_SPEC.isLoaded()
                 && INSTANCE.rocketTrailVolume.get();
+    }
+
+    /** 热诱弹/箔条烟粒子性能模式；配置未加载时默认开启，关闭时完整恢复旧的密度与寿命。 */
+    public static boolean isCountermeasureSmokeOptimized() {
+        return INSTANCE == null || CLIENT_SPEC == null || !CLIENT_SPEC.isLoaded()
+                || INSTANCE.countermeasureSmokeOptimized.get();
     }
 
     /** Register the client config. Must be called from mod constructor. */

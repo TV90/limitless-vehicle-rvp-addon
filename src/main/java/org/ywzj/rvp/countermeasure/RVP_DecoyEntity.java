@@ -168,20 +168,39 @@ public class RVP_DecoyEntity extends Entity implements RVP_Decoy, TargetObstruct
     /** 客户端粒子：热焰弹 = 爆闪 + 后段浓烟；箔条 = 灰色细粒子云。 */
     private void tickParticle() {
         Vec3 pos = position();
+        boolean optimized = org.ywzj.rvp.config.RVP_ClientConfig.isCountermeasureSmokeOptimized();
+        float density = optimized
+                ? RVP_ClientActionsAccess.countermeasureParticleDensity(pos.x, pos.y, pos.z)
+                : 1.0F;
         if (rvp$decoyType() == RVP_EnumCountermeasureType.FLARE) {
-            if (tickCount % 2 == 0) {
+            if (tickCount % 2 == 0 && (!optimized || RVP_CountermeasureParticleLod.roll(density, level().random))) {
                 level().addParticle(ParticleTypes.FLASH, true, pos.x, pos.y, pos.z, 0, 0, 0);
             }
             // 热诱弹拖尾烟：改用车顶殉燃同一套静态贴图烟（textures/wreck_cookoff/particle/）。
-            // 前 60 tick 弹体高速前飞，每 tick 一枚连成拖尾；之后弹体减速，每 tick 两枚补足烟柱浓度。
-            int smokeCount = tickCount < 60 ? 1 : 2;
+            // 性能模式下前 40 tick 每 tick 一颗，之后每 2 tick 一颗，并按镜头距离降密；
+            // 关闭性能模式时完整保留旧的 60 tick 后每 tick 两颗。
+            int smokeCount;
+            if (optimized) {
+                smokeCount = tickCount < 40 ? 1 : (tickCount % 2 == 0 ? 1 : 0);
+            } else {
+                smokeCount = tickCount < 60 ? 1 : 2;
+            }
             for (int i = 0; i < smokeCount; i++) {
+                if (optimized && !RVP_CountermeasureParticleLod.roll(density, level().random)) {
+                    continue;
+                }
                 // 调用本项目双端安全桥：公共实体类不直接引用 @OnlyIn(CLIENT) 的粒子类，服务端为 NOOP。
                 RVP_ClientActionsAccess.addFlareTrailSmokeParticle(pos.x, pos.y, pos.z, 1.0F);
             }
         } else {
-            level().addParticle(new SmokeCloudOption(0.7F, 0.7F, 0.7F, 20, 0.3F, 0.0F), true,
-                    pos.x, pos.y, pos.z, 0, 0, 0);
+            // 箔条：性能模式隔 tick 生成并按距离降密，远处不再持续叠加烟云粒子。
+            if (!optimized) {
+                level().addParticle(new SmokeCloudOption(0.7F, 0.7F, 0.7F, 20, 0.3F, 0.0F), true,
+                        pos.x, pos.y, pos.z, 0, 0, 0);
+            } else if (tickCount % 2 == 0 && RVP_CountermeasureParticleLod.roll(density, level().random)) {
+                level().addParticle(new SmokeCloudOption(0.7F, 0.7F, 0.7F, 20, 0.3F, 0.0F), true,
+                        pos.x, pos.y, pos.z, 0, 0, 0);
+            }
         }
     }
 

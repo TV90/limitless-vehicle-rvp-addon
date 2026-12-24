@@ -33,6 +33,9 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
     private static final int MIN_LIFETIME = 44;
     /** 粒子寿命上限，单位 tick；过长会在弹体后方堆成大烟墙。 */
     private static final int MAX_LIFETIME = 74;
+    /** 性能模式下的粒子寿命上下限，缩短同时存活时间以降低透明叠加。 */
+    private static final int OPTIMIZED_MIN_LIFETIME = 32;
+    private static final int OPTIMIZED_MAX_LIFETIME = 56;
     /** 出生面片尺寸下限，单位格；与热诱弹本体（haloScale 约 1 格）比例协调。 */
     private static final float MIN_SIZE = 0.55F;
     /** 出生面片尺寸上限，单位格。 */
@@ -57,6 +60,8 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
     private static final float START_GROWTH = 0.80F;
     /** 寿命末的额外膨胀倍率：烟团整体放大到约初始尺寸的 1.85 倍。 */
     private static final float GROWTH_SPAN = 1.05F;
+    /** 性能模式的膨胀倍率，比旧版略小以降低屏幕覆盖。 */
+    private static final float OPTIMIZED_GROWTH_SPAN = 0.85F;
     /** 透明度保持满值的寿命比例；之后线性淡出到 0。 */
     private static final float FADE_START_PROGRESS = 0.55F;
 
@@ -68,6 +73,8 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
     private final float initialAlpha;
     /** 每 tick 绕视线轴转动的弧度；转角与角速度在出生时随机。 */
     private final float rollSpeed;
+    /** 本粒子寿命内的额外膨胀倍率；性能模式比旧版略小。 */
+    private final float growthSpan;
 
     private RVP_FlareTrailSmokeParticle(ClientLevel level, double x, double y, double z, float sizeScale) {
         super(level, x, y, z);
@@ -77,7 +84,11 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
         float scale = Float.isFinite(sizeScale) ? Mth.clamp(sizeScale, 0.25F, 3.0F) : 1.0F;
         this.initialQuadSize = Mth.lerp(random.nextFloat(), MIN_SIZE, MAX_SIZE) * scale;
         this.initialAlpha = Mth.lerp(random.nextFloat(), MIN_ALPHA, MAX_ALPHA);
-        this.lifetime = MIN_LIFETIME + random.nextInt(MAX_LIFETIME - MIN_LIFETIME + 1);
+        boolean optimized = org.ywzj.rvp.config.RVP_ClientConfig.isCountermeasureSmokeOptimized();
+        int minLifetime = optimized ? OPTIMIZED_MIN_LIFETIME : MIN_LIFETIME;
+        int maxLifetime = optimized ? OPTIMIZED_MAX_LIFETIME : MAX_LIFETIME;
+        this.lifetime = minLifetime + random.nextInt(maxLifetime - minLifetime + 1);
+        this.growthSpan = optimized ? OPTIMIZED_GROWTH_SPAN : GROWTH_SPAN;
         this.quadSize = this.initialQuadSize * START_GROWTH;
         this.alpha = this.initialAlpha;
         // 出生点就是弹体当前位置：烟团留在被抛下的位置，弹体前飞即形成拖尾。
@@ -125,9 +136,14 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
         return Mth.clamp((1.0F - clamped) / (1.0F - FADE_START_PROGRESS), 0.0F, 1.0F);
     }
 
-    /** 尺寸曲线：随寿命从 0.80 倍线性膨胀到 1.85 倍。 */
+    /** 尺寸曲线：随寿命从 0.80 倍按倍率膨胀；旧版为到 1.85 倍。 */
+    static float growthFactor(float progress, float span) {
+        return START_GROWTH + span * Mth.clamp(progress, 0.0F, 1.0F);
+    }
+
+    /** 旧版默认尺寸曲线，供既有回归与对照使用。 */
     static float growthFactor(float progress) {
-        return START_GROWTH + GROWTH_SPAN * Mth.clamp(progress, 0.0F, 1.0F);
+        return growthFactor(progress, GROWTH_SPAN);
     }
 
     @Override
@@ -143,7 +159,7 @@ public final class RVP_FlareTrailSmokeParticle extends SingleQuadParticle {
             return;
         }
         float progress = this.age / (float) this.lifetime;
-        this.quadSize = this.initialQuadSize * growthFactor(progress);
+        this.quadSize = this.initialQuadSize * growthFactor(progress, this.growthSpan);
         this.alpha = this.initialAlpha * fadeFactor(progress);
         this.roll += this.rollSpeed;
         // 水平速度快速衰减、竖直速度收敛到缓慢上浮：烟团停在被抛下的位置并继续上升。

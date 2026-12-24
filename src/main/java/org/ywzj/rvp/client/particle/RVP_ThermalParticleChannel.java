@@ -156,6 +156,11 @@ public final class RVP_ThermalParticleChannel {
         return vehicle.distanceToSqr(camera) <= THERMAL_RANGE_SQ;
     }
 
+    /** 本帧热缓冲；热成像未激活或本体链路不可用时返回 null，供远距热像通道复用。 */
+    public static RenderTarget activeThermalBuffer() {
+        return thermalBuffer();
+    }
+
     /** 根据本体实际绑定的热缓冲判断是否正在重绘。 */
     public static boolean isWritingThermalBuffer() {
         return ThermalHandler.isActive() && isWritingThermalBuffer(GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));

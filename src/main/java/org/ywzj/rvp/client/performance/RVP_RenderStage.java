@@ -50,6 +50,8 @@ public enum RVP_RenderStage {
     CRT("post.crt", "CRT屏幕后处理", "frame.render"),
     /** 向本体热成像缓冲补画RVP热粒子，不包含本体自身后处理。 */
     THERMAL_PARTICLES("thermal.rvp_particles", "RVP热粒子补绘", "frame.render"),
+    /** 远距载具/分桶快照热像重画，仅热成像激活且存在远距目标时执行。 */
+    THERMAL_REMOTE("thermal.remote", "远距载具热像", "frame.render"),
     /** 普通网格可能由 AR 在稍后批量绘制，此处只计 CPU 提交时间。 */
     MESH_WORLD("mesh.world", "普通车体网格提交", "frame.render"),
     /** 热像配对专用缓冲在本次提交结束前刷新，可以独立计时。 */

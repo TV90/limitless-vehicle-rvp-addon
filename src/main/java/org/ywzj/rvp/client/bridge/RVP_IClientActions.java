@@ -197,6 +197,9 @@ public interface RVP_IClientActions {
      */
     void addFlareTrailSmokeParticle(double x, double y, double z, float sizeScale);
 
+    /** 热诱弹/箔条烟粒子按当前镜头距离的生成概率；专用服务端恒返回 1。 */
+    default float countermeasureParticleDensity(double x, double y, double z) { return 1.0F; }
+
     /**
      * [RVP] 查询本地操作者是否处于 SCOPE（开镜）视角。
      *

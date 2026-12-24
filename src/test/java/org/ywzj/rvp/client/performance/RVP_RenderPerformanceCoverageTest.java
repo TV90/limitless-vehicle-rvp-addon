@@ -18,6 +18,7 @@ class RVP_RenderPerformanceCoverageTest {
         List<String> classes = List.of("performance/RVP_RenderPerformanceRecorder", "light/RVP_ScreenLightPass",
                 "light/RVP_ScreenFrameResources", "light/RVP_RocketPlumePass", "light/RVP_RocketTrailPass",
                 "light/RVP_SmokeLightPass", "light/RVP_VehicleExplosionPass", "visual/shockwave/RVP_PressureWavePass",
+                "render/remotevisibility/RVP_RemoteThermalRenderer",
                 "nuclear/RVP_NuclearShockwaveRenderer", "nuclear/RVP_NuclearVisualManager", "shader/RVP_NvgHandler",
                 "shader/RVP_NvgGlowPass", "shader/TVMissileVideoPostHandler", "shader/RVP_CrtUiLiteHandler",
                 "particle/RVP_ThermalParticleChannel", "gui/RVP_NvgGuiFallback", "gui/RVP_DircmHitlFilter",

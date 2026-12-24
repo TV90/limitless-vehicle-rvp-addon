@@ -55,6 +55,8 @@ import java.util.Map;
 public final class RVP_RemoteVehicleVisualRenderer {
     /** 客户端没有目标区块时使用的受控中性光照。 */
     private static final int UNLOADED_CHUNK_LIGHT = LightTexture.pack(8, 10);
+    /** 摧毁残骸在取不到有效光照时使用的受控中性光照，避免纯黑采样。 */
+    private static final int DESTROYED_NEUTRAL_LIGHT = LightTexture.pack(5, 6);
     /** 远距载具独立批次的初始缓冲容量，缓冲不足时会由 BufferBuilder 自动扩容。 */
     private static final int REMOTE_BUFFER_INITIAL_CAPACITY = 256;
     /** 远距载具专用缓冲，防止切换投影时提交其他世界渲染器遗留的顶点。 */
@@ -68,6 +70,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
     private static RVP_RemoteVehicleFramePlan preparedWorldFrame;
     /** 本帧已由远距计划接管的真实实体；保留对象引用，编号相同的代理不会误被隐藏。 */
     private static Map<Integer, Entity> loadedHandoverEntities = Map.of();
+    /** 本帧远距计划，供热成像通道在实体阶段末尾复用同一选择与投影，不重新筛选。 */
+    private static RVP_RemoteVehicleFramePlan thermalFramePlan;
 
     private RVP_RemoteVehicleVisualRenderer() {
     }
@@ -85,6 +89,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
             boolean dhRoute = RVP_DistantHorizonsCompatBootstrap.shouldPrepareDhRoute();
             // 调用同一准备入口，普通通道和 DH 均以最终离屏投影裁剪候选。
             RVP_RemoteVehicleFramePlan remotePlan = prepareFrame(event);
+            // 保存本帧计划，热成像通道只读复用，不重复筛选、预算或生成快照。
+            thermalFramePlan = remotePlan;
             // 调用名单发布，在正常实体及 DH 真实载具保护层绘制前确定唯一来源。
             publishHandover(remotePlan);
             if (!dhRoute) {
@@ -107,6 +113,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
             } finally {
                 // 调用交接清理，离屏预览或下一次世界渲染不能沿用本帧隐藏名单。
                 clearHandover();
+                thermalFramePlan = null;
             }
             return;
         }
@@ -342,6 +349,23 @@ public final class RVP_RemoteVehicleVisualRenderer {
     public static void clearHandover() {
         preparedWorldFrame = null;
         loadedHandoverEntities = Map.of();
+        thermalFramePlan = null;
+    }
+
+    /** 返回本帧远距计划，供热成像通道在热缓冲写入远端热源；不改变普通绘制状态。 */
+    static RVP_RemoteVehicleFramePlan framePlanForThermal() {
+        return thermalFramePlan;
+    }
+
+    /** 热成像通道：复用本帧远距计划，把已选中的远距载具以全亮重画到热缓冲。 */
+    static void renderThermalPrepared(RVP_RemoteVehicleFramePlan framePlan, Camera camera) {
+        if (framePlan == null || framePlan.selectedCount() == 0 || framePlan.projectionPlan() == null) {
+            return;
+        }
+        ProjectionPlan plan = framePlan.projectionPlan();
+        RVP_RemoteWorldRenderPass.render(new Matrix4f(RenderSystem.getProjectionMatrix()), plan, camera,
+                () -> renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
+                        framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack(), RVP_RemoteThermalRenderer.THERMAL_PACKED_LIGHT));
     }
 
     /** 普通世界及 CURRENT_PASS 回退共用入口，先换算世界深度，再绘制并合回当前世界目标。 */
@@ -353,13 +377,13 @@ public final class RVP_RemoteVehicleVisualRenderer {
         if (plan == null) {
             // 非标准投影维持原世界绘制，不临时扩展投影。
             renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
-                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack());
+                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack(), -1);
             return;
         }
         // 调用共用世界通道，DH 是否存在不影响普通路径；内部回调只向已准备的离屏目标提交。
         RVP_RemoteWorldRenderPass.render(new Matrix4f(RenderSystem.getProjectionMatrix()),
                 plan, camera, () -> renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
-                        framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack()));
+                        framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack(), -1));
     }
 
     /**
@@ -378,14 +402,14 @@ public final class RVP_RemoteVehicleVisualRenderer {
         ProjectionPlan projectionPlan = framePlan.projectionPlan();
         if (projectionPlan == null) {
             renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
-                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack());
+                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack(), -1);
             return;
         }
         // 调用 RVP 渲染作用域，在隔离批次期间临时应用并最终恢复投影与完整雾状态。
         try (RVP_RemoteVehicleRenderScope ignored =
                      RVP_RemoteVehicleRenderScope.open(projectionPlan, camera, forceProjection)) {
             renderSelected(framePlan.level(), framePlan.selected(), framePlan.contexts(),
-                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack());
+                    framePlan.cameraPosition(), framePlan.cameraOrientation(), framePlan.poseStack(), -1);
         }
     }
 
@@ -395,12 +419,13 @@ public final class RVP_RemoteVehicleVisualRenderer {
                                        Map<Integer, CandidateContext> contexts,
                                        Vec3 cameraPosition,
                                        org.joml.Quaternionf cameraOrientation,
-                                       PoseStack poseStack) {
+                                       PoseStack poseStack,
+                                       int packedLightOverride) {
         try {
             for (RVP_RemoteVehicleRenderBudget.Candidate candidate : selected) {
                 CandidateContext context = contexts.get(candidate.entityId());
                 if (context != null && renderVehicle(level, context, cameraPosition, cameraOrientation,
-                        poseStack, REMOTE_BUFFERS)) {
+                        poseStack, REMOTE_BUFFERS, packedLightOverride) && packedLightOverride < 0) {
                     // 本帧确实绘制时，允许 HUD 识别对应的已加载真实载具。
                     RVP_ClientOpticalState.recordRenderedEntity(loadedHandoverEntities.get(candidate.entityId()));
                 }
@@ -414,7 +439,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
     /** 直接绘制 LOD 或静态原模型主体，不进入本体完整 EntityRenderer。 */
     private static boolean renderVehicle(ClientLevel level, CandidateContext context, Vec3 cameraPosition,
                                          org.joml.Quaternionf cameraOrientation,
-                                         PoseStack poseStack, MultiBufferSource.BufferSource buffers) {
+                                         PoseStack poseStack, MultiBufferSource.BufferSource buffers,
+                                         int packedLightOverride) {
         RVP_ClientRemoteVehicleVisualState.RenderEntry entry = context.entry;
         AbstractVehicle proxy = entry.proxy();
         BaseDisplay display = ClientAssetsManager.INSTANCE
@@ -423,7 +449,9 @@ public final class RVP_RemoteVehicleVisualRenderer {
             return false;
         }
 
-        int packedLight = packedLight(level, entry.position(), entry.destroyed());
+        // packedLightOverride 由热成像通道传入全亮值；普通远距路径仍使用受控世界光照。
+        int packedLight = packedLightOverride >= 0
+                ? packedLightOverride : packedLight(level, entry.position(), entry.destroyed());
         BillboardPlan billboardPlan = context.billboardPlan;
         if (!RVP_RemoteVehicleBillboardManager.usesNormalModelPath(billboardPlan)) {
             // 调用独立 Billboard 管理器，提交槽位缩略图或已缓存动态快照的世界四边形。
@@ -533,18 +561,32 @@ public final class RVP_RemoteVehicleVisualRenderer {
         RVP_DistanceBoneHider.apply(proxy, instance, cameraDistance);
     }
 
-    /** 已加载区块读取世界光照；未加载区块使用中性光照且不触发区块加载。 */
+    /** 已加载区块读取世界光照；未加载区块或纯黑采样使用中性光照，避免远景地形模组下整机发黑。 */
     private static int packedLight(ClientLevel level, Vec3 position, boolean destroyed) {
         BlockPos blockPos = BlockPos.containing(position);
-        int light = level.hasChunkAt(blockPos)
-                ? LevelRenderer.getLightColor(level, blockPos)
-                : UNLOADED_CHUNK_LIGHT;
-        if (!destroyed) {
-            return light;
+        // ClientLevel.hasChunkAt 不保证区块真的在客户端缓存，必须实际查询区块源，否则会把未加载区块的 0 光照乘到车上。
+        boolean chunkLoaded = level.getChunkSource().getChunkNow(
+                blockPos.getX() >> 4, blockPos.getZ() >> 4) != null;
+        int sampled = chunkLoaded ? LevelRenderer.getLightColor(level, blockPos) : UNLOADED_CHUNK_LIGHT;
+        return normalizeRemoteLight(sampled, destroyed);
+    }
+
+    /** 超视距取光规范化：区块未加载或光照双零时不使用纯黑，残骸压暗后也不允许落成纯黑。 */
+    static int normalizeRemoteLight(int sampledLight, boolean destroyed) {
+        int blockLight = LightTexture.block(sampledLight);
+        int skyLight = LightTexture.sky(sampledLight);
+        if (blockLight == 0 && skyLight == 0) {
+            return destroyed ? DESTROYED_NEUTRAL_LIGHT : UNLOADED_CHUNK_LIGHT;
         }
-        int blockLight = (int) (LightTexture.block(light) / 1.5F);
-        int skyLight = (int) (LightTexture.sky(light) / 1.5F);
-        return LightTexture.pack(blockLight, skyLight);
+        if (!destroyed) {
+            return sampledLight;
+        }
+        int reducedBlock = (int) (blockLight / 1.5F);
+        int reducedSky = (int) (skyLight / 1.5F);
+        if (reducedBlock == 0 && reducedSky == 0) {
+            return DESTROYED_NEUTRAL_LIGHT;
+        }
+        return LightTexture.pack(reducedBlock, reducedSky);
     }
 
     /** 临时应用状态层已经完成插值的三轴姿态，禁止再按速度推算朝向。 */

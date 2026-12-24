@@ -414,6 +414,19 @@ public final class RVP_ClientActions implements RVP_IClientActions {
                         level, x, y, z, sizeScale));
     }
 
+    @Override
+    public float countermeasureParticleDensity(double x, double y, double z) {
+        if (!org.ywzj.rvp.config.RVP_ClientConfig.isCountermeasureSmokeOptimized()) {
+            return 1.0F;
+        }
+        var player = Minecraft.getInstance().player;
+        if (player == null) {
+            return 1.0F;
+        }
+        return org.ywzj.rvp.countermeasure.RVP_CountermeasureParticleLod.density(
+                player.getEyePosition().distanceToSqr(x, y, z));
+    }
+
     /** HITL 粒子屏蔽查询：委托 RVP_ClientHitlState（激活导弹半径内返回 true）。 */
     @Override
     public boolean shouldSuppressTrailParticleNearHitlMissile(double x, double y, double z) {

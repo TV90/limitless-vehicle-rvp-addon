@@ -3159,6 +3159,7 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | `thermobaric.thermobaricShakeIntensity` | 温压专用镜头震动强度倍率，范围 0～1。 | `1.0` |
 | `thermobaric.explosionShakeIntensity` | 本体与 RVP 常规爆炸镜头震动强度倍率，范围 0～1。 | `1.0` |
 | `rocketTrail.newVolumeTrail` | 启用体积火箭尾烟。 | `false` |
+| `countermeasure.smokeOptimized` | 热诱弹/箔条烟粒子性能模式：后段降频、缩短单颗烟寿命并按镜头距离降密（64 格内保持原密度，64～128/128～256/更远约 1/2、1/4、1/8）；关闭恢复旧密度与寿命用于 A/B 对照。 | `true` |
 | `remoteVehicleRendering.allowBeyondViewDistance` | 本机是否显示超出原生视距的载具代理，还受多人服的显示许可限制。 | `true` |
 | `remoteVehicleRendering.maxRenderedVehicles` | 本机绘制的远距载具数上限，范围 0～1024。 | `32` |
 | `remoteVehicleRendering.maxFallbackHighModels` | 本机高模回退预算，范围 0～1024。 | `8` |
@@ -3196,6 +3197,7 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | `explosionCore`、`explosionHalo`、`missileHalo` | `false` | 爆炸白热核心、爆炸广域光晕及发动机外圈光晕的分项开关。 |
 | `skyScatter`、`smokeLight`、`volumetric` | `false` | 天空染色、烟雾贴图受光及预设的球形空气散射。 |
 | `plume` | `true` | 定向程序喷焰。关闭时回退粒子尾焰。 |
+| `plumeLod` | `true` | 程序喷焰按屏幕包围尺寸分档采样步数（≥96 像素保持 20 步，48/20 像素以上降为 12/8 步，更小为 6 步）；关闭恢复完整 20 步用于 A/B 对照。 |
 | `bloom` | `true` | 半分辨率光晕合成开关。 |
 | `eoJammerGlow` | `true` | 夜间或暗处的光电干扰机玻片发光，骨骼通过显示配置 `eo_jammer_glow` 绑定。 |
 | `maxLights` | `8` | 每帧光源上限，范围 0～8，0 关闭。 |

@@ -35,6 +35,8 @@ public final class RVP_LightingConfig {
     private static final ForgeConfigSpec.BooleanValue SMOKE_LIGHT;
     /** 程序喷焰（独立通道，不受八灯预算与观察距离限制）。 */
     private static final ForgeConfigSpec.BooleanValue PLUME;
+    /** 程序喷焰按屏幕尺寸降低体积采样步数；关闭后用于与完整 20 步做 A/B 对照。 */
+    private static final ForgeConfigSpec.BooleanValue PLUME_LOD;
     /** 光晕总开关。 */
     private static final ForgeConfigSpec.BooleanValue BLOOM;
     /** 导弹发动机广域外圈橙晕；与发动机表面照亮分开。 */
@@ -77,6 +79,9 @@ public final class RVP_LightingConfig {
                 .define("smokeLight", false);
         PLUME = client.comment("程序喷焰：导弹尾部的定向喷流，独立于八灯预算与观察距离；关闭后回到旧尾焰粒子。")
                 .define("plume", true);
+        PLUME_LOD = client.comment("程序喷焰采样步数 LOD：近处大喷焰保持完整 20 步，远处小喷焰自动降到 12/8/6 步，",
+                        "降低空战多导弹时的片元开销；关闭后恢复完整 20 步用于 A/B 对照。默认开启。")
+                .define("plumeLod", true);
         BLOOM = client.comment("半分辨率亮部光晕；关闭不影响基础受光，所有光晕（含干扰机玻片光晕）都不再显示。").define("bloom", true);
         MISSILE_HALO = client.comment("导弹发动机的广域外圈橙晕；关闭只去掉外圈，发动机表面照亮由 engineLight 控制。默认关闭。")
                 .define("missileHalo", false);
@@ -145,6 +150,8 @@ public final class RVP_LightingConfig {
     public static boolean smokeLightEnabled() { return enabledByDefault(SMOKE_LIGHT); }
     /** 程序喷焰与光照无关；配置未加载时仍按开启处理，避免启动首帧缺视觉。 */
     public static boolean plumeEnabled() { return !CLIENT_SPEC.isLoaded() || PLUME.get(); }
+    /** 程序喷焰采样步数 LOD；配置未加载时按开启处理，保持默认性能。 */
+    public static boolean plumeLodEnabled() { return !CLIENT_SPEC.isLoaded() || PLUME_LOD.get(); }
 
     /**
      * 空中起爆离地高度门槛，单位格；0 表示不限制（贴地爆炸也生成光源）。

@@ -18,7 +18,9 @@ import org.ywzj.rvp.light.RVP_BloomParameters;
 import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
 import org.ywzj.rvp.client.performance.RVP_RenderMetric;
 import org.ywzj.rvp.client.performance.RVP_RenderStage;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * 灯光共享场景副本；所有灯共用一次颜色、一次近景和可选的一次 DH 深度，不逐灯创建帧缓冲。
@@ -72,12 +74,85 @@ final class RVP_ScreenFrameResources {
     /** 清屏前保存的清除色，清空离屏目标后必须原样交回其它渲染阶段。 */
     private static final java.nio.FloatBuffer CLEAR_COLOR = org.lwjgl.BufferUtils.createFloatBuffer(4);
 
+    /** 屏幕像素矩形，坐标为 OpenGL 纹理左下角原点，单位像素。 */
+    record Region(int x, int y, int width, int height) {}
+
     /** 在光影最终处理和手持物阶段之前保存近景；外部当前绑定的 MRT 不影响只读复制。 */
     boolean captureDepth() {
         Minecraft mc = Minecraft.getInstance();
         // 调用与显卡回归共用的捕获入口；当前外部绑定不代表 Minecraft 主目标无效。
         return captureDepth(mc.getMainRenderTarget().frameBufferId, mc.getMainRenderTarget().getDepthTextureId(),
                 mc.getMainRenderTarget().width, mc.getMainRenderTarget().height);
+    }
+
+    /** 显示专用帧只复制喷焰覆盖的矩形深度；区域内结果与整屏复制完全一致。 */
+    boolean captureDepthRegions(List<Region> regions) {
+        Minecraft mc = Minecraft.getInstance();
+        return captureDepthRegions(mc.getMainRenderTarget().frameBufferId, mc.getMainRenderTarget().getDepthTextureId(),
+                mc.getMainRenderTarget().width, mc.getMainRenderTarget().height, regions);
+    }
+
+    /** 只按给定屏幕矩形复制近景深度；未覆盖像素不进入 scissor 内采样。 */
+    boolean captureDepthRegions(int main, int depth, int requestedWidth, int requestedHeight, List<Region> regions) {
+        if (regions == null || regions.isEmpty()) {
+            return captureDepth(main, depth, requestedWidth, requestedHeight);
+        }
+        List<Region> clipped = new ArrayList<>(regions.size());
+        for (Region region : regions) {
+            if (region == null) {
+                continue;
+            }
+            int x = Math.max(0, region.x());
+            int y = Math.max(0, region.y());
+            int right = Math.min(requestedWidth, region.x() + region.width());
+            int top = Math.min(requestedHeight, region.y() + region.height());
+            if (right > x && top > y) {
+                clipped.add(new Region(x, y, right - x, top - y));
+            }
+        }
+        if (clipped.isEmpty()) {
+            return captureDepth(main, depth, requestedWidth, requestedHeight);
+        }
+        depthReady = false;
+        if (main <= 0 || depth <= 0 || requestedWidth <= 0 || requestedHeight <= 0) { return false; }
+        try (var performance = RVP_RenderPerformance.scope(RVP_RenderStage.SCENE_DEPTH); State ignored = new State()) {
+            ensureSize(requestedWidth, requestedHeight);
+            if (!copyDepthRegions(depth, sceneDepth, width, height, clipped)) { return false; }
+            sourceFramebuffer = main;
+            depthReady = true;
+            return true;
+        }
+    }
+
+    /** 与整屏深度复制共用附件借用流程，仅把 glCopyTexSubImage2D 限制在每个喷焰矩形内。 */
+    private boolean copyDepthRegions(int sourceTexture, int destination, int expectedWidth, int expectedHeight,
+                                     List<Region> regions) {
+        if (!GL11.glIsTexture(sourceTexture)) { return false; }
+        RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+        RVP_GlStateSync.bindTexture2D(sourceTexture);
+        if (GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH) != expectedWidth
+                || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT) != expectedHeight) { return false; }
+        if (depthReadFramebuffer == 0) {
+            depthReadFramebuffer = GL30.glGenFramebuffers();
+            RVP_GlStateSync.bindFramebuffer(GL30.GL_FRAMEBUFFER, depthReadFramebuffer);
+            GL11.glDrawBuffer(GL11.GL_NONE); GL11.glReadBuffer(GL11.GL_NONE);
+        } else {
+            RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, depthReadFramebuffer);
+        }
+        GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
+        GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, sourceTexture, 0);
+        try {
+            if (GL30.glCheckFramebufferStatus(GL30.GL_READ_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) { return false; }
+            RVP_GlStateSync.bindTexture2D(destination);
+            for (Region region : regions) {
+                GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, region.x(), region.y(),
+                        region.x(), region.y(), region.width(), region.height());
+                RVP_RenderPerformance.copy(region.width(), region.height(), 4);
+            }
+            return true;
+        } finally {
+            GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
+        }
     }
 
     /** 对已明确归属的世界目标做只读捕获，也供隐藏 GL 上下文验证真实生产实现。 */

@@ -277,6 +277,11 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.addFlareTrailSmokeParticle(x, y, z, sizeScale);
     }
 
+    /** 读取按镜头距离分档的热诱弹/箔条粒子密度。 */
+    public static float countermeasureParticleDensity(double x, double y, double z) {
+        return INSTANCE.countermeasureParticleDensity(x, y, z);
+    }
+
     /**
      * 经双端安全桥查询本地操作者是否开镜（eo_ccip 锚定方向判定用）。
      * 服务端 NOOP 恒 false ⇒ 服务端行为与改动前完全一致。

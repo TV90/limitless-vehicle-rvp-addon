@@ -54,6 +54,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,6 +63,8 @@ public final class RVP_CustomMountRenderLogic {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<ResourceLocation, VehicleBedrockModel> MODEL_CACHE = new ConcurrentHashMap<>();
+    /** 按载具缓存当前已解析挂架与烘焙模型实例，每 tick 只复核挂点状态，不再每帧扫描整张挂架表。 */
+    private static final Map<Integer, VehicleMountCache> RENDER_CACHE = new HashMap<>();
     private static final Map<PredictionKey, PredictedAmmo> PREDICTED_AMMO = new ConcurrentHashMap<>();
     private static final AtomicBoolean DEBUG_ENABLED = new AtomicBoolean(false);
     private static final Map<String, String> LAST_DEBUG_STATES = new ConcurrentHashMap<>();
@@ -74,11 +77,13 @@ public final class RVP_CustomMountRenderLogic {
     public static void clearModelCache() {
         MODEL_CACHE.clear();
         AUTO_TRACE_KEYS.clear();
+        RENDER_CACHE.clear();
     }
 
     /** 世界卸载/断线时清空弹药消耗预测，避免按实体 id 累积。 */
     public static void clearPredictedAmmo() {
         PREDICTED_AMMO.clear();
+        RENDER_CACHE.clear();
     }
 
     public static boolean isDebugEnabled() {
@@ -144,6 +149,8 @@ public final class RVP_CustomMountRenderLogic {
         // 预测值直接取当前 remainAmmo 即可，不再额外扣减。
         int predictedAmmo = Math.max(0, resolution.currentWeapon().getRemainAmmo());
         PREDICTED_AMMO.put(key, new PredictedAmmo(predictedAmmo, System.currentTimeMillis()));
+        // 开火瞬间隐藏对应弹体，下一帧重建该载具挂架缓存；不等下一秒同步。
+        RENDER_CACHE.remove(resolution.displayWeaponUnit().getVehicle().getId());
         if (DEBUG_ENABLED.get()) {
             appendDebugLog("clientFire vehicle=" + resolution.displayWeaponUnit().getVehicle().getVehicleId()
                     + " entityId=" + resolution.displayWeaponUnit().getVehicle().getId()
@@ -160,46 +167,35 @@ public final class RVP_CustomMountRenderLogic {
                               PoseStack poseStack,
                               MultiBufferSource bufferSource,
                               int packedLight) {
-        List<RVP_CustomMountConfig> configs = RVP_CustomMountConfigCache.get(vehicle.getVehicleId());
+        ResourceLocation vehicleId = vehicle.getVehicleId();
+        List<RVP_CustomMountConfig> configs = RVP_CustomMountConfigCache.get(vehicleId);
         if (configs.isEmpty()) {
+            RENDER_CACHE.remove(vehicle.getId());
             return;
         }
-        List<ResolvedMount> resolvedMounts = resolveMounts(vehicle, configs);
-        autoTraceRuntimeState(vehicle, vehicleModel, configs, resolvedMounts);
+        long gameTime = vehicle.level().getGameTime();
+        boolean workshopRendering = RVP_WorkshopAmmo.isRendering(vehicle);
+        VehicleMountCache cache = RENDER_CACHE.get(vehicle.getId());
+        if (cache == null || !cache.uuid.equals(vehicle.getUUID())
+                || !vehicleId.equals(cache.vehicleId) || cache.configs != configs
+                || cache.workshopRendering != workshopRendering) {
+            cache = new VehicleMountCache(vehicle.getUUID(), vehicleId, configs, workshopRendering);
+            RENDER_CACHE.put(vehicle.getId(), cache);
+        }
+        if (cache.gameTime != gameTime) {
+            rebuildRenderCache(vehicle, configs, cache);
+            cache.gameTime = gameTime;
+        }
+        List<ResolvedMount> resolvedMounts = cache.resolvedMounts;
         if (DEBUG_ENABLED.get()) {
+            autoTraceRuntimeState(vehicle, vehicleModel, configs, resolvedMounts);
             noteResolvedMountStates(vehicle, resolvedMounts);
         }
         int actualLight = vehicle.isDestroyed() ? 64 : packedLight;
         boolean localPlayerVehicle = vehicle == org.ywzj.vehicle.vehicle.LocalVehiclePlayer.instance.vehicle;
-        // 目的：把"配置 → 解析结果"一次性建成查找表，替代原先"每个配置都 stream + 线性查找"的
-        // O(配置数²)（2026-09-14 性能审查 §2.3）。用 IdentityHashMap 严格保持原先
-        // `entry.config() == config` 的**身份比较**语义（RVP_CustomMountConfig 是 record，
-        // 其 equals 为值相等，两者在配置完全重复时会分叉）。
-        Map<RVP_CustomMountConfig, ResolvedMount> resolvedByConfig =
-                new IdentityHashMap<>(Math.max(4, resolvedMounts.size() * 2));
-        for (ResolvedMount mount : resolvedMounts) {
-            resolvedByConfig.put(mount.config(), mount);
-        }
-        for (RVP_CustomMountConfig config : configs) {
-            ResolvedMount resolved = resolvedByConfig.get(config);
-            if (resolved == null) {
-                if (DEBUG_ENABLED.get()) {
-                    appendDebugLog("render SKIP: unresolved vehicle=" + vehicle.getVehicleId()
-                            + " partUnit=" + config.partUnitId()
-                            + " attachPart=" + config.attachPartUnitId()
-                            + " weapon=" + config.weaponId());
-                }
-                continue;
-            }
-            VehicleBedrockModel attachmentModel = getAttachmentModel(config.model());
-            if (attachmentModel == null || !attachmentModel.hasBakedModel()) {
-                if (DEBUG_ENABLED.get()) {
-                    appendDebugLog("render SKIP: attachmentModel null vehicle=" + vehicle.getVehicleId()
-                            + " model=" + config.model()
-                            + " weapon=" + config.weaponId());
-                }
-                continue;
-            }
+        for (RenderMount mount : cache.mounts) {
+            RVP_CustomMountConfig config = mount.config;
+            ResolvedMount resolved = mount.resolved;
             AttachmentTransform attachmentTransform = resolveAttachmentTransform(vehicle, vehicleModel, config);
             if (attachmentTransform == null) {
                 if (DEBUG_ENABLED.get()) {
@@ -210,28 +206,13 @@ public final class RVP_CustomMountRenderLogic {
                 }
                 continue;
             }
-
-            // 计算需要隐藏的骨骼：rack_bones 全显/全隐，missile_bones 逐枚隐藏
-            List<String> hiddenRackBones = List.of();
-            List<PartiallyHiddenBone> partiallyHiddenMissiles = null;
-            if (config.missileBones().size() > 1) {
-                // 多枚导弹模式：逐枚隐藏
-                int visibleCount = resolved.visibleMissileCount();
-                partiallyHiddenMissiles = new ArrayList<>(config.missileBones().size());
-                for (int bi = 0; bi < config.missileBones().size(); bi++) {
-                    // missile_bones 按顺序对应弹药发射顺序：index 0 先发射先隐藏
-                    boolean visible = bi < visibleCount;
-                    partiallyHiddenMissiles.add(new PartiallyHiddenBone(config.missileBones().get(bi), visible));
-                }
-            } else {
-                // 单枚导弹模式：保持原有全显/全隐
-                if (resolved.shouldHideMissile()) {
-                    hiddenRackBones = new ArrayList<>(hiddenRackBones);
-                    hiddenRackBones.addAll(config.missileBones());
-                }
+            if (mount.appliedVisibleCount != resolved.visibleMissileCount()
+                    || mount.appliedHideMissile != resolved.shouldHideMissile()) {
+                applyArmamentVisibility(mount.instance, config, resolved.visibleMissileCount(),
+                        resolved.shouldHideMissile());
+                mount.appliedVisibleCount = resolved.visibleMissileCount();
+                mount.appliedHideMissile = resolved.shouldHideMissile();
             }
-            BakedModelInstance attachmentInstance = attachmentModel.createBakedInstance();
-            applyAttachmentPose(attachmentInstance, hiddenRackBones, partiallyHiddenMissiles);
             if (DEBUG_ENABLED.get()) {
                 noteRenderPose(vehicle, resolved);
             }
@@ -246,9 +227,9 @@ public final class RVP_CustomMountRenderLogic {
                 poseStack.mulPose(Axis.ZP.rotationDegrees(rotation.z()));
                 RVP_CustomMountConfig.Vec3fConfig scale = config.scale();
                 poseStack.scale(scale.x(), scale.y(), scale.z());
-                attachmentModel.renderToBuffer(attachmentInstance, poseStack, bufferSource, config.texture(), actualLight);
-                attachmentModel.renderSpecialBones(
-                        attachmentInstance,
+                mount.model.renderToBuffer(mount.instance, poseStack, bufferSource, config.texture(), actualLight);
+                mount.model.renderSpecialBones(
+                        mount.instance,
                         poseStack,
                         bufferSource,
                         config.texture(),
@@ -261,6 +242,42 @@ public final class RVP_CustomMountRenderLogic {
                 poseStack.popPose();
             }
         }
+    }
+
+    /** 每 tick 按当前选中武器重建解析列表；仅新出现或状态变化的挂架重新创建烘焙实例。 */
+    private static void rebuildRenderCache(AbstractVehicle vehicle, List<RVP_CustomMountConfig> configs,
+                                           VehicleMountCache cache) {
+        List<ResolvedMount> resolvedMounts = resolveMounts(vehicle, configs);
+        cache.resolvedMounts = resolvedMounts;
+        List<RenderMount> mounts = new ArrayList<>(resolvedMounts.size());
+        Map<RVP_CustomMountConfig, RenderMount> nextByConfig =
+                new IdentityHashMap<>(Math.max(4, resolvedMounts.size() * 2));
+        for (ResolvedMount resolved : resolvedMounts) {
+            RVP_CustomMountConfig config = resolved.config();
+            RenderMount existing = cache.byConfig.get(config);
+            if (existing != null && existing.model.hasBakedModel()) {
+                existing.resolved = resolved;
+                mounts.add(existing);
+                nextByConfig.put(config, existing);
+                continue;
+            }
+            VehicleBedrockModel attachmentModel = getAttachmentModel(config.model());
+            if (attachmentModel == null || !attachmentModel.hasBakedModel()) {
+                if (DEBUG_ENABLED.get()) {
+                    appendDebugLog("render SKIP: attachmentModel null vehicle=" + vehicle.getVehicleId()
+                            + " model=" + config.model()
+                            + " weapon=" + config.weaponId());
+                }
+                continue;
+            }
+            RenderMount created = new RenderMount(config, attachmentModel,
+                    attachmentModel.createBakedInstance(), resolved);
+            mounts.add(created);
+            nextByConfig.put(config, created);
+        }
+        cache.byConfig.clear();
+        cache.byConfig.putAll(nextByConfig);
+        cache.mounts = mounts;
     }
 
     /**
@@ -346,8 +363,36 @@ public final class RVP_CustomMountRenderLogic {
     }
 
     public static boolean shouldSuppressDefaultWeaponDisplay(WeaponUnit weaponUnit) {
-        ResolvedMount resolved = resolveForCurrentWeapon(weaponUnit);
-        return resolved != null && resolved.config().replaceWeaponDisplay();
+        if (weaponUnit == null || weaponUnit.getVehicle() == null) {
+            return false;
+        }
+        ResourceLocation vehicleId = weaponUnit.getVehicle().getVehicleId();
+        if (vehicleId == null) {
+            return false;
+        }
+        WeaponResolution resolution = resolveCurrentWeaponForDisplay(weaponUnit);
+        if (resolution == null || resolution.currentWeapon() == null || resolution.currentWeapon().getData() == null
+                || resolution.currentWeapon().getData().getWeaponId() == null) {
+            return false;
+        }
+        ResourceLocation weaponId = resolution.currentWeapon().getData().getWeaponId();
+        for (WeaponUnit current = weaponUnit; current != null; current = current.getParentWeaponUnit()) {
+            if (isOnDetachedStation(current) || !matchesConfiguredPartUnit(weaponUnit, current.getId())) {
+                continue;
+            }
+            WeaponResolution station = resolveCurrentWeaponForDisplay(current);
+            if (station == null || station.currentWeapon() == null || station.currentWeapon().getData() == null
+                    || !weaponId.equals(station.currentWeapon().getData().getWeaponId())) {
+                continue;
+            }
+            for (RVP_CustomMountConfig config : RVP_CustomMountConfigCache.forPartAndWeapon(
+                    vehicleId, current.getId(), weaponId)) {
+                if (config.replaceWeaponDisplay()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isOnDetachedStation(WeaponUnit unit) {
@@ -358,29 +403,39 @@ public final class RVP_CustomMountRenderLogic {
     }
 
     private static List<ResolvedMount> resolveMounts(AbstractVehicle vehicle, List<RVP_CustomMountConfig> configs) {
-        // 目的：按配置数预分配，避免每帧每车走 ArrayList 扩容（2026-09-14 性能审查 §2.3）
-        List<ResolvedMount> resolved = new ArrayList<>(configs.size());
-        Map<GroupKey, List<ResolvedMount>> grouped = new HashMap<>(Math.max(4, configs.size()));
-        for (RVP_CustomMountConfig config : configs) {
-            if (!(vehicle.getPartUnit(config.partUnitId()).orElse(null) instanceof WeaponUnit weaponUnit)
+        if (configs.isEmpty()) {
+            return List.of();
+        }
+        ResourceLocation vehicleId = vehicle.getVehicleId();
+        List<ResolvedMount> resolved = new ArrayList<>();
+        Map<GroupKey, List<ResolvedMount>> grouped = new HashMap<>();
+        // 按挂点索引只取当前选中武器对应的候选，不再逐条扫描整张挂架表。
+        for (String partUnitId : RVP_CustomMountConfigCache.partUnitIds(vehicleId)) {
+            if (!(vehicle.getPartUnit(partUnitId).orElse(null) instanceof WeaponUnit weaponUnit)
                     || isOnDetachedStation(weaponUnit)) {
                 continue;
             }
             WeaponResolution resolution = resolveCurrentWeaponForDisplay(weaponUnit);
-            if (resolution == null || resolution.currentWeapon().getData() == null
+            if (resolution == null || resolution.currentWeapon() == null
+                    || resolution.currentWeapon().getData() == null
                     || resolution.currentWeapon().getData().getWeaponId() == null) {
                 continue;
             }
-            AbstractVehicleWeapon<?> currentWeapon = resolution.currentWeapon();
-            if (!config.weaponId().equals(currentWeapon.getData().getWeaponId())) {
+            ResourceLocation weaponId = resolution.currentWeapon().getData().getWeaponId();
+            List<RVP_CustomMountConfig> matching =
+                    RVP_CustomMountConfigCache.forPartAndWeapon(vehicleId, partUnitId, weaponId);
+            if (matching.isEmpty()) {
                 continue;
             }
-            GroupKey key = new GroupKey(config.partUnitId(), config.weaponId());
-            VisibleAmmo visibleAmmo = resolveVisibleAmmo(vehicle, config.partUnitId(), currentWeapon);
-            ResolvedMount entry = new ResolvedMount(config, visibleAmmo.syncedAmmo(), visibleAmmo.visibleAmmo(),
-                    visibleAmmo.predictedAmmo(), 0, false, resolution.displayWeaponUnit().getFiringMode());
-            resolved.add(entry);
-            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
+            VisibleAmmo visibleAmmo = resolveVisibleAmmo(vehicle, partUnitId, resolution.currentWeapon());
+            GroupKey key = new GroupKey(partUnitId, weaponId);
+            List<ResolvedMount> group = grouped.computeIfAbsent(key, ignored -> new ArrayList<>());
+            for (RVP_CustomMountConfig config : matching) {
+                ResolvedMount entry = new ResolvedMount(config, visibleAmmo.syncedAmmo(), visibleAmmo.visibleAmmo(),
+                        visibleAmmo.predictedAmmo(), 0, false, resolution.displayWeaponUnit().getFiringMode());
+                resolved.add(entry);
+                group.add(entry);
+            }
         }
         grouped.values().forEach(RVP_CustomMountRenderLogic::assignAmmoVisibility);
         // 目的：assignAmmoVisibility 会把组内元素替换为新实例（补 slot / 可见枚数），
@@ -392,36 +447,15 @@ public final class RVP_CustomMountRenderLogic {
                 updatedByConfig.put(mount.config(), mount);
             }
         }
-        // 目的：原地回写（顺序不变、语义与原先"再建一个 finalResolved 列表"完全一致），
-        // 省掉每帧每车一次集合分配
         for (int i = 0; i < resolved.size(); i++) {
             ResolvedMount replacement = updatedByConfig.get(resolved.get(i).config());
             if (replacement != null) {
                 resolved.set(i, replacement);
             }
         }
+        // 保持与原整表遍历相同的配置顺序，透明特殊骨的绘制顺序不因索引分组改变。
+        resolved.sort(Comparator.comparingInt(mount -> mount.config().configOrder()));
         return resolved;
-    }
-
-    @Nullable
-    private static ResolvedMount resolveForCurrentWeapon(WeaponUnit weaponUnit) {
-        ResourceLocation vehicleId = weaponUnit.getVehicle() != null ? weaponUnit.getVehicle().getVehicleId() : null;
-        if (vehicleId == null) {
-            return null;
-        }
-        WeaponResolution resolution = resolveCurrentWeaponForDisplay(weaponUnit);
-        if (resolution == null || resolution.currentWeapon().getData() == null
-                || resolution.currentWeapon().getData().getWeaponId() == null) {
-            return null;
-        }
-        AbstractVehicleWeapon<?> currentWeapon = resolution.currentWeapon();
-        for (ResolvedMount resolved : resolveMounts(weaponUnit.getVehicle(), RVP_CustomMountConfigCache.get(vehicleId))) {
-            if (matchesConfiguredPartUnit(weaponUnit, resolved.config().partUnitId())
-                    && currentWeapon.getData().getWeaponId().equals(resolved.config().weaponId())) {
-                return resolved;
-            }
-        }
-        return null;
     }
 
     @Nullable
@@ -653,25 +687,17 @@ public final class RVP_CustomMountRenderLogic {
         }
     }
 
-    /**
-     * 应用挂架模型的骨骼姿态。
-     *
-     * @param model              挂架模型
-     * @param hiddenBones        需要完全隐藏的骨骼列表（全显/全隐模式）
-     * @param partiallyHiddenBones 需要逐枚隐藏的导弹骨骼及其可见数量；
-     *                            为 null 或空时使用 hiddenBones 的全显/全隐逻辑
-     */
-    private static void applyAttachmentPose(BakedModelInstance instance,
-                                            List<String> hiddenBones,
-                                            @Nullable List<PartiallyHiddenBone> partiallyHiddenBones) {
-        for (String boneName : hiddenBones) {
-            setBoneVisible(instance, boneName, false);
-        }
-        if (partiallyHiddenBones != null) {
-            for (PartiallyHiddenBone phb : partiallyHiddenBones) {
-                if (!phb.visible()) {
-                    setBoneVisible(instance, phb.boneName(), false);
-                }
+    /** 按可见弹药数同步复用实例上的导弹骨显隐，恢复从隐藏回到可见的状态。 */
+    private static void applyArmamentVisibility(BakedModelInstance instance, RVP_CustomMountConfig config,
+                                                int visibleMissileCount, boolean hideMissile) {
+        List<String> bones = config.missileBones();
+        if (bones.size() > 1) {
+            for (int index = 0; index < bones.size(); index++) {
+                setBoneVisible(instance, bones.get(index), index < visibleMissileCount);
+            }
+        } else {
+            for (String bone : bones) {
+                setBoneVisible(instance, bone, !hideMissile);
             }
         }
     }
@@ -689,9 +715,6 @@ public final class RVP_CustomMountRenderLogic {
         }
         return preservedBones;
     }
-
-    /** 单枚导弹骨骼的可见性记录。 */
-    private record PartiallyHiddenBone(String boneName, boolean visible) {}
 
     private static void setBoneVisible(BakedModelInstance instance, String boneName, boolean visible) {
         int boneIndex = instance.getIndex(boneName);
@@ -975,6 +998,42 @@ public final class RVP_CustomMountRenderLogic {
     }
 
     private record GroupKey(String partUnitId, ResourceLocation weaponId) {}
+
+    private static final class VehicleMountCache {
+        private final UUID uuid;
+        private final ResourceLocation vehicleId;
+        private final List<RVP_CustomMountConfig> configs;
+        private final boolean workshopRendering;
+        private long gameTime = Long.MIN_VALUE;
+        private List<ResolvedMount> resolvedMounts = List.of();
+        private final Map<RVP_CustomMountConfig, RenderMount> byConfig = new IdentityHashMap<>();
+        private List<RenderMount> mounts = List.of();
+
+        private VehicleMountCache(UUID uuid, ResourceLocation vehicleId, List<RVP_CustomMountConfig> configs,
+                                  boolean workshopRendering) {
+            this.uuid = uuid;
+            this.vehicleId = vehicleId;
+            this.configs = configs;
+            this.workshopRendering = workshopRendering;
+        }
+    }
+
+    private static final class RenderMount {
+        private final RVP_CustomMountConfig config;
+        private final VehicleBedrockModel model;
+        private final BakedModelInstance instance;
+        private ResolvedMount resolved;
+        private int appliedVisibleCount = Integer.MIN_VALUE;
+        private boolean appliedHideMissile;
+
+        private RenderMount(RVP_CustomMountConfig config, VehicleBedrockModel model,
+                            BakedModelInstance instance, ResolvedMount resolved) {
+            this.config = config;
+            this.model = model;
+            this.instance = instance;
+            this.resolved = resolved;
+        }
+    }
 
     private record ResolvedMount(RVP_CustomMountConfig config,
                                  int syncedAmmo,

@@ -19,21 +19,28 @@ import org.ywzj.rvp.light.RVP_LightRuntimeTuning.Parameter;
 import static org.ywzj.rvp.light.RVP_RocketPlumeRuntimeTuning.Parameter.*;
 import org.ywzj.rvp.weapon.visual.RVP_PressureWaveGeometry;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /** 独立定向喷焰程序；复用同帧近景/DH 输入和光晕，只绘制每条喷流的屏幕包围区域。 */
 final class RVP_RocketPlumePass {
     /** 由 Minecraft 资源重载持有的程序；不缓存或改写光影包的程序。 */
     private static ShaderInstance shader;
+    /** 新增的显示 LOD 变体；只改变喷焰显示模式的采样步数，原程序保留用于光照/光晕与回退。 */
+    private static ShaderInstance lodShader;
 
     private RVP_RocketPlumePass() { }
 
     /** 在现有 Forge 着色器注册事件中加入 RVP 自有程序，不添加 Mixin。 */
     static void register(RegisterShadersEvent event) throws IOException {
         shader = null;
+        lodShader = null;
         // 调用另名的独立橙晕程序，保留旧版资源，喷流几何和深度来源继续共用。
         event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("rocket_plume_ranges"),
                 DefaultVertexFormat.POSITION), loaded -> shader = loaded);
+        // 新增轻量变体只用于显示模式 LOD，不覆盖原程序资源。
+        event.registerShader(new ShaderInstance(event.getResourceProvider(), RVP_MOD.modLocation("rocket_plume_ranges_lod"),
+                DefaultVertexFormat.POSITION), loaded -> lodShader = loaded);
     }
 
     /** 新程序可用、代码总开关开启且客户端配置允许喷焰时，才申请相关逐帧工作。 */
@@ -72,6 +79,55 @@ final class RVP_RocketPlumePass {
         return RVP_PressureWaveGeometry.screenBounds(projection, center.x, center.y, center.z, plume.haloRadius());
     }
 
+    /** 为显示专用帧计算每条喷焰需要复制的深度像素矩形（与绘制 scissor 同源，多留 1 像素）。 */
+    static List<RVP_ScreenFrameResources.Region> depthRegions(List<RVP_RocketPlume> plumes, Matrix4f view,
+                                                             Matrix4f projection, Vec3 camera, int width, int height) {
+        if (plumes == null || plumes.isEmpty() || width <= 0 || height <= 0) {
+            return List.of();
+        }
+        List<RVP_ScreenFrameResources.Region> regions = new ArrayList<>(plumes.size());
+        for (RVP_RocketPlume plume : plumes) {
+            RVP_PressureWaveGeometry.Bounds bounds = shapeBounds(plume, view, projection, camera, height);
+            if (bounds == null) {
+                continue;
+            }
+            int left = Math.max(0, (int) Math.floor((bounds.left() + 1) * 0.5 * width) - 3);
+            int bottom = Math.max(0, (int) Math.floor((bounds.bottom() + 1) * 0.5 * height) - 3);
+            int right = Math.min(width, (int) Math.ceil((bounds.right() + 1) * 0.5 * width) + 3);
+            int top = Math.min(height, (int) Math.ceil((bounds.top() + 1) * 0.5 * height) + 3);
+            if (right > left && top > bottom) {
+                regions.add(new RVP_ScreenFrameResources.Region(left, bottom, right - left, top - bottom));
+            }
+        }
+        return regions;
+    }
+
+    /** 按喷焰屏幕包围尺寸选择显示采样步数；近处大喷焰保持 20 步，小/远喷焰降低片元开销。 */
+    static int displayRaySteps(RVP_RocketPlume plume, Matrix4f view, Matrix4f projection, Vec3 camera,
+                               int width, int height) {
+        RVP_PressureWaveGeometry.Bounds bounds = shapeBounds(plume, view, projection, camera, height);
+        if (bounds == null) {
+            return 20;
+        }
+        float pixelWidth = (bounds.right() - bounds.left()) * 0.5F * width;
+        float pixelHeight = (bounds.top() - bounds.bottom()) * 0.5F * height;
+        return rayStepsForScreenSize(Math.max(pixelWidth, pixelHeight));
+    }
+
+    /** 纯尺寸分档，供回归确认近处完整 20 步、远处逐级减少。 */
+    static int rayStepsForScreenSize(float pixels) {
+        if (!Float.isFinite(pixels) || pixels >= 96F) {
+            return 20;
+        }
+        if (pixels >= 48F) {
+            return 12;
+        }
+        if (pixels >= 20F) {
+            return 8;
+        }
+        return 6;
+    }
+
     /** 模式 1 合入 HDR/光晕输入，模式 2 叠加显示峰值；同一形状、同一深度裁剪。 */
     static void render(RVP_ScreenFrameResources frame, List<RVP_RocketPlume> plumes,
             Matrix4f view, Matrix4f projection, Vec3 camera, float time, int mode) {
@@ -81,28 +137,37 @@ final class RVP_RocketPlumePass {
         if (mode == 1 && !RVP_LightingConfig.missileHaloEnabled()) { return; }
         // 调用通用性能范围，默认关闭时不申请显卡查询；所有提前返回和异常均自动封口。
         try (var performance = RVP_RenderPerformance.scope(RVP_RenderStage.PLUME)) {
+            // 显示模式按配置优先使用轻量 LOD 着色器；光照/光晕模式保持原完整着色器。
+            boolean lod = mode == 2 && RVP_LightingConfig.plumeLodEnabled() && lodShader != null;
+            ShaderInstance target = lod ? lodShader : shader;
             // 调用共用场景上传，近景、DH、光影手持物使用与环境照明完全相同的配对矩阵。
-            RVP_ScreenLightPass.uploadScene(shader);
-            shader.safeGetUniform("OutputMode").set(mode);
-            shader.safeGetUniform("Time").set(time);
+            RVP_ScreenLightPass.uploadScene(target);
+            target.safeGetUniform("OutputMode").set(mode);
+            target.safeGetUniform("Time").set(time);
             // 调用光晕开关：关闭时远距喷流按真实尺寸缩小消失，不再保留固定像素亮斑。
-            shader.safeGetUniform("HaloEnabled").set(RVP_LightingConfig.missileHaloEnabled() ? 1 : 0);
+            target.safeGetUniform("HaloEnabled").set(RVP_LightingConfig.missileHaloEnabled() ? 1 : 0);
             for (RVP_RocketPlume plume : plumes) {
                 // 光晕范围为零时仅取消模糊来源，显示模式仍保留真实白热喷焰。
                 if (mode == 1 && (plume.haloRadius() <= 0 || plume.haloStrength() <= 0)) { continue; }
                 // 调用整条喷流的包围框，不要求喷口本身在屏幕内。
                 RVP_PressureWaveGeometry.Bounds bounds = shapeBounds(plume, view, projection, camera, frame.height());
                 if (bounds == null) { continue; }
+                int steps = 20;
+                if (lod) {
+                    steps = displayRaySteps(plume, view, projection, camera, frame.width(), frame.height());
+                    target.safeGetUniform("RaySteps").set(steps);
+                }
                 // 调用同一喷口、朝向、燃烧强度上传，细尾焰与广域光晕不能各自推算弹体姿态。
-                uploadPlume(plume, view, camera, mode == 1);
+                uploadPlume(target, plume, view, camera, mode == 1);
                 // 未使用可见度采样的模式也绑定有效外部输入，避免采样器别名指向正在写入的附件。
-                shader.setSampler("PlumeVisibility", frame.depth());
+                target.setSampler("PlumeVisibility", frame.depth());
                 frame.bind(mode == 1 ? frame.glowTarget() : frame.mainTarget(), frame.width(), frame.height());
                 // 调用实际包围框裁剪，不额外执行离屏片元的二十次采样。
                 scissor(frame, bounds);
+                frame.profileRaySteps(steps);
                 // 调用有限峰值合并或显示叠加，保持原世界 Alpha，不写深度，不读写同一颜色纹理。
-                if (mode == 1) { frame.drawContribution(shader); }
-                else { frame.drawEmission(shader); }
+                if (mode == 1) { frame.drawContribution(target); }
+                else { frame.drawEmission(target); }
             }
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
         }
@@ -128,7 +193,7 @@ final class RVP_RocketPlumePass {
                 if (bounds == null) { continue; }
                 // 调用独立光晕快照；照亮范围和光晕范围分别调参，阶段仍仅改变亮度。
                 // 调用光晕自身亮度作为可见度开关，预览核心先结束时仍能正确显示尚在淡出的光晕。
-                uploadPlume(plume, view, camera, true);
+                uploadPlume(shader, plume, view, camera, true);
                 // 可见度模式只写一像素；此时采样器指向近景深度，绝不读写自己的同一附件。
                 shader.setSampler("PlumeVisibility", frame.depth());
                 shader.safeGetUniform("OutputMode").set(3);
@@ -150,35 +215,35 @@ final class RVP_RocketPlumePass {
     }
 
     /** 上传真实几何、世界光晕半径与代码亮度；不把照明半径用作喷焰模型缩放。 */
-    private static void uploadPlume(RVP_RocketPlume plume, Matrix4f view, Vec3 camera, boolean glowSource) {
+    private static void uploadPlume(ShaderInstance target, RVP_RocketPlume plume, Matrix4f view, Vec3 camera, boolean glowSource) {
         // 调用同一份F8业务参数上传轮廓、分层、波纹及光晕；所有模式共用，避免可见度与画面不一致。
-        shader.safeGetUniform("PlumeShape").set(NOZZLE_WIDTH.value(), EXPANSION_POWER.value(), TIP_POWER.value(), AXIAL_FADE.value());
-        shader.safeGetUniform("PlumeLayers").set(ROOT_FADE.value(), CORE_WIDTH_SCALE.value(), CORE_EDGE_POWER.value(), OUTER_EDGE_POWER.value());
-        shader.safeGetUniform("PlumeMotion").set(ANIMATION_SPEED.value(), WAVE_STRENGTH.value(), WAVE_DENSITY.value(), SHOCK_DENSITY.value());
-        shader.safeGetUniform("PlumeShocks").set(SHOCK_CONTRAST.value(), SHOCK_SHARPNESS.value(), SHOCK_DRIFT.value(), CORE_FILL.value());
-        shader.safeGetUniform("PlumeCoreColor").set(CORE_RED.value(), CORE_GREEN.value(), CORE_BLUE.value());
-        shader.safeGetUniform("PlumeOuterColor").set(OUTER_RED.value(), OUTER_GREEN.value(), OUTER_BLUE.value());
-        shader.safeGetUniform("PlumeHaloColor").set(HALO_RED.value(), HALO_GREEN.value(), HALO_BLUE.value());
-        shader.safeGetUniform("PlumeHaloShape").set(HALO_FALLOFF.value(), HALO_EDGE_POWER.value());
+        target.safeGetUniform("PlumeShape").set(NOZZLE_WIDTH.value(), EXPANSION_POWER.value(), TIP_POWER.value(), AXIAL_FADE.value());
+        target.safeGetUniform("PlumeLayers").set(ROOT_FADE.value(), CORE_WIDTH_SCALE.value(), CORE_EDGE_POWER.value(), OUTER_EDGE_POWER.value());
+        target.safeGetUniform("PlumeMotion").set(ANIMATION_SPEED.value(), WAVE_STRENGTH.value(), WAVE_DENSITY.value(), SHOCK_DENSITY.value());
+        target.safeGetUniform("PlumeShocks").set(SHOCK_CONTRAST.value(), SHOCK_SHARPNESS.value(), SHOCK_DRIFT.value(), CORE_FILL.value());
+        target.safeGetUniform("PlumeCoreColor").set(CORE_RED.value(), CORE_GREEN.value(), CORE_BLUE.value());
+        target.safeGetUniform("PlumeOuterColor").set(OUTER_RED.value(), OUTER_GREEN.value(), OUTER_BLUE.value());
+        target.safeGetUniform("PlumeHaloColor").set(HALO_RED.value(), HALO_GREEN.value(), HALO_BLUE.value());
+        target.safeGetUniform("PlumeHaloShape").set(HALO_FALLOFF.value(), HALO_EDGE_POWER.value());
         // 调用喷口附近的同帧环境亮度；显卡只对外围光晕使用，喷焰主体和可见度保持原值。
-        shader.safeGetUniform("PlumeAmbient").set(RVP_ScreenLightPass.ambientBrightness(plume.position()));
+        target.safeGetUniform("PlumeAmbient").set(RVP_ScreenLightPass.ambientBrightness(plume.position()));
         Vector3f position = viewPosition(plume.position(), view, camera);
         Vector3f axis = view.transformDirection(new Vector3f((float) plume.direction().x,
                 (float) plume.direction().y, (float) plume.direction().z)).normalize();
-        shader.safeGetUniform("PlumeOriginLength").set(position.x, position.y, position.z, plume.length());
-        shader.safeGetUniform("PlumeAxisRadius").set(axis.x, axis.y, axis.z, plume.radius());
-        shader.safeGetUniform("PlumeHaloRadius").set(plume.haloRadius());
+        target.safeGetUniform("PlumeOriginLength").set(position.x, position.y, position.z, plume.length());
+        target.safeGetUniform("PlumeAxisRadius").set(axis.x, axis.y, axis.z, plume.radius());
+        target.safeGetUniform("PlumeHaloRadius").set(plume.haloRadius());
         // 调用同一启停包络，映射后的核心、局部光晕和广域光晕均平滑显隐，避免 HDR 饱和吞掉淡出。
-        shader.safeGetUniform("PlumeTransition").set(plume.transition());
+        target.safeGetUniform("PlumeTransition").set(plume.transition());
         // 模糊来源使用独立光晕亮度，直接显示和可见度采样仍使用喷焰本体亮度。
         float emissionStrength = glowSource ? plume.haloStrength() : plume.strength();
         // 调用会话亮度入口，只替换已有程序输入；阶段包络、二十步采样、遮挡和显示映射保持原算法。
-        shader.safeGetUniform("PlumeEmission").set(
+        target.safeGetUniform("PlumeEmission").set(
                 RVP_LightRuntimeTuning.get(Group.engine, Parameter.coreIntensity) * emissionStrength,
                 RVP_LightRuntimeTuning.get(Group.engine, Parameter.haloIntensity) * emissionStrength, plume.seed(),
                 RVP_LightRuntimeTuning.get(Group.bloom, Parameter.inputPeak));
         // 调用独立广域亮度；只乘一次推进阶段，不再借用外围橙焰的亮度。
-        shader.safeGetUniform("PlumeHaloIntensity").set(
+        target.safeGetUniform("PlumeHaloIntensity").set(
                 RVP_LightRuntimeTuning.get(Group.engine, Parameter.worldHaloIntensity) * plume.haloStrength());
     }
 
