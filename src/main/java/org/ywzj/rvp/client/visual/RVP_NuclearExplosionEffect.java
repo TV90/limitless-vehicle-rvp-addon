@@ -9,6 +9,7 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.client.nuclear.RVP_NuclearShockwaveRenderer;
 import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionEventData;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
+import org.ywzj.vehicle.client.particle.NuclearExplosionParticle;
 import org.ywzj.vehicle.particle.SmokeCloudOption;
 
 import java.util.Optional;
@@ -25,6 +26,8 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
     private static final float MAX_SCALED_RADIUS = 160.0F;
     /** RVP 烟柱和云盖在本体默认尺寸上的视觉放大倍率。 */
     private static final float CLOUD_SIZE_MULTIPLIER = 1.4F;
+    /** 临时开关：改用本体 1.0.0 的 NuclearExplosionParticle；旧的烟云复制实现保留供对比回退。 */
+    static final boolean USE_BASE_NUCLEAR_PARTICLE = true;
 
     /** 粒子和声音所属的客户端世界。 */
     private final ClientLevel level;
@@ -57,7 +60,7 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
         cappedExplosionRadius = Mth.clamp(event.baseExplosionRadius(), 1.0F, MAX_SCALED_RADIUS);
         // 调用本类尺寸公式，根据本体的原始云盖和烟柱比例设置视觉范围。
         size = mushroomSize(cappedExplosionRadius);
-        emissionTick = age > MAX_FIRST_CLOUD_AGE ? EMISSION_TICKS : 0;
+        emissionTick = USE_BASE_NUCLEAR_PARTICLE || age > MAX_FIRST_CLOUD_AGE ? EMISSION_TICKS : 0;
         Minecraft minecraft = Minecraft.getInstance();
         double distance = minecraft.gameRenderer.getMainCamera().getPosition().distanceTo(event.position());
         float particleSetting = switch (minecraft.options.particles().get()) {
@@ -77,8 +80,15 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
 
     /** 由客户端视觉分派器按公共事件 ID 调用。 */
     public static Optional<RVP_ClientVisualEffect> create(ClientLevel level, RVP_VisualEffectEvent event) {
-        return event.baseExplosionRadius() > 0.0F
-                ? Optional.of(new RVP_NuclearExplosionEffect(level, event)) : Optional.empty();
+        if (event.baseExplosionRadius() <= 0.0F) {
+            return Optional.empty();
+        }
+        if (USE_BASE_NUCLEAR_PARTICLE) {
+            Vec3 pos = event.position();
+            Minecraft.getInstance().particleEngine.add(new NuclearExplosionParticle(
+                    level, pos.x, pos.y, pos.z, event.baseExplosionRadius()));
+        }
+        return Optional.of(new RVP_NuclearExplosionEffect(level, event));
     }
 
     @Override
@@ -97,7 +107,9 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
             emissionTick++;
         }
         // 调用独立地面波时序推进，即使主云已经发完，地表波也会走完扩张过程。
-        groundWave.tick(age);
+        if (!USE_BASE_NUCLEAR_PARTICLE) {
+            groundWave.tick(age);
+        }
         // 调用爆音控制器，按声波抵达时刻播放一次爆音。
         sound.tick(++age);
     }
@@ -236,7 +248,8 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
     @Override
     public boolean isFinished() {
         // 地面波结束后，已生成的长寿命烟云由本体粒子引擎继续推进。
-        return emissionTick >= EMISSION_TICKS && groundWave.isFinished(age) && sound.isFinished();
+        return emissionTick >= EMISSION_TICKS && (USE_BASE_NUCLEAR_PARTICLE || groundWave.isFinished(age))
+                && sound.isFinished();
     }
 
     @Override

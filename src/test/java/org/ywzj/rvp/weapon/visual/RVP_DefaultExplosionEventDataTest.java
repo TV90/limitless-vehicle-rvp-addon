@@ -17,6 +17,16 @@ class RVP_DefaultExplosionEventDataTest {
     }
 
     @Test
+    void baseExplosionVisualFlagRoundTripsAndDefaultsToFalse() {
+        assertTrue(RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(
+                RVP_DefaultExplosionEventData.encode(RVP_EnumWeaponKind.MISSILE, null, false, 20F, true)));
+        assertFalse(RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(
+                RVP_DefaultExplosionEventData.encode(RVP_EnumWeaponKind.MISSILE, null, false, 20F, false)));
+        assertFalse(RVP_DefaultExplosionEventData.decodeBaseExplosionVisual("{}"));
+        assertFalse(RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(null));
+    }
+
+    @Test
     void malformedOrMissingKindFallsBackToRocket() {
         assertEquals(RVP_EnumWeaponKind.ROCKET,
                 RVP_DefaultExplosionEventData.decodeWeaponKind(null));

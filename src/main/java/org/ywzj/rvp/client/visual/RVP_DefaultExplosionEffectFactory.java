@@ -186,6 +186,12 @@ public final class RVP_DefaultExplosionEffectFactory implements RVP_ClientVisual
 
     @Override
     public Optional<RVP_ClientVisualEffect> create(ClientLevel level, RVP_VisualEffectEvent event) {
+        // 临时开关：RVP 武器默认爆炸事件改走本体普通爆炸特效（>32 不转核爆），保留 MCHR 工厂供 ERA/炮管等复用。
+        if (RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(event.canonicalPresetDataJson())) {
+            RVP_BaseExplosionEffect.play(level, event.position(),
+                    Math.max(0.5f, event.baseExplosionRadius()));
+            return Optional.empty();
+        }
         float radius = Math.max(0.5f, event.baseExplosionRadius());
         float density = Math.max(0.25f, event.density());
         RandomSource random = RandomSource.create(event.seed());

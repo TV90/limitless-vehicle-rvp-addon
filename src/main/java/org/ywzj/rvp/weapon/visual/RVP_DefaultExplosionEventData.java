@@ -25,6 +25,9 @@ public final class RVP_DefaultExplosionEventData {
     /** 事件参数中承载“爆心离地高度（格）”的键；客户端用它和本地门槛比较。 */
     private static final String CLEARANCE = "clearance";
 
+    /** 事件参数中承载“改用本体普通爆炸特效（>32 也不转核爆）”的临时键。 */
+    private static final String BASE_EXPLOSION_VISUAL = "base_explosion_visual";
+
     /** 事件参数中承载“是否空中起爆”的旧键；仅在缺少离地高度时作为回退结论。 */
     private static final String AIR_BURST = "air_burst";
 
@@ -71,6 +74,15 @@ public final class RVP_DefaultExplosionEventData {
      */
     public static String encode(RVP_EnumWeaponKind weaponKind, @Nullable String explosionSound,
                                 boolean cannonSound, float clearance) {
+        return encode(weaponKind, explosionSound, cannonSound, clearance, false);
+    }
+
+    /**
+     * 编码默认爆炸事件参数；{@code baseExplosionVisual} 为 true 时客户端改用本体普通爆炸特效，
+     * 且超过 32 格也不自动切换为本体核爆粒子。
+     */
+    public static String encode(RVP_EnumWeaponKind weaponKind, @Nullable String explosionSound,
+                                boolean cannonSound, float clearance, boolean baseExplosionVisual) {
         RVP_EnumWeaponKind safeKind = weaponKind == null ? RVP_EnumWeaponKind.ROCKET : weaponKind;
         JsonObject data = new JsonObject();
         data.addProperty(WEAPON_KIND, safeKind.name().toLowerCase(Locale.ROOT));
@@ -83,6 +95,9 @@ public final class RVP_DefaultExplosionEventData {
         // 调用离地高度事实：只写数值，不写结论；门槛由客户端按自己的 airBurstClearance 判定。
         if (Float.isFinite(clearance)) {
             data.addProperty(CLEARANCE, clearance);
+        }
+        if (baseExplosionVisual) {
+            data.addProperty(BASE_EXPLOSION_VISUAL, true);
         }
         // 调用 RVP 视觉参数规范化器，保证事件载荷排序稳定并受统一字节上限约束。
         return RVP_VisualPresetDataCodec.canonicalize(data).orElse("{}");
@@ -242,6 +257,27 @@ public final class RVP_DefaultExplosionEventData {
         }
         // 调用旧标记回退：加入离地高度之前的载荷只带布尔结论。
         return decodeAirBurst(canonicalJson);
+    }
+
+    /**
+     * 判断客户端收到的事件是否改用本体普通爆炸特效；缺失、畸形或非布尔值均按 false 处理。
+     */
+    public static boolean decodeBaseExplosionVisual(String canonicalJson) {
+        if (canonicalJson == null || canonicalJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonElement root = JsonParser.parseString(canonicalJson);
+            if (!root.isJsonObject()) {
+                return false;
+            }
+            JsonElement value = root.getAsJsonObject().get(BASE_EXPLOSION_VISUAL);
+            return value != null && value.isJsonPrimitive()
+                    && value.getAsJsonPrimitive().isBoolean()
+                    && value.getAsBoolean();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     /**

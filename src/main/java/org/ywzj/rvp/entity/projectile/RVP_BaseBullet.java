@@ -5839,11 +5839,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             // 调用本项目配置解析，按顶层 caliber 与 effects_data.caliber 为机炮弹选择炮音效档案。
             boolean cannonSound = RVP_DefaultExplosionVisualService.shouldUseCannonSound(
                     weaponKind, resolveWeaponConfig());
-            // 调用 RVP 默认爆炸发布端，把类型化武器分类、自定义爆炸音效与炮音效标记交给客户端；
-            // 发布端只下发爆心离地高度；是否建灯由客户端 airBurstClearance 门槛决定。
+            // 暂时关闭 RVP 武器 MCHR 默认爆炸视觉，改用本体普通爆炸特效；>32 格不会自动转核爆。
+            // 恢复 MCHR 时把最后一个参数改回 false（或调用 6 参重载）。
             RVP_DefaultExplosionVisualService.spawn(defaultVisualLevel, pos, radius, weaponKind,
                     detonateData == null ? null : detonateData.getExplosionData().getExplosionSound(),
-                    cannonSound);
+                    cannonSound, RVP_DefaultExplosionVisualService.clearance(defaultVisualLevel, pos), true);
             defaultVisualSpawned = true;
         }
         boolean resolvedSuppressNative = napalmEnabled || hbmApplied || nuclearVisualPublished

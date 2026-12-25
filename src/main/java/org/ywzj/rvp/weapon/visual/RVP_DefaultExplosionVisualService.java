@@ -154,11 +154,22 @@ public final class RVP_DefaultExplosionVisualService {
      */
     public static void spawn(ServerLevel level, Vec3 pos, float radius, RVP_EnumWeaponKind weaponKind,
                              @Nullable String explosionSound, boolean cannonSound, float clearance) {
+        spawn(level, pos, radius, weaponKind, explosionSound, cannonSound, clearance, false);
+    }
+
+    /**
+     * 发布默认爆炸事件；{@code baseExplosionVisual} 为 true 时客户端改用本体普通爆炸特效，
+     * 且 >32 格也保持普通爆炸，不自动转为本体核爆粒子。
+     */
+    public static void spawn(ServerLevel level, Vec3 pos, float radius, RVP_EnumWeaponKind weaponKind,
+                             @Nullable String explosionSound, boolean cannonSound, float clearance,
+                             boolean baseExplosionVisual) {
         RVP_VisualEffectEvent event = new RVP_VisualEffectEvent(
                 EFFECT_TYPE,
                 new ResourceLocation("rvp", "default"),
                 // 调用 RVP 默认爆炸事件编码器，把类型化武器分类、自定义音效与离地高度写入受限公共载荷。
-                RVP_DefaultExplosionEventData.encode(weaponKind, explosionSound, cannonSound, clearance),
+                RVP_DefaultExplosionEventData.encode(weaponKind, explosionSound, cannonSound, clearance,
+                        baseExplosionVisual),
                 level.dimension(),
                 pos,
                 radius,
