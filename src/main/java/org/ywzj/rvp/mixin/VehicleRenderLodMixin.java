@@ -1,6 +1,7 @@
 package org.ywzj.rvp.mixin;
 
 import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.BakedModelInstance;
+import com.maydaymemory.mae.basic.Pose;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.resources.ResourceLocation;
@@ -11,8 +12,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.ywzj.rvp.client.render.RVP_AnimationPose;
 import org.ywzj.rvp.client.render.RVP_LodModelManager;
-import org.ywzj.rvp.client.render.RVP_ThermalVehicleFrame;
+import org.ywzj.vehicle.api.animation.IAnimationInstance;
+import org.ywzj.vehicle.client.render.animation.context.BaseAnimationContext.RenderContext;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
@@ -92,17 +95,18 @@ public abstract class VehicleRenderLodMixin {
             method = "render",
             at = @At(
                     value = "INVOKE",
-                    target = "Lorg/ywzj/vehicle/client/render/entity/vehicle/VehicleRender;applyAnimationPose(Lorg/ywzj/vehicle/entity/vehicle/AbstractVehicle;FLcom/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BakedModelInstance;Z)V"
+                    target = "Lorg/ywzj/vehicle/client/render/entity/vehicle/VehicleRender;applyAnimationPose(Lorg/ywzj/vehicle/api/animation/IAnimationInstance;FLcom/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BakedModelInstance;Lcom/maydaymemory/mae/basic/Pose;Lorg/ywzj/vehicle/client/render/animation/context/BaseAnimationContext$RenderContext;)V"
             ),
             remap = false
     )
-    private void ywzj_rvp$skipLodAnimation(AbstractVehicle vehicle,
+    private void ywzj_rvp$skipLodAnimation(IAnimationInstance<?> instance,
                                            float pPartialTick,
                                            BakedModelInstance modelInstance,
-                                           boolean isCabinView) {
-        // 复用既有动画转发点，热缓冲只读取同车同实例的姿态；缺少主画面记录时仍由本体求姿。
-        if (ywzj_rvp$lodState == null && !RVP_ThermalVehicleFrame.reuseAnimation(vehicle, modelInstance, isCabinView)) {
-            VehicleRender.applyAnimationPose(vehicle, pPartialTick, modelInstance, isCabinView);
+                                           Pose basePose,
+                                           RenderContext renderContext) {
+        // 复用既有动画转发点，热缓冲只读取同车同实例的姿态；缺少主画面记录时仍按本体流程求姿。
+        if (ywzj_rvp$lodState == null && !RVP_AnimationPose.reusesThermalPose(instance, modelInstance)) {
+            RVP_AnimationPose.apply(instance, pPartialTick, modelInstance, basePose, renderContext);
         }
     }
 }

@@ -43,7 +43,7 @@ class RVP_NamedVehicleObbsTest {
         previousAssets = CommonAssetsManager.INSTANCE;
         previousConfigs = read(RVP_VehicleExtendedConfigManager.class, RVP_VehicleExtendedConfigManager.INSTANCE, "configs");
         CommonAssetsManager.INSTANCE = new CommonAssetsManager();
-        ((StructureModelManager) CommonAssetsManager.structureModelManager()).apply(Map.of(modelId, JsonParser.parseString("""
+        ((StructureModelManager) CommonAssetsManager.structureModelManager()).apply(new StructureModelManager.Resources(Map.of(modelId, JsonParser.parseString("""
                 {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.test",
                   "texture_width":16,"texture_height":16,"visible_bounds_offset":[0,0,0]},"bones":[
                   {"name":"main_structure","pivot":[0,0,0],"cubes":[{"origin":[-40,-20,-50],"size":[80,80,100],"uv":[0,0]}]},
@@ -52,7 +52,7 @@ class RVP_NamedVehicleObbsTest {
                   {"name":"top","parent":"turret","pivot":[0,32,0],"cubes":[{"origin":[-16,30,-16],"size":[32,2,32],"uv":[0,0]}]},
                   {"name":"scope","parent":"turret","pivot":[0,32,0],"cubes":[{"origin":[8,32,8],"size":[8,8,8],"uv":[0,0]}]}
                 ]}]}
-                """)), null, null);
+                """)), Map.of()), null, null);
         var config = JsonParser.parseString("""
                 {"structure_model":"rvp:vehicle/test_weakpoint","physics_info":{"physics_only_bones":["main_structure"]}}
                 """).getAsJsonObject();

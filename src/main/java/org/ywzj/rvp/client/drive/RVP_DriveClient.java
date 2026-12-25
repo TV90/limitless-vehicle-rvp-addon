@@ -470,7 +470,7 @@ public final class RVP_DriveClient {
         else if (packet.gearShift == -1) type = RVP_DriveAction.Type.GEAR_DOWN;
         else if (packet.toggleLandingGear) type = RVP_DriveAction.Type.LANDING;
         else if (packet.toggleAirbrake) type = RVP_DriveAction.Type.AIRBRAKE;
-        else if (packet.toggleHoverMode) type = RVP_DriveAction.Type.HOVER;
+        else if (packet.toggleControlAssist) type = RVP_DriveAction.Type.HOVER;
         else return false;
         driver.retryAction();
         long now = System.nanoTime();

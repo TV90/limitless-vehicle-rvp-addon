@@ -12,7 +12,7 @@ import org.ywzj.rvp.weapon.physics.RVP_UnguidedBallisticMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PropulsionMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_QuadraticAirDrag;
 import org.ywzj.vehicle.util.VectorUtil;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 public final class RVP_CcipUtil {
 

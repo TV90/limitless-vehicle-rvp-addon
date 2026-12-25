@@ -2,7 +2,7 @@ package org.ywzj.rvp.guidance.trajectorymath.util;
 
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

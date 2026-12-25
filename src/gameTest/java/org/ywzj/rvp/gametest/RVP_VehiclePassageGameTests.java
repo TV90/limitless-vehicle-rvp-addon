@@ -46,6 +46,8 @@ public class RVP_VehiclePassageGameTests {
             helper.assertTrue(a.getDeltaMovement().lengthSqr() == 0 && b.getDeltaMovement().lengthSqr() == 0, "授权期间仍发生推挤");
             stop.run();
             helper.assertTrue(supports(a, top), "撤销后支撑未恢复");
+            // 本体 1.0.0 只在接触点存在相对速度时施加冲量，给主动车一个朝向被碰车的初速。
+            a.setDeltaMovement(new Vec3(0.05, 0, 0));
             a.push(b);
             b.push(a);
             helper.assertTrue(a.getDeltaMovement().lengthSqr() > 0 && b.getDeltaMovement().lengthSqr() > 0, "原生推挤未恢复");

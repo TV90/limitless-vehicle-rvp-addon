@@ -1,11 +1,11 @@
 package org.ywzj.rvp.client.render.animation;
 
-import org.ywzj.vehicle.client.render.animation.context.FixedWingVehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientFixedWingVehicleContext;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
 /** 固定翼动画的客户端查询，供载具包脚本按本机观瞄视角驱动活动部件。 */
-public final class RVP_FixedWingAnimationContext extends FixedWingVehicleContext {
+public final class RVP_FixedWingAnimationContext extends ClientFixedWingVehicleContext {
 
     public RVP_FixedWingAnimationContext(FixedWingVehicle vehicle) {
         // 保留本体的舵面输入、油门、动画时钟及各机独立的脚本参数。

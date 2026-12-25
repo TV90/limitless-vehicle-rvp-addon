@@ -34,7 +34,7 @@ public record RVP_DriveAction(long driving, long number, long sentMs, Type type)
             case GEAR_DOWN -> packet.gearShift = -1;
             case LANDING -> packet.toggleLandingGear = true;
             case AIRBRAKE -> packet.toggleAirbrake = true;
-            case HOVER -> packet.toggleHoverMode = true;
+            case HOVER -> packet.toggleControlAssist = true;
         }
         return packet;
     }

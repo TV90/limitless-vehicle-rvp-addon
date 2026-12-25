@@ -153,7 +153,7 @@ public final class RVP_UavLoiterGuidance {
                 + airDragKMin;
         double liftFactor = liftToDrag * scale + 2.0 * scale * alpha / aoaMaxDeg;
         if (!(liftFactor > 0) || !(dragK > 0)) return 0.0;
-        double blockSpeed = Math.sqrt(org.ywzj.vehicle.vehicle.PhysicsEngine.G * massKg
+        double blockSpeed = Math.sqrt(org.ywzj.vehicle.vehicle.physics.PhysicsEngine.G * massKg
                 / (dragK * liftFactor));
         return blockSpeed * 20.0 * 1.12;
     }

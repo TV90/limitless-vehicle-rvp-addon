@@ -2,7 +2,7 @@ package org.ywzj.rvp.guidance.trajectorymath.util;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /**
  * 无世界状态、无实体状态的弹道轨迹数学工具。

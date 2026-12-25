@@ -1,6 +1,7 @@
 package org.ywzj.rvp.mixin;
 
 import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -25,6 +26,7 @@ import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
 public class WeaponUnitOpticalSightPivotMixin {
 
     @Shadow
+    @Final
     private Vec3 opticalSightOffset;
 
     @Shadow

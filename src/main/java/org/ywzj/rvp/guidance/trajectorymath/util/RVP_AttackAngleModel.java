@@ -2,7 +2,7 @@ package org.ywzj.rvp.guidance.trajectorymath.util;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /**
  * 机体轴和速度轴分离的降阶模型；双轴有效惯量与动压机头转角上限共同约束姿态。

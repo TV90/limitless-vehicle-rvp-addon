@@ -22,7 +22,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.render.RVP_WorkshopAmmo;
-import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 
@@ -179,7 +178,7 @@ final class RVP_WorkshopPreview {
         var instance = vehicle.getVehicleModelInstance();
         if (instance == null) return null;
         // 对预览实体应用和实际绘制相同的初始姿态，包含高出的设备与伸出车身的旋翼。
-        VehicleRender.applyAnimationPose(vehicle, 1f, instance, false);
+        org.ywzj.rvp.client.render.RVP_AnimationPose.apply(vehicle, 1f, instance, false);
         var view = Axis.XP.rotationDegrees(pitch).mul(Axis.YP.rotationDegrees(yaw));
         var min = new Vector3f(Float.POSITIVE_INFINITY);
         var max = new Vector3f(Float.NEGATIVE_INFINITY);

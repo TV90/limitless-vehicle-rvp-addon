@@ -39,7 +39,7 @@ import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /** 在真实世界的连续飞行刻核对制导接管与攻角导弹的阶段限转。 */
 @GameTestHolder(RVP_MOD.MOD_ID)

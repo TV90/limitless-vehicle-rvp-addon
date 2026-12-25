@@ -140,10 +140,10 @@ class RVP_FixedWingFlightRegressionTest {
             // PhysicsEngine 对自由飞行体先处理升力 force，再减 G；升力不足的分支自由落体。
             double liftForcePerTick = liftForce / 400.0;
             vy = air.y;
-            if (liftForcePerTick >= org.ywzj.vehicle.vehicle.PhysicsEngine.G * MASS_KG) {
-                vy -= org.ywzj.vehicle.vehicle.PhysicsEngine.G;
+            if (liftForcePerTick >= org.ywzj.vehicle.vehicle.physics.PhysicsEngine.G * MASS_KG) {
+                vy -= org.ywzj.vehicle.vehicle.physics.PhysicsEngine.G;
             } else {
-                vy -= org.ywzj.vehicle.vehicle.PhysicsEngine.G;
+                vy -= org.ywzj.vehicle.vehicle.physics.PhysicsEngine.G;
             }
             vz = air.z;
             x += vx;

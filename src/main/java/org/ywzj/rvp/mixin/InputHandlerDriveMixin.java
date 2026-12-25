@@ -21,7 +21,7 @@ public abstract class InputHandlerDriveMixin {
 
     /** handleVehicleAction 首个发送点为手动换挡。其余四个方法各只有一个驾驶操作。 */
     @Redirect(method = {"handleVehicleAction", "sendToggleEngine", "sendToggleLandingGear",
-            "sendToggleAirbrake", "sendToggleHoverMode"}, require = 5,
+            "sendToggleAirbrake", "sendToggleControlAssist"}, require = 5,
             at = @At(value = "INVOKE", ordinal = 0,
                     target = "Lnet/minecraftforge/network/simple/SimpleChannel;sendToServer(Ljava/lang/Object;)V"))
     private static void rvp$driveAction(net.minecraftforge.network.simple.SimpleChannel channel, Object message) {

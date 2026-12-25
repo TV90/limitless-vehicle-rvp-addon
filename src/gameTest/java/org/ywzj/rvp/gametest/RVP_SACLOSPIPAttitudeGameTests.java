@@ -28,7 +28,7 @@ import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /** 真实服务端逐刻验证 SACLOS PIP 姿态；只提供稳定目标观测，不替换控制器、推进或世界运动。 */
 @GameTestHolder(RVP_MOD.MOD_ID)

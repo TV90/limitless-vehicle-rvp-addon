@@ -554,8 +554,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
             double cameraDistance) {
         // 调用客户端远距状态辅助，把当前帧已插值的炮塔、炮管和武器站角度写入非世界代理。
         RVP_ClientRemoteVehicleVisualState.applyPartRotations(proxy, entry.rotatableParts());
-        // 调用本体公开动画入口，让主体模型中的部件绑定读取代理当前状态；开关变化通过代理重建直接到终态。
-        VehicleRender.applyAnimationPose(proxy, 1.0F, instance, false);
+        // 调用 RVP 等价动画入口，让主体模型中的部件绑定读取代理当前状态；开关变化通过代理重建直接到终态。
+        org.ywzj.rvp.client.render.RVP_AnimationPose.apply(proxy, 1.0F, instance, false);
         // 调用 RVP 状态骨与距离骨规则，保持起落架隐藏和既有远距骨骼配置生效。
         RVP_StateBoneHider.apply(proxy, instance);
         RVP_DistanceBoneHider.apply(proxy, instance, cameraDistance);

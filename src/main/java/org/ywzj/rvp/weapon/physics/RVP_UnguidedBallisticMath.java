@@ -5,7 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_QuadraticAirDrag;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /**
  * 无世界状态的无制导离散弹道步进；实体运动与炮火支援解算共同调用，防止两套公式漂移。

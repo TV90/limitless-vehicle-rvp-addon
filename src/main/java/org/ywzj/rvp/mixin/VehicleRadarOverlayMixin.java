@@ -66,7 +66,7 @@ public class VehicleRadarOverlayMixin {
                     ),
                     to = @At(
                             value = "INVOKE",
-                            target = "Lorg/ywzj/vehicle/client/render/util/GuiHelper;drawCircle(Lcom/mojang/blaze3d/vertex/PoseStack;FFFIFFFF)V",
+                            target = "Lorg/ywzj/vehicle/client/render/util/GuiHelper;drawCircle(Lcom/mojang/blaze3d/vertex/PoseStack;FFFIFFF)V",
                             ordinal = 0
                     )
             ),

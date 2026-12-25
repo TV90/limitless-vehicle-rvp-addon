@@ -7,7 +7,7 @@ import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory.RadarScanGate;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
-import org.ywzj.vehicle.client.render.animation.context.TrackedVehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientTrackedVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
 import org.ywzj.vehicle.client.resource.vehicle.TrackConfig;
 import org.ywzj.vehicle.client.resource.vehicle.TrackedVehicleDisplay;
@@ -111,16 +111,16 @@ public class RVP_TrackedVehicleDisplay extends TrackedVehicleDisplay implements 
     }
 
     @Override
-    public VehicleAnimationInstance<TrackedVehicleContext> createAnimationInstance(TrackedVehicle entity) {
+    public VehicleAnimationInstance<ClientTrackedVehicleContext> createAnimationInstance(TrackedVehicle entity) {
         // 本体创建动画实例前先就绪该车的模型和控制器。
         getModel();
-        VehicleAnimationInstance<TrackedVehicleContext> result = super.createAnimationInstance(entity);
+        VehicleAnimationInstance<ClientTrackedVehicleContext> result = super.createAnimationInstance(entity);
         if (result == null) {
             return null;
         }
 
-        TrackedVehicleContext context = result.getContext();
-        AnimationController<TrackedVehicleContext> controller = animationController;
+        ClientTrackedVehicleContext context = result.getContext();
+        AnimationController<ClientTrackedVehicleContext> controller = animationController;
         if (controller == null) {
             return result;
         }

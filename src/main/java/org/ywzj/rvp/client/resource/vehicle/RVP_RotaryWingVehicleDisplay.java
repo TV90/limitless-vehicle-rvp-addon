@@ -7,7 +7,7 @@ import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
-import org.ywzj.vehicle.client.render.animation.context.RotaryWingVehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientRotaryWingVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
 import org.ywzj.vehicle.client.resource.vehicle.RotaryWingVehicleDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
@@ -90,16 +90,16 @@ public class RVP_RotaryWingVehicleDisplay extends RotaryWingVehicleDisplay imple
     }
 
     @Override
-    public VehicleAnimationInstance<RotaryWingVehicleContext> createAnimationInstance(RotaryWingVehicle entity) {
+    public VehicleAnimationInstance<ClientRotaryWingVehicleContext> createAnimationInstance(RotaryWingVehicle entity) {
         // 本体创建动画实例前先就绪该车的模型和控制器。
         getModel();
-        VehicleAnimationInstance<RotaryWingVehicleContext> result = super.createAnimationInstance(entity);
+        VehicleAnimationInstance<ClientRotaryWingVehicleContext> result = super.createAnimationInstance(entity);
         if (result == null) {
             return null;
         }
 
-        RotaryWingVehicleContext context = result.getContext();
-        AnimationController<RotaryWingVehicleContext> controller = animationController;
+        ClientRotaryWingVehicleContext context = result.getContext();
+        AnimationController<ClientRotaryWingVehicleContext> controller = animationController;
         if (controller == null) {
             return result;
         }

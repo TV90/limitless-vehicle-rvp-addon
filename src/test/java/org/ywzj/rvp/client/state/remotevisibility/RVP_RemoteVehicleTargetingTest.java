@@ -268,12 +268,13 @@ class RVP_RemoteVehicleTargetingTest {
             var vehicleId = EntityType.getKey(EntityType.BOAT);
             var models = (org.ywzj.vehicle.custom.StructureModelManager)
                     org.ywzj.vehicle.custom.CommonAssetsManager.structureModelManager();
-            models.apply(Map.of(modelId, com.google.gson.JsonParser.parseString("""
+            models.apply(new org.ywzj.vehicle.custom.StructureModelManager.Resources(Map.of(
+                    modelId, com.google.gson.JsonParser.parseString("""
                     {"format_version":"1.12.0","minecraft:geometry":[{"description":{
                     "identifier":"geometry.remote_test","texture_width":16,"texture_height":16,
                     "visible_bounds_offset":[0,0,0]},"bones":[
                     {"name":"body","pivot":[0,0,0],"cubes":[{"origin":[-64,-8,-16],"size":[128,16,32],"uv":[0,0]}]}]}]}
-                    """)), null, null);
+                    """)), Map.of()), null, null);
             manager.applyFromJsonMap(Map.of(vehicleId, com.google.gson.JsonParser.parseString("""
                     {"structure_model":"rvp:vehicle/remote_target_test",
                     "physics_info":{"physics_only_bones":["main_structure"]}}

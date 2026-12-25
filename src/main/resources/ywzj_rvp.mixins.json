@@ -10,6 +10,7 @@
     "HitlRemoteChunkMapMixin",
     "VehiclePartSpawnerMixin",
     "VehiclePassageMixin",
+    "VehiclePassageQueryMixin",
     "ControlUnitMixin",
     "accessor.BaseBulletAccessor",
     "accessor.BaseVehicleDataAccessor",
@@ -40,8 +41,7 @@
     "WeaponUnitSensorOverrideMixin",
     "WeaponUnitParentAimOverrideMixin",
     "RVP_VesselTurnDepthMixin",
-    "CommonAssetsManagerSyncMixin",
-    "CommonAssetsManagerAccessor"
+    "CommonAssetsManagerSyncMixin"
   ],
   "client": [
     "AfterburnerUnitMixin",

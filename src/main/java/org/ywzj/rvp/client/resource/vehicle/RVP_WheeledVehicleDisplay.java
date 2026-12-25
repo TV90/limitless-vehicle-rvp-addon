@@ -7,7 +7,7 @@ import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory.RadarScanGate;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
-import org.ywzj.vehicle.client.render.animation.context.WheeledVehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientWheeledVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
 import org.ywzj.vehicle.client.resource.vehicle.WheeledVehicleDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
@@ -94,16 +94,16 @@ public class RVP_WheeledVehicleDisplay extends WheeledVehicleDisplay implements 
     }
 
     @Override
-    public VehicleAnimationInstance<WheeledVehicleContext> createAnimationInstance(WheeledVehicle entity) {
+    public VehicleAnimationInstance<ClientWheeledVehicleContext> createAnimationInstance(WheeledVehicle entity) {
         // 本体创建动画实例前先就绪该车的模型和控制器。
         getModel();
-        VehicleAnimationInstance<WheeledVehicleContext> result = super.createAnimationInstance(entity);
+        VehicleAnimationInstance<ClientWheeledVehicleContext> result = super.createAnimationInstance(entity);
         if (result == null) {
             return null;
         }
 
-        WheeledVehicleContext context = result.getContext();
-        AnimationController<WheeledVehicleContext> controller = animationController;
+        ClientWheeledVehicleContext context = result.getContext();
+        AnimationController<ClientWheeledVehicleContext> controller = animationController;
         if (controller == null) {
             return result;
         }

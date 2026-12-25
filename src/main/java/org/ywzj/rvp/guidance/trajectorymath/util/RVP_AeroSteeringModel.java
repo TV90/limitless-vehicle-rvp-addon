@@ -2,7 +2,7 @@ package org.ywzj.rvp.guidance.trajectorymath.util;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import org.ywzj.vehicle.vehicle.PhysicsEngine;
+import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 /**
  * 实体态与虚拟态可共用的无状态气动转向数学模型。

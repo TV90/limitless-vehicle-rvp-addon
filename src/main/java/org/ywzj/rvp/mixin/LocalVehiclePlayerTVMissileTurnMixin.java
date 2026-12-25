@@ -5,9 +5,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
 /** 复用既有输入注入点，仅转发电视导弹与焦点锁定操控，不在 Mixin 中保存业务状态。 */
-@Mixin(targets = "org.ywzj.vehicle.vehicle.LocalVehiclePlayer", remap = false)
+@Mixin(value = LocalVehiclePlayer.class, remap = false)
 public class LocalVehiclePlayerTVMissileTurnMixin {
 
     @Inject(method = "handlePlayerTurn", at = @At("HEAD"), cancellable = true, remap = false)

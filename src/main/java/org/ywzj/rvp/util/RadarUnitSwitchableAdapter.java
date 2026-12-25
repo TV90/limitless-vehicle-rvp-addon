@@ -1,6 +1,6 @@
 package org.ywzj.rvp.util;
 
-import org.ywzj.vehicle.custom.part.data.PartUnitData;
+import org.ywzj.vehicle.custom.part.data.SwitchableUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.SwitchableUnit;
@@ -11,12 +11,12 @@ import org.ywzj.vehicle.vehicle.part.SwitchableUnit;
  * {@code isOn()} 直接委托给 RadarUnit，不缓存，保证 SwitchableRunner 能检测到状态变化。
  * </p>
  */
-public class RadarUnitSwitchableAdapter extends SwitchableUnit<PartUnitData> {
+public class RadarUnitSwitchableAdapter extends SwitchableUnit<SwitchableUnitData> {
 
     private final RadarUnit radar;
 
     /** 哑数据，仅提供 id/name 给 PartUnit 构造函数使用。 */
-    private static class DummyData extends PartUnitData {
+    private static class DummyData extends SwitchableUnitData {
         public DummyData(String id) {
             super(id);
             this.name = id;

@@ -93,16 +93,21 @@ public class RVP_GunnerClassificationGameTests {
     @GameTest(template = "empty", batch = "rvp_gunner_classification")
     public static void engageClassifiesTheSelectedProxyWeapon(GameTestHelper helper) {
         var level = helper.getLevel();
-        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level, helper.absoluteVec(new Vec3(1, 8, 1)));
+        // 雷达方块遮挡按真实地形判定；测试车放在地表上方，避免目标与本车之间隔着原版地形。
+        var base = helper.absoluteVec(new Vec3(1, 0, 1));
+        int surfaceY = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                net.minecraft.util.Mth.floor(base.x), net.minecraft.util.Mth.floor(base.z));
+        var vehicle = RVP_MissileAlertGameTests.spawnTargetVehicle(level,
+                new Vec3(base.x, Math.max(base.y + 8, surfaceY + 4), base.z));
         var profile = new GunnerProfile("gametest", RVP_EnumGunnerFaction.FRIENDLY, RVP_GunnerBehaviorPlan.empty());
         var target = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), level,
                 ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_ciws_target"));
-        target.setPos(vehicle.position().add(0, 240, 0));
+        target.setPos(vehicle.position().add(0, 210, 0));
         helper.assertTrue(level.addFreshEntity(target), "CIWS 测试目标未入世");
         for (String type : List.of("SARH", "ARH", "IR", "AIR", "NONE")) {
             boolean guided = !type.equals("NONE");
             // CIWS 在 200 格外选择制导弹，近处选择普通弹；同一列内改变高度，避开远方区块。
-            target.setPos(vehicle.position().add(0, guided ? 240 : 40, 0));
+            target.setPos(vehicle.position().add(0, guided ? 210 : 40, 0));
             var gunner = helper.spawn(RVP_Entities.GUNNER.get(), 1, 8, 1);
             var root = station(vehicle, 0);
             var leaf = station(vehicle, 1);

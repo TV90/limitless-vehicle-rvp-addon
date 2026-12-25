@@ -8,7 +8,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
-import org.ywzj.vehicle.client.render.animation.context.FixedWingVehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientFixedWingVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.vehicle.FixedWingVehicleDisplay;
@@ -148,16 +148,16 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
     }
 
     @Override
-    public VehicleAnimationInstance<FixedWingVehicleContext> createAnimationInstance(FixedWingVehicle entity) {
+    public VehicleAnimationInstance<ClientFixedWingVehicleContext> createAnimationInstance(FixedWingVehicle entity) {
         // 本体创建动画实例前先就绪该车的模型和控制器。
         getModel();
-        VehicleAnimationInstance<FixedWingVehicleContext> result = super.createAnimationInstance(entity);
+        VehicleAnimationInstance<ClientFixedWingVehicleContext> result = super.createAnimationInstance(entity);
         if (result == null) {
             return null;
         }
 
-        FixedWingVehicleContext context = result.getContext();
-        AnimationController<FixedWingVehicleContext> controller = animationController;
+        ClientFixedWingVehicleContext context = result.getContext();
+        AnimationController<ClientFixedWingVehicleContext> controller = animationController;
         if (controller == null) {
             return result;
         }

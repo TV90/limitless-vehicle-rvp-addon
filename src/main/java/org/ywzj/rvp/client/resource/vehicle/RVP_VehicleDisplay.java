@@ -7,7 +7,7 @@ import org.ywzj.vehicle.custom.ScriptManager;
 import org.ywzj.rvp.client.render.animation.runner.RVP_SwitchableRunnerFactory;
 import org.ywzj.rvp.util.RadarUnitSwitchableAdapter;
 import org.ywzj.vehicle.client.render.animation.VehicleAnimationInstance;
-import org.ywzj.vehicle.client.render.animation.context.VehicleContext;
+import org.ywzj.vehicle.client.render.animation.context.ClientVehicleContext;
 import org.ywzj.vehicle.client.render.animation.controller.AnimationController;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplayPojo;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleDisplay;
@@ -18,7 +18,7 @@ import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import java.util.List;
 import java.util.Map;
 
-public class RVP_VehicleDisplay<E extends AbstractVehicle, CTX extends VehicleContext<E, ?>> extends VehicleDisplay<E, CTX> implements RVP_DeferredDisplay {
+public class RVP_VehicleDisplay<E extends AbstractVehicle, CTX extends ClientVehicleContext<E, ?>> extends VehicleDisplay<E, CTX> implements RVP_DeferredDisplay {
 
     protected final RVP_BedrockBackend bedrockBackend;
     /** 主体模型和动画控制器的按需加载入口。 */

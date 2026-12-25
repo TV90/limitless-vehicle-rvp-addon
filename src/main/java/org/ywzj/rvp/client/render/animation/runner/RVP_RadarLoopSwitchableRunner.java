@@ -52,7 +52,7 @@ public class RVP_RadarLoopSwitchableRunner extends SwitchableRunner {
     }
 
     @Override
-    public void tick() {
+    public void tick(float partialTick) {
         runner.tick();
         if (unit == null) {
             return;
