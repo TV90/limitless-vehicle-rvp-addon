@@ -1250,6 +1250,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return weaponKind;
     }
 
+    /** 本体 AmmoEntity 默认所有弹体发光；RVP 仅机枪/机炮弹体保留本体动态光。 */
+    @Override
+    public boolean isLightActive() {
+        return getWeaponKind() == RVP_EnumWeaponKind.MACHINEGUN;
+    }
+
     public double getFlightSpeed() {
         return currentFlightSpeed;
     }

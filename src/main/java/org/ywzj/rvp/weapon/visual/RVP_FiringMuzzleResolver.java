@@ -73,20 +73,17 @@ public final class RVP_FiringMuzzleResolver {
         return caliber != null && Float.isFinite(caliber) && caliber > 0 ? caliber : 7.62F;
     }
 
-    /** 返回成功开火时的光配置；炸弹、鱼雷、激光与吊舱没有炮口火焰。 */
+    /** 返回成功开火时的光配置；仅 rvp:machinegun 保留炮口光，其余 RVP 弹种不发光。 */
     public static RVP_LightParameters lightParameters(AbstractVehicleWeapon<?> wrapped) {
         // 调用公共解包器，服务端真实光与客户端屏幕光使用同一弹种。
         AbstractVehicleWeapon<?> weapon = RVP_WeaponResolveHelper.unwrap(wrapped);
         if (weapon == null) { return null; }
         Object data = weapon.getData();
         if (data instanceof RVP_WeaponData rvp) {
-            // 调用类型化武器类别，排除投放武器和无火药的设备。
-            RVP_EnumWeaponKind kind = rvp.getWeaponKind();
-            if (kind != RVP_EnumWeaponKind.MACHINEGUN && kind != RVP_EnumWeaponKind.MISSILE
-                    && kind != RVP_EnumWeaponKind.ROCKET) { return null; }
+            // 调用类型化武器类别，仅 rvp:machinegun 保留炮口光。
+            if (rvp.getWeaponKind() != RVP_EnumWeaponKind.MACHINEGUN) { return null; }
             // 调用代码中的统一炮口光参数，只用既有口径和武器类别计算，不读取 JSON 光源对象。
-            return RVP_LightParameters.muzzle(resolveCaliber(weapon, false),
-                    kind != RVP_EnumWeaponKind.MACHINEGUN);
+            return RVP_LightParameters.muzzle(resolveCaliber(weapon, false), false);
         }
         if (data instanceof VehicleCannonWeaponData) {
             // 调用同一口径映射，兼容本体未迁移火炮。

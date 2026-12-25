@@ -7,9 +7,9 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.client.nuclear.RVP_NuclearShockwaveRenderer;
+import org.ywzj.rvp.client.particle.RVP_NuclearExplosionParticle;
 import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionEventData;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
-import org.ywzj.vehicle.client.particle.NuclearExplosionParticle;
 import org.ywzj.vehicle.particle.SmokeCloudOption;
 
 import java.util.Optional;
@@ -23,10 +23,10 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
     /** 本体进入核爆视觉时的参考半径，单位格。 */
     private static final float REFERENCE_RADIUS = 32.0F;
     /** 蘑菇云尺寸达到上限的爆炸半径，单位格。 */
-    private static final float MAX_SCALED_RADIUS = 160.0F;
+    private static final float MAX_SCALED_RADIUS = 200.0F;
     /** RVP 烟柱和云盖在本体默认尺寸上的视觉放大倍率。 */
     private static final float CLOUD_SIZE_MULTIPLIER = 1.4F;
-    /** 临时开关：改用本体 1.0.0 的 NuclearExplosionParticle；旧的烟云复制实现保留供对比回退。 */
+    /** 临时开关：改用本体 1.0.0 NuclearExplosionParticle 的 RVP 三倍时长版本；旧的烟云复制实现保留供对比回退。 */
     static final boolean USE_BASE_NUCLEAR_PARTICLE = true;
 
     /** 粒子和声音所属的客户端世界。 */
@@ -85,7 +85,7 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
         }
         if (USE_BASE_NUCLEAR_PARTICLE) {
             Vec3 pos = event.position();
-            Minecraft.getInstance().particleEngine.add(new NuclearExplosionParticle(
+            Minecraft.getInstance().particleEngine.add(new RVP_NuclearExplosionParticle(
                     level, pos.x, pos.y, pos.z, event.baseExplosionRadius()));
         }
         return Optional.of(new RVP_NuclearExplosionEffect(level, event));

@@ -60,17 +60,10 @@ public class RVP_VehicleSpawnHandler {
         }
 
         // 1. 载具库存插入一组创造模式弹药（供后续换弹使用）
-        vehicle.getCapability(ForgeCapabilities.ITEM_HANDLER)
-                .filter(cap -> cap.getSlots() > 0)
-                .ifPresent(cap -> {
-                    ItemStack creativeAmmo = new ItemStack(AllItems.AMMO_CREATIVE.get(), 64);
-                    for (int i = 0; i < cap.getSlots(); i++) {
-                        if (cap.getStackInSlot(i).isEmpty()) {
-                            cap.insertItem(i, creativeAmmo.copy(), false);
-                            return;
-                        }
-                    }
-                });
+        // 本体 1.0.0 的 ContainerCraft 改为在 initData/onAddedToWorld 时才按 containerSize 初始化槽位；
+        // EntityJoinLevelEvent 早于 initData，此时 getContainerSize()==0、ITEM_HANDLER 为空，
+        // 先尝试一次，未插入时在下方延迟回调中补做。
+        boolean creativeAmmoInserted = insertCreativeAmmo(vehicle);
 
         // 2. 瞬间补满所有武器的所有弹药（仅生成时刻的一次性操作）
         refillAllWeapons(vehicle);
@@ -81,10 +74,31 @@ public class RVP_VehicleSpawnHandler {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             serverLevel.getServer().execute(() -> {
                 if (vehicle.isAlive() && vehicle.level() == serverLevel) {
+                    if (!creativeAmmoInserted) {
+                        insertCreativeAmmo(vehicle);
+                    }
                     refillAllWeapons(vehicle);
                 }
             });
         }
+    }
+
+    /** 往载具容器第一个空格插入创造弹药；容器尚未初始化或已满时返回 false 供延迟回调重试。 */
+    private static boolean insertCreativeAmmo(AbstractVehicle vehicle) {
+        boolean[] inserted = {false};
+        vehicle.getCapability(ForgeCapabilities.ITEM_HANDLER)
+                .filter(cap -> cap.getSlots() > 0)
+                .ifPresent(cap -> {
+                    ItemStack creativeAmmo = new ItemStack(AllItems.AMMO_CREATIVE.get(), 64);
+                    for (int i = 0; i < cap.getSlots(); i++) {
+                        if (cap.getStackInSlot(i).isEmpty()) {
+                            cap.insertItem(i, creativeAmmo.copy(), false);
+                            inserted[0] = true;
+                            return;
+                        }
+                    }
+                });
+        return inserted[0];
     }
 
     /** 只为明确请求迁移的配置更新存档耐久，维持原有剩余耐久比例。 */

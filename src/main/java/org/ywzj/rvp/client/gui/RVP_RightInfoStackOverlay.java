@@ -25,7 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 弹药栏上方自下往上依次显示过热、AHEAD 或定距空爆装订、剩余数据链数。
+ * 弹药栏上方自下往上依次显示过热、AHEAD 或定距空爆装订、剩余火力通道数量。
  *
  * <p><b>画风</b>：沿用本体 {@code VehicleHudLayout}（虚拟 480 高坐标系）与武器栏排版语言——
  * 右对齐到武器栏右边距 {@code MARGIN=18}、**正文字号与武器栏弹种行同为 1.0 缩放**、

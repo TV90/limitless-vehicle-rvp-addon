@@ -874,7 +874,7 @@ AHEAD 由引信自动编程：母弹飞行中按“预瞄点 − `ahead_burst_of
 | `explode` | 是否产生爆炸效果。 |
 | `damage` | 爆炸伤害。 |
 | `radius` | 爆炸半径（杀伤半径，同时决定客户端视觉档位）。 |
-| `rvp_nuclear_visual` | 布尔值，默认 `false`。设为 `true` 后，用本体风格蘑菇云和 HBM 折射冲击波作为主爆炸视觉，优先于 `hbm_effect_data`、`visual_effect_data` 和自动冲击波。蘑菇云按引信、水下覆盖后的杀伤半径缩放，160 格后尺寸封顶。实体伤害照常取 `damage` 等爆炸字段，方块按 `destroy_block`、`destroy_radius` 等字段走普通爆破。 |
+| `rvp_nuclear_visual` | 布尔值，默认 `false`。设为 `true` 后，用本体风格蘑菇云和 HBM 折射冲击波作为主爆炸视觉，优先于 `hbm_effect_data`、`visual_effect_data` 和自动冲击波。蘑菇云按引信、水下覆盖后的杀伤半径缩放（`12 + min(半径, 200) × 0.6`，200 格后尺寸封顶，总时长 72 秒且前 6 秒保持本体起爆节奏）。实体伤害照常取 `damage` 等爆炸字段，方块按 `destroy_block`、`destroy_radius` 等字段走普通爆破。 |
 | `proximity_fuze` / `proximity_radius` | 近炸回退开关和半径；`fuse_data.proximity_radius` 为正时优先，否则开关为真且此处半径为正时生效。 |
 | `proximity_radius_ammo_factor` | （`fuse_data.proximity_radius_ammo_factor`，2026-10-05）对**弹药目标**的近炸触发窗口倍率：载具 AABB 动辄数格半轴而弹药 AABB 仅 1/16 格，等效触发距离几乎就是 `proximity_radius` 本身，高速交汇拦截窗口太小；弹药目标触发即无条件强制引爆（无伤害结算），本倍率只放大拦截触发窗口、不影响伤害。 | `1.0` |
 | `damage_in_water` | 水下爆炸伤害（2026-10-06 鱼雷批）：水中结算时替换 `damage`，**不受水衰减**；`explosion_damage_factor` 在水下组同样生效。未写 = 复用 `damage`。 |

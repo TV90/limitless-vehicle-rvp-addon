@@ -102,6 +102,7 @@
     "GameRendererEodasMixin",
     "LevelRendererEodasMixin",
     "AbstractVehicleClientMixin",
+    "AbstractVehicleWeaponMuzzleLightMixin",
     "EntityContextEraStateMixin",
     "WarningReceiverSearchWarnMixin"
   ],
