@@ -18,12 +18,7 @@ import org.ywzj.vehicle.particle.SmokeCloudOption;
 /**
  * 烟雾弹实体（地面载具干扰物）。
  *
- * <p>出膛后先做短弹道飞行（初速 / 重力），{@code explodeTick}（默认 10 tick）后爆炸：
- * 置 {@code DATA_EXPLODED}、停止弹道、AABB 从 0 膨胀到目标半径，形成"禁视区"。
- * 实现 {@link SightObstruction}（空标记接口）：目标中心落入 AABB 内 → IR/AIR/光学制导脱锁进惯导；
- * 弹目射线穿过云团同样视为视线遮挡。
- * 双端安全：服务端控制弹道/爆炸/半径膨胀/上浮/存活；客户端按 {@link SynchedEntityData}
- * （存活 / 目标半径 / 爆炸时刻）计算当前半径渲染大灰云 + 粒子，不逐 tick 同步。</p>
+ * 服务端推进弹道，起爆后静止。普通视线和粒子使用视觉半径，导弹按同一进度展开独立干扰范围。
  */
 public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstruction {
 
@@ -36,8 +31,12 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
     private static final EntityDataAccessor<Boolean> DATA_EXPLODED =
             SynchedEntityData.defineId(RVP_SmokeEntity.class, EntityDataSerializers.BOOLEAN);
 
-    /** 膨胀时长上限（tick）：爆炸后云团在 min(40, (lifetime-explode)/2) tick 内从 0 膨胀到目标半径。 */
-    private static final int GROW_TICKS_CAP = 40;
+    /** 双端共用的展开时间，单位 tick。 */
+    private static final EntityDataAccessor<Integer> DATA_GROW_TICK =
+            SynchedEntityData.defineId(RVP_SmokeEntity.class, EntityDataSerializers.INT);
+    /** 导弹干扰半径，单位格，供服务端制导与客户端电视导弹选点使用。 */
+    private static final EntityDataAccessor<Float> DATA_INTERFERENCE_RADIUS =
+            SynchedEntityData.defineId(RVP_SmokeEntity.class, EntityDataSerializers.FLOAT);
 
     /** 爆炸生成的完整烟幕复用已有同步字段，-1 表示无需弹道飞行和膨胀。 */
     private static final int INSTANT_CLOUD = -1;
@@ -56,7 +55,10 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
 
     /** 服务端生成后初始化（存活 / 目标半径 / 爆炸时刻 / 运动参数）。 */
     public void initSmoke(RVP_CountermeasureSmokeData data) {
+        // 读取载具弹道与两层烟幕参数，客户端只同步展开所需的数据。
         this.gravity = data.getGravity();
+        entityData.set(DATA_GROW_TICK, data.getGrowTick());
+        entityData.set(DATA_INTERFERENCE_RADIUS, data.getInterferenceRadius());
         this.entityData.set(DATA_LIFETIME, data.getLifetimeTick());
         this.entityData.set(DATA_RADIUS, data.getRadius());
         this.entityData.set(DATA_EXPLODE_TICK, data.getExplodeTick());
@@ -69,6 +71,7 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
         RVP_SmokeEntity cloud = new RVP_SmokeEntity(RVP_Entities.RVP_SMOKE.get(), level);
         cloud.entityData.set(DATA_LIFETIME, lifetimeTick);
         cloud.entityData.set(DATA_RADIUS, size * 0.5F);
+        cloud.entityData.set(DATA_INTERFERENCE_RADIUS, size * 0.5F);
         cloud.entityData.set(DATA_EXPLODE_TICK, INSTANT_CLOUD);
         cloud.entityData.set(DATA_EXPLODED, true);
         cloud.setPos(center);
@@ -101,17 +104,26 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
      * 客户端用同一公式（基于 tickCount 与 DATA_EXPLODE_TICK），无需逐 tick 同步当前半径。
      */
     public float getCurrentRadius() {
-        if (!isExploded()) {
-            return 0.0F;
-        }
-        if (entityData.get(DATA_EXPLODE_TICK) == INSTANT_CLOUD) {
-            return getTargetRadius();
-        }
-        int explode = getExplodeTick();
-        int age = Math.max(0, tickCount - explode);
-        int lifetime = Math.max(1, getLifetimeTick());
-        int growTicks = Math.max(1, Math.min(GROW_TICKS_CAP, Math.max(1, lifetime - explode) / 2));
-        return Math.min(getTargetRadius(), (float) age / growTicks * getTargetRadius());
+        // 用统一进度缩放视觉半径。
+        return getTargetRadius() * growth();
+    }
+
+    /** 导弹遮挡独立于渲染、普通光学和 AI 停车范围。 */
+    public float getCurrentInterferenceRadius() {
+        // 两层使用同一次起爆计时。
+        return entityData.get(DATA_INTERFERENCE_RADIUS) * growth();
+    }
+
+    public AABB getInterferenceBounds() {
+        // 按当前干扰半径构造导弹检测盒，保留实体原有视觉包围盒。
+        return new AABB(position(), position()).inflate(getCurrentInterferenceRadius());
+    }
+
+    private float growth() {
+        // 爆点烟幕创建即全展开，载具烟雾弹从起爆刻开始线性增长。
+        if (!isExploded()) return 0;
+        if (entityData.get(DATA_EXPLODE_TICK) == INSTANT_CLOUD) return 1;
+        return Math.min(1, Math.max(0, tickCount - getExplodeTick()) / (float) entityData.get(DATA_GROW_TICK));
     }
 
     @Override
@@ -207,6 +219,8 @@ public class RVP_SmokeEntity extends Entity implements RVP_Decoy, SightObstructi
 
     @Override
     protected void defineSynchedData() {
+        entityData.define(DATA_GROW_TICK, 40);
+        entityData.define(DATA_INTERFERENCE_RADIUS, 10.0F);
         entityData.define(DATA_LIFETIME, 200);
         entityData.define(DATA_RADIUS, 10.0F);
         entityData.define(DATA_EXPLODE_TICK, 10);

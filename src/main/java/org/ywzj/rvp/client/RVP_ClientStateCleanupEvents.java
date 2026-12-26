@@ -54,6 +54,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        // 地点和延迟减速板输入只属于原客户端世界。
+        org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.clear();
         // 每次换世界或退出释放本车驾驶凭证和回环端口。
         org.ywzj.rvp.client.drive.RVP_DriveClient.clear();
         // 电视导弹会话与右键保护均绑定客户端世界，卸载时一起释放。
@@ -66,6 +68,9 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_CustomMountRenderLogic.clearPredictedAmmo();
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。
         RVP_ClientEvents.clearRadarSnapshots();
+        // 母车地图资格绑定本世界的子机实体编号。
+        org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient.clear();
+        org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient.clear();
         org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.clear();
         // APS 总开关镜像按实体 ID 记录，换世界/断线后不能遗留到下一局。
         org.ywzj.rvp.client.state.RVP_ClientApsPowerState.clear();

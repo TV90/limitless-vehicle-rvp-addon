@@ -369,8 +369,7 @@ public final class RVP_DriveServer {
             if (RVP_DriveLink.ENABLED && !RVP_DriveLink.sharedEgress()) sendProgress();
             // 驾驶回执始终先于可丢弃的观察快照。
             if (RVP_DriveLink.ENABLED) {
-                boolean observe = Boolean.getBoolean("rvp.observerUdp")
-                        && Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true"));
+                boolean observe = RVP_DriveLink.observerEnabled();
                 for (var player : event.getServer().getPlayerList().getPlayers())
                     RVP_DriveLink.observe(player, observe);
             }

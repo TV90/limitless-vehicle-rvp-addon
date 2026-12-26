@@ -102,6 +102,16 @@ public final class RVP_HitlRemoteViewService {
         return session != null && session.missile == missile && valid(session);
     }
 
+    /** 遥控窗口与身体共用原版配对集合。只对窗口内的目标复核身体水平跟踪范围。 */
+    public static boolean isRemoteOnly(ServerPlayer player, Entity entity) {
+        State state = STATES.get(player.server);
+        Session session = state == null ? null : state.sessions.get(player.getUUID());
+        if (session == null || session.level != entity.level() || !session.entities.contains(entity.getId())) return false;
+        double range = org.ywzj.rvp.server.remotevisibility.RVP_EntityTrackingRange.resolve(player, entity);
+        double dx = player.getX() - entity.getX(), dz = player.getZ() - entity.getZ();
+        return dx * dx + dz * dz > range * range;
+    }
+
     /** 原版 updatePlayer 的最小入口：仅额外授权的真实实体使用原版配对集合。 */
     public static boolean keepPaired(ServerPlayer player, Entity entity, ServerEntity tracker,
                                      Set<ServerPlayerConnection> seenBy) {

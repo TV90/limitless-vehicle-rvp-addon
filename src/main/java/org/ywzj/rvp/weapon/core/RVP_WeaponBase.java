@@ -620,6 +620,22 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
     }
 
     @Override
+    public boolean canReload() {
+        // 先保留本体的乘员和自动站判定，仅为空座的遥控母车补足操作者资格。
+        if (super.canReload()) return true;
+        var parent = getVehicle();
+        if (parent.level().isClientSide() || isReloading()) return false;
+        var lock = org.ywzj.rvp.uav.RVP_DeployableUavService.getSeatLock(parent);
+        if (lock == null) return false;
+        // 从双向关联取真实驾驶员，子发射站按所属操作站核对座位，库存和计时仍由本体处理。
+        var child = org.ywzj.rvp.uav.RVP_DeployableUavService.getLinkedChild(parent).orElse(null);
+        return child != null && child.getDriver() instanceof net.minecraft.server.level.ServerPlayer pilot
+                && org.ywzj.rvp.uav.RVP_DeployableUavService.activeParent(pilot) == parent
+                && parent.seats.get(lock.seatIndex()).partUnit == getWeaponUnit().getRootParentWeaponUnit()
+                && hasStorageAmmo();
+    }
+
+    @Override
     public void tick() {
         // [B2] 替代被删 WeaponUnitSetWeaponMixin / WeaponUnitSwitchWeaponMixin /
         // WeaponUnitFollowParentRotationMixin：武器 tick 在本体 super.tick()（含 updateRot）之后执行

@@ -360,7 +360,7 @@ public final class RVP_BallisticTrajectoryMath {
         double speed = velocity.length();
         // 调用共同半径与响应估计，低动压、高速状态提前开始末段修正。
         double turnRadius = resolveTurnRadius(speed, limits);
-        double responseDistance = speed * resolvePresetResponseTicks(speed, limits);
+        double responseDistance = speed * resolveSteeringResponseTicks(speed, limits);
         Vec3 launch = preset.launchPosition();
         if (launch != null && limits != null && limits.attackAngleEnabled() && velocity.y > 0.0) {
             // 短射程垂发不能因“水平已很近”立刻向地面压头；先留出完成转向的高度。
@@ -376,8 +376,16 @@ public final class RVP_BallisticTrajectoryMath {
         return launch != null && remaining.dot(target.subtract(launch).multiply(1, 0, 1)) <= 0.0;
     }
 
+    /** 本刻前视距离（格）。由共用气动模型给出响应路程和当前可用过载对应的转弯半径。 */
+    public static double resolveLoftLookAhead(double speed, RVP_AeroSteeringLimits limits) {
+        // 沿用 PRESET 的机头响应估计和动压折算，不读取世界或改变弹体姿态。
+        double response = resolveSteeringResponseTicks(speed, limits);
+        double radius = resolveTurnRadius(speed, limits);
+        return speed * response + radius;
+    }
+
     /** 攻角模式预留机头响应时间；仅惯量启用时额外计入动压响应和惯量松弛时间。 */
-    public static double resolvePresetResponseTicks(double speed, RVP_AeroSteeringLimits limits) {
+    public static double resolveSteeringResponseTicks(double speed, RVP_AeroSteeringLimits limits) {
         if (limits == null || !limits.attackAngleEnabled()) return 0.0;
         if (!RVP_AttackAngleModel.INERTIA_ENABLED) {
             // 调用当前机头比例响应，停用惯量后不再为惯量或动压姿态滞后增加提前量。
@@ -410,13 +418,12 @@ public final class RVP_BallisticTrajectoryMath {
         double progress = Mth.clamp(
                 1.0 - horizontalDistance / totalHorizontalDistance, 0.0, 1.0);
         // 虚拟端与实体端使用同一条“目标高度弦线 + 中段抬升”曲线，避免交接时顶点高度不一致。
-        double responseDistance = velocity.length() * resolvePresetResponseTicks(velocity.length(), limits);
+        double responseDistance = velocity.length() * resolveSteeringResponseTicks(velocity.length(), limits);
         double turnRadius = limits == null ? 0.0 : resolveTurnRadius(velocity.length(), limits);
         // 攻角模式下短射程也给转弯留出高度；仍不超过 JSON 设定的顶点抬升上限。
         double clearance = limits != null && limits.attackAngleEnabled() ? turnRadius * 2.0 + responseDistance : 0.0;
         double apogee = Math.min(preset.cruiseAltitude(), Math.max(totalHorizontalDistance * 0.50, clearance));
-        double lookAhead = Math.min(Math.max(preset.maxAscentLead(),
-                velocity.length() * resolvePresetResponseTicks(velocity.length(), limits)), horizontalDistance * 0.3);
+        double lookAhead = Math.min(Math.max(preset.maxAscentLead(), responseDistance), horizontalDistance * 0.3);
         // 前视点的水平坐标已经向目标推进，垂直坐标也必须采样同一个前视进度；
         // 不能继续使用当前位置 progress，否则冷发射结束后会追到同高度的水平点。
         PresetLookAhead lookAheadPlan = resolvePresetHeightLookAhead(

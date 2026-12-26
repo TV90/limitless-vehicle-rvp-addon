@@ -28,8 +28,8 @@ public final class RVP_BoneCumulativeDamageTable {
     /** 引擎重创通知武装：UUID → 骨名（武装中 = 可报"重创发动机"；累计清零解除）。 */
     private static final Set<String> DAMAGED_NOTIFIED = ConcurrentHashMap.newKeySet();
 
-    /** 同 tick 同骨防双计入账记录（vehicleId|bone → 上次入账的 gameTime；§41.6）。 */
-    private static final Map<String, Long> LAST_CREDIT_TICK = new HashMap<>();
+    /** 同 tick 同骨防双计入账记录（vehicleId → bone → 上次入账的 gameTime；§41.6）。 */
+    private static final Map<UUID, Map<String, Long>> LAST_CREDIT_TICK = new HashMap<>();
 
     private RVP_BoneCumulativeDamageTable() {
     }
@@ -53,12 +53,12 @@ public final class RVP_BoneCumulativeDamageTable {
      * @param gameTime 当前游戏 tick（vehicle.level().getGameTime()，同 tick 同值）
      */
     public static float accumulate(UUID vehicleId, String boneName, float damage, long gameTime) {
-        String dedupeKey = vehicleId + "|" + boneName;
-        Long lastTick = LAST_CREDIT_TICK.get(dedupeKey);
+        var ticks = LAST_CREDIT_TICK.computeIfAbsent(vehicleId, ignored -> new HashMap<>());
+        Long lastTick = ticks.get(boneName);
         if (lastTick != null && lastTick == gameTime) {
             return getAccumulated(vehicleId, boneName);
         }
-        LAST_CREDIT_TICK.put(dedupeKey, gameTime);
+        ticks.put(boneName, gameTime);
         return accumulate(vehicleId, boneName, damage);
     }
 
@@ -90,6 +90,7 @@ public final class RVP_BoneCumulativeDamageTable {
     /** 清空某载具全部累计（载具离开世界时调用；失效状态在失效表中持久化，不受影响）。 */
     public static void clearVehicle(UUID vehicleId) {
         ACCUMULATED.remove(vehicleId);
+        LAST_CREDIT_TICK.remove(vehicleId);
         DAMAGED_NOTIFIED.removeIf(key -> key.startsWith(vehicleId.toString()));
     }
 

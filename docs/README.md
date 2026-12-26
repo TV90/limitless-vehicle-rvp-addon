@@ -8,6 +8,9 @@
 | --- | --- | --- |
 | 修改文档、归档或切换引用 | [文档治理](规范/文档治理.md) | 文档职责、状态区分、迁移与检查方式 |
 | 添加或运行自动测试 | [RVP 测试分层规范](规范/测试分层.md) | L1 JUnit、L2 Forge GameTest 的适用范围、运行命令与通过条件 |
+| 母子载具远程火控与占点 | [无人机指示母车射击计划](plan/2026-12-26/无人机指示母车射击计划.md) | 已接入母车装填、BFMC 占点和 K 键炮兵地图，真人联机待验证 |
+| 分体防空雷达车遥控发射 | [分阶段实施计划](plan/2026-12-26/分体防空雷达车遥控母车发射计划.md) | 已接入 K 键战术地图与普通按键，沿用母车切弹权限，定向自动测试通过，真人联机待验 |
+| 飞行器个人地点标记 | [分阶段实施计划](plan/2026-12-27/飞行器个人地点标记计划.md) | 已实施，Ctrl+F 或 K 键地图右键标记与取消，个人点跟随焦点，吊舱隐藏个人框。多人及换局待实测 |
 | 接入或维护载具包资产 | [资产仓库与 Windows Junction 指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md) | 私有资产仓库权限、LFS、旧目录归档、目录联接与双仓库提交 |
 | 新增或修改配置字段 | [数据字段说明规范](规范/数据字段说明规范.md)、[参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 核对实际键名、单位、有效默认值、生效条件和调用方 |
 | 新增武器、改弹道或制导 | [火炮导弹火箭数据模型](<RVP武器数据模型/RVP 火炮导弹火箭武器数据模型文档.md>)、[武器类型注册](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java) | 当前注册 8 个公开类型；旧类型和旧键不作为新配置入口 |
@@ -16,7 +19,7 @@
 | 修改载具、挂架、骨骼模块或显示 | [参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 原有各节仍为字段查询入口；具体条款需与生产读取方一起核对 |
 | 修改履带或悬挂配置 | [强制前置文档及 §6 自检](现状/载具与部件/履带悬挂左右映射及自检.md) | 必须完整阅读并执行自检；编号不能替代逐车几何配对 |
 | 配置与验证驾驶网络 | [登录通路和自车身份](现状/开发与验证/调试与验证.md#登录通路和自车身份)、[连续驾驶输入与单次动作](现状/开发与验证/调试与验证.md#连续驾驶输入与单次动作)、[自车运动接管与回退](现状/开发与验证/调试与验证.md#自车运动接管与回退)、[驾驶通道试验](现状/开发与验证/调试与验证.md#驾驶通道试验) | 默认沿用本体输入。阶段 3C 支持自车驾驶输入与运动下行分方向选择 UDP |
-| 规划载具双向 UDP 同步 | [全战场架构与首期驾驶验证](plan/2026-12-19/RVP全战场载具UDP同步架构与首期驾驶验证方案.md)、[完整需求与实施方案](plan/2026-12-13/RVP载具双向UDP同步需求与实施方案.md) | 已接入登录通路、驾驶授权及自车双向 UDP。按接收者削减 TCP 重复量及多人扩展待实施 |
+| 载具双向 UDP 与多车观察 | [登录与驾驶授权](现状/开发与验证/调试与验证.md#登录通路和自车身份)、[只读观察](现状/开发与验证/调试与验证.md#乘员与近距车辆观察) | 查询自车接管、可靠回退、观察数量和实际跟踪范围。远距视觉代理保留可靠同步 |
 | 开发载具网络优化 | [载具网络优化实机验证与开发建议](实施记录/2026-12-19/RVP载具网络优化实机验证与开发建议.md)、[悬挂增量同步](现状/载具与部件/履带悬挂左右映射及自检.md#7-悬挂行程增量同步)、[瞄准角同步](现状/配置/配置字段与现行Schema.md#武器站瞄准角同步) | 查共享出口、5 Hz 保障、TCP 尖峰、部件同步成本、阶段 1B 和 1D 配置与验证 |
 | 修改 Gunner、飞控、渲染或声音 | [专题入口与核对范围](#专题入口与核对范围) | 按当前代码、权威包和明确验证边界阅读 |
 | 仿真、回放或添加测试场景 | [Three.js 工作台](../tools/three-test-workbench/README.md)、[弹体插件](../tools/three-test-workbench/plugins/projectile/README.md)、[用例生成器](../tools/three-test-workbench/plugins/projectile-scenario/README.md) | 仿真与回放的环境边界按工具说明，不代替实机锁定、伤害或画面验收 |
@@ -64,6 +67,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
+| AIM-260 工坊数值 | 工坊显示与实际弹体参数及统计口径一致 | 2026-12-26 全量 L1 中[工坊测试](../src/test/java/org/ywzj/rvp/client/screen/RVP_WorkshopDamageAuditTest.java#L284)的事实栏组合断言失败，待对照当前资产、显示值及预期值。 |
 | APS 存档 GameTest | 跨重载应保留补给进度和开关状态 | 2026-12-16 [补给测试](../src/gameTest/java/org/ywzj/rvp/gametest/RVP_ApsSupplyGameTests.java)按四项比较，[运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)另写入第五项开关值，导致断言失败。待核对测试预期及开关状态的跨重载覆盖。 |
 | APS 共享参数选择 | [运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)注释约定按骨块声明顺序取首个可用模块 | [设备解析](../src/main/java/org/ywzj/rvp/weapon/damage/RVP_VehicleHitboxFactorManager.java)的 `resolveApsDevices` 返回 `HashMap`，不能保证声明顺序。当前各车内部的容量、补弹和冷却值一致，待用异值配置核对选择顺序和模块失效后的切换 |
 | 反制设备存档与恢复 | [APS](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsStateSavedData.java)、[干扰物](../src/main/java/org/ywzj/rvp/countermeasure/server/RVP_CountermeasureStateSavedData.java)、[主动 ECM](../src/main/java/org/ywzj/rvp/ecm/RVP_EcmActiveStateSavedData.java)和 [DIRCM](../src/main/java/org/ywzj/rvp/vehicle/RVP_DircmStateSavedData.java)类说明约定主世界存档，DIRCM 加入回调注释约定保留充能 | 四处均使用传入维度的 `level.getDataStorage()`。[DIRCM 运行时](../src/main/java/org/ywzj/rvp/dircm/RVP_DircmRuntimeManager.java)离开时写入充能，加入时未见将读出的剩余值赋回通道。待核对同维重进、跨维迁移及 BFMC 对局维度回收后的实际状态 |

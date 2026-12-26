@@ -252,21 +252,31 @@ public final class RVP_CountermeasureRuntimeManager {
     private static void spawnRound(AbstractVehicle vehicle, RVP_CountermeasureSystemData system,
                                    int fireCount, RVP_EnumCountermeasureType type,
                                    java.util.List<String> activeLauncherParts) {
-        List<String> launcherParts = activeLauncherParts;
-        if (launcherParts == null || launcherParts.isEmpty()) {
-            return;
+        // 先解析实际炮口，按其在炮塔右向轴上的投影排列，炮塔转向后也从左往右布烟。
+        boolean smoke = type == RVP_EnumCountermeasureType.SMOKE;
+        Vec3 forward = smoke ? resolveSmokeLaunchDir(vehicle) : Vec3.ZERO;
+        List<WeaponUnit> launchers = new java.util.ArrayList<>();
+        for (String id : activeLauncherParts) {
+            WeaponUnit launcher = resolveLauncher(vehicle, id);
+            if (launcher != null) launchers.add(launcher);
+        }
+        if (launchers.isEmpty()) return;
+        if (smoke) {
+            Vec3 right = new Vec3(-forward.z, 0, forward.x);
+            launchers.sort(java.util.Comparator.comparingDouble(unit -> currentBoltPosition(unit).dot(right)));
         }
         Vec3 vehicleVelocity = vehicle.getDeltaMovement();
         Vec3 soundPos = null;
         for (int i = 0; i < fireCount; i++) {
-            WeaponUnit launcher = resolveLauncher(vehicle, launcherParts.get(i % launcherParts.size()));
-            if (launcher == null) {
-                continue;
-            }
+            // 扇形按连续角度分配给左右炮口，单侧损坏时由剩余炮口覆盖整扇面。
+            int slot = smoke ? i * launchers.size() / fireCount : i % launchers.size();
+            WeaponUnit launcher = launchers.get(slot);
             if (soundPos == null) {
                 soundPos = currentBoltPosition(launcher);
             }
-            spawnOne(vehicle, launcher, system, type, vehicleVelocity);
+            // 烟雾使用炮塔扇形方向，热焰弹和箔条继续叠加载具速度。
+            Vec3 motion = smoke ? system.getSmokeData().launchDirection(forward, i, fireCount) : vehicleVelocity;
+            spawnOne(vehicle, launcher, system, type, motion);
             // 每轮只在第一个发射装置上广播一次动画，避免刷包
             if (i == 0) {
                 broadcastFireAnimation(vehicle, launcher);
@@ -305,23 +315,21 @@ public final class RVP_CountermeasureRuntimeManager {
 
     private static void spawnOne(AbstractVehicle vehicle, WeaponUnit launcher,
                                  RVP_CountermeasureSystemData system,
-                                 RVP_EnumCountermeasureType type, Vec3 vehicleVelocity) {
+                                 RVP_EnumCountermeasureType type, Vec3 motion) {
         Vec3 spawnPos = currentBoltPosition(launcher);
         // 烟雾：生成烟雾弹实体，沿发射装置指向（含仰角）以 speed 初速弹道发射，explodeTick 后爆炸成云
         if (type == RVP_EnumCountermeasureType.SMOKE) {
             RVP_SmokeEntity smokeEntity = new RVP_SmokeEntity(RVP_Entities.RVP_SMOKE.get(), vehicle.level());
             smokeEntity.initSmoke(system.getSmokeData());
             smokeEntity.setPos(spawnPos);
-            // 出膛方向：跟随【炮塔】朝向（水平）+ 上仰。烟雾骨是顶层骨（父=车体根），
-            // worldVec() 不含炮塔 yaw；改取 turret 部件（本体主武器）的水平朝向，炮塔转动时烟雾跟随。
-            Vec3 dir = resolveSmokeLaunchDir(vehicle);
-            smokeEntity.setDeltaMovement(dir.scale(system.getSmokeData().getSpeed()));
+            // 对本发扇形方向应用配置初速。
+            smokeEntity.setDeltaMovement(motion.scale(system.getSmokeData().getSpeed()));
             vehicle.level().addFreshEntity(smokeEntity);
             // 烟雾出膛日志（开关：/rvpdebug flags cm）
             if (RVP_DebugFlags.CM.isEnabled()) {
                 LOGGER.info("[RVP-CM] 烟雾出膛 launcher={} bolts={} 位置={} 方向={} 车位置={}",
                         launcher.getId(), launcher.getBolts().size(), spawnPos,
-                        new java.text.DecimalFormat("#.##").format(dir.y), vehicle.position());
+                        new java.text.DecimalFormat("#.##").format(motion.y), vehicle.position());
             }
             return;
         }
@@ -343,7 +351,7 @@ public final class RVP_CountermeasureRuntimeManager {
         // 在生成包发送前写入抛撒来源，用于两端友方诱饵过滤。
         decoyEntity.setSourceVehicle(vehicle);
         decoyEntity.setPos(spawnPos.add(spreadOffset));
-        decoyEntity.setDeltaMovement(dir.scale(decoy.getSpeed()).add(vehicleVelocity));
+        decoyEntity.setDeltaMovement(dir.scale(decoy.getSpeed()).add(motion));
         vehicle.level().addFreshEntity(decoyEntity);
     }
 
@@ -473,7 +481,7 @@ public final class RVP_CountermeasureRuntimeManager {
     }
 
     /**
-     * 烟雾弹出膛方向：跟随炮塔水平朝向 + 上仰。
+     * 烟雾弹扇形中心线取炮塔水平朝向。
      * 烟雾发射骨是顶层骨（父组=车体根），{@code worldVec()} 不含炮塔 yaw；
      * 取本体主炮塔部件（{@code turret}）的 {@code worldVec()} 水平分量作为炮塔朝向，
      * 炮塔转动时烟雾随炮塔转向。取不到炮塔时退回车体朝向。
@@ -495,8 +503,7 @@ public final class RVP_CountermeasureRuntimeManager {
             Vec3 h = new Vec3(look.x, 0, look.z);
             horizontal = h.lengthSqr() > 1.0E-6 ? h.normalize() : new Vec3(0, 0, 1);
         }
-        // 上仰 ~20°（发射筒上仰，避免平射被重力拉进地底）
-        return new Vec3(horizontal.x, 0.35F, horizontal.z).normalize();
+        return horizontal;
     }
 
     private static VehicleCountermeasureState getOrCreate(UUID vehicleId) {

@@ -1590,9 +1590,9 @@ velocity = worldDown × cos(theta) × launch_speed
 | `ppn_lead_feedforward_ticks` | 有效实体寻的由 PIP 接管至 PPN 的持续时间（飞行 Tick）。IR/SARH 从首次有效寻的计时，ARH/AIR 从实际自主捕获后的首次有效寻的计时。PIP 权重从 1 平滑降至 0，普通高抛弹在捕获后的同一窗口内收回 PIP 辅助瞄点的高度。窗口结束后持续 PPN。`0` 表示立即接管。 | `float` | `10` |
 | `max_lateral_accel` | 最大横向加速度的配置占位，默认 `0`。当前仅进入活动制导配置，运动链未读取该值。 | `float` | `0` |
 | `top_attack_height` | 攻顶最大高度；`null` 为不启用，可填负数（如潜射武器）。 | `Float` | `null` |
-| `loft_height_above_target` | 空空高抛（loft）高度 = **目标高度 + 本值**（格）；`> 0` 启用，默认 `0` 禁用。瞄准点垂直塑形叠加在现有比例引导（预测拦截）之上：远距满偏置爬向目标上方并跟随目标升降（动对动），水平距离进入退坡区间后按 smoothstep 平滑归零、末端原生比例引导无缝接管。与 `top_attack_height` 互斥建议同时只配一个，同配时 loft 优先（恢复预测拦截可用性）。ARH/AIR 截获后（自主导引头接管）不施加。适用所有制导类型（SARH/ARH/AIR/GPS/IR），现役弹未配零变化。 | `float` | `0` |
-| `loft_end_distance` | loft 退坡完成水平距离（格）：弹与目标水平距离低于本值后偏置归零、纯原生比例引导，默认 `0`。 | `float` | `0` |
-| `loft_blend_distance` | loft 退坡区间长度（格）：水平距离在 `[loft_end_distance, +本值]` 区间内按 smoothstep 过渡，默认 `0`（出区间立即归零）。推荐与 end_distance 组合如 300/400。 | `float` | `0` |
+| `loft_height_above_target` | 普通高抛相对于实时目标的辅助高度（格），正值启用，同配时优先于 `top_attack_height`。ARH/AIR 自主捕获后只在接管窗口内保留渐退的辅助高度。 | `float` | `0` |
+| `loft_end_distance` | 普通高抛退出水平距离（格），到达或小于该值时偏移归零，负值按 0。 | `float` | `0` |
+| `loft_blend_distance` | 普通高抛基础回落区间（格）。正值时允许根据当前速度和气动能力提前开始回落，区间最长为基础值的两倍。关闭气动沿用基础区间，零或负值时距离权重直接切换。启用气动时另受退出前可用时间、机头响应、转弯半径和弹目高差限制。详见[普通高抛](../现状/弹体与制导/实体寻的PPN与高抛衔接.md#一般高抛)。 | `float` | `0` |
 | `loft_overhead_min_launch_distance` | IR 高抛的最小发射水平距离（格），`>0` 且配置高抛高度时启用：达到距离门的发射先接近目标上方，再进入俯冲。负数或非有限值按 `0`。 | `float` | `0`（关闭该分支） |
 | `loft_dive_turning_factor` | 上述 IR 高抛俯冲段的转向插值强度，无单位，读取钳制 `[0,1]`；`0` 时沿用弹体原转向强度。 | `float` | `0` |
 | `anti_ship_seeker` | 反舰导引头（2026-10-05）：`true` 时该弹只能攻击 **RCS 综合值 ≥500**（`SCAN_SEA_RCS_THRESHOLD`，与 scan_sea 海面搜索同门限）的大型目标（舰船）。五重收口：①客户端发射终检拒射（锁定目标不足/无锁定，提示 `ui.rvp.target_rcs_below_sea_threshold`）；②服务端 dispatchShots 权威终检（防改包客户端，不耗弹）；③ARH/AIR 指定目标截获拒绝（雷达/RF 硬锁指定的不达标目标不会被导引头自动套上）；④主动段开机自由扫描只寻的达标载具；⑤SARH 照射目标不达标转惯性直飞。适用 ARH/AIR/SARH 等主段型（TERMINAL 段暂不消费）；非载具目标一律视为不满足。 | `boolean` | `false` |

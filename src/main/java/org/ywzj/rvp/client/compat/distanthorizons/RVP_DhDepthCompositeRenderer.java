@@ -118,6 +118,14 @@ public final class RVP_DhDepthCompositeRenderer {
                     + dhParameters.nearPlane() + ", reportedFar=" + dhParameters.farPlane());
         }
 
+        // 两层都必须先通过投影校验，避免远距层已写回后才发现保护层无法合成并整帧重放。
+        RVP_DhTrackedVehicleFramePlan trackedPlan = plan.trackedPlan();
+        Optional<RVP_DhProjectionMath.ProjectionAnalysis> trackedAnalysis = trackedPlan == null
+                ? Optional.empty() : RVP_DhProjectionMath.analyzeFromProjection(trackedPlan.projection());
+        if (trackedPlan != null && trackedAnalysis.isEmpty()) {
+            return fail("TRACKED_PROJECTION_UNAVAILABLE", "tracked Minecraft projection validation failed");
+        }
+
         long started = System.nanoTime();
         // 调用通用性能范围，默认关闭时不申请显卡查询；所有提前返回和异常均自动封口。
         try (var performance = RVP_RenderPerformance.scope(RVP_RenderStage.DH_COMPOSITE)) {
@@ -168,15 +176,7 @@ public final class RVP_DhDepthCompositeRenderer {
                     remotePassedSamples = remoteSamples.passedSamples();
                 }
 
-                RVP_DhTrackedVehicleFramePlan trackedPlan = plan.trackedPlan();
                 if (trackedPlan != null) {
-                    // 调用投影数学工具，从当帧 Minecraft 投影恢复真实载具层的独立视深度参数。
-                    Optional<RVP_DhProjectionMath.ProjectionAnalysis> trackedAnalysis =
-                            RVP_DhProjectionMath.analyzeFromProjection(trackedPlan.projection());
-                    if (trackedAnalysis.isEmpty()) {
-                        return fail("TRACKED_PROJECTION_UNAVAILABLE",
-                                "tracked Minecraft projection validation failed");
-                    }
                     // 调用通用分层合成：刷新已含 remote 的 DH 深度后再合入真实载具。
                     LayerSampleCounts trackedSamples = compositeLayer(trackedAnalysis.get(), dhAnalysis.get(),
                             dhParameters.projection(),

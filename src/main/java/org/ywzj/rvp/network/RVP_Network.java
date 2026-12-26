@@ -71,7 +71,10 @@ public class RVP_Network {
     /** 协议 79 的正式驾驶通路在登录时交换临时公钥，允许离线服使用明文游戏连接。 */
     /** 协议 80 增加同车同刻的可靠悬挂合包。 */
     /** 协议 84：新增 S2CRadarOcclusion（本车各雷达当前被方块遮挡的目标名单）；旧客户端无法连新服。 */
-    private static final String PROTOCOL = "84";
+    /** 协议 85 允许每名接收者最多 16 个只读观察关系，原上限为 3。 */
+    /** 协议 86 增加母车炮兵地图请求与火控快照，双端同步更新。 */
+    /** 协议 87 增加雷达车操作和母车防空状态，双端同步更新。 */
+    private static final String PROTOCOL = "87";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))
@@ -685,6 +688,20 @@ public class RVP_Network {
                 .encoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::encode)
                 .decoder(org.ywzj.rvp.drive.RVP_ObserverMotion.Notice::decode)
                 .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.observation(c.get().getNetworkManager(), m)).add();
+        // 服务端验证遥控关系，客户端只接收自己的母车地图。
+        CHANNEL.messageBuilder(C2SRemoteArtillery.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(C2SRemoteArtillery::encode).decoder(C2SRemoteArtillery::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.artillery.RVP_RemoteArtillery.handle(c.get().getSender(), m)).add();
+        CHANNEL.messageBuilder(S2CRemoteArtillery.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CRemoteArtillery::encode).decoder(S2CRemoteArtillery::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.remoteArtillery(m)).add();
+        // 只传战斗槽和目标意图，服务端核对实际中继及发射权限。
+        CHANNEL.messageBuilder(C2SRemoteAirDefense.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(C2SRemoteAirDefense::encode).decoder(C2SRemoteAirDefense::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.radar.RVP_RemoteAirDefense.handle(c.get().getSender(), m)).add();
+        CHANNEL.messageBuilder(S2CRemoteAirDefense.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(S2CRemoteAirDefense::encode).decoder(S2CRemoteAirDefense::decode)
+                .consumerMainThread((m,c) -> org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.remoteAirDefense(m)).add();
     }
 
     private static byte[] readDriveBytes(net.minecraft.network.FriendlyByteBuf buffer, int length) {

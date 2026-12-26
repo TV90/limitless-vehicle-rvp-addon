@@ -47,7 +47,6 @@ import org.ywzj.vehicle.entity.vehicle.NoneVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
-import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -64,6 +63,12 @@ public final class RVP_ClientOpticalState {
     private static final ResourceLocation SNAPSHOT = new ResourceLocation(RVP_MOD.MOD_ID, "optical_lock_frame");
     // 两个独立的短按状态，避免新键歧义及二次触发旧退出键。
     private static final RVP_ViewKeyTap VIEW_TAP = new RVP_ViewKeyTap();
+    /** 仅在本次按下事件分发期间保留弹上输入，避免影响开火时的自动弹舱操作。 */
+    private static boolean viewPress;
+    /** 弹上重新指定与本体锁定命中同一次输入时，优先交给导弹。 */
+    private static boolean designatePress;
+    /** 本体在按键回调中直接翻转热像字段，同键切换视频时只保留事件前的值。 */
+    private static Boolean thermalBeforePress;
     private static final RVP_ViewKeyTap LEGACY_EXIT_TAP = new RVP_ViewKeyTap();
     private static List<RVP_OpticalTargeting.Contact> contacts = List.of();
     private static WeaponUnit tvUnit;
@@ -143,9 +148,30 @@ public final class RVP_ClientOpticalState {
         handleInput(InputConstants.getKey(event.getKey(), event.getScanCode()), event.getAction());
     }
 
+    public static boolean ownsWeaponBayPress() { return viewPress; }
+
+    public static boolean ownsFireControlPress() { return designatePress; }
+
+    /** 本体以 NORMAL 优先级处理按键。事件结束后立即释放拦截，不占用其他输入或后续刻。 */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void finishVehicleInput(InputEvent event) {
+        if (!(event instanceof InputEvent.Key || event instanceof InputEvent.MouseButton.Pre)) return;
+        if (thermalBeforePress != null) LocalVehiclePlayer.instance.thermalImaging = thermalBeforePress;
+        thermalBeforePress = null;
+        viewPress = designatePress = false;
+    }
+
     private static boolean handleInput(InputConstants.Key key, int action) {
         Minecraft mc = Minecraft.getInstance();
         boolean inVehicle = mc.screen == null && mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle;
+        // 检查玩家当前绑定，改成不同按键后本体的独立按键仍然可用。
+        if (inVehicle && action == GLFW.GLFW_PRESS && RVP_ClientHitlState.isActive()) {
+            designatePress = RVP_Keys.HITL_REDESIGNATE.isActiveAndMatches(key);
+            if (RVP_Keys.HITL_SWITCH_VIDEO_MODE.isActiveAndMatches(key)
+                    && AllKeys.TOGGLE_THERMAL_IMAGING.getKey().equals(key)) {
+                thermalBeforePress = LocalVehiclePlayer.instance.thermalImaging;
+            }
+        }
         if (inVehicle && action == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.isActiveAndMatches(key)
                 && RVP_ClientAtv.open()) return true;
         int active = RVP_ClientHitlState.getActiveMissileId();
@@ -156,6 +182,7 @@ public final class RVP_ClientOpticalState {
             if (action == GLFW.GLFW_PRESS && context != RVP_ViewKeyTap.NONE
                     && RVP_Keys.OPTICAL_MISSILE_VIEW.isActiveAndMatches(key)) {
                 VIEW_TAP.press(context, System.nanoTime());
+                viewPress = true;
             }
             boolean consumed = VIEW_TAP.isPressed();
             if (action == GLFW.GLFW_RELEASE && VIEW_TAP.release(context, System.nanoTime())) {
@@ -304,13 +331,9 @@ public final class RVP_ClientOpticalState {
         recordRenderedEntity(event.getEntity());
     }
 
-    /** 本体模型资源完整、实体渲染器已提交载具后才写入本帧名单。 */
-    public static void recordNativeVehicle(AbstractVehicle vehicle) {
-        if (!collectingFrame) return;
-        // 获取本体实体渲染器所用的模型与贴图，排除本体提前返回的情况。
-        var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).orElse(null);
-        if (display != null && display.getTexture() != null && display.getModel() != null
-                && display.getModel().hasBakedModel()) recordRenderedEntity(vehicle);
+    /** 只有图像 HUD 采集期间才需要核对原生模型是否提交。 */
+    public static boolean isCollectingFrame() {
+        return collectingFrame;
     }
 
     /** 远距渲染器也使用真实已加载实体；未加载的绘制代理不会参与候选扫描。 */

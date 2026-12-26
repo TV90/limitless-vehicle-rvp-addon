@@ -30,12 +30,12 @@ import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.util.UUID;
 
-/** 通过原版主连接维持驾驶员观察中心，按已确认的驾驶授权分别处理输入和运动下行。 */
+/** 通过原版主连接维持本机乘员观察中心，按已确认的驾驶授权分别处理输入和运动下行。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT)
 public final class RVP_DriveClient {
     /** 独立于试验通道，客户端可关闭补发以对照原版行为。 */
     private static final boolean PASSENGER_VIEW = Boolean.parseBoolean(System.getProperty("rvp.passengerView", "true"));
-    /** 每个客户端只有一名本机驾驶员。 */
+    /** 只跟踪本机玩家与当前乘坐的载具。 */
     private static final PassengerView view = new PassengerView();
     /** 试验默认走主连接，手动选择 UDP 后才发数据报。 */
     private static boolean udp;
@@ -153,7 +153,7 @@ public final class RVP_DriveClient {
         // 收到目标时只认本地现有实体及已安装地形，缺失时保留普通同步。
         var game = Minecraft.getInstance();
         boolean ready = false;
-        if (observers.size() < org.ywzj.rvp.drive.RVP_ObserverMotion.LIMIT
+        if (observers.size() < org.ywzj.rvp.drive.RVP_ObserverMotion.MAX_LIMIT
                 && game.level != null && game.level.getEntity(b.entity()) instanceof AbstractVehicle car
                 && b.matches(car) && game.player != null && car.getDriver() != game.player
                 && org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level,
@@ -282,12 +282,12 @@ public final class RVP_DriveClient {
         if (!PASSENGER_VIEW || event.phase != TickEvent.Phase.END) return;
         var game = Minecraft.getInstance();
         var player = game.player;
-        // 只采样本机存活的实际驾驶员，换座、销毁或失去当前连接时丢弃旧基线。
+        // 所有座位都依赖载具更新乘客刻，同车换座时保留采样基线。
         if (player == null || !(player.getVehicle() instanceof AbstractVehicle vehicle)
                 || game.isPaused() || game.level == null || game.level != player.level() || game.level != vehicle.level()
                 || player.connection != game.getConnection() || !player.connection.getConnection().isConnected()
                 || !player.isAlive() || player.isSpectator() || !vehicle.isAlive()
-                || vehicle.isDestroyed() || vehicle.getDriver() != player) {
+                || vehicle.isDestroyed()) {
             view.clear();
             return;
         }
@@ -307,27 +307,27 @@ public final class RVP_DriveClient {
 
     /** 只比较对象身份，重生和换车时即使实体编号与玩家刻相同也须重新采样。 */
     static final class PassengerView {
-        /** 上一刻驾驶员实例。 */
-        private Object driver;
+        /** 上一刻本机乘员实例。 */
+        private Object rider;
         /** 上一刻坐骑实例。 */
         private Object mount;
         /** 上次采样的玩家刻。 */
         private int tick;
-        /** 同一次驾驶只记录首次实际补发。 */
+        /** 同一次乘坐只记录首次实际补发。 */
         private boolean reported;
 
         boolean stalled(Object player, Object vehicle, int currentTick) {
-            boolean sameRide = driver == player && mount == vehicle;
+            boolean sameRide = rider == player && mount == vehicle;
             boolean stopped = sameRide && tick == currentTick;
             if (!sameRide) reported = false;
-            driver = player;
+            rider = player;
             mount = vehicle;
             tick = currentTick;
             return stopped;
         }
 
         void clear() {
-            driver = null;
+            rider = null;
             mount = null;
         }
     }

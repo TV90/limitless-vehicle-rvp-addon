@@ -129,7 +129,8 @@ final class RVP_DriveClientLink {
         long now = System.nanoTime();
         try {
             if (socket != null) {
-                for (int n = 0; n < 8; n++) {
+                // 给多车快照留出突发余量，同时限制每个客户端刻的收包工作量。
+                for (int n = 0; n < 32; n++) {
                     read.clear();
                     if (socket.read(read) <= 0) break;
                     if (read.position() == RVP_DriveDatagram.APPLIED_SIZE) {

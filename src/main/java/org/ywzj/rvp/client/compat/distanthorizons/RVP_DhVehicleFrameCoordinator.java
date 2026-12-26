@@ -2,6 +2,7 @@ package org.ywzj.rvp.client.compat.distanthorizons;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleFramePlan;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.config.RVP_ClientConfig;
 import org.ywzj.rvp.config.RVP_ClientConfig.DistantHorizonsFallbackMode;
@@ -27,6 +28,20 @@ public final class RVP_DhVehicleFrameCoordinator {
         state = plan == null ? State.EMPTY : State.PREPARED;
     }
 
+    /** DH 已写回的远距项不可再由补画替换。 */
+    public static boolean hasComposited() {
+        return state == State.DH_COMPOSITED;
+    }
+
+    /** 尚未输出时合并补画，已经合成则由当前世界通道单独提交差集。 */
+    public static boolean updatePendingRemote(RVP_RemoteVehicleFramePlan remote) {
+        if (state != State.PREPARED && state != State.EMPTY) return false;
+        // 调用同一帧信封构造，保留原有真实载具保护计划。
+        currentPlan = RVP_DhVehicleFramePlan.of(remote, currentPlan == null ? null : currentPlan.trackedPlan());
+        state = State.PREPARED;
+        return true;
+    }
+
     /** 返回仍等待 DH apply 前通道消费的帧信封。 */
     public static RVP_DhVehicleFramePlan currentForDh() {
         if (RVP_ClientConfig.getDistantHorizonsCompatMode()
@@ -39,6 +54,12 @@ public final class RVP_DhVehicleFrameCoordinator {
     /** 在所有非空层的颜色与深度均成功写回后标记本帧已消费。 */
     public static void markDhCompositeSuccess(RVP_DhVehicleFramePlan plan) {
         if (plan == currentPlan && state == State.PREPARED) {
+            if (plan.trackedPlan() != null) {
+                // 已成功写回的真实车保护层不再需要普通通道的代理补画。
+                for (var candidate : plan.trackedPlan().selected()) {
+                    RVP_RemoteVehicleVisualRenderer.confirmNative(candidate.vehicle());
+                }
+            }
             state = State.DH_COMPOSITED;
             failureReason = "NONE";
         }

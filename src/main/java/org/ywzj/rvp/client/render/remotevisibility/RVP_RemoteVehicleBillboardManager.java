@@ -211,13 +211,18 @@ public final class RVP_RemoteVehicleBillboardManager {
         return plan.mode == RenderMode.NORMAL_MODEL;
     }
 
-    /** 确认本帧已有可绘制来源，预热等待且没有纹理时继续保留真实实体显示。 */
-    public static boolean isReadyForHandover(BillboardPlan plan) {
-        // 调用同一模式及纹理解析，避免刚生成快照后仍误判为等待，或隐藏尚无备用图的真实实体。
-        return isReadyForHandover(plan.mode, resolveRenderableTexture(plan) != null);
+    /** 快照预热可能在当前帧完成，按实际可提交的纹理决定是否占用高模名额。 */
+    static boolean hasTexture(BillboardPlan plan) {
+        // 与四边形提交使用同一缓存查询。
+        return resolveRenderableTexture(plan) != null;
     }
 
-    /** 对模型路径和实际纹理可用性作统一判断，缓存被淘汰的旧 READY 状态不能触发隐藏。 */
+    /** 等待快照的目标只有在存在纹理或可用高模回退时才能接管。 */
+    static boolean isReadyForHandover(BillboardPlan plan, boolean textureAvailable) {
+        // 使用调用方已检查的快照结果，只查一次动态缓存。
+        return isReadyForHandover(plan.mode, textureAvailable);
+    }
+
     static boolean isReadyForHandover(RenderMode mode, boolean textureAvailable) {
         // 调用既有高模预算分类，模型路径可立即绘制，其余路径必须已经持有有效纹理。
         return mode == RenderMode.NORMAL_MODEL || usesHighModelBudget(mode) || textureAvailable;

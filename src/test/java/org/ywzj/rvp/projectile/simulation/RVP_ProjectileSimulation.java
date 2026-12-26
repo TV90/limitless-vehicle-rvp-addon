@@ -146,6 +146,14 @@ public final class RVP_ProjectileSimulation {
         values.put("pitchRate", state.pitchRateDeg()); values.put("yawRate", state.yawRateDeg());
         values.put("aeroLoadFactor", state.aeroLoadFactor()); values.put("inWater", state.inWater());
         values.put("phase", state.phase()); values.put("directMotion", state.directMotion());
+        // 在原有速度、姿态和载荷之外，导出同刻转向前的弧线参考。瞬转不输出无穷值。
+        if (state.arc() != null) {
+            var arc = state.arc();
+            if (Double.isFinite(arc.availableGs())) values.put("arcAvailableGs", arc.availableGs());
+            values.put("arcAim", array(arc.aim()));
+            values.put("arcAhead", arc.ahead());
+            values.put("arcEndpoint", arc.endpoint());
+        }
         if (target != null) values.put("targetDistance", state.position().distanceTo(target));
         values.put("mass", state.mass()); values.put("thrust", state.thrust());
         values.put("densityFactor", weapon.data().getProjectileData().resolveAltitudeDragFactor(state.position().y));

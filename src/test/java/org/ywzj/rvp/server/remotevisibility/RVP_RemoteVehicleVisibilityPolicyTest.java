@@ -17,12 +17,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RVP_RemoteVehicleVisibilityPolicyTest {
     @Test
-    void trackedVehiclesKeepEdgeAndHighSpeedWarmup() {
-        var near = new Candidate(1, VehicleCategory.GROUND_VEHICLES, 63 * 63, false, 96);
-        var edge = new Candidate(2, VehicleCategory.GROUND_VEHICLES, 64 * 64, false, 96);
-        assertTrue(!RVP_RemoteVehicleVisibilityPolicy.needsProxy(near, 0, 5));
-        assertTrue(RVP_RemoteVehicleVisibilityPolicy.needsProxy(edge, 0, 5));
-        assertTrue(RVP_RemoteVehicleVisibilityPolicy.needsProxy(near, 4, 5));
+    void fullOverlapRemainsAvailableUntilNativeRenderingTakesOver() {
+        var outside = new Candidate(1, VehicleCategory.GROUND_VEHICLES, 127 * 127, false, 256);
+        var start = new Candidate(2, VehicleCategory.GROUND_VEHICLES, 128 * 128, false, 256);
+        var near = new Candidate(3, VehicleCategory.GROUND_VEHICLES, 160 * 160, false, 256);
+        // 调用完整授权策略，已配对目标同样保留全部 128 格重叠区。
+        assertEquals(List.of(2, 3), ids(select(VisibilityMode.ALL_PLAYERS, null, -1,
+                Set.of(), 512, 32, List.of(outside, start, near))));
     }
 
     /** 正式配置与首包前的默认名单必须一致，覆盖步行及四类载具观察者。 */

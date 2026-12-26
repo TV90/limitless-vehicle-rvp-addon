@@ -59,9 +59,9 @@ public final class RVP_StateCleanupEvents {
             return;
         }
         // 只清卸载的那个维度；其它维度已加载的载具仍要保留在索引里。
-        // 这里不做全量 clearAll：服务端单维度卸载不代表世界结束，GPS 点位、
-        // 空爆测距等用户设置不能因一次维度切换被清掉；世界退出由 ServerStopping 兜底。
+        // 这里不做全量 clearAll：服务端单维度卸载不代表世界结束，GPS 点位等设置仍需保留。
         if (event.getLevel() instanceof Level level) {
+            RVP_AirburstRangeStore.clearLevel(level);
             RVP_ServerVehicleIndex.clearLevel(level);
         }
     }

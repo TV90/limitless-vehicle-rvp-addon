@@ -1,0 +1,26 @@
+// 只供手动离线回放。将无网络的告警出口置于独立子进程类路径首位，不污染 test 或游戏。
+allprojects {
+    afterEvaluate { p ->
+        def dir = p.file('build/head-on-life')
+        def stub = new File(dir, 'offline-classes')
+        def compileStub = p.tasks.register('compileOfflineWarningPort', JavaCompile) {
+            dependsOn p.tasks.named('testClasses')
+            source p.file('src/test/resources/projectile-head-on/RVP_MissileWarnService.java')
+            classpath = p.sourceSets.test.runtimeClasspath
+            destinationDirectory.set(stub)
+            options.encoding = 'UTF-8'
+            options.compilerArgs += ['-proc:none']
+        }
+        p.tasks.register('headOnReplay', JavaExec) {
+            dependsOn compileStub
+            classpath = p.files(stub) + p.sourceSets.test.runtimeClasspath
+            mainClass = 'org.ywzj.rvp.entity.projectile.RVP_HeadOnReplay'
+            maxHeapSize = '2g'
+            workingDir dir
+            // 对照组单独输出，保留原始逐刻记录。
+            def off = p.hasProperty('disableLoft')
+            systemProperty 'replay.disableLoft', off
+            args dir, new File(dir, off ? 'runs-off' : 'runs')
+        }
+    }
+}

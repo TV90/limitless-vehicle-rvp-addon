@@ -63,6 +63,8 @@ import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
 import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
 import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
+import org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient;
+import org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient;
 import org.ywzj.rvp.client.state.RVP_RocketCcipState;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
@@ -260,6 +262,8 @@ public class RVP_ClientEvents {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        // 雷达车的鼠标和键盘绑定都只处理按下事件，地图点击由页面消费。
+        RVP_RemoteAirDefenseClient.press(event.getButton(), 0);
         if (mc.screen != null || mc.player == null
                 || !(org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matches(event.getButton(), 0)
                      || org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matchesMouse(event.getButton()))) {
@@ -281,6 +285,8 @@ public class RVP_ClientEvents {
         if (event.getAction() != org.lwjgl.glfw.GLFW.GLFW_PRESS) {
             return;
         }
+        // 与鼠标共用母车切换、单发入口，不消费重复键。
+        RVP_RemoteAirDefenseClient.press(event.getKey(), event.getScanCode());
         if (org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matches(event.getKey(), event.getScanCode())
                 || org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matchesMouse(event.getKey())) {
             ywzj_rvp$onRadarActionPress();
@@ -293,6 +299,13 @@ public class RVP_ClientEvents {
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onHitlScroll(InputEvent.MouseScrollingEvent event) {
+        // 驾驶雷达车时滚轮选择母车武器，方向与本体主武器轮换一致。
+        var relay = RVP_RemoteAirDefenseClient.current();
+        if (relay != null && Minecraft.getInstance().screen == null && event.getScrollDelta() != 0) {
+            relay.cycle(event.getScrollDelta() < 0);
+            event.setCanceled(true);
+            return;
+        }
         if (!RVP_ClientHitlState.isActive() || event.getScrollDelta() == 0) {
             return;
         }
@@ -442,6 +455,8 @@ public class RVP_ClientEvents {
         }
         // 调用本项目广播载具插值器，按本体 serverEntities 生命周期淘汰过期 HUD/火控轨迹。
         RVP_ClientBroadcastVehicleInterpolator.clientTick();
+        // 同步个人点与焦点，失焦或离座时丢弃待处理的减速板操作。
+        org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.tick();
         RVP_ClientTacticalRevealState.clientTick();
         RVP_ClientGunnerVehicleState.clientTick();
         // 调用本项目客户端维修顺序侧表清理：维度切换/登出全清，剔除已卸载载具
@@ -640,7 +655,10 @@ public class RVP_ClientEvents {
                 if (podTool != null) {
                     mc.setScreen(new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode(), podTool));
                 } else {
-                    mc.setScreen(new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode()));
+                    // 普通 K 键入口优先读取服务器确认的母车资格，专用工具仍按上方原有逻辑打开。
+                    var remote = RVP_RemoteArtilleryClient.open();
+                    mc.setScreen(remote == null ? new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode())
+                            : new RVP_TacticalMapScreen(remote));
                 }
             }
         }

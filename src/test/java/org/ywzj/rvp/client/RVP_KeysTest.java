@@ -15,6 +15,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_KeysTest {
     @Test
+    void tacticalQuickFireDefaultsToSpaceInGui() {
+        // 地图快捷发射与驾驶、跳跃的游戏内按键分开注册。
+        var fire = RVP_Keys.MAP_QUICK_FIRE;
+        assertEquals("key.keyboard.space", fire.getDefaultKey().getName());
+        assertSame(net.minecraftforge.client.settings.KeyConflictContext.GUI, fire.getKeyConflictContext());
+    }
+
+    @Test
     void eachBindingIsRegisteredOnceAndHasBothLabels() throws Exception {
         // 分组同时用于注册和展示，遗漏字段会导致原有操作失效。
         var groups = RVP_Keys.Group.values();

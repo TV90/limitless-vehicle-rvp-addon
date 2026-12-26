@@ -15,6 +15,10 @@ import org.ywzj.rvp.guidance.RVP_GuidanceIntent;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeContext;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeController;
 import org.ywzj.rvp.guidance.RVP_RuntimeGuidanceSourceRegistry;
+import org.ywzj.rvp.guidance.loft.RVP_ArcLoftProfile;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringModel;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 import org.ywzj.rvp.projectile.simulation.RVP_ProjectileSimulationScenario;
 import org.ywzj.rvp.weapon.core.RVP_ProjectileEntityFactory;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -39,6 +43,10 @@ public final class RVP_ProjectileEntitySimulation {
     /** 可选脚本目标；生产预测拦截直接读取其 Entity 运动观测。 */ private final Marker target;
     /** 上一步正式制导是否成功输出指令；只供统计，不参与任何生产控制决策。 */
     private boolean guidanceAppliedLastTick;
+    /** 仅回放使用，保存本刻转向前的气动条件和参考点。 */
+    private ArcSample arcSample;
+    /** 第一次成功执行弧线制导时的仿真观测，换源时保持不变。 */
+    private Vec3 initialArcTarget;
     /** 用于所有实体类型的真实动态分派运动入口。 */ private static final Method MOTION = method(RVP_BaseBullet.class, "tickMotion");
     /** 炮弹在实体 Tick 中使用的专属运动和姿态入口。 */ private static final Method CANNON = method(RVP_BulletEntity.class, "tickBulletMotionAndFacing");
     /** 智能引信已接管时使用的实体点制导入口。 */ private static final Method SMART = method(RVP_BaseBullet.class, "tickSmartFuseGuidance");
@@ -121,7 +129,7 @@ public final class RVP_ProjectileEntitySimulation {
                 projectile.peakFlightSpeed, projectile.flightDistance, projectile.getFlightTickCount(), projectile.life,
                 projectile.getAttackAngleState().pitchRateDeg(), projectile.getAttackAngleState().yawRateDeg(),
                 stage, RVP_ProjectileMotion.resolveAttackAngleMass(projectile), motor.thrust(), projectile.getAeroLoadFactor(), projectile.isInWater(),
-                projectile.getGuidancePhaseState().phase().name(), projectile.rvp$guidanceWireDirectApplied());
+                projectile.getGuidancePhaseState().phase().name(), projectile.rvp$guidanceWireDirectApplied(), arcSample);
     }
 
     /** 执行真实实体的一次飞行步骤；世界碰撞、引信触发和网络不在此数值环境里伪造。 */
@@ -152,12 +160,16 @@ public final class RVP_ProjectileEntitySimulation {
 
     /** 场景目标观测的统一入口，完整 Tick 和独立调度只共享这层外部输入。 */
     void executeGuidance() {
+        arcSample = null;
         guidanceAppliedLastTick = false;
         if (projectile.smartFuseActive) invoke(SMART, projectile);
         else if (scene.guidance) {
             // 调用同一个生产制导控制器；只有目标观测来自场景，阶段、时间/包线门控和执行器均保持生产实现。
             guidanceAppliedLastTick = RVP_GuidanceRuntimeController.tick(projectile, context -> target == null
                     ? RVP_GuidanceIntent.failed(context.active().guidanceType()) : observeTarget(context));
+            // 只保留实际执行的参考点，包线拒绝或失去观测时不沿用上一刻数值。
+            if (!guidanceAppliedLastTick) arcSample = null;
+            if (arcSample != null && initialArcTarget == null) initialArcTarget = targetPosition();
         }
     }
 
@@ -166,6 +178,23 @@ public final class RVP_ProjectileEntitySimulation {
         RVP_EnumGuidanceType type = context.active().guidanceType();
         if (type == RVP_EnumGuidanceType.GPS || type == RVP_EnumGuidanceType.NONE) {
             return RVP_RuntimeGuidanceSourceRegistry.get(type).evaluate(context);
+        }
+        // 反辐射制导源输出辐射源坐标，仿真保持相同的点意图，避免误入实体预测分支。
+        if (type == RVP_EnumGuidanceType.ARM) {
+            Vec3 point = targetPosition();
+            // 仿真侧从同一刻的输入只读复算，不在游戏弹体上增加诊断字段。
+            if (context.active().phase() == org.ywzj.rvp.guidance.RVP_GuidancePhase.MAIN
+                    && context.data().getGuidanceData() instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null) {
+                Float factor = context.data().getProjectileData().resolveTurningFactor(projectile.getFlightTickCount());
+                var limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor == null ? 0.5f : factor);
+                double speed = projectile.getDeltaMovement().length();
+                var reference = RVP_ArcLoftProfile.resolve(projectile.getVirtualMidcourseLaunchPosition(),
+                        initialArcTarget == null ? point : initialArcTarget, projectile.position(), point, arm.getArcLoft(),
+                        RVP_BallisticTrajectoryMath.resolveLoftLookAhead(speed, limits));
+                arcSample = new ArcSample(RVP_AeroSteeringModel.availableGs(speed, limits), reference.aim(),
+                        reference.aim().subtract(projectile.position()).horizontalDistance(), reference.endpoint());
+            }
+            return RVP_GuidanceIntent.point(point, false, 1, type);
         }
         boolean direct = type == RVP_EnumGuidanceType.HITL_CLOS_TV || type == RVP_EnumGuidanceType.LBR
                 || type == RVP_EnumGuidanceType.SACLOS && !context.active().semiCorrectionEnabled();
@@ -215,6 +244,10 @@ public final class RVP_ProjectileEntitySimulation {
     }
     /** 场景数组转世界向量。 */ private static Vec3 vector(double[] value) { return new Vec3(value[0], value[1], value[2]); }
 
+    /** 按转向前状态复算的弧形参考，和本刻运动后的实体数据分别记录。 */
+    public record ArcSample(/** 可用过载，G。 */ double availableGs, /** 参考坐标，格。 */ Vec3 aim,
+                            /** 参考点水平距离，格。 */ double ahead, /** 是否指向真实目标。 */ boolean endpoint) {}
+
     /** 只读实体快照；此类不包含积分公式。 */
     public record Snapshot(
             /** 世界坐标，格。 */ Vec3 position, /** 世界速度，格/刻。 */ Vec3 velocity,
@@ -225,5 +258,6 @@ public final class RVP_ProjectileEntitySimulation {
             /** 实体实际发动机阶段。 */ String motorStage, /** 本刻动力质量。 */ double mass,
             /** 本刻动力推力。 */ double thrust, /** 气动载荷使用率。 */ double aeroLoadFactor,
             /** 本刻环境水状态。 */ boolean inWater, /** 制导相位。 */ String phase,
-            /** 本刻是否走真实直控运动。 */ boolean directMotion) {}
+            /** 本刻是否走真实直控运动。 */ boolean directMotion,
+            /** ARM 主段的只读观测，其余阶段为空。 */ ArcSample arc) {}
 }

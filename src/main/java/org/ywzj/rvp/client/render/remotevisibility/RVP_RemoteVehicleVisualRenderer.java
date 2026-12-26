@@ -20,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import org.ywzj.rvp.client.render.RVP_VehicleRender;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DistantHorizonsCompatBootstrap;
@@ -47,6 +49,7 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -66,18 +69,19 @@ public final class RVP_RemoteVehicleVisualRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
     /** 是否已经报告过当前运行期不受支持的投影，避免逐帧刷日志。 */
     private static boolean warnedUnsupportedProjection;
-    /** 普通世界绘制在实体阶段前冻结的远距计划，实体阶段后仅消费一次。 */
-    private static RVP_RemoteVehicleFramePlan preparedWorldFrame;
     /** 本帧已由远距计划接管的真实实体；保留对象引用，编号相同的代理不会误被隐藏。 */
     private static Map<Integer, Entity> loadedHandoverEntities = Map.of();
     /** 本帧远距计划，供热成像通道在实体阶段末尾复用同一选择与投影，不重新筛选。 */
-    private static RVP_RemoteVehicleFramePlan thermalFramePlan;
+    private static RVP_RemoteVehicleFramePlan worldPlan;
+
+    /** 本帧等待原生主体提交的可见备用项，按对象身份区分真实车和同编号代理。 */
+    private static final Map<Entity, Standby> STANDBY = new IdentityHashMap<>();
 
     private RVP_RemoteVehicleVisualRenderer() {
     }
 
     /**
-     * 两条路由都在实体绘制前冻结交接名单；普通输出仍保持 AFTER_ENTITIES，DH 输出沿用原通道。
+     * 两条路由都在实体绘制前确定远距优先项，实体阶段后补齐未提交的备用项；普通输出仍保持 AFTER_ENTITIES，DH 输出沿用原通道。
      */
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
@@ -90,16 +94,19 @@ public final class RVP_RemoteVehicleVisualRenderer {
             // 调用同一准备入口，普通通道和 DH 均以最终离屏投影裁剪候选。
             RVP_RemoteVehicleFramePlan remotePlan = prepareFrame(event);
             // 保存本帧计划，热成像通道只读复用，不重复筛选、预算或生成快照。
-            thermalFramePlan = remotePlan;
+            worldPlan = remotePlan;
             // 调用名单发布，在正常实体及 DH 真实载具保护层绘制前确定唯一来源。
             publishHandover(remotePlan);
             if (!dhRoute) {
-                preparedWorldFrame = remotePlan;
+                // 在原生实体遍历前开启地形补画收集。
+                RVP_VehicleRender.beginWorldEntities();
                 RVP_DhVehicleFrameCoordinator.clear();
                 return;
             }
             // 调用本项目真实载具收集器，冻结客户端已加载载具的只读保护计划。
             var trackedPlan = RVP_DhTrackedVehicleCollector.collect(event);
+            // DH 的 shouldRender 查询不能登记为主画面候选。
+            RVP_VehicleRender.beginWorldEntities();
             // 调用统一 DH 帧协调器，使 remote/tracked 任一非空都能进入 apply 前合成。
             RVP_DhVehicleFrameCoordinator.prepare(
                     RVP_DhVehicleFramePlan.of(remotePlan, trackedPlan),
@@ -113,15 +120,21 @@ public final class RVP_RemoteVehicleVisualRenderer {
             } finally {
                 // 调用交接清理，离屏预览或下一次世界渲染不能沿用本帧隐藏名单。
                 clearHandover();
-                thermalFramePlan = null;
             }
             return;
         }
+    }
+
+    /** 在本体 NORMAL 优先级热成像重绘前完成主画面交接，无需逐车查询 GL 帧缓冲。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void finishWorldEntities(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             return;
         }
         // 地形编译与服务端实体配对独立，不能让邻块光照延迟藏掉近处已配对的车辆。
-        org.ywzj.rvp.client.render.RVP_VehicleRender.renderPendingTerrainVehicles(event);
+        RVP_VehicleRender.renderPendingTerrainVehicles(event);
+        // 调用备用项结算，近车补画同样可以完成原生交接。
+        finishStandby(event);
         if (RVP_DistantHorizonsCompatBootstrap.shouldPrepareDhRoute()) {
             // 调用本项目帧协调器：已由 DH 合成的帧跳过，CURRENT_PASS 降级只消费一次。
             RVP_DhVehicleFrameCoordinator.finishCurrentPassFallback(event);
@@ -129,11 +142,9 @@ public final class RVP_RemoteVehicleVisualRenderer {
         }
         // 调用本项目帧协调器，清除 DH 配置在帧中途关闭时遗留的未消费计划。
         RVP_DhVehicleFrameCoordinator.clear();
-        RVP_RemoteVehicleFramePlan framePlan = preparedWorldFrame;
-        preparedWorldFrame = null;
-        if (framePlan != null) {
-            // 调用普通共用入口，在 AFTER_ENTITIES 用匹配投影的世界遮挡绘制。
-            renderPrepared(framePlan, event.getCamera());
+        if (worldPlan != null) {
+            // 普通世界与热成像读取同一最终名单，普通输出仅由本阶段触发。
+            renderPrepared(worldPlan, event.getCamera());
         }
     }
 
@@ -141,12 +152,18 @@ public final class RVP_RemoteVehicleVisualRenderer {
     public static RVP_RemoteVehicleFramePlan prepareFrame(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
-        if (level == null) {
+        if (level == null || RVP_ClientConfig.getRemoteVehicleMaxRenderedVehicles() <= 0) {
             return null;
         }
 
+        // 没有已授权样本时不建立候选、投影和预热集合。
+        var entries = RVP_ClientRemoteVehicleVisualState.renderEntries(level, event.getPartialTick());
+        if (entries.isEmpty()) return null;
         Vec3 cameraPosition = event.getCamera().getPosition();
-        Matrix4f viewMatrix = new Matrix4f(event.getPoseStack().last().pose());
+        Matrix4f viewMatrix = event.getPoseStack().last().pose();
+        // 相同相机和投影仅做一次视锥初始化。
+        Frustum nativeFrustum = RVP_RemoteVehicleProjection.nativeFrustum(
+                event.getProjectionMatrix(), viewMatrix, cameraPosition);
         // 调用客户端缩放状态辅助，每帧只计算一次是否以本地观瞄选项覆盖服务端 Billboard 策略。
         boolean preferModelRendering = RVP_ClientZoomState.shouldPreferRemoteVehicleModelRendering();
         // 调用状态层读取已校验的服务端策略，确保联机时本地 common 不覆盖高度阈值。
@@ -154,24 +171,19 @@ public final class RVP_RemoteVehicleVisualRenderer {
         // 调用无 DH 类型入口，每帧读取 DH 实际地形开关，使游戏内切换立即影响高度过滤。
         boolean dhRenderingEnabled = RVP_DistantHorizonsCompatBootstrap.isDhRenderingEnabled();
         List<CandidateContext> preCandidates = new ArrayList<>();
-        // 近距仍显示本地模型时，只为已获服务端授权的备用代理预热简化图。
+        // 已获授权的备用代理沿用首轮预热预算，实体阶段结束后不再生成简化图。
         List<BillboardPlan> standbyPlans = new ArrayList<>();
         List<FarPlaneDemand> farPlaneDemands = new ArrayList<>();
-        for (RVP_ClientRemoteVehicleVisualState.RenderEntry entry
-                : RVP_ClientRemoteVehicleVisualState.renderEntries(level, event.getPartialTick())) {
-            // 调用服务端策略，在投影、预算及 Billboard 预热之前排除无 DH 时过低的远距代理。
-            if (!RVP_ClientRemoteViewDistance.allowsVehiclePosition(entry.position(), entry::heightAboveGround)
-                    || !renderPolicy.allowsHeightAboveGround(entry.heightAboveGround(), dhRenderingEnabled)) {
-                continue;
-            }
-            double horizontalDistanceSquared = horizontalDistanceSquared(entry.position(), cameraPosition);
-            if (!Double.isFinite(horizontalDistanceSquared)) {
-                continue;
-            }
-            double distanceSquared = entry.position().distanceToSqr(cameraPosition);
-            if (!Double.isFinite(distanceSquared)) {
-                continue;
-            }
+        for (var entry : entries) {
+            // 未通过无 DH 高度门槛的车辆只允许出现在实际视距内。两条分支只计算一次水平距离。
+            boolean permitted = renderPolicy.allowsHeightAboveGround(entry.heightAboveGround(), dhRenderingEnabled)
+                    ? RVP_ClientRemoteViewDistance.allowsVehiclePosition(entry.position(), entry::heightAboveGround)
+                    : RVP_ClientRemoteViewDistance.withinViewDistance(entry.position());
+            if (!permitted) continue;
+            Entity local = level.getEntity(entry.entityId());
+            // 自车和主动隐藏的实体不建立备用项，也不生成贴图或占用绘制预算。
+            if (local != null && (local.isInvisible() || RVP_ClientRemoteViewDistance.isLocalVehicle(local))) continue;
+            if (!Double.isFinite(entry.position().distanceToSqr(cameraPosition))) continue;
             double rawStructureSize = entry.proxy().getStructureLength();
             if (!Double.isFinite(rawStructureSize)) {
                 continue;
@@ -202,31 +214,23 @@ public final class RVP_RemoteVehicleVisualRenderer {
                     cameraPosition,
                     hasValidLod,
                     preferModelRendering);
-            Entity local = level.getEntity(entry.entityId());
-            // 调用共用原生视锥判断：水平仍在视距内的高空实体也可能已超出原生投影。
-            boolean outsideNativeProjection = RVP_RemoteVehicleProjection.isOutsideNativeProjection(
-                    event.getProjectionMatrix(), viewMatrix, cameraPosition, cullingBox);
-            // 调用两类渲染器共用的来源门，本机载具始终保留原生显示；资源与预算在后续确认。
-            if (local != null && RVP_ClientRemoteViewDistance.keepsNativeSource(
-                    RVP_ClientRemoteViewDistance.isLocalVehicle(local),
-                    RVP_ClientRemoteViewDistance.isBeyondClientRange(local.position()),
-                    RVP_ClientRemoteViewDistance.allowsNativeVehicle(local), outsideNativeProjection)) {
+            // 只为水平视距内的真实实体检查原生投影。
+            boolean beyondRange = local != null && RVP_ClientRemoteViewDistance.isBeyondClientRange(local.position());
+            boolean outsideNativeProjection = local != null && !beyondRange
+                    && nativeFrustum != null && !nativeFrustum.isVisible(cullingBox);
+            // 调用共用来源判断，本机载具始终保留原生显示。
+            boolean preferNative = local != null && RVP_ClientRemoteViewDistance.keepsNativeSource(
+                    false, beyondRange, RVP_ClientRemoteViewDistance.allowsNativeVehicle(local), outsideNativeProjection);
+            if (preferNative) {
                 standbyPlans.add(billboardPlan);
+                // 只保留预热结果，正常提交的车辆不做远距投影、LOD 评估或排序。
+                awaitNative(local, new Standby(entry, cullingBox, billboardPlan));
                 continue;
             }
-            // 已卸载目标沿用原交接；水平视距外或原生投影外的已加载目标进入同一远距预算。
-            boolean fallbackHighModel = RVP_RemoteVehicleBillboardManager
-                    .usesHighModelBudget(billboardPlan)
-                    || (RVP_RemoteVehicleBillboardManager.usesNormalModelPath(billboardPlan)
-                    && !hasValidLod);
-            double contribution = structureSize * structureSize / Math.max(1.0D, distanceSquared);
-            double cameraDistance = Math.sqrt(distanceSquared);
-            // 调用弹体共用的位置需求入口，让最终提交视矩阵也参与离屏 near 的规划。
-            FarPlaneDemand projectionDemand = RVP_RemoteVehicleProjection.demandForPosition(
-                    entry.position(), cameraPosition, viewMatrix, cullRadius);
-            preCandidates.add(new CandidateContext(entry, cameraDistance, cullingBox,
-                    contribution, fallbackHighModel, billboardPlan, projectionDemand));
-            farPlaneDemands.add(projectionDemand);
+            // 仅远距优先目标参与第一轮远平面规划。
+            CandidateContext context = candidate(entry, cullingBox, billboardPlan, cameraPosition, viewMatrix);
+            preCandidates.add(context);
+            farPlaneDemands.add(context.projectionDemand());
         }
         if (preCandidates.isEmpty()) {
             // 调用已有每帧单张预算入口，在尚未跨出原生跟踪范围时准备备用简化图。
@@ -234,6 +238,28 @@ public final class RVP_RemoteVehicleVisualRenderer {
             return null;
         }
 
+        // 调用统一投影和预算筛选，第一轮可以使用全部名额。
+        return selectFrame(event, level, preCandidates, farPlaneDemands, standbyPlans, List.of());
+    }
+
+    /** 只在需要提交时计算代理对离屏深度范围和屏幕面积的需求。 */
+    private static CandidateContext candidate(RVP_ClientRemoteVehicleVisualState.RenderEntry entry,
+                                               AABB bounds, BillboardPlan plan, Vec3 camera, Matrix4f view) {
+        double size = bounds.getXsize();
+        double distanceSquared = entry.position().distanceToSqr(camera);
+        // 使用实际观察矩阵计算近端深度。
+        FarPlaneDemand demand = RVP_RemoteVehicleProjection.demandForPosition(
+                entry.position(), camera, view, Math.sqrt(3.0D) * size * 0.5D);
+        return new CandidateContext(entry, Math.sqrt(distanceSquared), bounds,
+                size * size / Math.max(1.0D, distanceSquared), plan, demand);
+    }
+
+    /** 首轮与补画共用投影、视锥和资源判断。补画复用首轮预热结果。 */
+    private static RVP_RemoteVehicleFramePlan selectFrame(RenderLevelStageEvent event, ClientLevel level,
+            List<CandidateContext> preCandidates, List<FarPlaneDemand> farPlaneDemands,
+            List<BillboardPlan> standbyPlans, List<RVP_RemoteVehicleRenderBudget.Candidate> reserved) {
+        Vec3 cameraPosition = event.getCamera().getPosition();
+        Matrix4f viewMatrix = event.getPoseStack().last().pose();
         // 调用 RVP 投影辅助，按本帧实际授权预候选计算受硬上限保护的动态远平面。
         ProjectionPlan projectionPlan = RVP_RemoteVehicleProjection
                 .plan(event.getProjectionMatrix(), farPlaneDemands).orElse(null);
@@ -248,28 +274,32 @@ public final class RVP_RemoteVehicleVisualRenderer {
                     + "这通常表示光影模组替换了透视矩阵");
         }
 
+        // 先裁剪并预热一张可见快照，尚未就绪的目标不会占走其他可绘制车辆的名额。
+        Frustum culling = remoteFrustum;
+        preCandidates.removeIf(context -> !culling.isVisible(context.cullingBox()));
+        if (standbyPlans != null) {
+            List<BillboardPlan> warmup = new ArrayList<>(preCandidates.size() + standbyPlans.size());
+            for (var context : preCandidates) warmup.add(context.billboardPlan());
+            warmup.addAll(standbyPlans);
+            // 复用每帧单张预热额度，补画不再生成快照。
+            RVP_RemoteVehicleBillboardManager.prepareOneSnapshot(warmup);
+        }
         Map<Integer, CandidateContext> contexts = new HashMap<>();
         List<RVP_RemoteVehicleRenderBudget.Candidate> budgetCandidates = new ArrayList<>();
         for (CandidateContext context : preCandidates) {
-            if (!remoteFrustum.isVisible(context.cullingBox())) {
-                continue;
-            }
-            RVP_ClientRemoteVehicleVisualState.RenderEntry entry = context.entry();
-            budgetCandidates.add(new RVP_RemoteVehicleRenderBudget.Candidate(
-                    entry.entityId(), context.cameraDistance() * context.cameraDistance(),
-                    context.screenContribution(), context.fallbackHighModel()));
+            var entry = context.entry();
+            if (projectionPlan == null && level.getEntity(entry.entityId()) != null) continue;
+            budgetCandidates.add(new RVP_RemoteVehicleRenderBudget.Candidate(entry.entityId(),
+                    context.cameraDistance() * context.cameraDistance(), context.screenContribution(), false));
             contexts.put(entry.entityId(), context);
         }
 
-        List<RVP_RemoteVehicleRenderBudget.Candidate> selected = RVP_RemoteVehicleRenderBudget.select(
-                budgetCandidates,
+        // 先按屏幕贡献排序，按需选级，避免为预算外车辆提前创建 LOD 实例。
+        var selected = RVP_RemoteVehicleRenderBudget.selectReady(budgetCandidates, reserved,
                 RVP_ClientConfig.getRemoteVehicleMaxRenderedVehicles(),
-                RVP_ClientConfig.getRemoteVehicleMaxFallbackHighModels());
-        if (selected.isEmpty()) {
-            // 调用相同预算入口，即使远距候选在视锥外也继续预热近距备用图。
-            RVP_RemoteVehicleBillboardManager.prepareOneSnapshot(standbyPlans);
-            return null;
-        }
+                RVP_ClientConfig.getRemoteVehicleMaxFallbackHighModels(),
+                item -> readyCandidate(item, contexts.get(item.entityId())));
+        if (selected.isEmpty()) return null;
 
         List<FarPlaneDemand> selectedProjectionDemands = selected.stream()
                 .map(candidate -> contexts.get(candidate.entityId()))
@@ -281,22 +311,6 @@ public final class RVP_RemoteVehicleVisualRenderer {
                 .plan(event.getProjectionMatrix(), selectedProjectionDemands)
                 .orElse(projectionPlan);
 
-        List<BillboardPlan> selectedBillboardPlans = new ArrayList<>(selected.stream()
-                .map(candidate -> contexts.get(candidate.entityId()))
-                .filter(java.util.Objects::nonNull)
-                .map(CandidateContext::billboardPlan)
-                .toList());
-        // 远距可见目标优先，备用图排在后面；合并后仍然每次最多生成一张图。
-        selectedBillboardPlans.addAll(standbyPlans);
-        // 调用独立 Billboard 管理器，在切换远距投影前按预算优先级预热至多一张动态快照。
-        RVP_RemoteVehicleBillboardManager.prepareOneSnapshot(selectedBillboardPlans);
-        // 调用同一纹理就绪判断：备用图尚未生成时不接管真实实体，也不生成两份显示。
-        boolean projectionReady = projectionPlan != null;
-        selected = selected.stream().filter(candidate -> level.getEntity(candidate.entityId()) == null
-                || projectionReady && isReadyForHandover(contexts.get(candidate.entityId()))).toList();
-        if (selected.isEmpty()) {
-            return null;
-        }
         PoseStack savedPoseStack = new PoseStack();
         savedPoseStack.mulPoseMatrix(new Matrix4f(event.getPoseStack().last().pose()));
         return new RVP_RemoteVehicleFramePlan(level, selected, contexts, cameraPosition,
@@ -304,26 +318,31 @@ public final class RVP_RemoteVehicleVisualRenderer {
                 projectionPlan, event.getPartialTick());
     }
 
-    /** 真实实体交接前确认远距计划确有可用纹理或已烘焙模型，缺资源时保留原生显示。 */
-    private static boolean isReadyForHandover(CandidateContext context) {
-        BillboardPlan plan = context.billboardPlan();
-        // 调用同一纹理就绪判断，等待中的快照不能提前隐藏真实实体。
-        if (!RVP_RemoteVehicleBillboardManager.isReadyForHandover(plan)) {
-            return false;
+    /** 已通过视锥的候选按实际可绘制资源分类，返回空表示本帧不能接管。 */
+    private static RVP_RemoteVehicleRenderBudget.Candidate readyCandidate(
+            RVP_RemoteVehicleRenderBudget.Candidate item, CandidateContext context) {
+        var entry = context.entry();
+        var proxy = entry.proxy();
+        if (proxy.centerOffset == null) return null;
+        var plan = context.billboardPlan();
+        boolean highModel;
+        // 与绘制路径复用同一帧选级缓存，近距离没有命中任何规则时按原模型计费。
+        if (RVP_RemoteVehicleBillboardManager.usesNormalModelPath(plan)) {
+            var lod = RVP_LodModelManager.resolveRemote(proxy, context.cameraDistance(), entry.heightAboveGround());
+            if (lod != null && (lod.texture == null || !lod.model.hasBakedModel())) return null;
+            highModel = lod == null;
+        } else {
+            // 刚刚预热成功的图优先于高模回退。
+            highModel = !RVP_RemoteVehicleBillboardManager.hasTexture(plan);
+            if (!RVP_RemoteVehicleBillboardManager.isReadyForHandover(plan, !highModel)) return null;
         }
-        AbstractVehicle proxy = context.entry().proxy();
-        if (proxy.centerOffset == null) {
-            return false;
+        if (highModel) {
+            var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(proxy.getDisplayId()).orElse(null);
+            if (display == null || display.getModel() == null || !display.getModel().hasBakedModel()
+                    || display.getTexture() == null || proxy.getVehicleModelInstance() == null) return null;
         }
-        // 调用既有来源与 LOD 查询：已可用的图或 LOD 不依赖基础高模实例。
-        boolean normalModel = RVP_RemoteVehicleBillboardManager.usesNormalModelPath(plan);
-        if ((!normalModel && !RVP_RemoteVehicleBillboardManager.usesHighModelBudget(plan))
-                || normalModel && RVP_LodModelManager.hasRemoteLod(proxy)) {
-            return true;
-        }
-        BaseDisplay display = ClientAssetsManager.INSTANCE.getVehicleDisplay(proxy.getDisplayId()).orElse(null);
-        return display != null && display.getModel() != null && display.getModel().hasBakedModel()
-                && display.getTexture() != null && proxy.getVehicleModelInstance() != null;
+        return highModel ? new RVP_RemoteVehicleRenderBudget.Candidate(item.entityId(),
+                item.distanceSquared(), item.screenContribution(), true) : item;
     }
 
     /** 发布本帧实际入选的真实实体；未授权、被预算排除或备用图未就绪的目标保留原生显示。 */
@@ -340,6 +359,61 @@ public final class RVP_RemoteVehicleVisualRenderer {
         loadedHandoverEntities = Map.copyOf(handover);
     }
 
+    /** 记录本帧可补画的代理，只有对应实体实际提交才撤下。 */
+    static void awaitNative(Entity vehicle, Standby context) {
+        STANDBY.put(vehicle, context);
+    }
+
+    /** 仅对本帧存在备用代理的真实实体核实原生提交。 */
+    public static boolean awaitingNative(Entity vehicle) {
+        return STANDBY.containsKey(vehicle);
+    }
+
+    /** 原生主体已提交或 DH 保护层已合成时取消备用绘制。 */
+    public static void confirmNative(Entity vehicle) {
+        STANDBY.remove(vehicle);
+    }
+
+    /** 只处理没有提交主体的可见备用项。正常交接时不再做投影和排序。 */
+    private static void finishStandby(RenderLevelStageEvent event) {
+        if (STANDBY.isEmpty()) return;
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) return;
+        var early = worldPlan;
+        int total = RVP_ClientConfig.getRemoteVehicleMaxRenderedVehicles();
+        int high = RVP_ClientConfig.getRemoteVehicleMaxFallbackHighModels();
+        // 已经写回 DH 或已抑制原生主体的目标不能撤销。未绘制的远端项可以让位给交接车辆。
+        var locked = early == null ? List.<RVP_RemoteVehicleRenderBudget.Candidate>of()
+                : RVP_DhVehicleFrameCoordinator.hasComposited() ? early.selected()
+                : early.selected().stream().filter(item -> loadedHandoverEntities.containsKey(item.entityId())).toList();
+        if (locked.size() >= total) {
+            STANDBY.clear();
+            return;
+        }
+        List<CandidateContext> pending = new ArrayList<>(STANDBY.size());
+        List<FarPlaneDemand> demands = new ArrayList<>(STANDBY.size());
+        for (var item : STANDBY.values()) {
+            // 只为尚未提交的真实实体建立补画上下文。
+            var context = candidate(item.entry(), item.bounds(), item.plan(), event.getCamera().getPosition(),
+                    event.getPoseStack().last().pose());
+            pending.add(context);
+            demands.add(context.projectionDemand());
+        }
+        STANDBY.clear();
+        // 调用首轮相同的筛选规则，禁止第二次生成动态快照。
+        var extra = selectFrame(event, level, pending, demands, null, locked);
+        if (extra == null) return;
+        // 已排序的首轮目标按剩余额度截取，合并后只提交一次。
+        worldPlan = early == null ? extra : early.append(RVP_RemoteVehicleRenderBudget.retainEarly(
+                early.selected(), locked, extra.selected(), total, high), extra, event.getProjectionMatrix());
+        publishHandover(worldPlan);
+        if (RVP_DistantHorizonsCompatBootstrap.shouldPrepareDhRoute()
+                && !RVP_DhVehicleFrameCoordinator.updatePendingRemote(worldPlan)) {
+            // DH 已经写回时只补未提交的新增项，避免重放整帧。
+            renderPrepared(extra, event.getCamera());
+        }
+    }
+
     /** 仅隐藏当前世界中被本帧远距计划接管的同一个真实对象。 */
     public static boolean ownsLoadedEntity(Entity entity) {
         return loadedHandoverEntities.get(entity.getId()) == entity;
@@ -347,14 +421,16 @@ public final class RVP_RemoteVehicleVisualRenderer {
 
     /** 丢弃未消费计划及真实实体引用，供帧结束和退出连接共用。 */
     public static void clearHandover() {
-        preparedWorldFrame = null;
+        // 清除可能因中断而未结算的地形候选。
+        RVP_VehicleRender.clearWorldEntities();
+        STANDBY.clear();
         loadedHandoverEntities = Map.of();
-        thermalFramePlan = null;
+        worldPlan = null;
     }
 
     /** 返回本帧远距计划，供热成像通道在热缓冲写入远端热源；不改变普通绘制状态。 */
     static RVP_RemoteVehicleFramePlan framePlanForThermal() {
-        return thermalFramePlan;
+        return worldPlan;
     }
 
     /** 热成像通道：复用本帧远距计划，把已选中的远距载具以全亮重画到热缓冲。 */
@@ -604,12 +680,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
         proxy.zRotO = entry.zRot();
     }
 
-    /** 计算相机与载具之间的水平距离平方。 */
-    private static double horizontalDistanceSquared(Vec3 first, Vec3 second) {
-        double dx = first.x - second.x;
-        double dz = first.z - second.z;
-        return dx * dx + dz * dz;
-    }
+    /** 原生实体未确认前只保存样本、裁剪盒和预热计划。 */
+    record Standby(RVP_ClientRemoteVehicleVisualState.RenderEntry entry, AABB bounds, BillboardPlan plan) { }
 
     /**
      * 已通过预算前裁剪的渲染上下文。
@@ -618,13 +690,12 @@ public final class RVP_RemoteVehicleVisualRenderer {
      * @param cameraDistance 相机到代理的三维距离，单位格
      * @param cullingBox 覆盖静态主体的世界坐标裁剪包围盒
      * @param screenContribution 结构尺寸相对距离得到的屏幕贡献分数
-     * @param fallbackHighModel 是否没有整模型 LOD、需要使用静态原模型回退
      * @param billboardPlan 服务端策略和本地资源共同生成的 Billboard 计划
      * @param projectionDemand 候选对远平面和离屏近裁剪面的需求
      */
     record CandidateContext(RVP_ClientRemoteVehicleVisualState.RenderEntry entry,
                             double cameraDistance, AABB cullingBox,
-                            double screenContribution, boolean fallbackHighModel,
+                            double screenContribution,
                             BillboardPlan billboardPlan, FarPlaneDemand projectionDemand) {
     }
 

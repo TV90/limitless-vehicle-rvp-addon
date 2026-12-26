@@ -18,7 +18,7 @@ class RVP_MotionRouteTest {
         assertFalse(sample.fresh(1251));
     }
 
-    @Test void observerHasNoInputAndCannotExtendItsRange() {
+    @Test void observerHasNoInputAndUsesDistanceForPriority() {
         var near = RVP_ObserverMotion.Tier.NEAR;
         var normal = RVP_ObserverMotion.Tier.ORDINARY;
         assertEquals(RVP_ObserverMotion.Tier.PASSENGER, RVP_ObserverMotion.tier(true, 0, 0, null));
@@ -28,7 +28,10 @@ class RVP_MotionRouteTest {
         assertEquals(normal, RVP_ObserverMotion.tier(false, 73*73, .05, near));
         assertEquals(normal, RVP_ObserverMotion.tier(false, 16, .01, normal));
         assertNull(RVP_ObserverMotion.tier(false, 1, 0, near));
-        assertNull(RVP_ObserverMotion.tier(false, 129*129, 2, normal));
+        assertEquals(normal, RVP_ObserverMotion.tier(false, 129*129, .0025, null));
+        assertEquals(normal, RVP_ObserverMotion.tier(false, 256*256, .000625, normal));
+        assertNull(RVP_ObserverMotion.tier(false, 256*256, .000625, null));
+        assertNull(RVP_ObserverMotion.tier(false, 129*129, 0, normal));
         var b = new RVP_DriveLink.Binding(3, new net.minecraft.resources.ResourceLocation("rvp", "arena"),
                 java.util.UUID.randomUUID(), 14, -1, 0, 5, 6, 8, false);
         var open = new RVP_ObserverMotion.Notice(b, 111, true);

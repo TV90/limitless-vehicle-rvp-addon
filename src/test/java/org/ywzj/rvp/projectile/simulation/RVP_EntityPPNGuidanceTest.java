@@ -195,6 +195,45 @@ class RVP_EntityPPNGuidanceTest {
         assertVector(incoming, missile.getDeltaMovement());
     }
 
+    /** 普通高抛的气动前视不能改变捕获时的目标记忆，也不能在换源后重启。 */
+    @ParameterizedTest
+    @EnumSource(value = RVP_EnumGuidanceType.class, names = {"ARH", "AIR"})
+    void dynamicLoftKeepsTheRealObservationAcrossCaptureAndTargetChange(RVP_EnumGuidanceType type) {
+        // 使用显式高过载排除执行端限角，只观察参考高度与接管时钟。
+        var sample = sample("rvp:missile", type,
+                PROJECTILE + ",\"rvp_aero_steering\":true,\"rvp_maxg\":1000",
+                "\"loft_height_above_target\":30,\"loft_end_distance\":80,\"loft_blend_distance\":40",
+                RVP_GuidancePhase.MAIN, true);
+        var shot = sample.flight.entity();
+        Vec3 real = new Vec3(0, 164, 100);
+        Vec3 incoming = new Vec3(0, 0, 5);
+        // 固定相同的实体位置与速度，捕获首刻应延续前一刻的动态高度。
+        moveTarget(sample, real, Vec3.ZERO);
+        var intent = RVP_GuidanceIntent.entity(sample.target, false, 1, type);
+        shot.setDeltaMovement(incoming);
+        assertTrue(apply(sample, intent));
+        Vec3 before = shot.getDeltaMovement();
+        assertTrue(before.y > 0 && before.y < new Vec3(0, 15, 100).normalize().scale(5).y);
+        shot.tickCount++;
+        shot.markAutonomousSeekerCatch();
+        shot.setDeltaMovement(incoming);
+        assertTrue(apply(sample, intent));
+        assertVector(before, shot.getDeltaMovement());
+        assertVector(real, shot.getLastGuidancePos());
+
+        // 清锁并换一个同高度的目标实体，原高抛参考不应再次生效。
+        shot.clearTarget();
+        Marker other = new Marker(EntityType.MARKER, shot.level());
+        Vec3 moved = real.add(0, 0, 30);
+        other.setPos(moved);
+        other.setBoundingBox(new AABB(moved, moved));
+        shot.tickCount++;
+        shot.setDeltaMovement(incoming);
+        assertTrue(apply(sample, RVP_GuidanceIntent.entity(other, false, 1, type)));
+        assertVector(incoming, shot.getDeltaMovement());
+        assertVector(moved, shot.getLastGuidancePos());
+    }
+
     /** 调用正式执行器及单刻准备，测试只替换目标观测，不提前运行额外一次气动积分。 */
     private static boolean apply(Sample sample, RVP_GuidanceIntent intent) {
         sample.flight.entity().prepareKinematicGuidanceTick();

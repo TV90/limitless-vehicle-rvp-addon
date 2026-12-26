@@ -3,6 +3,7 @@ package org.ywzj.rvp.client.compat.distanthorizons.realvehicleprotect;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.renderer.MultiBufferSource;
 import org.joml.Matrix4f;
@@ -32,7 +33,10 @@ public final class RVP_DhTrackedVehicleProtectionRenderer {
             RenderSystem.setProjectionMatrix(plan.projection(), VertexSorting.DISTANCE_TO_ORIGIN);
             PoseStack poseStack = plan.poseStack();
             for (RVP_DhTrackedVehicleFramePlan.Candidate candidate : plan.selected()) {
-                renderVehicle(candidate, plan, poseStack);
+                // 晚期合成时跳过实体阶段后才确定由代理补画的车辆。
+                if (!RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(candidate.vehicle())) {
+                    renderVehicle(candidate, plan, poseStack);
+                }
             }
         } finally {
             try {

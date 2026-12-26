@@ -23,6 +23,7 @@ import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.vehicle.BaseVehicleData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 
@@ -322,6 +323,37 @@ public final class RVP_DeployableUavService {
             uuid = RVP_DeployableUavLinkRegistry.getParentUuid(child.getUUID());
         }
         return Optional.ofNullable(resolveVehicleByUuid(child.level(), uuid));
+    }
+
+    /** 只承认正在驾驶子机且仍独占母车原座位的真人。占点与武器共用身份，武器另验信号。 */
+    @Nullable
+    public static AbstractVehicle activeParent(ServerPlayer player) {
+        // 用真实驾驶关系排除旁座、回传队列和仅保留座位锁的玩家。
+        if (!player.isAlive() || !(player.getVehicle() instanceof AbstractVehicle child)
+                || !RVP_LinkedUavStateTable.isDeployableUavInstance(child)
+                || child.getDriver() != player || !child.isAlive() || child.isDestroyed()) return null;
+        // 双向核对，防止重部署后旧子机继续使用新母车关系。
+        AbstractVehicle parent = getLinkedParent(child).orElse(null);
+        if (parent == null || parent.level() != player.level() || !parent.isAlive() || parent.isDestroyed()
+                || getLinkedChild(parent).orElse(null) != child) return null;
+        SeatLockInfo lock = getSeatLock(parent);
+        if (lock == null || !player.getUUID().equals(lock.ownerPlayerUuid())
+                || lock.seatIndex() != RVP_LinkedUavStateTable.getReturnSeatIndex(child)
+                || lock.seatIndex() < 0 || lock.seatIndex() >= parent.seats.size()) return null;
+        var occupant = parent.seats.get(lock.seatIndex()).passengerId;
+        return occupant == null || occupant == -1 ? parent : null;
+    }
+
+    /** 炮兵和防空共用的远程武器入口。失联或受干扰不改变占点位置。 */
+    @Nullable
+    public static WeaponUnit remoteStation(ServerPlayer player) {
+        // 核验原座位后再读部件，绝不回退到默认驾驶位。
+        var parent = activeParent(player);
+        if (parent == null) return null;
+        var child = (AbstractVehicle) player.getVehicle();
+        if (isUavOutOfSignalRange(child) || org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(child)) return null;
+        var seat = parent.seats.get(getSeatLock(parent).seatIndex());
+        return seat.partUnit instanceof WeaponUnit unit && !unit.isDestroyed() ? unit : null;
     }
 
     public static void clearLinkedChild(AbstractVehicle parent) {

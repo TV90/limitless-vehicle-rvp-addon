@@ -26,13 +26,6 @@ public final class RVP_RemoteVehicleVisibilityPolicy {
     private RVP_RemoteVehicleVisibilityPolicy() {
     }
 
-    /** 已配对的近车预留至少两区块、两个同步周期的相对位移，高速时保留原重叠区。 */
-    static boolean needsProxy(Candidate target, double relativeSpeed, int interval) {
-        double margin = Math.max(32.0D, relativeSpeed * 2 * interval);
-        double inner = Math.max(0.0D, target.handoverDistance() - margin);
-        return target.horizontalDistanceSq() >= inner * inner;
-    }
-
     /** 服务端用于类型白名单判定的载具目标类型与观察者类型。 */
     public enum VehicleCategory {
         /** 直升机与其他旋翼航空器。 */

@@ -102,7 +102,7 @@ class RVP_PIPAttackAngleControllerTest {
             double lead = RVP_PIPAttackAngleController.estimateResponseLeadTicks(velocity, limits, 900);
             assertTrue(lead > 0 && lead <= 3);
             assertEquals(density == 1.0 ? 11 : 23,
-                    RVP_BallisticTrajectoryMath.resolvePresetResponseTicks(SPEED, limits));
+                    RVP_BallisticTrajectoryMath.resolveSteeringResponseTicks(SPEED, limits));
         }
     }
 

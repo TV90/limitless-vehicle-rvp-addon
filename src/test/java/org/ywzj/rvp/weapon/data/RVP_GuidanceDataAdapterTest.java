@@ -230,6 +230,24 @@ class RVP_GuidanceDataAdapterTest {
     }
 
     @Test
+    void onlyArmCanOptIntoAnExclusiveArc() {
+        // 通过实际适配器验证缺省值、字段归属和两条路线的互斥。
+        var arm = assertInstanceOf(RVP_GuidanceDataARM.class,
+                parseGuidance("""
+                        {"guidance_type":"ARM","arc_loft":{}}
+                        """));
+        assertEquals(30, arm.getArcLoft().getHeight());
+        assertEquals(0.5, arm.getArcLoft().getApexRatio());
+        assertEquals(300, arm.getArcLoft().getMinLaunchDistance());
+        assertThrows(JsonParseException.class, () -> parseGuidance("""
+                {"guidance_type":"IR","arc_loft":{}}
+                """));
+        assertThrows(JsonParseException.class, () -> parseGuidance("""
+                {"guidance_type":"ARM","loft_height_above_target":10,"arc_loft":{}}
+                """));
+    }
+
+    @Test
     void loadsArmSubtype() {
         RVP_GuidanceData guidance = parseGuidance("""
                 {

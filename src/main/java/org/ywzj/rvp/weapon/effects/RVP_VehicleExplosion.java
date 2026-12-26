@@ -288,6 +288,14 @@ public class RVP_VehicleExplosion {
         return radius > batchedDestructionRadiusThreshold() ? radius * 5.0F : radius * 1.3F;
     }
 
+    static void clearLevel(ServerLevel level) {
+        PENDING_LARGE.remove(level);
+    }
+
+    static void clearAll() {
+        PENDING_LARGE.clear();
+    }
+
     public static void tick(ServerLevel level) {
         Deque<LargeExplosion> queue = PENDING_LARGE.get(level);
         if (queue == null || queue.isEmpty()) {

@@ -49,6 +49,7 @@ import org.ywzj.rvp.debug.RVP_TopAttackDebug;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawner;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 import org.ywzj.rvp.weapon.effects.RVP_VehicleExplosion;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionWallOcclusion;
 import org.ywzj.rvp.weapon.util.RVP_BounceUtil;
@@ -127,6 +128,8 @@ import org.ywzj.vehicle.all.AllDamageTypes;
 import org.ywzj.vehicle.api.entity.RemoteTickEntity;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.network.Channel;
+import org.ywzj.vehicle.network.message.ServerVehicleHurtEntity;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 import org.ywzj.vehicle.entity.weapon.BulletEntity;
 import org.ywzj.vehicle.particle.BulletHoleOption;
@@ -234,8 +237,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.BOOLEAN);
 
     protected RVP_WeaponData rvpData;
-    /** 发射点快照，仅供服务器阶段 A 虚拟中段准入判断。 */
+    /** 原始发射点，供虚拟中段准入、越顶及弧形路线共用。 */
     private Vec3 virtualMidcourseLaunchPosition = Vec3.ZERO;
+    /** 弧形高抛首次有效的目标坐标，切换辐射源时不重置航程。 */
+    @Nullable private Vec3 arcLoftInitialTarget;
+    /** 红外越顶路线的独立阶段。 */
     private OverheadLoftStage overheadLoftStage = OverheadLoftStage.UNDECIDED;
 
     public enum OverheadLoftStage {
@@ -2348,7 +2354,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (overheadLoftStage != OverheadLoftStage.UNDECIDED) {
             tag.putString("rvpOverheadLoftStage", overheadLoftStage.name());
         }
-        if (rvpData != null && rvpData.getGuidanceData().getLoftOverheadMinLaunchDistance() > 0f) {
+        // 共用原发射点的存档入口；弧线在首次选源前也要保留发射点。
+        writeRemoteVec3(tag, "rvpArcLoftInitialTarget", arcLoftInitialTarget);
+        if (rvpData != null && (rvpData.getGuidanceData().getLoftOverheadMinLaunchDistance() > 0f
+                || rvpData.getGuidanceData() instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null)) {
             writeRemoteVec3(tag, "rvpOverheadLoftLaunch", virtualMidcourseLaunchPosition);
         }
     }
@@ -2373,6 +2382,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             case "DIVE" -> OverheadLoftStage.DIVE;
             default -> OverheadLoftStage.UNDECIDED;
         };
+        // 恢复初始目标和发射参考点，继续原航程。
+        arcLoftInitialTarget = readRemoteVec3(tag, "rvpArcLoftInitialTarget");
         Vec3 overheadLaunch = readRemoteVec3(tag, "rvpOverheadLoftLaunch");
         if (overheadLaunch != null) {
             virtualMidcourseLaunchPosition = overheadLaunch;
@@ -2656,6 +2667,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** @return 准入距离检查和完整状态持久化使用的发射点快照。 */
     public final Vec3 getVirtualMidcourseLaunchPosition() {
         return virtualMidcourseLaunchPosition;
+    }
+
+    /** 首次有效制导时冻结弧线参考，独立于实时目标和辐射源记忆。 */
+    public Vec3 rememberArcLoftOriginTarget(Vec3 target) {
+        if (arcLoftInitialTarget == null) arcLoftInitialTarget = target;
+        return arcLoftInitialTarget;
     }
 
     public OverheadLoftStage getOverheadLoftStage() {
@@ -5065,6 +5082,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 RVP_HitVehicleListener.exitRvpDamage();
                 RVP_VehicleHurtScalingHandler.popSkip(targetVehicleForHurt);
             }
+        } else if (entity instanceof LivingEntity living) {
+            // 本体通用入口忽略 hurt 返回值。直击生物要按实际结算结果决定是否回报命中。
+            hurtLivingTarget(source, living, hurtAmount);
         } else {
             EntityUtil.hurt(source, entity, hurtAmount);
         }
@@ -5140,15 +5160,35 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                             explosionRadius,
                             hitboxRes == null ? null : hitboxRes.hitBoneName()), shooter, targetVehicle, this));
         }
-        if (entity instanceof LivingEntity livingEntity) {
-            livingEntity.invulnerableTime = 0;
-        }
         // 直击命中药水效果（2026-09-22 MCH AddPotionEffect 移植）：命中载具→对全体乘员、
         // 命中生物→对其本体，均满时长施加（collision_data.hit_potion_effects）。
         // 与爆炸药水（explosion_data.potion_effects，距离衰减）独立互斥不叠加。
         if (!level().isClientSide() && level() instanceof ServerLevel serverLevel && config != null) {
             RVP_HitPotionEffectService.applyForDirectHit(serverLevel, entity,
                     config.getCollisionData().getHitPotionEffects(), owner, shooterVehicle);
+        }
+    }
+
+    /** 直击独立结算，仍由原版和事件处理器判定护盾、免疫与对局保护。 */
+    private static void hurtLivingTarget(DamageSource source, LivingEntity target, float damage) {
+        int cooldown = target.invulnerableTime;
+        float health = target.getHealth();
+        float absorption = target.getAbsorptionAmount();
+        boolean applied = false;
+        try {
+            // 受伤冷却必须在 hurt 前清除，否则上一击会抵消本次直击。
+            target.invulnerableTime = 0;
+            applied = target.hurt(source, damage)
+                    && (target.getHealth() < health || target.getAbsorptionAmount() < absorption);
+        } finally {
+            // 成功直击沿用原有的无冷却行为，拒伤时不消除其他伤害留下的保护。
+            target.invulnerableTime = applied ? 0 : cooldown;
+        }
+        if (applied && source.getEntity() instanceof ServerPlayer shooter
+                && shooter.getVehicle() instanceof AbstractVehicle vehicle) {
+            // 沿用本体命中包与击杀判定，只向实际射手回报一次。
+            Channel.CHANNEL.send(PacketDistributor.PLAYER.with(() -> shooter),
+                    new ServerVehicleHurtEntity(vehicle.getId(), target.getId(), false, target.isDeadOrDying()));
         }
     }
 

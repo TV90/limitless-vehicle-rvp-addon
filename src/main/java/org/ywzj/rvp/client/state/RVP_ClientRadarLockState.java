@@ -117,6 +117,12 @@ public final class RVP_ClientRadarLockState {
             return;
         }
         Contact contact = contacts.get(cursorIndex);
+        // 上一项、下一项与手动锁定键共用母车指示入口。
+        var relay = RVP_RemoteAirDefenseClient.current();
+        if (relay != null) {
+            relay.lock(contact.entityId(), false);
+            return;
+        }
         if (contact.external()) {
             RVP_ExternalRadarLinkHelper.applyClientLockRequest(weaponUnit, contact.entityId());
             return;
@@ -135,6 +141,9 @@ public final class RVP_ClientRadarLockState {
     }
 
     private static int resolveCurrentLockedEntityId(WeaponUnit weaponUnit, boolean externalContacts) {
+        // 远程候选以母车已指示目标定位，不能取子车的临时跟踪。
+        var relay = RVP_RemoteAirDefenseClient.current();
+        if (relay != null) return relay.target();
         WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
         // 外置搜索标记也可能正在本车等待，循环选择时沿用玩家刚点选的行。
         int pending = RVP_WeaponLockStateTable.getPendingRadarLockEntityId(root);

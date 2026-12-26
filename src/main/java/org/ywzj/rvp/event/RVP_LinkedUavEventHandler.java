@@ -56,7 +56,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class RVP_LinkedUavEventHandler {
 
-    /** 母车距无人机超过此区块数时不再强载母车区块（避免无限制远距离强载）。96 区块 = 1536 格。 */
+    /** 无人驾驶子机仅在 96 区块内保护回收位置，真人遥控时另按有效母车关系续期。 */
     private static final int MAX_PARENT_CHUNK_DISTANCE = 96;
 
     /** 载具被击毁时间戳（key = 实体 UUID），替代本体私有字段 {@code destroyedTime}。 */
@@ -97,6 +97,10 @@ public class RVP_LinkedUavEventHandler {
             tickVehicles(level);
             RVP_DeployableUavService.enforceSeatLocks(level);
         }
+        // 在全部维度的座位和信号状态确定后，每个操作者只推进一次火控。
+        org.ywzj.rvp.artillery.RVP_RemoteArtillery.tick(server);
+        // 关图后仍保持有效的手动照射，失联时清除待发。
+        org.ywzj.rvp.radar.RVP_RemoteAirDefense.tick(server);
     }
 
     private static void tickVehicles(ServerLevel level) {
@@ -209,7 +213,10 @@ public class RVP_LinkedUavEventHandler {
         Entity parent = serverLevel.getEntity(parentUuid);
         if (parent instanceof AbstractVehicle parentVehicle) {
             RVP_DeployableUavService.setLinkedParentLastPosition(uav.getUUID(), parentVehicle.position());
-            if (isWithinChunkDistance(uav, parentVehicle.position())) {
+            // 真人仍占用母车座位时，跨越回收距离后也让母车正常执行武器和库存 Tick。
+            if (isWithinChunkDistance(uav, parentVehicle.position())
+                    || uav.getDriver() instanceof ServerPlayer pilot
+                    && RVP_DeployableUavService.activeParent(pilot) == parentVehicle) {
                 // 调用本体临时 Ticket 保护母车回收位置；这不是 UAV 自身视觉路径租约。
                 EntityUtil.keepChunkLoaded(uav, parentVehicle.position());
             }
@@ -338,6 +345,8 @@ public class RVP_LinkedUavEventHandler {
         RVP_DeployableUavLinkRegistry.clearRuntime();
         RVP_UavLoiterManager.clearRuntime();
         RVP_DeployableUavService.clearRuntime();
+        org.ywzj.rvp.artillery.RVP_RemoteArtillery.clear();
+        org.ywzj.rvp.radar.RVP_RemoteAirDefense.clear();
         RVP_DeployableUavCooldownRegistry.clearRuntime();
         DESTROYED_SINCE.clear();
     }

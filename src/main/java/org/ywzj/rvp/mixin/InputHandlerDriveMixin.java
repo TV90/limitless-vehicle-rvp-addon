@@ -13,6 +13,12 @@ import org.ywzj.vehicle.vehicle.control.InputHandler;
 /** 本体唯一的连续输入发包点为私有静态方法，事件和键位监听都无法取消重复发送。 */
 @Mixin(value = InputHandler.class, remap = false)
 public abstract class InputHandlerDriveMixin {
+    /** 本体直接匹配物理键，必须在切弹和减速板发包前分流个人标记。 */
+    @Inject(method = "handleVehicleAction", at = @At("HEAD"), cancellable = true)
+    private static void rvp$aircraftMark(int key, int scanCode, int action, CallbackInfo ci) {
+        if (org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.handle(key, scanCode, action)) ci.cancel();
+    }
+
     @Inject(method = "sendControl", at = @At("HEAD"), cancellable = true)
     private static void rvp$sendDrive(AbstractVehicle vehicle, ControlUnit input, CallbackInfo ci) {
         // 仅在本次输入已由驾驶通道发送时取消本体包。

@@ -60,15 +60,41 @@ flowchart LR
     A --> C[PIP路线请求]
     B --> D[按捕获后的接管时间混合]
     C --> D
-    D --> E[按高抛距离权重混入路线]
+    D --> E[按动态高抛权重混入路线]
     E --> F[同一姿态执行器]
 ```
 
 ## 4. 高抛及目标上空俯冲
 
+### ARM 弧形路线
+
+主制导为 `ARM` 时可在 `guidance_data` 下配置 `arc_loft`。当前 11 份反辐射武器配置均启用该路线。F-35A 的 AGM-88G 只在 ARM 主段使用弧线，末段沿用 ARH 制导。省略该对象时沿用原路线。不能同时启用正值 `loft_height_above_target`。
+
+| 字段 | 缺省值 | 含义 |
+| --- | ---: | --- |
+| `height` | 30 | 参考弧顶高出发射点与初始目标较高者的格数。非正时直飞。 |
+| `apex_ratio` | 0.5 | 参考弧顶占初始水平航程的比例，超出开区间 (0, 1) 使用缺省值。 |
+| `min_launch_distance` | 300 | 初始水平距离门槛，单位格，负值按 0。距离为零或低于门槛时直飞。 |
+
+[弧形路线](../../../src/main/java/org/ywzj/rvp/guidance/loft/RVP_ArcLoftProfile.java)使用原发射点和首次通过包线的目标确定初始水平航程。上升段使用平滑插值，下降段使用二次曲线。弧顶是路线参考值，实际轨迹受原弹体动力和姿态约束。
+
+每刻使用转向前的实际速率和本刻气动限制，复用[共用弹道计算](../../../src/main/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_BallisticTrajectoryMath.java)的姿态响应时间与转弯半径估计。前视距离取响应路程与估计半径之和，最多为初始水平航程的 20%。估计半径按气动模型当前可用过载计算，沿用其上下限。路线和执行器共用同一份限制，参考点的水平位置与高度采用相同的前视进度。
+
+前视进度到达终点或实时目标进入前视距离时，转向参考切回真实目标坐标。开启攻角的 ARM 主段在此处复用[固定点控制器](../../../src/main/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_PointGuidanceController.java)。未达到起弧条件的直飞不会触发这项交接。
+
+换源后水平方向指向新目标，下降段随实时目标高度调整，初始参考不重置。仅转向使用辅助点，原目标仍用于辐射源记忆。实体存档保存发射点和初始目标。这 11 份配置均未启用虚拟中段。数值仿真给 ARM 提供理想的辐射源坐标，选源与记忆由 [Forge GameTest](../../../src/gameTest/java/org/ywzj/rvp/gametest/RVP_ArcLoftGameTests.java) 单独验证。
+
+仿真回放在 ARM 主段执行制导的帧上，按转向前输入只读复算 `arcAvailableGs`（可用过载）、`arcAim`（参考点）、`arcAhead`（实际水平前视距离）和 `arcEndpoint`（是否交回终点）。`aeroLoadFactor` 为载荷使用率，不能当作过载 G 值。仿真进入测试球即停止，球内距离只覆盖停止帧为止的运动段，不代表引信触发或伤害。
+
 ### 一般高抛
 
-`loft_height_above_target` 把辅助点抬到真实目标上方；水平距离进入 `[loft_end_distance,loft_end_distance+loft_blend_distance]` 后按 smoothstep 退坡。
+`loft_height_above_target` 是相对于实时目标的辅助高度。[普通高抛权重](../../../src/main/java/org/ywzj/rvp/guidance/loft/RVP_LoftProfile.java)只管理高度与路线混合，不保存目标或接管时钟。它与 ARM 共用[气动前视计算](../../../src/main/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_BallisticTrajectoryMath.java)，不使用 ARM 的弧顶、发射参考或定点控制器。
+
+每刻以转向前实际速率和本刻气动限制估计前视距离。启用气动时，按前视距离平滑延长 `loft_blend_distance`，延长量最多为一个原区间。距离权重按有效区间做 smoothstep 回落，零过渡时距离权重直接切换。在 `loft_end_distance` 及以内高度偏移始终为零。关闭气动时只使用基础距离曲线。
+
+启用气动时，最终权重取距离权重与时间权重的较小值，零过渡也受时间限制。以真实目标的匀速 PIP 交会时间乘以剩余水平距离比例 `(D - end) / D`，估算退出前可用刻数。无解时按径向接近率估时，未接近且无解时保留距离权重。零速或没有转向能力时不额外抬升。
+
+时间权重从 `T0 = 机头响应刻数 + L(绝对高差) / 弹速` 到 `T1 = T0 + 2 L(配置高度) / 弹速` 做 smoothstep 插值。按本刻气动转弯半径 R，取 `L(h) = 2R acos(1 - h / (2R))`，超过直径时取 `πR + h - 2R`。正负高差对称处理，弧长只用于估时。
 
 | 高抛权重 | 请求 |
 | --- | --- |
@@ -76,7 +102,7 @@ flowchart LR
 | 0～1 | PIP 高抛路线与“PPN＋接管混合”请求之间球面混合 |
 | 0 | 接管窗口内保留短时混合，结束后持续 PPN |
 
-PPN 始终观测真实目标。ARH/AIR 自主捕获并可以执行 PPN 后，首刻仍用按当前距离算出的高抛辅助高度计算 PIP 前馈。随后把该辅助高度乘以接管权重，窗口结束时回到真实目标高度。预测起始刻还未到时继续用原高抛点。窗口为 0 时立即使用真实目标。清锁或换目标后结束本次高抛退坡，随后从真实目标高度接管。高抛路线生效时优先于 `top_attack_height`。
+PPN 始终观测真实目标。ARH/AIR 自主捕获并可以执行 PPN 后，首刻仍按同一动态权重计算 PIP 辅助高度。随后把该辅助高度乘以接管权重，窗口结束时回到真实目标高度。预测起始刻还未到时继续用原高抛点。窗口为 0 时立即使用真实目标。清锁或换目标后结束本次高抛退坡，随后从真实目标高度接管。高抛路线生效时优先于 `top_attack_height`。
 
 ### IR 目标上空路线
 

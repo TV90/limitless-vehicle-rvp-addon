@@ -33,6 +33,11 @@ public class RVP_Keys {
     /** 打开战术地图或当前火力支援工具。 */
     public static final KeyMapping OPEN_GPS_PANEL = key("open_gps_panel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K);
 
+    /** 仅在战术地图上对选中目标请求快捷发射，默认空格，不占用驾驶按键。 */
+    public static final KeyMapping MAP_QUICK_FIRE = new KeyMapping("key.ywzj_rvp.map_quick_fire.desc",
+            KeyConflictContext.GUI, KeyModifier.NONE, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE,
+            "key.category.ywzj_rvp");
+
     /** 辅助设备面板（AUI）：俯视图 + 设备状态栏目 + 快修顺序设置，默认 O。 */
     public static final KeyMapping OPEN_EQUIP_PANEL = key("open_equip_panel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O);
 
@@ -50,6 +55,10 @@ public class RVP_Keys {
 
     /** 部署辅助载具。 */
     public static final KeyMapping DEPLOY_DEPLOYABLE_UAV = key("deploy_deployable_uav", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N);
+    /** 个人地点标记与取消，默认 Ctrl+F，限定在飞行器内。 */
+    public static final KeyMapping AIRCRAFT_MARK = new KeyMapping("key.ywzj_rvp.aircraft_mark.desc",
+            org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE, KeyModifier.CONTROL,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F, "key.category.ywzj_rvp");
     /** 切换辅助载具与母车。 */
     public static final KeyMapping SWITCH_DEPLOYABLE_UAV = key("switch_deployable_uav", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M);
     /** 切换无人机自动盘旋。 */
@@ -98,14 +107,14 @@ public class RVP_Keys {
         /** 面板和维修。 */
         GENERAL(OPEN_BINDINGS, OPEN_GPS_PANEL, OPEN_EQUIP_PANEL, USE_MAINTENANCE),
         /** 火控与传感器。 */
-        SENSORS(HMD_TOGGLE, FIRE_CONTROL_STABILIZER, RADAR_FRIENDLY_FILTER, TOGGLE_LASER_DESIGNATION,
+        SENSORS(MAP_QUICK_FIRE, HMD_TOGGLE, FIRE_CONTROL_STABILIZER, RADAR_FRIENDLY_FILTER, TOGGLE_LASER_DESIGNATION,
                 ARM_SELECT_PREV, ARM_SELECT_NEXT),
         /** 制导与弹头视角。 */
         GUIDANCE(HITL_REDESIGNATE, HITL_SWITCH_VIDEO_MODE, OPTICAL_MISSILE_VIEW, HITL_EXIT),
         /** 防御与反制。 */
         DEFENSE(FIRE_FLARE, FIRE_SMOKE, FIRE_CHAFF, FIRE_ECM),
         /** 辅助载具与飞行。 */
-        FLIGHT(DEPLOY_DEPLOYABLE_UAV, SWITCH_DEPLOYABLE_UAV, TOGGLE_UAV_LOITER, TOGGLE_HELI_DOCK),
+        FLIGHT(AIRCRAFT_MARK, DEPLOY_DEPLOYABLE_UAV, SWITCH_DEPLOYABLE_UAV, TOGGLE_UAV_LOITER, TOGGLE_HELI_DOCK),
         /** 开发工具。 */
         DEBUG(OPEN_TUNING, DEBUG_OVERLAY);
 

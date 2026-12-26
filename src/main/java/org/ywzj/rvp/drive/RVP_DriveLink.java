@@ -130,6 +130,31 @@ public final class RVP_DriveLink {
         }
     }
 
+    /** 与监听通道同生命周期。独立运行或未设置时沿用三辆。 */
+    private static int observerLimit = RVP_ObserverMotion.DEFAULT_LIMIT;
+
+    /** 服务端主线程更新，下一次选车先撤销再补位，不影响自车绑定。 */
+    public static void setObserverLimit(int limit) {
+        if (limit < 0 || limit > RVP_ObserverMotion.MAX_LIMIT) throw new IllegalArgumentException("observer limit");
+        observerLimit = limit;
+    }
+
+    public static boolean observerEnabled() {
+        return channel != null && Boolean.getBoolean("rvp.observerUdp")
+                && Boolean.parseBoolean(System.getProperty("rvp.driveDownlink", "true"));
+    }
+
+    /** 查询时只统计客户端已确认实体就绪的关系，不把等待确认的通知算作实收。 */
+    public static java.util.IntSummaryStatistics observerCounts() {
+        var counts = new java.util.IntSummaryStatistics();
+        for (var link : LINKS.values()) {
+            int bound = 0;
+            for (var watch : link.observations) if (watch.bound()) bound++;
+            counts.accept(bound);
+        }
+        return counts;
+    }
+
     static void start(MinecraftServer server) {
         try {
             String bind = System.getProperty("rvp.driveBind", LOCAL ? "127.0.0.1" : server.getLocalIp());
@@ -249,7 +274,7 @@ public final class RVP_DriveLink {
         if (link == null || !link.main.isConnected() || player.connection.player != player
                 || !link.playerId.equals(player.getUUID())) return;
         // 先撤销离开跟踪范围或换座的旧关系，任何时候驾驶员都优先。
-        boolean available = enabled && link.canSendMotion() && player.isAlive() && !player.isSpectator();
+        boolean available = enabled && observerLimit > 0 && link.canSendMotion() && player.isAlive() && !player.isSpectator();
         if (!available) {
             if (!link.observations.isEmpty()) link.clearObservation(player);
             return;
@@ -268,7 +293,7 @@ public final class RVP_DriveLink {
     }
 
     private void select(ServerPlayer player) {
-        var cars = RVP_ObserverMotion.select(player, observations);
+        var cars = RVP_ObserverMotion.select(player, observations, observerLimit);
         // 先撤销再建立，可靠通知在同一连接内不突破观察上限。
         observations.removeIf(watch -> {
             if (cars.contains(watch.vehicle())) return false;
@@ -471,6 +496,7 @@ public final class RVP_DriveLink {
     }
 
     static void stop() {
+        observerLimit = RVP_ObserverMotion.DEFAULT_LIMIT;
         closeChannel();
         LINKS.clear();
         ROUTES.clear();

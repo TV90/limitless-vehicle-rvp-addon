@@ -1,5 +1,7 @@
 # RVP 载具双向 UDP 同步需求与实施方案
 
+> 2026-12-26 归档。网络优化专项收尾至 5D，5E 远距代理 UDP 化未实施。下文保留当时的方案和验证范围，现行行为见[驾驶与观察说明](../../../现状/开发与验证/调试与验证.md#乘员与近距车辆观察)。
+
 **2026-12-13 · 需求已确认 · 待实施、待验证**
 
 目标是在玩家经过公网入口和 FRP 连接游戏 VM 时，减少游戏主 TCP 连接重传、排队对驾驶操作和载具显示的影响。只要驾驶授权仍有效、实体与地形可用、两端游戏刻正常推进、实时通道畅通，已建立的驾驶会话应能在游戏主连接短时积压时继续收发最新状态。服务端始终决定驾驶权、物理结果和可见范围。
@@ -65,15 +67,15 @@ flowchart LR
 
 ## 3. 实施基线与现有入口
 
-基线为 RVP `b84d7621`、协议 **70**、Minecraft 1.20.1 / Forge、Java 17。当前默认使用本体 TCP，[驾驶通道试验](../../现状/开发与验证/调试与验证.md#驾驶通道试验)仅接管连续输入，UDP 下行只有回执。现有回环记录只能支持原场景。实施时按当时版本递增 RVP 协议，基于本基线预计为 71，双端严格同版，更新注册与现行说明。BFMC 房间和区块协议不变。
+基线为 RVP `b84d7621`、协议 **70**、Minecraft 1.20.1 / Forge、Java 17。当前默认使用本体 TCP，[驾驶通道试验](../../../现状/开发与验证/调试与验证.md#驾驶通道试验)仅接管连续输入，UDP 下行只有回执。现有回环记录只能支持原场景。实施时按当时版本递增 RVP 协议，基于本基线预计为 71，双端严格同版，更新注册与现行说明。BFMC 房间和区块协议不变。
 
 | 当前入口 | 已核实的约束与拟复用点 |
 | --- | --- |
-| [RVP_Network](../../../src/main/java/org/ywzj/rvp/network/RVP_Network.java)、[DriveWire](../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveWire.java) | 现有 Offer、Tcp、Sync 与 66 B 输入、40 B 回签服务于每次驾驶。扩展玩家会话、可靠切换与完整恢复消息，不能沿用原帧长度解释新消息 |
-| [DriveServer](../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveServer.java)、[DriveClient](../../../src/main/java/org/ywzj/rvp/client/drive/RVP_DriveClient.java)、[输入拦截](../../../src/main/java/org/ywzj/rvp/mixin/InputHandlerDriveMixin.java) | 当前首个认证 TCP 输入绑定驾驶上下文，两路共用输入序号。保留驾驶员、实体、连接、自动接管复核和本体输入屏蔽。现有乘客停刻朝向补发继续走主连接 |
-| [DriveClock](../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveClock.java)、[DriveGuard](../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveGuard.java) | 复用单调时间估计和断流释放。旧输入不能刷新期限，自动接管权优先。主线程停顿时只能在恢复后执行检查 |
+| [RVP_Network](../../../../src/main/java/org/ywzj/rvp/network/RVP_Network.java)、[DriveWire](../../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveWire.java) | 现有 Offer、Tcp、Sync 与 66 B 输入、40 B 回签服务于每次驾驶。扩展玩家会话、可靠切换与完整恢复消息，不能沿用原帧长度解释新消息 |
+| [DriveServer](../../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveServer.java)、[DriveClient](../../../../src/main/java/org/ywzj/rvp/client/drive/RVP_DriveClient.java)、[输入拦截](../../../../src/main/java/org/ywzj/rvp/mixin/InputHandlerDriveMixin.java) | 当前首个认证 TCP 输入绑定驾驶上下文，两路共用输入序号。保留驾驶员、实体、连接、自动接管复核和本体输入屏蔽。现有乘客停刻朝向补发继续走主连接 |
+| [DriveClock](../../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveClock.java)、[DriveGuard](../../../../src/main/java/org/ywzj/rvp/drive/RVP_DriveGuard.java) | 复用单调时间估计和断流释放。旧输入不能刷新期限，自动接管权优先。主线程停顿时只能在恢复后执行检查 |
 | 本体 `ContainerCraft.lerpTo`、`AbstractVehicle.onSyncedDataUpdated` / `tickPosAndRot` / `aiStep` | 位置目标、速度和三轴姿态各有入口。姿态变化会重置三步插值，客户端插值后还会按速度移动。保留角度跨界、翻转、座位与部件更新顺序 |
-| [远距快照](../../../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisualSyncService.java)、[远距可见性](../../../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)、[额外航向写入](../../../src/main/java/org/ywzj/rvp/client/state/RVP_ClientGunnerVehicleState.java) | 沿用既有授权、租约和近远交接。接管运动后协调其他直接写入朝向的入口，保留与运动无关的元数据 |
+| [远距快照](../../../../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisualSyncService.java)、[远距可见性](../../../../src/main/java/org/ywzj/rvp/server/remotevisibility/RVP_RemoteVehicleVisibilityPolicy.java)、[额外航向写入](../../../../src/main/java/org/ywzj/rvp/client/state/RVP_ClientGunnerVehicleState.java) | 沿用既有授权、租约和近远交接。接管运动后协调其他直接写入朝向的入口，保留与运动无关的元数据 |
 
 ## 4. 消息分工
 
@@ -89,7 +91,7 @@ flowchart LR
 
 ### 玩家会话和驾驶授权
 
-1. 同版登录后由当前主连接协商玩家级 UDP 会话，完成双向地址验证后再发载具数据。复用共享端口。正式通路支持 AuthMe 配合 `online-mode=false`，准入与密钥协商见[登录通路和自车身份](../../现状/开发与验证/调试与验证.md#登录通路和自车身份)。FRP 内段 TLS 只保护该段，VM 看到 frpc 回环来源也不能视为本机夹具。
+1. 同版登录后由当前主连接协商玩家级 UDP 会话，完成双向地址验证后再发载具数据。复用共享端口。正式通路支持 AuthMe 配合 `online-mode=false`，准入与密钥协商见[登录通路和自车身份](../../../现状/开发与验证/调试与验证.md#登录通路和自车身份)。FRP 内段 TLS 只保护该段，VM 看到 frpc 回环来源也不能视为本机夹具。
 2. 使用 Java 17 可用的认证加密，拟采用 AES-GCM。分别管理上下行密钥、序号和防重放窗口，确保每个密钥下 nonce 唯一。连接变化或序号耗尽前换新会话。先校验报文类型、长度、条数和认证，再交付有界数据。地址改变重新验证，避免依赖来源 IP 匹配登录身份。诊断不记录密钥或令牌。
 3. 步兵可接收已获准观察的载具运动。上车后单独签发驾驶授权，绑定真实连接、玩家、当前车辆和本次驾驶世代。保留可靠首包绑定。换座、离座、失去驾驶权、载具损毁即撤销对应驾驶授权和待操作，其他有效观察继续。
 4. 正常实体沿用服务端实际跟踪关系及区块就绪门槛。开始跟踪时可靠绑定实体 UUID、运行时 ID、世界和跟踪世代，待客户端确认实体可用再激活。远距展示只按已有独立授权创建视觉记录。UDP 不创建真实实体、不请求加载区块、不扩大可见范围。停止跟踪、近远交接、切房、换图、重生、身份失效时撤销相关绑定和缓存，重登或断线销毁旧会话。异步结果回到主线程后再核验。
@@ -174,7 +176,7 @@ stateDiagram-v2
 
 | 试验 | 场景与通过条件 |
 | --- | --- |
-| 自动验证 | 按[测试分层规范](../../规范/测试分层.md)运行 L1 JUnit 覆盖编解码、认证、时效、乱序、去重、预算、基准切换及异常输入。L2 Forge GameTest 覆盖真实实体、驾驶权、跟踪与跨刻断流，核对实际执行和失败数量 |
+| 自动验证 | 按[测试分层规范](../../../规范/测试分层.md)运行 L1 JUnit 覆盖编解码、认证、时效、乱序、去重、预算、基准切换及异常输入。L2 Forge GameTest 覆盖真实实体、驾驶权、跟踪与跨刻断流，核对实际执行和失败数量 |
 | 同版实机 | 复用唯一隔离客户端与 Forge、Mohist 隔离服。固定地图、车型、线路、视距和负载，分别测 TCP/TCP、UDP/TCP、TCP/UDP、UDP/UDP（上行/下行）。原生与增强 TCP 基线分列，记录双方 JAR 哈希、参数、依赖与实际采纳路径 |
 | 主路阻塞 | 分别暂停主 TCP 上行、下行、双向 200 / 500 ms。已建立且 UDP 畅通的方向在有效物理刻内继续推进，解除积压后无旧输入或旧位置回写。对比空闲和大量加载，建议以驾驶响应额外 P95 ≤ 50 ms 作为首轮评估目标，实测后单列结论 |
 | UDP 弱网与恢复 | 1%、5%、10% 丢包，20～100 ms 抖动、乱序、重复、单向及完全中断、重连后旧包。检查按时触发恢复、基准到达后无累积误差、自动重新接管。主 TCP 也堵塞时单列触发到恢复完成的等待时长 |

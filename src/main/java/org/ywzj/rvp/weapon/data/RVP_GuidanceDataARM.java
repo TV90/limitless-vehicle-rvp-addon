@@ -4,6 +4,14 @@ import com.google.gson.annotations.SerializedName;
 
 public class RVP_GuidanceDataARM extends RVP_GuidanceData {
 
+    /** 主制导的可选弧形高抛配置，无单位，默认 null；缺省沿用普通路线，不能与正的普通高抛高度同时启用。 */
+    @SerializedName("arc_loft")
+    private RVP_ArcLoftData arcLoft;
+
+    public RVP_ArcLoftData getArcLoft() {
+        return arcLoft;
+    }
+
     /** 辐射脉冲参与 ARM 索敌的记忆窗口，单位 Tick，默认 30，负值按 0；用于辐射源收集及发射前对应的反辐射目标搜索。 */
     @SerializedName("radiation_pulse_memory_tick")
     private int radiationPulseMemoryTick = 30;

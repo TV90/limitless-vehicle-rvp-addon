@@ -18,7 +18,9 @@ import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PredictiveInterceptMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_ProportionalNavigationMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_TargetMotionState;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PointGuidanceController;
-import org.ywzj.rvp.weapon.data.RVP_WeaponData;
+import org.ywzj.rvp.guidance.loft.RVP_ArcLoftProfile;
+import org.ywzj.rvp.guidance.loft.RVP_LoftProfile;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 
 /** New-schema steering math. It never reads legacy steering_data. */
 public final class RVP_GuidanceRuntimeMath {
@@ -100,18 +102,32 @@ public final class RVP_GuidanceRuntimeMath {
         boolean waitingForPrediction = fadeCapturedLoft && entityPPNIntent && !isTopAttack
                 && handoverDuration > 0f && context.active().predictTargetPos()
                 && projectile.getFlightTickCount() < context.active().predictTargetPosStartTick();
+        // 高抛路线和实际转向共用同一份气动限制，其他路线在通过直控分支后再取。
+        RVP_AeroSteeringLimits limits = null;
+        Vec3 current = projectile.getDeltaMovement();
+        boolean arcEndpoint = false;
         Vec3 loftedTarget = null;
         double loftWeight = 0.0;
-        if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
-            // 调用原距离退坡，按目标实时高度构造高抛点。
-            loftWeight = resolveLoftWeight(projectile.position(), target, context.active());
+        if (context.active().phase() == RVP_GuidancePhase.MAIN
+                && context.data().getGuidanceData() instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null) {
+            // ARM 只替换本刻的转向参考，原始辐射源坐标仍用于目标记忆和包线判定。
+            limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
+            var reference = RVP_ArcLoftProfile.resolve(projectile.getVirtualMidcourseLaunchPosition(),
+                    projectile.rememberArcLoftOriginTarget(target), projectile.position(), target, arm.getArcLoft(),
+                    RVP_BallisticTrajectoryMath.resolveLoftLookAhead(current.length(), limits));
+            // 仅在弧线交回真实坐标后使用已有固定点控制器，不把移动的前视点当成终点。
+            steeringTarget = reference.aim();
+            arcEndpoint = reference.endpoint();
+        } else if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
+            // 在预测接管前按当前速度和可用过载调整高抛高度。
+            limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
+            loftWeight = resolveLoftWeight(context, targetMotion, current, limits);
             loftedTarget = target.add(0.0, loftHeight * loftWeight, 0.0);
             steeringTarget = loftedTarget;
             // 同配时 loft 优先，允许预测拦截。
             isTopAttack = false;
         }
 
-        Vec3 current = projectile.getDeltaMovement();
         double speed = Math.max(projectile.getMotionSpeedReference(), current.length());
         if (speed <= 1.0E-6) {
             return false;
@@ -163,8 +179,9 @@ public final class RVP_GuidanceRuntimeMath {
             RVP_WireGuidanceSteering.applyFromDirection(projectile, desired, factor);
             return true;
         }
-        // 调用本项目弹体数据访问器；配置 rvp_maxg 时先生成完整期望方向，再统一施加 G 钳制。
-        Double rvpMaxGs = context.data().getProjectileData().getRvpMaxG();
+        // 路线尚未解析时才读取限制，直控弹仍由各自的执行器处理。
+        if (limits == null) limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
+        Double rvpMaxGs = limits.rvpMaxGs();
         // 调用本项目攻角门控；攻角控制器需要原始期望方向，不能先做一次速度插值。
         float steeringFactor = rvpMaxGs != null || RVP_ProjectileMotion.usesAttackAngle(projectile) ? 1.0F : factor;
         Vec3 next;
@@ -181,9 +198,6 @@ public final class RVP_GuidanceRuntimeMath {
                     targetMotion.position(), targetMotion.velocity(), context.active().predictTargetPosGain());
             next = ppn.requestedVelocity();
             boolean attackAngle = RVP_ProjectileMotion.usesAttackAngle(projectile);
-            // 调用本项目实体气动预算，使 PPN 请求及其攻角反解共用离架限角。
-            RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
-                    projectile, context.data(), factor);
             if (!limits.enabled() && rvpMaxGs == null) {
                 // 旧式执行器的 factor 只作用于 PPN 请求一次；PIP 路线已自行应用，不能混合后再乘一次。
                 next = blendDirection(current, next, current.length(), factor);
@@ -193,8 +207,8 @@ public final class RVP_GuidanceRuntimeMath {
             int handoverTicks = projectile.updatePPNHandoverTicks();
             double handoverWeight = resolveLeadWeight(handoverTicks, handoverDuration);
             if (fadeCapturedLoft && handoverWeight > 0.0) {
-                // 调用同一距离退坡，把捕获时仍有效的高抛高度随接管窗口收回到真实目标。
-                double remainingLoft = resolveLoftWeight(projectile.position(), target, context.active());
+                // 调用同一动态高抛权重，把捕获时仍有效的高抛高度随接管窗口收回到真实目标。
+                double remainingLoft = resolveLoftWeight(context, targetMotion, current, limits);
                 steeringTarget = target.add(0.0, loftHeight * remainingLoft * handoverWeight, 0.0);
             }
             // 高抛辅助点只给 PIP 前馈，PPN 继续使用真实目标观测。
@@ -224,7 +238,7 @@ public final class RVP_GuidanceRuntimeMath {
             if (loftWeight > 0.0) {
                 Vec3 routeRequest = pipRequest != null ? pipRequest
                         : steerPursuit(current, steeringTarget.subtract(projectile.position()), speed, steeringFactor);
-                // 调用球面请求衔接；高抛权重仍按原曲线退坡，前馈只塑形其中的 PPN 分量。
+                // 调用球面请求衔接；普通高抛使用本刻路线权重，前馈只塑形其中的 PPN 分量。
                 next = RVP_ProportionalNavigationMath.blendDirectionRequest(current, next, routeRequest, loftWeight);
                 branch = loftWeight >= 1.0 ? "LOFT_PIP" : "LOFT_PIP_PPN_BLEND";
             }
@@ -257,19 +271,16 @@ public final class RVP_GuidanceRuntimeMath {
                     projectile.consumeGPSCruiseVerticalResetPending()
             );
         } else if (!isTopAttack && RVP_ProjectileMotion.usesAttackAngle(projectile)
-                && context.data().getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.GPS
+                && (arcEndpoint || context.data().getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.GPS)
                 && targetMotion.velocity().lengthSqr() <= 1.0E-8
                 && targetMotion.effectiveAcceleration().lengthSqr() <= 1.0E-8) {
             // 调用固定点控制器；静止实体与相同坐标共享收敛规则，不再取决于是否存在 Entity。
-            // 调用本项目实体气动预算，使固定点试算和推进使用同一离架限制。
-            RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
-                    projectile, context.data(), factor);
             var solution = RVP_PointGuidanceController.solve(projectile.position(), current, steeringTarget,
                     projectile.getAttackAngleState(), limits, RVP_ProjectileMotion.resolvePIPMotorState(projectile),
                     RVP_ProjectileMotion.resolveAttackAngleMass(projectile));
             next = RVP_ProjectileMotion.applyAttackAngleSolution(projectile, solution);
             attackApplied = true;
-            branch = "GPS_POINT_INTERCEPT";
+            branch = arcEndpoint ? "ARM_ARC_INTERCEPT" : "GPS_POINT_INTERCEPT";
         } else if (!isTopAttack && entity != null && canUsePredictiveIntercept(context)) {
             Vec3 pipTarget = loftedTarget != null ? loftedTarget : target;
             RVP_TargetMotionState pipMotion = targetMotion.withPosition(pipTarget);
@@ -285,9 +296,6 @@ public final class RVP_GuidanceRuntimeMath {
                 next = steerPursuit(
                         current, steeringTarget.subtract(projectile.position()), speed, steeringFactor);
             } else if (RVP_ProjectileMotion.usesAttackAngle(projectile)) {
-                // 调用本项目配置与动力快照，冻结试算预算；不提前点火或写运动速度。
-                RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
-                        projectile, context.data(), factor);
                 // 调用原 PIP 单步反解，其他制导路径保持原响应补偿和参数语义。
                 var pip = solvePIPControl(context, current, next, pipMotion, intercept, limits);
                 intercept = pip.intercept();
@@ -310,8 +318,7 @@ public final class RVP_GuidanceRuntimeMath {
                 // 冷发射点火前允许继续计算目标/PIP 状态，但不把任何制导结果写入速度方向。
                 next = current;
             } else {
-                next = applyResolvedAeroSteering(
-                        projectile, context.data(), current, next, factor, rvpMaxGs);
+                next = applyResolvedAeroSteering(projectile, current, next, limits);
             }
         }
         // 调用共同运动写回；已提交的攻角结果不会被普通姿态收口覆盖。
@@ -399,8 +406,7 @@ public final class RVP_GuidanceRuntimeMath {
             next = RVP_ProjectileMotion.applyAttackAngleSolution(projectile, solution);
         } else {
             Vec3 desired = RVP_PointGuidanceController.requestVelocity(position, current, aim);
-            next = applyResolvedAeroSteering(projectile, context.data(), current, desired, factor,
-                    context.data().getProjectileData().getRvpMaxG());
+            next = applyResolvedAeroSteering(projectile, current, desired, limits);
         }
         // 调用共同运动写回，诊断仍在速度与姿态提交之后发送。
         applyGuidanceMotion(projectile, next);
@@ -601,8 +607,7 @@ public final class RVP_GuidanceRuntimeMath {
                             presetLimits, motor, mass).steering();
             next = RVP_ProjectileMotion.applyAttackAngleSolution(projectile, solution);
         } else {
-            next = applyResolvedAeroSteering(
-                    projectile, context.data(), current, next, factor, rvpMaxGs);
+            next = applyResolvedAeroSteering(projectile, current, next, presetLimits);
         }
         projectile.setDeltaMovement(next);
         // 标记本 Tick 已写入 PRESET 制导速度，供冷发射运动层在重叠窗口内完成速度接管。
@@ -730,16 +735,13 @@ public final class RVP_GuidanceRuntimeMath {
         return Math.sqrt(dx * dx + dz * dz);
     }
 
-    /** 高抛辅助高度按水平距离退坡，捕获前后共用相同的路线权重。 */
-    private static double resolveLoftWeight(Vec3 position, Vec3 target, RVP_GuidanceActiveConfig config) {
-        // 调用共同水平距离入口，保持原高抛退坡的距离口径。
-        double distance = horizontalDistance(position, target);
-        float end = config.loftEndDistance();
-        float blendDistance = config.loftBlendDistance();
-        double progress = blendDistance > 0f
-                ? Mth.clamp((distance - end) / blendDistance, 0.0, 1.0)
-                : (distance > end ? 1.0 : 0.0);
-        return progress * progress * (3.0 - 2.0 * progress);
+    /** 捕获前路线混合与捕获后前馈共用同一权重口径，两条路径互斥。 */
+    private static double resolveLoftWeight(RVP_GuidanceRuntimeContext context, RVP_TargetMotionState target,
+                                            Vec3 current, RVP_AeroSteeringLimits limits) {
+        // 使用实际速率而非历史速度上限，保持目标高度偏移与 PPN 真实观测分离。
+        var config = context.active();
+        return RVP_LoftProfile.resolveWeight(context.projectile().position(), current, target,
+                config.loftHeightAboveTarget(), config.loftEndDistance(), config.loftBlendDistance(), limits);
     }
 
     private static boolean passesGuidanceAngle(
@@ -837,34 +839,23 @@ public final class RVP_GuidanceRuntimeMath {
      * 把实体制导生成的候选速度交给统一气动求解器，并把载荷因子写回弹体。
      *
      * @param projectile 当前弹体
-     * @param data 当前武器配置
      * @param current 转向前速度
      * @param desired 制导层生成的候选速度或方向
-     * @param turningFactor 当前飞行 Tick 的方向插值强度
-     * @param rvpMaxGs 已解析的可选显式最大 G 值
-     * @return 最终写入弹体的速度
+     * @param limits 本刻规划与执行共用的气动限制
      */
     private static Vec3 applyResolvedAeroSteering(
-            RVP_BaseBullet projectile,
-            RVP_WeaponData data,
-            Vec3 current,
-            Vec3 desired,
-            float turningFactor,
-            Double rvpMaxGs
+            RVP_BaseBullet projectile, Vec3 current, Vec3 desired, RVP_AeroSteeringLimits limits
     ) {
-        // 调用本项目实体气动预算，冻结参考速度、密度、诱导阻力和当前离架转角上限。
-        RVP_AeroSteeringLimits limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(
-                projectile, data, turningFactor);
         if (projectile.isMissile() && limits.attackAngleEnabled()) {
             // 调用本项目实体攻角适配器，写回弹轴与载荷而不再强制弹轴贴合速度。
             return RVP_ProjectileMotion.applyAttackAngleSteering(projectile, current, desired, limits);
         }
         if (!limits.enabled()) {
-            if (rvpMaxGs == null) {
+            if (limits.rvpMaxGs() == null) {
                 return desired;
             }
             // 调用本项目旧版 G 值转向，保证阶段 S2 默认关闭时实体行为逐位不变。
-            return RVP_BallisticTrajectoryMath.applySteering(current, desired, rvpMaxGs);
+            return RVP_BallisticTrajectoryMath.applySteering(current, desired, limits.rvpMaxGs());
         }
         // 调用本项目统一气动求解器，按当前动压裁决实际转角并计算 λ。
         RVP_AeroSteeringSolution solution = RVP_BallisticTrajectoryMath.applyAeroSteering(
