@@ -264,7 +264,7 @@ public class RVP_GuidanceData {
     @SerializedName("loft_end_distance")
     private float loftEndDistance = 0f;
 
-    /** 高抛高度退坡区间长度，单位格，默认 0，负值按 0；高抛启用时从 loft_end_distance 加本值处开始退坡，0 表示直接切换。 */
+    /** 普通高抛的基础回落区间长度，单位格，默认 0，负值按 0。正值允许气动前视提前开始回落，退出距离不变；0 表示直接切换。 */
     @SerializedName("loft_blend_distance")
     private float loftBlendDistance = 0f;
 

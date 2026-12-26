@@ -1,8 +1,6 @@
 package org.ywzj.rvp.guidance.loft;
 
 import net.minecraft.world.phys.Vec3;
-import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringLimits;
-import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
 import org.ywzj.rvp.weapon.data.RVP_ArcLoftData;
 
 /** 只计算航迹参考点。初始航程决定弧顶，实时目标决定水平方向和终点。 */
@@ -11,14 +9,6 @@ public final class RVP_ArcLoftProfile {
     private static final double MAX_LOOK_AHEAD = 0.20;
 
     private RVP_ArcLoftProfile() {}
-
-    /** 本刻前视距离（格）。由共用气动模型给出响应路程和当前可用过载对应的转弯半径。 */
-    public static double lookAheadDistance(double speed, RVP_AeroSteeringLimits limits) {
-        // 沿用 PRESET 的机头响应估计和动压折算，不读取世界或改变弹体姿态。
-        double response = RVP_BallisticTrajectoryMath.resolveSteeringResponseTicks(speed, limits);
-        double radius = RVP_BallisticTrajectoryMath.resolveTurnRadius(speed, limits);
-        return speed * response + radius;
-    }
 
     /** 区分短程直飞与弧线完成后的定点交接，两者的参考坐标都可能等于目标。 */
     public record Reference(/** 本刻转向点，格。 */ Vec3 aim, /** 是否已从弧线交接至终点。 */ boolean endpoint) {}

@@ -2,6 +2,7 @@ package org.ywzj.rvp.guidance.loft;
 
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringLimits;
 import org.ywzj.rvp.weapon.data.RVP_ArcLoftData;
 
@@ -21,10 +22,10 @@ class RVP_ArcLoftProfileTest {
         // 固定设计参数，只改变速度或密度，确认前视消费本刻的可用过载。
         var full = new RVP_AeroSteeringLimits(10.0, 0.12f, 2, 1, 0, 0, true, 60);
         var thin = new RVP_AeroSteeringLimits(10.0, 0.12f, 2, 0.25, 0, 0, true, 60);
-        double normal = RVP_ArcLoftProfile.lookAheadDistance(2, full);
-        double limited = RVP_ArcLoftProfile.lookAheadDistance(2, thin);
+        double normal = RVP_BallisticTrajectoryMath.resolveLoftLookAhead(2, full);
+        double limited = RVP_BallisticTrajectoryMath.resolveLoftLookAhead(2, thin);
         assertTrue(limited > normal);
-        assertTrue(RVP_ArcLoftProfile.lookAheadDistance(4, full) > normal);
+        assertTrue(RVP_BallisticTrajectoryMath.resolveLoftLookAhead(4, full) > normal);
         // 同一位置，能力受限时先交回真实目标，正常预算仍在跟踪弧线。
         Vec3 here = target.add(0, 20, -(normal + limited) / 2);
         assertNotEquals(target, RVP_ArcLoftProfile.resolve(launch, target, here, target, config, normal).aim());
@@ -37,7 +38,7 @@ class RVP_ArcLoftProfileTest {
     void zeroTurnAuthorityCannotSkipTheEntireArc() {
         // 转弯半径为无限时，前视采样仍必须有限且位于弧顶之前。
         var limits = new RVP_AeroSteeringLimits(0.0, 0, 1, 1, 0, 0, true, 60);
-        double lead = RVP_ArcLoftProfile.lookAheadDistance(3, limits);
+        double lead = RVP_BallisticTrajectoryMath.resolveLoftLookAhead(3, limits);
         Vec3 aim = RVP_ArcLoftProfile.resolve(launch, target, launch, target, config, lead).aim();
         assertTrue(aim.z > 0 && aim.z < 500 && aim.y > launch.y && aim.y < 130);
     }

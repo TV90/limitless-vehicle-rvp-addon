@@ -19,6 +19,7 @@ import org.ywzj.rvp.guidance.trajectorymath.util.RVP_ProportionalNavigationMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_TargetMotionState;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PointGuidanceController;
 import org.ywzj.rvp.guidance.loft.RVP_ArcLoftProfile;
+import org.ywzj.rvp.guidance.loft.RVP_LoftProfile;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 
 /** New-schema steering math. It never reads legacy steering_data. */
@@ -101,7 +102,7 @@ public final class RVP_GuidanceRuntimeMath {
         boolean waitingForPrediction = fadeCapturedLoft && entityPPNIntent && !isTopAttack
                 && handoverDuration > 0f && context.active().predictTargetPos()
                 && projectile.getFlightTickCount() < context.active().predictTargetPosStartTick();
-        // ARM 前视与实际转向共用同一份限制，其他路线在通过直控分支后再取。
+        // 高抛路线和实际转向共用同一份气动限制，其他路线在通过直控分支后再取。
         RVP_AeroSteeringLimits limits = null;
         Vec3 current = projectile.getDeltaMovement();
         boolean arcEndpoint = false;
@@ -113,13 +114,14 @@ public final class RVP_GuidanceRuntimeMath {
             limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
             var reference = RVP_ArcLoftProfile.resolve(projectile.getVirtualMidcourseLaunchPosition(),
                     projectile.rememberArcLoftOriginTarget(target), projectile.position(), target, arm.getArcLoft(),
-                    RVP_ArcLoftProfile.lookAheadDistance(current.length(), limits));
+                    RVP_BallisticTrajectoryMath.resolveLoftLookAhead(current.length(), limits));
             // 仅在弧线交回真实坐标后使用已有固定点控制器，不把移动的前视点当成终点。
             steeringTarget = reference.aim();
             arcEndpoint = reference.endpoint();
         } else if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
-            // 调用原距离退坡，按目标实时高度构造高抛点。
-            loftWeight = resolveLoftWeight(projectile.position(), target, context.active());
+            // 在预测接管前按当前速度和可用过载调整高抛高度。
+            limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
+            loftWeight = resolveLoftWeight(context, targetMotion, current, limits);
             loftedTarget = target.add(0.0, loftHeight * loftWeight, 0.0);
             steeringTarget = loftedTarget;
             // 同配时 loft 优先，允许预测拦截。
@@ -177,7 +179,7 @@ public final class RVP_GuidanceRuntimeMath {
             RVP_WireGuidanceSteering.applyFromDirection(projectile, desired, factor);
             return true;
         }
-        // 非弧形路线在此解析本刻限制，直控弹仍由各自的执行器处理。
+        // 路线尚未解析时才读取限制，直控弹仍由各自的执行器处理。
         if (limits == null) limits = RVP_ProjectileMotion.resolveAeroSteeringLimits(projectile, context.data(), factor);
         Double rvpMaxGs = limits.rvpMaxGs();
         // 调用本项目攻角门控；攻角控制器需要原始期望方向，不能先做一次速度插值。
@@ -205,8 +207,8 @@ public final class RVP_GuidanceRuntimeMath {
             int handoverTicks = projectile.updatePPNHandoverTicks();
             double handoverWeight = resolveLeadWeight(handoverTicks, handoverDuration);
             if (fadeCapturedLoft && handoverWeight > 0.0) {
-                // 调用同一距离退坡，把捕获时仍有效的高抛高度随接管窗口收回到真实目标。
-                double remainingLoft = resolveLoftWeight(projectile.position(), target, context.active());
+                // 调用同一动态高抛权重，把捕获时仍有效的高抛高度随接管窗口收回到真实目标。
+                double remainingLoft = resolveLoftWeight(context, targetMotion, current, limits);
                 steeringTarget = target.add(0.0, loftHeight * remainingLoft * handoverWeight, 0.0);
             }
             // 高抛辅助点只给 PIP 前馈，PPN 继续使用真实目标观测。
@@ -236,7 +238,7 @@ public final class RVP_GuidanceRuntimeMath {
             if (loftWeight > 0.0) {
                 Vec3 routeRequest = pipRequest != null ? pipRequest
                         : steerPursuit(current, steeringTarget.subtract(projectile.position()), speed, steeringFactor);
-                // 调用球面请求衔接；高抛权重仍按原曲线退坡，前馈只塑形其中的 PPN 分量。
+                // 调用球面请求衔接；普通高抛使用本刻路线权重，前馈只塑形其中的 PPN 分量。
                 next = RVP_ProportionalNavigationMath.blendDirectionRequest(current, next, routeRequest, loftWeight);
                 branch = loftWeight >= 1.0 ? "LOFT_PIP" : "LOFT_PIP_PPN_BLEND";
             }
@@ -733,16 +735,13 @@ public final class RVP_GuidanceRuntimeMath {
         return Math.sqrt(dx * dx + dz * dz);
     }
 
-    /** 高抛辅助高度按水平距离退坡，捕获前后共用相同的路线权重。 */
-    private static double resolveLoftWeight(Vec3 position, Vec3 target, RVP_GuidanceActiveConfig config) {
-        // 调用共同水平距离入口，保持原高抛退坡的距离口径。
-        double distance = horizontalDistance(position, target);
-        float end = config.loftEndDistance();
-        float blendDistance = config.loftBlendDistance();
-        double progress = blendDistance > 0f
-                ? Mth.clamp((distance - end) / blendDistance, 0.0, 1.0)
-                : (distance > end ? 1.0 : 0.0);
-        return progress * progress * (3.0 - 2.0 * progress);
+    /** 捕获前路线混合与捕获后前馈共用同一权重口径，两条路径互斥。 */
+    private static double resolveLoftWeight(RVP_GuidanceRuntimeContext context, RVP_TargetMotionState target,
+                                            Vec3 current, RVP_AeroSteeringLimits limits) {
+        // 使用实际速率而非历史速度上限，保持目标高度偏移与 PPN 真实观测分离。
+        var config = context.active();
+        return RVP_LoftProfile.resolveWeight(context.projectile().position(), current, target,
+                config.loftHeightAboveTarget(), config.loftEndDistance(), config.loftBlendDistance(), limits);
     }
 
     private static boolean passesGuidanceAngle(

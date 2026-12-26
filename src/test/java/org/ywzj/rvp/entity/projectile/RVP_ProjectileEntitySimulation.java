@@ -16,6 +16,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeContext;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeController;
 import org.ywzj.rvp.guidance.RVP_RuntimeGuidanceSourceRegistry;
 import org.ywzj.rvp.guidance.loft.RVP_ArcLoftProfile;
+import org.ywzj.rvp.guidance.trajectorymath.util.RVP_BallisticTrajectoryMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_AeroSteeringModel;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 import org.ywzj.rvp.projectile.simulation.RVP_ProjectileSimulationScenario;
@@ -189,7 +190,7 @@ public final class RVP_ProjectileEntitySimulation {
                 double speed = projectile.getDeltaMovement().length();
                 var reference = RVP_ArcLoftProfile.resolve(projectile.getVirtualMidcourseLaunchPosition(),
                         initialArcTarget == null ? point : initialArcTarget, projectile.position(), point, arm.getArcLoft(),
-                        RVP_ArcLoftProfile.lookAheadDistance(speed, limits));
+                        RVP_BallisticTrajectoryMath.resolveLoftLookAhead(speed, limits));
                 arcSample = new ArcSample(RVP_AeroSteeringModel.availableGs(speed, limits), reference.aim(),
                         reference.aim().subtract(projectile.position()).horizontalDistance(), reference.endpoint());
             }

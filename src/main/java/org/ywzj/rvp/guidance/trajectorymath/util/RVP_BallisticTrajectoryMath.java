@@ -376,6 +376,14 @@ public final class RVP_BallisticTrajectoryMath {
         return launch != null && remaining.dot(target.subtract(launch).multiply(1, 0, 1)) <= 0.0;
     }
 
+    /** 本刻前视距离（格）。由共用气动模型给出响应路程和当前可用过载对应的转弯半径。 */
+    public static double resolveLoftLookAhead(double speed, RVP_AeroSteeringLimits limits) {
+        // 沿用 PRESET 的机头响应估计和动压折算，不读取世界或改变弹体姿态。
+        double response = resolveSteeringResponseTicks(speed, limits);
+        double radius = resolveTurnRadius(speed, limits);
+        return speed * response + radius;
+    }
+
     /** 攻角模式预留机头响应时间；仅惯量启用时额外计入动压响应和惯量松弛时间。 */
     public static double resolveSteeringResponseTicks(double speed, RVP_AeroSteeringLimits limits) {
         if (limits == null || !limits.attackAngleEnabled()) return 0.0;
