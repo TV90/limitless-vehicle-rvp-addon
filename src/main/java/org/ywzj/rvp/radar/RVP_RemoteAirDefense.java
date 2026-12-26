@@ -157,18 +157,15 @@ public final class RVP_RemoteAirDefense {
             default -> { }
         }
         if (msg.selected() != selected(c)) return;
-        if (msg.action() != C2SRemoteAirDefense.Action.FIRE && !lock.request(c, msg.target())) {
-            notify(player, "no_lock");
-            return;
-        }
+        if (msg.action() != C2SRemoteAirDefense.Action.FIRE && !lock.request(c, msg.target())) return;
         if (msg.action() == C2SRemoteAirDefense.Action.LOCK) return;
         if (!supportsRadar(c)) {
             notify(player, "unavailable");
         } else if (msg.action() == C2SRemoteAirDefense.Action.QUICK_FIRE) {
             pendingWeapon = c.weapon();
             deadline = player.level().getGameTime() + 160;
-        } else if (!fire(player, c, lock, msg.target())) {
-            notify(player, lock.locked() == msg.target() ? "rejected" : "no_lock");
+        } else if (lock.locked() == msg.target() && !fire(player, c, lock, msg.target())) {
+            notify(player, "rejected");
         }
     }
 
@@ -189,7 +186,6 @@ public final class RVP_RemoteAirDefense {
             if (pendingWeapon != c.weapon() || player.level().getGameTime() >= deadline
                     || lock.requested() == Integer.MIN_VALUE) {
                 cancel();
-                notify(player, "no_lock");
             } else {
                 stable = lock.confirmed(c) == null ? 0 : stable + 1;
                 if (stable >= 2 && !c.weapon().isReloading()) {

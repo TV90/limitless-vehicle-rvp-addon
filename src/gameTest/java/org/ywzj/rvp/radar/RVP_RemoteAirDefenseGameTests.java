@@ -78,14 +78,16 @@ public class RVP_RemoteAirDefenseGameTests {
             var target = scene.aircraft(h);
             var sensor = radar(scene.relay);
             var control = searchOnly ? radar(scene.parent) : sensor;
-            // 有实体编号但无真实航迹时不得直接指定；关闭定时补扫以检查仅搜索指示的中间状态。
+            // 刻意错开补扫刻，单击先到、真实航迹稍后同步，期间不得落锁或授权发射。
             scene.parent.tickCount = 3;
+            scene.relay.tickCount = 3;
             sensor.toggle(true);
             control.toggle(true);
-            h.assertTrue(!lock.request(c, target.getId()), id + " 未探测就受理指定");
+            h.assertTrue(lock.request(c, target.getId()) && lock.syncing()
+                    && lock.confirmed(c) == null && lock.locked() == Integer.MIN_VALUE, id + " 未探测已落锁");
             sensor.detect(target);
-            h.assertTrue(lock.request(c, target.getId()) && lock.requested() == target.getId(),
-                    id + " 未接受有效雷达指示");
+            lock.tick(c);
+            h.assertTrue(!lock.syncing() && lock.requested() == target.getId(), id + " 航迹到达后仍需再次点击");
             if (searchOnly) {
                 h.assertTrue(lock.locked() == Integer.MIN_VALUE && lock.confirmed(c) == null
                         && sensor.getLockedEntity() == null, "搜索雷达不能落硬锁");
@@ -103,13 +105,14 @@ public class RVP_RemoteAirDefenseGameTests {
             h.assertTrue(lock.confirmed(c) == target, id + " 清除软锁导致照射中断");
             control.setLockedEntity(null);
             lock.tick(c);
-            h.assertTrue(lock.confirmed(c) == null && control.getLockedEntity() == null,
+            h.assertTrue(lock.confirmed(c) == null && control.getLockedEntity() == null && lock.requested() == Integer.MIN_VALUE,
                     id + " 硬锁解除后自行重锁");
             h.assertTrue(lock.request(c, target.getId()) && lock.confirmed(c) == target, id + " 重新指定失败");
             // 关掉实际照射源后，不能用母车武器站的残留目标冒充有效锁。
             control.toggle(false);
             lock.tick(c);
-            h.assertTrue(lock.confirmed(c) == null && RVP_RadarRoleHelper.getConfirmedRFHardLockedEntity(c.root()) == null,
+            h.assertTrue(lock.confirmed(c) == null && lock.requested() == Integer.MIN_VALUE
+                    && RVP_RadarRoleHelper.getConfirmedRFHardLockedEntity(c.root()) == null,
                     id + " 关机未解除照射");
             lock.clear();
         }
