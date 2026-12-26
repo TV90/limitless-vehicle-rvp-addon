@@ -49,6 +49,7 @@ import org.ywzj.rvp.debug.RVP_TopAttackDebug;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.weapon.core.RVP_ProjectileSpawner;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 import org.ywzj.rvp.weapon.effects.RVP_VehicleExplosion;
 import org.ywzj.rvp.weapon.effects.RVP_ExplosionWallOcclusion;
 import org.ywzj.rvp.weapon.util.RVP_BounceUtil;
@@ -234,8 +235,11 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             SynchedEntityData.defineId(RVP_BaseBullet.class, EntityDataSerializers.BOOLEAN);
 
     protected RVP_WeaponData rvpData;
-    /** 发射点快照，仅供服务器阶段 A 虚拟中段准入判断。 */
+    /** 原始发射点，供虚拟中段准入、越顶及弧形路线共用。 */
     private Vec3 virtualMidcourseLaunchPosition = Vec3.ZERO;
+    /** 弧形高抛首次有效的目标坐标，切换辐射源时不重置航程。 */
+    @Nullable private Vec3 arcLoftInitialTarget;
+    /** 红外越顶路线的独立阶段。 */
     private OverheadLoftStage overheadLoftStage = OverheadLoftStage.UNDECIDED;
 
     public enum OverheadLoftStage {
@@ -2348,7 +2352,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (overheadLoftStage != OverheadLoftStage.UNDECIDED) {
             tag.putString("rvpOverheadLoftStage", overheadLoftStage.name());
         }
-        if (rvpData != null && rvpData.getGuidanceData().getLoftOverheadMinLaunchDistance() > 0f) {
+        // 共用原发射点的存档入口；弧线在首次选源前也要保留发射点。
+        writeRemoteVec3(tag, "rvpArcLoftInitialTarget", arcLoftInitialTarget);
+        if (rvpData != null && (rvpData.getGuidanceData().getLoftOverheadMinLaunchDistance() > 0f
+                || rvpData.getGuidanceData() instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null)) {
             writeRemoteVec3(tag, "rvpOverheadLoftLaunch", virtualMidcourseLaunchPosition);
         }
     }
@@ -2373,6 +2380,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             case "DIVE" -> OverheadLoftStage.DIVE;
             default -> OverheadLoftStage.UNDECIDED;
         };
+        // 恢复初始目标和发射参考点，继续原航程。
+        arcLoftInitialTarget = readRemoteVec3(tag, "rvpArcLoftInitialTarget");
         Vec3 overheadLaunch = readRemoteVec3(tag, "rvpOverheadLoftLaunch");
         if (overheadLaunch != null) {
             virtualMidcourseLaunchPosition = overheadLaunch;
@@ -2656,6 +2665,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     /** @return 准入距离检查和完整状态持久化使用的发射点快照。 */
     public final Vec3 getVirtualMidcourseLaunchPosition() {
         return virtualMidcourseLaunchPosition;
+    }
+
+    /** 首次有效制导时冻结弧线参考，独立于实时目标和辐射源记忆。 */
+    public Vec3 rememberArcLoftOriginTarget(Vec3 target) {
+        if (arcLoftInitialTarget == null) arcLoftInitialTarget = target;
+        return arcLoftInitialTarget;
     }
 
     public OverheadLoftStage getOverheadLoftStage() {

@@ -18,6 +18,8 @@ import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PredictiveInterceptMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_ProportionalNavigationMath;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_TargetMotionState;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PointGuidanceController;
+import org.ywzj.rvp.guidance.loft.RVP_ArcLoftProfile;
+import org.ywzj.rvp.weapon.data.RVP_GuidanceDataARM;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 
 /** New-schema steering math. It never reads legacy steering_data. */
@@ -102,7 +104,12 @@ public final class RVP_GuidanceRuntimeMath {
                 && projectile.getFlightTickCount() < context.active().predictTargetPosStartTick();
         Vec3 loftedTarget = null;
         double loftWeight = 0.0;
-        if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
+        if (context.active().phase() == RVP_GuidancePhase.MAIN
+                && context.data().getGuidanceData() instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null) {
+            // ARM 只替换本刻的转向参考，原始辐射源坐标仍用于目标记忆和包线判定。
+            steeringTarget = RVP_ArcLoftProfile.resolveAimPoint(projectile.getVirtualMidcourseLaunchPosition(),
+                    projectile.rememberArcLoftOriginTarget(target), projectile.position(), target, arm.getArcLoft());
+        } else if (loftHeight > 0f && !overheadLoft && (!autonomousCatch || waitingForPrediction)) {
             // 调用原距离退坡，按目标实时高度构造高抛点。
             loftWeight = resolveLoftWeight(projectile.position(), target, context.active());
             loftedTarget = target.add(0.0, loftHeight * loftWeight, 0.0);

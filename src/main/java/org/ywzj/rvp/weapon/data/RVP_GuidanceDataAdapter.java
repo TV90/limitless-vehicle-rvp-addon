@@ -25,6 +25,7 @@ public final class RVP_GuidanceDataAdapter
             "radar_update_interval_second"
     );
     private static final Set<String> ARM_FIELDS = Set.of(
+            "arc_loft",
             "radiation_pulse_memory_tick",
             "arm_memory_tick",
             "arm_locked_emitter_bonus"
@@ -104,7 +105,12 @@ public final class RVP_GuidanceDataAdapter
 
         boolean hasSaclosFields = containsAny(object, SACLOS_FIELDS);
         Class<? extends RVP_GuidanceData> targetClass = targetClass(type, hasHitlFields, hasArmFields, hasSaclosFields);
-        return context.deserialize(object, targetClass);
+        RVP_GuidanceData data = context.deserialize(object, targetClass);
+        // 两种路线都控制瞄点高度，装载时排除重复启用。
+        if (data instanceof RVP_GuidanceDataARM arm && arm.getArcLoft() != null && arm.getLoftHeightAboveTarget() > 0) {
+            throw new JsonParseException("arc_loft conflicts with loft_height_above_target");
+        }
+        return data;
     }
 
     @Override
