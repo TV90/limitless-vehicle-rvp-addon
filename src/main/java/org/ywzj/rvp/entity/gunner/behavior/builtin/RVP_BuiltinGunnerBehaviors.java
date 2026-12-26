@@ -31,7 +31,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.HashMap;
+import java.util.WeakHashMap;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
@@ -1512,8 +1512,8 @@ public final class RVP_BuiltinGunnerBehaviors {
      * <p>触发条件：RWR 存在 RADAR_LOCK/MISSILE_LAUNCH 告警，或 {@code findAmmoThreat} 在 400 格内发现威胁；
      * 可用性：载具存在存活的 ECM_ACTIVE 骨块；冷却由服务端 {@code RVP_EcmActiveManager} 判定。</p>
      */
-    /** 主动ECM 调试日志节流（按载具 id）。 */
-    private static final Map<Integer, Long> GUNNER_ECM_DBG = new HashMap<>();
+    /** 主动 ECM 调试日志按载具实例节流，弱键不延长实体寿命。 */
+    private static final Map<AbstractVehicle, Long> GUNNER_ECM_DBG = new WeakHashMap<>();
 
     /** 记录 gunner 主动ECM 决策（控制台 + logs/rvp_ecm_server.log，单客户端同目录）。 */
     private static void rvpEcmDbg(AbstractVehicle vehicle, String msg) {
@@ -1521,11 +1521,11 @@ public final class RVP_BuiltinGunnerBehaviors {
             return;
         }
         long now = vehicle.level().getGameTime();
-        Long last = GUNNER_ECM_DBG.get(vehicle.getId());
+        Long last = GUNNER_ECM_DBG.get(vehicle);
         if (last != null && now - last < 10) {
             return;
         }
-        GUNNER_ECM_DBG.put(vehicle.getId(), now);
+        GUNNER_ECM_DBG.put(vehicle, now);
         String line = "[" + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss.SSS"))
                 + "][GunnerECM] veh=" + vehicle.getId() + " " + msg;
         System.out.println(line);

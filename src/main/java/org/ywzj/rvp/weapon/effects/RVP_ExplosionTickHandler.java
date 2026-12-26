@@ -3,6 +3,8 @@ package org.ywzj.rvp.weapon.effects;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
@@ -18,6 +20,16 @@ import org.ywzj.rvp.RVP_MOD;
 public final class RVP_ExplosionTickHandler {
 
     private RVP_ExplosionTickHandler() {
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) RVP_VehicleExplosion.clearLevel(level);
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        RVP_VehicleExplosion.clearAll();
     }
 
     @SubscribeEvent

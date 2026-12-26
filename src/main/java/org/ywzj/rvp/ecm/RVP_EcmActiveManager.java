@@ -925,6 +925,7 @@ public final class RVP_EcmActiveManager {
     }
 
     public static void onVehicleLeave(AbstractVehicle vehicle, ServerLevel level) {
+        LAST_JAM_NOTIFY.remove(vehicle.getId());
         RVP_EcmActiveState state = STATES.remove(vehicle.getId());
         if (state != null) {
             int[] out = new int[]{state.getActiveRemainTicks(), state.getCooldownRemainTicks(), state.getArmPriorityRemainTicks()};

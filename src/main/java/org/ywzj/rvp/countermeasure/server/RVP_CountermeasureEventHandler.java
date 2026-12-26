@@ -45,6 +45,7 @@ public final class RVP_CountermeasureEventHandler {
         }
         if (event.getEntity() instanceof AbstractVehicle vehicle
                 && event.getLevel() instanceof ServerLevel serverLevel) {
+            org.ywzj.rvp.countermeasure.RVP_JammingRuntime.onVehicleLeave(vehicle);
             RVP_CountermeasureRuntimeManager.onVehicleLeave(vehicle, serverLevel);
         }
     }

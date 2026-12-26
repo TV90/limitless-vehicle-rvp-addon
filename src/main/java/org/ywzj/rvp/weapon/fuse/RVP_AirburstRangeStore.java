@@ -1,8 +1,10 @@
 package org.ywzj.rvp.weapon.fuse;
 
+import net.minecraft.world.level.Level;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -11,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class RVP_AirburstRangeStore {
 
-    private static final Map<Long, Integer> RANGES = new ConcurrentHashMap<>();
+    private record Range(int meters, WeakReference<Level> owner) {}
+    private static final Map<Long, Range> RANGES = new ConcurrentHashMap<>();
 
     private RVP_AirburstRangeStore() {}
 
@@ -22,7 +25,8 @@ public final class RVP_AirburstRangeStore {
     }
 
     public static int get(AbstractVehicle vehicle, WeaponUnit unit, int weaponIndex) {
-        return RANGES.getOrDefault(key(vehicle, unit, weaponIndex), 0);
+        var range = RANGES.get(key(vehicle, unit, weaponIndex));
+        return range == null ? 0 : range.meters();
     }
 
     public static void set(AbstractVehicle vehicle, WeaponUnit unit, int weaponIndex, int distanceMeters) {
@@ -30,7 +34,7 @@ public final class RVP_AirburstRangeStore {
         if (distanceMeters <= 0) {
             RANGES.remove(key);
         } else {
-            RANGES.put(key, distanceMeters);
+            RANGES.put(key, new Range(distanceMeters, new WeakReference<>(vehicle.level())));
         }
     }
 
@@ -38,7 +42,11 @@ public final class RVP_AirburstRangeStore {
         RANGES.keySet().removeIf(k -> (int) (k >> 32) == vehicleId);
     }
 
-    /** 世界卸载/停服时清空全部空爆测距，避免载具 id 复用后读到旧值。 */
+    public static void clearLevel(Level level) {
+        RANGES.values().removeIf(range -> range.owner().refersTo(level));
+    }
+
+    /** 停服时清空全部空爆测距，避免载具 id 复用后读到旧值。 */
     public static void clearAll() {
         RANGES.clear();
     }

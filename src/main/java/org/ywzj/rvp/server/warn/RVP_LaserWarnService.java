@@ -3,6 +3,7 @@ package org.ywzj.rvp.server.warn;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
@@ -55,7 +56,7 @@ public final class RVP_LaserWarnService {
     /** 激光武器命中告警节流（tick）：同一"射手车→目标车"对每 10t 最多发一次（射击间隔可短至数 tick）。 */
     private static final long HIT_WARN_INTERVAL_TICK = 10L;
     /** 激光武器命中告警节流侧表："射手车id:目标车id" → 最近一次告警的 game time。 */
-    private static final Map<String, Long> LAST_HIT_WARN = new HashMap<>();
+    private static final Map<Level, Map<String, Long>> LAST_HIT_WARN = new java.util.WeakHashMap<>();
 
     private RVP_LaserWarnService() {}
 
@@ -69,6 +70,12 @@ public final class RVP_LaserWarnService {
             return;
         }
         for (ServerLevel level : server.getAllLevels()) {
+            var warnings = LAST_HIT_WARN.get(level);
+            if (warnings != null) {
+                long now = level.getGameTime();
+                warnings.values().removeIf(last -> now - last >= HIT_WARN_INTERVAL_TICK);
+                if (warnings.isEmpty()) LAST_HIT_WARN.remove(level);
+            }
             scanLevel(level);
         }
     }
@@ -216,8 +223,7 @@ public final class RVP_LaserWarnService {
         if (RVP_EcmIff.areCombatVehiclesFriendly(sourceVehicle, targetVehicle)) {
             return;
         }
-        if (!shouldWarnPair(sourceVehicle.getId() + ":" + targetVehicle.getId(),
-                sourceVehicle.level().getGameTime())) {
+        if (!shouldWarnPair(sourceVehicle.level(), sourceVehicle.getId() + ":" + targetVehicle.getId())) {
             return;
         }
         for (Entity passenger : targetVehicle.getPassengers()) {
@@ -238,8 +244,7 @@ public final class RVP_LaserWarnService {
         if (RVP_EcmIff.isFriendlyFireSource(sourceVehicle, null, player)) {
             return;
         }
-        if (!shouldWarnPair(sourceVehicle.getId() + ":" + player.getId(),
-                sourceVehicle.level().getGameTime())) {
+        if (!shouldWarnPair(sourceVehicle.level(), sourceVehicle.getId() + ":" + player.getId())) {
             return;
         }
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
@@ -248,12 +253,14 @@ public final class RVP_LaserWarnService {
     }
 
     /** 同一"射手→目标"对按 {@link #HIT_WARN_INTERVAL_TICK} 节流，返回本次是否允许发送。 */
-    private static boolean shouldWarnPair(String key, long now) {
-        Long last = LAST_HIT_WARN.get(key);
+    private static boolean shouldWarnPair(Level level, String key) {
+        long now = level.getGameTime();
+        var warnings = LAST_HIT_WARN.computeIfAbsent(level, ignored -> new HashMap<>());
+        Long last = warnings.get(key);
         if (last != null && now - last < HIT_WARN_INTERVAL_TICK) {
             return false;
         }
-        LAST_HIT_WARN.put(key, now);
+        warnings.put(key, now);
         return true;
     }
 }

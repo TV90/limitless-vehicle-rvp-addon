@@ -56,6 +56,10 @@ public final class RVP_JammingRuntime {
 
     private RVP_JammingRuntime() {}
 
+    public static void onVehicleLeave(AbstractVehicle vehicle) {
+        LAST_JAM_NOTIFY_BY_VEHICLE.remove(vehicle.getId());
+    }
+
     /**
      * 每 tick 调用：刷新弹体干扰状态并返回当前干扰强度（0 = 未被干扰）。
      * 仅服务端 SACLOS 制导评估时调用；客户端恒返回 0。

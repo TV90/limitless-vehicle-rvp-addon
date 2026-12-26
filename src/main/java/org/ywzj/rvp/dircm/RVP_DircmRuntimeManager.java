@@ -140,6 +140,7 @@ public final class RVP_DircmRuntimeManager {
 
     /** 载具离开世界：状态写回独立存档并清理内存。 */
     public static void onVehicleLeave(AbstractVehicle vehicle, ServerLevel level) {
+        LAST_JAM_NOTIFY_BY_VEHICLE.remove(vehicle.getId());
         DircmState state = STATES.remove(vehicle.getUUID());
         if (state == null) {
             return;
