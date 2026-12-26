@@ -64,6 +64,7 @@ import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
 import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
 import org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient;
+import org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient;
 import org.ywzj.rvp.client.state.RVP_RocketCcipState;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
@@ -261,6 +262,8 @@ public class RVP_ClientEvents {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        // 雷达车的鼠标和键盘绑定都只处理按下事件，地图点击由页面消费。
+        RVP_RemoteAirDefenseClient.press(event.getButton(), 0);
         if (mc.screen != null || mc.player == null
                 || !(org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matches(event.getButton(), 0)
                      || org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matchesMouse(event.getButton()))) {
@@ -282,6 +285,8 @@ public class RVP_ClientEvents {
         if (event.getAction() != org.lwjgl.glfw.GLFW.GLFW_PRESS) {
             return;
         }
+        // 与鼠标共用母车切换、单发入口，不消费重复键。
+        RVP_RemoteAirDefenseClient.press(event.getKey(), event.getScanCode());
         if (org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matches(event.getKey(), event.getScanCode())
                 || org.ywzj.vehicle.all.AllKeys.TOGGLE_RADAR.matchesMouse(event.getKey())) {
             ywzj_rvp$onRadarActionPress();
@@ -294,6 +299,13 @@ public class RVP_ClientEvents {
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onHitlScroll(InputEvent.MouseScrollingEvent event) {
+        // 驾驶雷达车时滚轮选择母车武器，方向与本体主武器轮换一致。
+        var relay = RVP_RemoteAirDefenseClient.current();
+        if (relay != null && Minecraft.getInstance().screen == null && event.getScrollDelta() != 0) {
+            relay.cycle(event.getScrollDelta() < 0);
+            event.setCanceled(true);
+            return;
+        }
         if (!RVP_ClientHitlState.isActive() || event.getScrollDelta() == 0) {
             return;
         }

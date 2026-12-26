@@ -9,6 +9,12 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 双端安全的客户端动作入口；专用服务端始终使用 NOOP 实现。 */
 public final class RVP_ClientActionsAccess {
+    /** 供客户端展开动画确认遥控资格，专服不访问本地玩家。 */
+    public static boolean operatingLauncher(int parentId) { return INSTANCE.operatingLauncher(parentId); }
+    /** 分派母车武器和雷达状态，公共包不接触本地玩家。 */
+    public static void remoteAirDefense(org.ywzj.rvp.network.S2CRemoteAirDefense state) {
+        INSTANCE.remoteAirDefense(state);
+    }
     /** 通过物理侧桥转交母车武器快照。 */
     public static void remoteArtillery(org.ywzj.rvp.network.S2CRemoteArtillery state) {
         INSTANCE.remoteArtillery(state);

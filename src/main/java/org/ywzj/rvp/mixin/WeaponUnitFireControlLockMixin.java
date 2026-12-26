@@ -32,6 +32,11 @@ public abstract class WeaponUnitFireControlLockMixin {
     @Inject(method = "fireControlLock", at = @At("HEAD"), cancellable = true, remap = false)
     private void rvp$handleRfFireControlLock(CallbackInfo ci) {
         WeaponUnit self = (WeaponUnit) (Object) this;
+        // 直属雷达车按原锁定键向母车指示，避免同时修改子车的本地锁定。
+        if (org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient.handleLock(self)) {
+            ci.cancel();
+            return;
+        }
         // 吸附锁定期间再按 R = 解除该锁，不进入本体光电/雷达重锁分流。
         if (org.ywzj.rvp.client.state.RVP_FocusLockSnap.releaseIfSnapped(self)) {
             ci.cancel();

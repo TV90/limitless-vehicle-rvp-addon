@@ -99,6 +99,8 @@ public class RVP_LinkedUavEventHandler {
         }
         // 在全部维度的座位和信号状态确定后，每个操作者只推进一次火控。
         org.ywzj.rvp.artillery.RVP_RemoteArtillery.tick(server);
+        // 关图后仍保持有效的手动照射，失联时清除待发。
+        org.ywzj.rvp.radar.RVP_RemoteAirDefense.tick(server);
     }
 
     private static void tickVehicles(ServerLevel level) {
@@ -344,6 +346,7 @@ public class RVP_LinkedUavEventHandler {
         RVP_UavLoiterManager.clearRuntime();
         RVP_DeployableUavService.clearRuntime();
         org.ywzj.rvp.artillery.RVP_RemoteArtillery.clear();
+        org.ywzj.rvp.radar.RVP_RemoteAirDefense.clear();
         RVP_DeployableUavCooldownRegistry.clearRuntime();
         DESTROYED_SINCE.clear();
     }

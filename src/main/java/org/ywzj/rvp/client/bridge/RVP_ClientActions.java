@@ -26,6 +26,15 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    @Override public boolean operatingLauncher(int parentId) {
+        // 母车还在本地视距内时，展开动画使用与地图相同的驾驶授权。
+        var control = org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient.current();
+        return control != null && control.state().parentId() == parentId;
+    }
+    @Override public void remoteAirDefense(org.ywzj.rvp.network.S2CRemoteAirDefense state) {
+        // 地图与普通按键共用这份授权和硬锁。
+        org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient.accept(state);
+    }
     @Override public void remoteArtillery(org.ywzj.rvp.network.S2CRemoteArtillery state) {
         // 供 K 键入口和已打开地图共用。
         org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient.accept(state);

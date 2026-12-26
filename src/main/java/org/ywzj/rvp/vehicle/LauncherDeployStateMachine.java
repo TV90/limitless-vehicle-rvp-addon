@@ -69,7 +69,10 @@ public final class LauncherDeployStateMachine {
         net.minecraft.world.entity.Entity driver = vehicle.getDriver();
         boolean hasPlayer = driver instanceof Player || driver instanceof GunnerEntity
                 || vehicle.getPassengers().stream()
-                .anyMatch(p -> p instanceof Player || p instanceof GunnerEntity);
+                .anyMatch(p -> p instanceof Player || p instanceof GunnerEntity)
+                // 雷达车驾驶员仍在使用母车原座位。展开速度、车速限制和发射门控保持不变。
+                || (clientSide ? org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.operatingLauncher(vehicle.getId())
+                        : org.ywzj.rvp.radar.RVP_RemoteAirDefense.operating(vehicle));
 
         for (RVP_LauncherDeployConfig config : configs) {
             LauncherDeployLocalState state = localStates.computeIfAbsent(
