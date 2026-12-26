@@ -33,6 +33,11 @@ public class RVP_Keys {
     /** 打开战术地图或当前火力支援工具。 */
     public static final KeyMapping OPEN_GPS_PANEL = key("open_gps_panel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K);
 
+    /** 仅在战术地图上对选中目标请求快捷发射，默认空格，不占用驾驶按键。 */
+    public static final KeyMapping MAP_QUICK_FIRE = new KeyMapping("key.ywzj_rvp.map_quick_fire.desc",
+            KeyConflictContext.GUI, KeyModifier.NONE, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE,
+            "key.category.ywzj_rvp");
+
     /** 辅助设备面板（AUI）：俯视图 + 设备状态栏目 + 快修顺序设置，默认 O。 */
     public static final KeyMapping OPEN_EQUIP_PANEL = key("open_equip_panel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O);
 
@@ -98,7 +103,7 @@ public class RVP_Keys {
         /** 面板和维修。 */
         GENERAL(OPEN_BINDINGS, OPEN_GPS_PANEL, OPEN_EQUIP_PANEL, USE_MAINTENANCE),
         /** 火控与传感器。 */
-        SENSORS(HMD_TOGGLE, FIRE_CONTROL_STABILIZER, RADAR_FRIENDLY_FILTER, TOGGLE_LASER_DESIGNATION,
+        SENSORS(MAP_QUICK_FIRE, HMD_TOGGLE, FIRE_CONTROL_STABILIZER, RADAR_FRIENDLY_FILTER, TOGGLE_LASER_DESIGNATION,
                 ARM_SELECT_PREV, ARM_SELECT_NEXT),
         /** 制导与弹头视角。 */
         GUIDANCE(HITL_REDESIGNATE, HITL_SWITCH_VIDEO_MODE, OPTICAL_MISSILE_VIEW, HITL_EXIT),

@@ -49,6 +49,17 @@ class RVP_RemoteAirDefenseClientTest {
         assertEquals(new C2SRemoteAirDefense(2, 8, Action.FIRE, 1, 9, 2), sent.get(1));
     }
 
+    @Test void spaceImmediatelyAfterSelectionUsesTheSameTargetOnlyOnce() {
+        // 单击后首个回执尚未返回时，空格仍可提交同一目标，不能误发旧目标或重复待发。
+        var input = new RVP_RemoteAirDefenseClient(state(1, 0, 9, 9, false, 0), sent::add);
+        input.lock(12, false);
+        input.lock(9, true);
+        input.lock(12, true);
+        input.lock(12, true);
+        assertEquals(List.of(new C2SRemoteAirDefense(2, 8, Action.LOCK, 0, 12, 1),
+                new C2SRemoteAirDefense(2, 8, Action.QUICK_FIRE, 0, 12, 2)), sent);
+    }
+
     @Test void quickFireWaitsOnServerAndClosingOnlyCancelsPending() {
         // 双击只提交一次快捷射击，关图不清除持续照射。
         var input = new RVP_RemoteAirDefenseClient(state(1, 0, NONE, NONE, false, 0), sent::add);

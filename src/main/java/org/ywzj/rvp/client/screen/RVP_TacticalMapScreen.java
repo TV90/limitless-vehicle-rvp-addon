@@ -1,6 +1,8 @@
 package org.ywzj.rvp.client.screen;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.platform.InputConstants;
+import org.ywzj.rvp.client.RVP_Keys;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
@@ -141,7 +143,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     public static final ResourceLocation GPS_ICON = mapIcon("gps.png");
     /** 生物/怪物 icon 尺寸：比玩家（11）和载具（12）小，作为战场次要目标。 */
     private static final int CREATURE_ICON_SIZE = 7;
-    private static final long DOUBLE_CLICK_WINDOW_MS = 350L;
     private static final int RADAR_LOCK_ASSIST_TICKS = 80;
     private static final int QUICK_FIRE_TIMEOUT_TICKS = 160;
     private static final int QUICK_FIRE_LOCK_STABLE_TICKS = 2;
@@ -304,14 +305,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private final List<ImpactCross> recentImpactCrosses = new ArrayList<>();
     private int radarRowScroll;
     private Integer selectedRadarEntityId;
-    private long lastMapLeftClickAt;
-    private int lastMapLeftClickEntityId = Integer.MIN_VALUE;
-    private long lastMapRightClickAt;
-    private int lastMapRightClickEntityId = Integer.MIN_VALUE;
-    private long lastRadarRowLeftClickAt;
-    private int lastRadarRowLeftClickEntityId = Integer.MIN_VALUE;
-    private long lastRadarRowRightClickAt;
-    private int lastRadarRowRightClickEntityId = Integer.MIN_VALUE;
+    /** 战术地图只在按键按下沿请求一次，忽略系统自动重复。 */
+    private boolean quickFireDown;
     private boolean weaponDropdownOpen;
     private int assistedRadarLockEntityId = Integer.MIN_VALUE;
     private int assistedRadarLockTicks;
@@ -392,7 +387,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 仅普通战术地图显示母车武器，终端工具和炮兵地图保留原有行为。
         boolean tactical = this.mapMode == MapMode.TACTICAL && mapTool == null;
         this.airDefense = tactical ? RVP_RemoteAirDefenseClient.current() : null;
-        this.gpsQuickMarkMode = tactical && airDefense == null;
+        this.gpsQuickMarkMode = tactical;
     }
 
     public boolean allowsVehicleInputPassthrough() {
@@ -831,8 +826,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         selectedMarkerId = null;
         selectedMarkerHit = null;
         selectedRadarEntityId = null;
-        lastMapLeftClickEntityId = lastMapRightClickEntityId = Integer.MIN_VALUE;
-        lastRadarRowLeftClickEntityId = lastRadarRowRightClickEntityId = Integer.MIN_VALUE;
         markerHits.clear();
         tacticalRadarUnits.clear();
         tacticalRadarVisibleIds.clear();
@@ -964,6 +957,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
+        if (mapMode == MapMode.TACTICAL && mapTool == null && !(getFocused() instanceof EditBox)
+                && RVP_Keys.MAP_QUICK_FIRE.isActiveAndMatches(InputConstants.getKey(key, scan))) {
+            // 消费快捷键，避免空格同时触发上次获得焦点的工具栏按钮。
+            if (!quickFireDown) quickFireSelected();
+            quickFireDown = true;
+            return true;
+        }
         if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
             // 空格按下沿对最后悬停目标请求一次开火，按住不会重复提交。
             if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(null);
@@ -975,6 +975,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     @Override
     public boolean keyReleased(int key, int scan, int modifiers) {
+        if (quickFireDown && RVP_Keys.MAP_QUICK_FIRE.matches(key, scan)) {
+            quickFireDown = false;
+            return true;
+        }
         if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
             remoteSpaceDown = false;
             return true;
@@ -1034,15 +1038,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             closeTransientMenus();
             return true;
         }
-        if (button == 1 && isOverMap(mouseX, mouseY)) {
-            MarkerHit doubleRightMarker = hitTestMarker(mouseX, mouseY);
-            if (isMarkerDoubleClick(doubleRightMarker, false)) {
-                closeTransientMenus();
-                if (doubleRightMarker != null) {
-                    selectMarker(doubleRightMarker);
-                }
-                return doubleRightMarker != null && radarAction(doubleRightMarker.entityId, doubleRightMarker.entity, true);
-            }
+        if (mapMode == MapMode.TACTICAL && mapTool == null && isOverMap(mouseX, mouseY)
+                && RVP_Keys.MAP_QUICK_FIRE.isActiveAndMatches(InputConstants.Type.MOUSE.getOrCreate(button))) {
+            // 玩家改绑鼠标时仍使用已选目标，不向光标下的其他航迹发射。
+            quickFireSelected();
+            return true;
         }
         if (entityContextMenuVisible) {
             closeEntityContextMenu();
@@ -1061,15 +1061,15 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 closeTransientMenus();
                 MarkerHit markerHit = hitTestMarker(mouseX, mouseY);
                 if (markerHit != null) {
-                    selectMarker(markerHit);
-                    if (isMarkerDoubleClick(markerHit, true) && (markerHit.entity != null || airDefense != null)) {
-                        return radarAction(markerHit.entityId, markerHit.entity, false);
-                    }
-                    return true;
+                    // 单击只指示，空格才请求快捷发射。
+                    selectRadarTarget(markerHit.entityId);
+                    radarAction(markerHit.entityId, markerHit.entity, false);
                 }
-                rememberMarkerClick(markerHit, true);
-                draggingMap = true;
-                followPlayer = false;
+                return true;
+            } else if (button == 2 && gpsQuickMarkMode) {
+                // 中键只装订一次，保持地图跟随和雷达选中状态。
+                quickMarkGPS(mouseX, mouseY);
+                return true;
             } else if (button == 1) {
                 // 右键按下时不立即弹出菜单，先进入拖动模式并记录时间
                 // 松开时若持续 < 60 tick 且未拖动，才弹出 GPS/实体菜单
@@ -1113,7 +1113,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             if (pressDuration >= RIGHT_CLICK_DRAG_THRESHOLD_TICKS || significantDrag) {
                 return true;
             }
-            // 短按未拖动 → 执行原右键逻辑（快速标记 / 实体菜单 / 地图菜单）
+            // 右键短按只处理目标选择和菜单。
             return handleRightClickRelease(mouseX, mouseY);
         }
         if ((button == 1 || button == 2) && draggingMap) {
@@ -1123,31 +1123,26 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
-    /**
-     * 右键短按释放时执行的菜单弹出逻辑（从 mouseClicked 迁移）。
-     */
+    /** 优先装订目标图标的焦点，空白处按地图地形取点。 */
+    private void quickMarkGPS(double mouseX, double mouseY) {
+        closeTransientMenus();
+        MarkerHit marker = hitTestMarker(mouseX, mouseY);
+        Vec3 picked = marker != null ? marker.focusPos : pickMapPoint(mouseX, mouseY);
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (picked == null || player == null) return;
+        // 保持 GPS 面板与实际装订的目标一致。
+        setGPSFields(picked);
+        RVP_ClientGPSUtil.setGPSTarget(player, player.level().dimension().location(), picked);
+    }
+
+    /** 右键短按松开后处理目标或地图菜单。 */
     private boolean handleRightClickRelease(double mouseX, double mouseY) {
         if (!isOverMap(mouseX, mouseY)) {
             return true;
         }
-        if (gpsQuickMarkMode) {
-            closeTransientMenus();
-            MarkerHit markerHit = hitTestMarker(mouseX, mouseY);
-            Vec3 picked = markerHit != null ? markerHit.focusPos : pickMapPoint(mouseX, mouseY);
-            if (picked != null) {
-                Minecraft mc = Minecraft.getInstance();
-                if (mc.player != null) {
-                    ResourceLocation dim = mc.player.level().dimension().location();
-                    setGPSFields(picked);
-                    RVP_ClientGPSUtil.setGPSTarget(mc.player, dim, picked);
-                }
-            }
-            return true;
-        }
         MarkerHit markerHit = hitTestMarker(mouseX, mouseY);
         if (markerHit != null) {
-            selectMarker(markerHit);
-            rememberMarkerClick(markerHit, false);
+            selectRadarTarget(markerHit.entityId);
             if (sidebarVisible && sidebarMode == SidebarMode.RADAR) {
                 return true;
             }
@@ -2301,7 +2296,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void renderMapHud(GuiGraphics g, int mouseX, int mouseY) {
         if (mapMode == MapMode.ARTILLERY) renderArtilleryStatus(g);
         else if (airDefense != null || gpsQuickMarkMode) {
-            // 沿用战术地图提示条，子车只展示服务器确认的锁定和弹药。
             String hint = airDefense != null ? airDefense.status().getString()
                     : I18n.get("gui.ywzj_rvp.tactical_map.gps_quick_mark_status");
             int x=layout.margin(), y=mapTop+2, w=Math.min(width-2*x,font.width(hint)+10);
@@ -2790,7 +2784,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     entry.nctrLabel(),
                     relationLabelForColor(relationColor),
                     relationColor,
-                    false
+                    entry.entityId() == RVP_ExternalRadarLinkHelper.getClientLockedEntityId(currentVehicle, currentLevelDimension())
             ));
         }
         radarContactRows.sort(Comparator
@@ -2891,21 +2885,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (row == null) {
             return true;
         }
-        selectedRadarEntityId = row.entityId;
-        selectMarker(findMarkerByEntityId(row.entityId));
-        if (button == 0) {
-            if (isRadarRowDoubleClick(row, true)) {
-                return radarAction(row.entityId, row.entity, false);
-            }
-            return true;
-        }
-        if (button == 1) {
-            if (isRadarRowDoubleClick(row, false)) {
-                return radarAction(row.entityId, row.entity, true);
-            }
-            return true;
-        }
-        return false;
+        if (button != 0 && button != 1) return false;
+        selectRadarTarget(row.entityId);
+        if (button == 0) radarAction(row.entityId, row.entity, false);
+        return true;
     }
 
     private RadarContactRow hitTestRadarRow(double mouseX, double mouseY) {
@@ -2924,45 +2907,25 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return radarContactRows.get(actualIndex);
     }
 
-    private boolean isMarkerDoubleClick(@Nullable MarkerHit markerHit, boolean leftButton) {
-        long now = System.currentTimeMillis();
-        int entityId = markerHit != null ? markerHit.entityId : Integer.MIN_VALUE;
-        long lastAt = leftButton ? lastMapLeftClickAt : lastMapRightClickAt;
-        int lastId = leftButton ? lastMapLeftClickEntityId : lastMapRightClickEntityId;
-        boolean matched = markerHit != null && entityId == lastId && now - lastAt <= DOUBLE_CLICK_WINDOW_MS;
-        if (leftButton) {
-            lastMapLeftClickAt = now;
-            lastMapLeftClickEntityId = entityId;
-        } else {
-            lastMapRightClickAt = now;
-            lastMapRightClickEntityId = entityId;
+    /** 地图和列表共用选中项，切换时停止旧目标的锁定辅助和待发。 */
+    private void selectRadarTarget(int id) {
+        if (selectedRadarEntityId == null || selectedRadarEntityId != id) {
+            clearRadarLockAssist();
+            clearPendingQuickFire();
+            if (airDefense != null && airDefense.state().pending()) airDefense.close();
         }
-        return matched;
+        selectedRadarEntityId = id;
+        selectMarker(findMarkerByEntityId(id));
     }
 
-    private void rememberMarkerClick(@Nullable MarkerHit markerHit, boolean leftButton) {
-        if (leftButton) {
-            lastMapLeftClickAt = System.currentTimeMillis();
-            lastMapLeftClickEntityId = markerHit != null ? markerHit.entityId : Integer.MIN_VALUE;
-        } else {
-            lastMapRightClickAt = System.currentTimeMillis();
-            lastMapRightClickEntityId = markerHit != null ? markerHit.entityId : Integer.MIN_VALUE;
-        }
-    }
-
-    private boolean isRadarRowDoubleClick(RadarContactRow row, boolean leftButton) {
-        long now = System.currentTimeMillis();
-        long lastAt = leftButton ? lastRadarRowLeftClickAt : lastRadarRowRightClickAt;
-        int lastId = leftButton ? lastRadarRowLeftClickEntityId : lastRadarRowRightClickEntityId;
-        boolean matched = row.entityId == lastId && now - lastAt <= DOUBLE_CLICK_WINDOW_MS;
-        if (leftButton) {
-            lastRadarRowLeftClickAt = now;
-            lastRadarRowLeftClickEntityId = row.entityId;
-        } else {
-            lastRadarRowRightClickAt = now;
-            lastRadarRowRightClickEntityId = row.entityId;
-        }
-        return matched;
+    /** 只向当前可见的选中目标提交一次原有快捷射击，不回退到旧锁或鼠标悬停目标。 */
+    private void quickFireSelected() {
+        if (weaponDropdownOpen || entityContextMenuVisible || mapContextMenuVisible || draggingMap
+                || pendingQuickFireTicks > 0 || selectedRadarEntityId == null) return;
+        int id = selectedRadarEntityId;
+        if (findMarkerByEntityId(id) == null && !(sidebarVisible && sidebarMode == SidebarMode.RADAR
+                && radarContactRows.stream().anyMatch(row -> row.entityId == id))) return;
+        radarAction(id, findTrackedEntityById(id), true);
     }
 
     private MarkerHit findMarkerByEntityId(int entityId) {
@@ -2975,46 +2938,27 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private boolean radarAction(int id, @Nullable Entity target, boolean quickFire) {
-        if (airDefense == null) return quickFire ? tryQuickFireOnTarget(target) : tryLockRadarTarget(target);
-        // 搜索雷达可指示，远距来袭弹可能只有标记编号。服务端用真实探测和硬锁判定发射资格。
-        if (target != null && !tacticalRadarVisibleIds.contains(id)) return false;
-        selectedRadarEntityId = id;
-        selectMarker(findMarkerByEntityId(id));
-        airDefense.lock(id, quickFire);
-        return true;
+        // 只有探测表中的目标才可请求锁定。仅有远程快照时沿用实体编号。
+        if ((!tacticalRadarVisibleIds.contains(id) && !(airDefense != null && target == null))
+                || (quickFire && airDefense == null && target == null)) return false;
+        if (airDefense != null) {
+            airDefense.lock(id, quickFire);
+            return true;
+        }
+        return quickFire ? tryQuickFireOnTarget(target) : tryLockRadarTarget(id, target);
     }
 
-    private boolean tryLockRadarTarget(@Nullable Entity target) {
-        WeaponUnit weaponUnit = localWeaponUnit();
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (weaponUnit == null || player == null) {
-            return false;
-        }
-        RadarUnit mainRadar = RVP_RadarRoleHelper.getPreferredLockRadar(weaponUnit);
-        boolean externalVisible = hasExternalRadarContact(target != null ? target.getId() : Integer.MIN_VALUE);
-        if (mainRadar == null && !externalVisible) {
-            player.displayClientMessage(Component.translatable("message.ywzj_rvp.tactical_map.radar_no_unit"), true);
-            return false;
-        }
-        if (target == null || !tacticalRadarVisibleIds.contains(target.getId())) {
-            player.displayClientMessage(Component.translatable("message.ywzj_rvp.tactical_map.radar_target_unavailable"), true);
-            return false;
-        }
-        boolean lockApplied = false;
-        if (externalVisible && (mainRadar == null || !RVP_RadarRoleHelper.radarCurrentlyDetects(mainRadar, target))) {
-            lockApplied = RVP_ExternalRadarLinkHelper.applyClientLockRequest(weaponUnit, target);
-        }
-        if (!lockApplied && mainRadar != null) {
-            lockApplied = RVP_RadarRoleHelper.applyRequestedLock(weaponUnit, target);
-        }
-        if (!lockApplied) {
-            player.displayClientMessage(Component.translatable("message.ywzj_rvp.tactical_map.radar_no_unit"), true);
-            return false;
-        }
-        beginRadarLockAssist(target.getId(), RADAR_LOCK_ASSIST_TICKS);
-        selectedRadarEntityId = target.getId();
-        selectMarker(findMarkerByEntityId(target.getId()));
-        player.displayClientMessage(Component.translatable("message.ywzj_rvp.tactical_map.radar_lock_target", radarTargetDisplayName(target)), true);
+    private boolean tryLockRadarTarget(int id, @Nullable Entity target) {
+        WeaponUnit unit = localWeaponUnit();
+        RadarUnit main = unit == null ? null : RVP_RadarRoleHelper.getPreferredLockRadar(unit);
+        boolean external = hasExternalRadarContact(id);
+        if (unit == null || (main == null && !external)) return false;
+        // 外置快照允许按编号指示，无须等待远距实体进入客户端追踪范围。
+        boolean applied = external && !RVP_RadarRoleHelper.radarCurrentlyDetects(main, target)
+                && RVP_ExternalRadarLinkHelper.applyClientLockRequest(unit, id);
+        if (!applied && main != null) applied = RVP_RadarRoleHelper.applyRequestedLock(unit, target);
+        if (!applied) return false;
+        beginRadarLockAssist(id, RADAR_LOCK_ASSIST_TICKS);
         return true;
     }
 
@@ -3036,7 +2980,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             player.displayClientMessage(Component.translatable("message.ywzj_rvp.tactical_map.radar_need_missile"), true);
             return false;
         }
-        if (!tryLockRadarTarget(target)) {
+        if (!tryLockRadarTarget(target.getId(), target)) {
             return false;
         }
         beginPendingQuickFire(target.getId());
@@ -3054,14 +2998,20 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return;
         }
         assistedRadarLockTicks--;
+        // 一旦已确认就结束辅助，不反复下发外置请求或在干扰脱锁后重新捕获。
+        int id = assistedRadarLockEntityId;
+        if (entityMatches(RVP_RadarRoleHelper.getConfirmedRFHardLockedEntity(localWeaponUnit()), id)
+                || RVP_ExternalRadarLinkHelper.getClientLockedEntityId(localVehicle(), currentLevelDimension()) == id) {
+            clearRadarLockAssist();
+            return;
+        }
         WeaponUnit weaponUnit = localWeaponUnit();
         Entity target = findTrackedEntityById(assistedRadarLockEntityId);
         if (weaponUnit != null && target != null && target.isAlive()) {
             RadarUnit mainRadar = RVP_RadarRoleHelper.getPreferredLockRadar(weaponUnit);
             boolean externalVisible = hasExternalRadarContact(target.getId());
-            if (externalVisible && (mainRadar == null || !RVP_RadarRoleHelper.radarCurrentlyDetects(mainRadar, target))) {
-                RVP_ExternalRadarLinkHelper.applyClientLockRequest(weaponUnit, target);
-            } else {
+            // 外置请求由服务端快照持续确认，无需每刻清空已确认的外置锁。
+            if (!externalVisible || RVP_RadarRoleHelper.radarCurrentlyDetects(mainRadar, target)) {
                 RVP_RadarRoleHelper.applyRequestedLock(weaponUnit, target);
             }
             selectedRadarEntityId = target.getId();
@@ -3111,9 +3061,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     weaponUnit.toggleSeeker(true);
                 }
                 boolean externalVisible = hasExternalRadarContact(target.getId());
-                if (externalVisible && (mainRadar == null || !RVP_RadarRoleHelper.radarCurrentlyDetects(mainRadar, target))) {
-                    RVP_ExternalRadarLinkHelper.applyClientLockRequest(weaponUnit, target);
-                } else if (mainRadar != null) {
+                if (mainRadar != null && (!externalVisible || RVP_RadarRoleHelper.radarCurrentlyDetects(mainRadar, target))) {
                     RVP_RadarRoleHelper.applyRequestedLock(weaponUnit, target);
                 }
             }

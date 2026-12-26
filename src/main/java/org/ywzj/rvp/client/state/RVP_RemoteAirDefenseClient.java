@@ -26,6 +26,8 @@ public final class RVP_RemoteAirDefenseClient {
     private final Consumer<C2SRemoteAirDefense> sender;
     /** 等待服务端确认前，不用旧弹种或旧锁发射。 */
     private long revision;
+    /** 刚单击指示的目标，允许未收到该次回执前紧接着按空格。 */
+    private int lastIndication = NONE;
 
     RVP_RemoteAirDefenseClient(S2CRemoteAirDefense initial, Consumer<C2SRemoteAirDefense> sender) {
         state = initial;
@@ -52,9 +54,8 @@ public final class RVP_RemoteAirDefenseClient {
         var before = active.state;
         active.update(update);
         var mc = Minecraft.getInstance();
-        // 驾驶时只在锁定、弹种和余弹变化时提示，避免每刻覆盖其他动作条信息。
-        if (mc.screen == null && current() != null && (before.locked() != update.locked()
-                || before.requested() != update.requested() || before.selected() != update.selected()
+        // 驾驶时只在弹种和余弹变化时更新动作条。
+        if (mc.screen == null && current() != null && (before.selected() != update.selected()
                 || before.ammo() != update.ammo())) mc.player.displayClientMessage(active.status(), true);
     }
 
@@ -101,8 +102,6 @@ public final class RVP_RemoteAirDefenseClient {
         else {
             var target = RVP_RadarRoleHelper.findManualLockCandidate(unit);
             if (target != null) relay.lock(target.getId(), false);
-            else Minecraft.getInstance().player.displayClientMessage(
-                    Component.translatable("message.ywzj_rvp.tactical_map.radar_target_unavailable"), true);
         }
         return true;
     }
@@ -120,7 +119,8 @@ public final class RVP_RemoteAirDefenseClient {
     }
 
     public void lock(int entityId, boolean quick) {
-        if (entityId == NONE || (quick && (state.pending() || state.revision() < revision))) return;
+        if (entityId == NONE || (quick && lastIndication != entityId
+                && (state.pending() || state.revision() < revision))) return;
         // 快捷发射由服务端等待确认，普通锁定只做指示。
         send(quick ? Action.QUICK_FIRE : Action.LOCK, state.selected(), entityId);
     }
@@ -146,6 +146,7 @@ public final class RVP_RemoteAirDefenseClient {
     }
 
     private void send(Action action, int selected, int target) {
+        lastIndication = action == Action.LOCK ? target : NONE;
         sender.accept(new C2SRemoteAirDefense(state.childId(), state.parentId(), action, selected, target, ++revision));
     }
 }
