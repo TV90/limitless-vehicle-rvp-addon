@@ -128,6 +128,8 @@ import org.ywzj.vehicle.all.AllDamageTypes;
 import org.ywzj.vehicle.api.entity.RemoteTickEntity;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.network.Channel;
+import org.ywzj.vehicle.network.message.ServerVehicleHurtEntity;
 import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 import org.ywzj.vehicle.entity.weapon.BulletEntity;
 import org.ywzj.vehicle.particle.BulletHoleOption;
@@ -5080,6 +5082,9 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 RVP_HitVehicleListener.exitRvpDamage();
                 RVP_VehicleHurtScalingHandler.popSkip(targetVehicleForHurt);
             }
+        } else if (entity instanceof LivingEntity living) {
+            // 本体通用入口忽略 hurt 返回值。直击生物要按实际结算结果决定是否回报命中。
+            hurtLivingTarget(source, living, hurtAmount);
         } else {
             EntityUtil.hurt(source, entity, hurtAmount);
         }
@@ -5155,15 +5160,35 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                             explosionRadius,
                             hitboxRes == null ? null : hitboxRes.hitBoneName()), shooter, targetVehicle, this));
         }
-        if (entity instanceof LivingEntity livingEntity) {
-            livingEntity.invulnerableTime = 0;
-        }
         // 直击命中药水效果（2026-09-22 MCH AddPotionEffect 移植）：命中载具→对全体乘员、
         // 命中生物→对其本体，均满时长施加（collision_data.hit_potion_effects）。
         // 与爆炸药水（explosion_data.potion_effects，距离衰减）独立互斥不叠加。
         if (!level().isClientSide() && level() instanceof ServerLevel serverLevel && config != null) {
             RVP_HitPotionEffectService.applyForDirectHit(serverLevel, entity,
                     config.getCollisionData().getHitPotionEffects(), owner, shooterVehicle);
+        }
+    }
+
+    /** 直击独立结算，仍由原版和事件处理器判定护盾、免疫与对局保护。 */
+    private static void hurtLivingTarget(DamageSource source, LivingEntity target, float damage) {
+        int cooldown = target.invulnerableTime;
+        float health = target.getHealth();
+        float absorption = target.getAbsorptionAmount();
+        boolean applied = false;
+        try {
+            // 受伤冷却必须在 hurt 前清除，否则上一击会抵消本次直击。
+            target.invulnerableTime = 0;
+            applied = target.hurt(source, damage)
+                    && (target.getHealth() < health || target.getAbsorptionAmount() < absorption);
+        } finally {
+            // 成功直击沿用原有的无冷却行为，拒伤时不消除其他伤害留下的保护。
+            target.invulnerableTime = applied ? 0 : cooldown;
+        }
+        if (applied && source.getEntity() instanceof ServerPlayer shooter
+                && shooter.getVehicle() instanceof AbstractVehicle vehicle) {
+            // 沿用本体命中包与击杀判定，只向实际射手回报一次。
+            Channel.CHANNEL.send(PacketDistributor.PLAYER.with(() -> shooter),
+                    new ServerVehicleHurtEntity(vehicle.getId(), target.getId(), false, target.isDeadOrDying()));
         }
     }
 

@@ -7,10 +7,11 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.weapon.AmmoEntity;
 
 import java.lang.reflect.Field;
 
-/** 在带 Spigot 激活范围的服务端保持载具物理连续，不改变区块加载或实体跟踪范围。 */
+/** 在带 Spigot 激活范围的服务端保持载具和弹药物理连续，不改变区块加载或实体跟踪范围。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_VehicleActivationHandler {
     /** 缓存 Mohist 的实例字段。纯 Forge 没有激活范围机制，直接跳过。 */
@@ -33,15 +34,16 @@ public final class RVP_VehicleActivationHandler {
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        Entity entity = event.getEntity();
         if (DEFAULT_ACTIVATION == null || event.getLevel().isClientSide()
-                || !(event.getEntity() instanceof AbstractVehicle vehicle)) {
+                || !(entity instanceof AbstractVehicle || entity instanceof AmmoEntity)) {
             return;
         }
         try {
-            // 新生成与读档载具都只在入世时设置。击毁沿用同一实体，乘员离车后仍能正常减速。
-            DEFAULT_ACTIVATION.setBoolean(vehicle, true);
+            // 每个实体只在入世时设置，命中后独立生成的二级战斗部也从首刻起正常更新。
+            DEFAULT_ACTIVATION.setBoolean(entity, true);
         } catch (IllegalAccessException e) {
-            LogUtils.getLogger().error("无法为载具解除实体激活范围限制", e);
+            LogUtils.getLogger().error("无法为载具或弹药解除实体激活范围限制", e);
         }
     }
 }

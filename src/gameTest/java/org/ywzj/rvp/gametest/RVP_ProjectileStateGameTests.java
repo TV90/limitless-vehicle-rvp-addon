@@ -31,6 +31,7 @@ import org.ywzj.rvp.countermeasure.RVP_CountermeasureDecoyData;
 import org.ywzj.rvp.countermeasure.RVP_EnumCountermeasureType;
 import org.ywzj.rvp.dircm.RVP_DircmRuntimeManager;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoVisualBroadcastService;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteAmmoEntitySnapshot;
@@ -48,6 +49,7 @@ import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.custom.weapon.VehicleWeaponIndex;
 import org.ywzj.vehicle.api.custom.IVehicleWeaponManager;
+import org.ywzj.vehicle.util.BulletHitResult;
 
 import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.BOMB;
 import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
@@ -56,6 +58,43 @@ import static org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE;
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ProjectileStateGameTests {
+
+    @GameTest(template = "empty")
+    public static void directBulletIgnoresCooldownButRespectsImmunity(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var target = helper.spawn(EntityType.COW, 1, 1, 1);
+        var id = ResourceLocation.parse("rvp:mbt_762");
+        // 读取真实机枪弹配置，固定命中部位以便只比较伤害结算。
+        var data = (RVP_WeaponData) CommonAssetsManager.vehicleWeaponManager().getIndex(id).orElseThrow().data();
+        class Shot extends RVP_BulletEntity {
+            Shot() {
+                // 使用生产弹体初始化，避免夹具另写一套伤害公式。
+                super(RVP_Entities.RVP_BULLET.get(), helper.getLevel(), id);
+                initFromWeapon(data, RVP_EnumWeaponKind.MACHINEGUN, null, null, target.position(),
+                        new AimRot(0, 0), new Vec3(0, 0, 1));
+            }
+
+            void hit() {
+                // 通过弹体直击入口命中躯干。
+                applyEntityHitDamage(target, new BulletHitResult(target, target.position(), false), false);
+            }
+        }
+        target.hurt(level.damageSources().generic(), 9);
+        target.setHealth(target.getMaxHealth());
+        int cooldown = target.invulnerableTime;
+        helper.assertTrue(cooldown > 10, "未建立前一击的伤害冷却");
+        target.setInvulnerable(true);
+        // 真实免疫仍应拒伤，原有冷却不能被拒绝的子弹清掉。
+        new Shot().hit();
+        helper.assertTrue(target.getHealth() == target.getMaxHealth() && target.invulnerableTime == cooldown,
+                "免疫目标被扣血或丢失冷却");
+        target.setInvulnerable(false);
+        // 使用新弹再次直击，伤害小于前一击也应独立扣血。
+        new Shot().hit();
+        helper.assertTrue(target.getHealth() < target.getMaxHealth() && target.invulnerableTime == 0,
+                "前一击的冷却吞掉了机枪弹");
+        helper.succeed();
+    }
     /** E 批必须从真实弹体经正式 buildPacket 和 codec 导出扣除区块等待后的进度及一级窗口。 */
     @GameTest(template = "empty", batch = "rvp_display_progress")
     public static void displayFlightSnapshotPreservesPrimaryWindow(GameTestHelper helper) throws ReflectiveOperationException {
