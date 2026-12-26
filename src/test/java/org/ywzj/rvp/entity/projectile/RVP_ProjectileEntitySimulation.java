@@ -167,6 +167,8 @@ public final class RVP_ProjectileEntitySimulation {
         if (type == RVP_EnumGuidanceType.GPS || type == RVP_EnumGuidanceType.NONE) {
             return RVP_RuntimeGuidanceSourceRegistry.get(type).evaluate(context);
         }
+        // 反辐射制导源输出辐射源坐标，仿真保持相同的点意图，避免误入实体预测分支。
+        if (type == RVP_EnumGuidanceType.ARM) return RVP_GuidanceIntent.point(targetPosition(), false, 1, type);
         boolean direct = type == RVP_EnumGuidanceType.HITL_CLOS_TV || type == RVP_EnumGuidanceType.LBR
                 || type == RVP_EnumGuidanceType.SACLOS && !context.active().semiCorrectionEnabled();
         return direct ? RVP_GuidanceIntent.point(targetPosition(), true, 1, type)
