@@ -19,6 +19,11 @@ public abstract class WeaponUnitToggleCurrentWeaponBayMixin {
     @OnlyIn(Dist.CLIENT)
     @Inject(method = "toggleCurrentWeaponBay", at = @At("HEAD"), cancellable = true, remap = false)
     private void rvp$toggleActiveBay(CallbackInfo ci) {
+        // 当前物理按键已交给光电观察，不能再写手动弹舱覆盖或发开关包。
+        if (org.ywzj.rvp.client.state.RVP_ClientOpticalState.ownsWeaponBayPress()) {
+            ci.cancel();
+            return;
+        }
         WeaponUnit self = (WeaponUnit) (Object) this;
         WeaponBayUnit weaponBayUnit = rvp$resolveActiveWeaponBay(self);
         if (weaponBayUnit == null) {

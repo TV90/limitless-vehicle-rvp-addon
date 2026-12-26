@@ -24,6 +24,8 @@ public class InputHandlerAirburstMixin {
             )
     )
     private static void ywzj_rvp$redirectFireControlLock(WeaponUnit weaponUnit, int key, int scanCode, int action) {
+        // 弹上重新指定不能同时触发宿主锁定、测距或 GPS 装订。
+        if (org.ywzj.rvp.client.state.RVP_ClientOpticalState.ownsFireControlPress()) return;
         // 调用指令线锁定输入，TV 的发射前锁定由独立的导引头按键处理。
         if (RVP_SaclosLockInput.tryConsumeLockKey(weaponUnit)) {
             return;
