@@ -153,7 +153,7 @@ public final class RVP_DriveClient {
         // 收到目标时只认本地现有实体及已安装地形，缺失时保留普通同步。
         var game = Minecraft.getInstance();
         boolean ready = false;
-        if (observers.size() < org.ywzj.rvp.drive.RVP_ObserverMotion.LIMIT
+        if (observers.size() < org.ywzj.rvp.drive.RVP_ObserverMotion.MAX_LIMIT
                 && game.level != null && game.level.getEntity(b.entity()) instanceof AbstractVehicle car
                 && b.matches(car) && game.player != null && car.getDriver() != game.player
                 && org.ywzj.rvp.client.hitl.RVP_ClientHitlRemoteView.nativeChunk(game.level,

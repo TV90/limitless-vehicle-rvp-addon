@@ -5,12 +5,15 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
+import org.ywzj.rvp.server.hitl.RVP_HitlRemoteViewService;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 同一登录内的只读观察，复用运动边界，绝不签发输入代次和密钥。 */
 public final class RVP_ObserverMotion {
     /** 每个接收者的额外上限，不占自车名额。 */
-    public static final int LIMIT = 3;
+    public static final int DEFAULT_LIMIT = 3;
+    /** 同版客户端最多接受的只读关系数，实际名单由服务端裁剪。 */
+    public static final int MAX_LIMIT = 16;
     /** 按座车、近距快车、普通车辆依次选择，档内就近。 */
     enum Tier { PASSENGER, NEAR, ORDINARY }
     /** 原始座位用于撤销，不能让同车换座继承旧观察。 */
@@ -76,6 +79,8 @@ public final class RVP_ObserverMotion {
         return true;
     }
 
+    boolean bound() { return stream != null; }
+
     void close(ServerPlayer player) {
         // 客户端先退出拦截，再处理过滤器补齐的相对位移和普通速度。
         notice(player, false);
@@ -87,7 +92,7 @@ public final class RVP_ObserverMotion {
         if (riding) return Tier.PASSENGER;
         if (distanceSqr <= (previous == Tier.NEAR ? 72 * 72 : 64 * 64) && speedSqr >= (previous == Tier.NEAR ? .0025 : .04))
             return Tier.NEAR;
-        if (distanceSqr <= 128 * 128 && speedSqr >= (previous != null ? .000625 : .0025))
+        if (speedSqr >= (previous != null ? .000625 : .0025))
             return Tier.ORDINARY;
         return null;
     }
@@ -105,11 +110,13 @@ public final class RVP_ObserverMotion {
         if (player.getVehicle() == car) return seat(player, car) > 0 ? Tier.PASSENGER : null;
         if (driver == null || !driver.isAlive() || driver.getVehicle() != car
                 || !(driver instanceof ServerPlayer || driver instanceof net.minecraft.world.entity.Mob)) return null;
+        // 普通档沿用实际跟踪，只由遥控视角额外配对的车辆不占身体观察名额。
+        if (RVP_HitlRemoteViewService.isRemoteOnly(player, car)) return null;
         return tier(false, player.distanceToSqr(car), car.getDeltaMovement().lengthSqr(), previous);
     }
 
     /** 只保留排名最高的实际配对，名单变动时未离开的车继续沿用原代次。 */
-    static java.util.List<AbstractVehicle> select(ServerPlayer player, java.util.List<RVP_ObserverMotion> current) {
+    static java.util.List<AbstractVehicle> select(ServerPlayer player, java.util.List<RVP_ObserverMotion> current, int limit) {
         record Candidate(AbstractVehicle car, Tier tier, double distance) {}
         return RVP_TacticalRevealSyncService.trackedVehicles(player)
                 .map(car -> {
@@ -122,7 +129,7 @@ public final class RVP_ObserverMotion {
                         .thenComparingInt(c -> c.car.getId()))
                 .map(Candidate::car)
                 .filter(car -> RVP_MotionServer.tracker(player, car) != null)
-                .limit(LIMIT).toList();
+                .limit(limit).toList();
     }
 
     AbstractVehicle vehicle() { return vehicle; }
