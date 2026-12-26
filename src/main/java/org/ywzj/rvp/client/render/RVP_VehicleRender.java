@@ -10,6 +10,7 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
+import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteViewDistance;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
@@ -75,8 +76,16 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
             super.render(vehicle, entityYaw, frame == null ? partialTick : frame.partialTick(),
                     poseStack, bufferSource, packedLight);
         }
-        // 把提交了原生模型的实体交给本帧图像 HUD。
-        RVP_ClientOpticalState.recordNativeVehicle(vehicle);
+        // 仅备用目标或图像 HUD 需要复核本体提前返回条件，两者共用一次资源查询。
+        if (RVP_RemoteVehicleVisualRenderer.awaitingNative(vehicle) || RVP_ClientOpticalState.isCollectingFrame()) {
+            var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).orElse(null);
+            if (display != null && display.getTexture() != null && display.getModel() != null
+                    && display.getModel().hasBakedModel()) {
+                // 原生主体已提交，撤下对应备用代理并更新图像 HUD。
+                RVP_RemoteVehicleVisualRenderer.confirmNative(vehicle);
+                RVP_ClientOpticalState.recordRenderedEntity(vehicle);
+            }
+        }
         // 调用光电干扰机玻片夜间红光：姿势栈已回到实体原点，复用本帧已写入的动画姿态。
         RVP_EoJammerGlowRenderer.render(vehicle, partialTick, poseStack, bufferSource, packedLight);
     }

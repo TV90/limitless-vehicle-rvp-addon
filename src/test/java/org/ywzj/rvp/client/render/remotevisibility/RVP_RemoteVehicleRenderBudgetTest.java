@@ -8,6 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class RVP_RemoteVehicleRenderBudgetTest {
     @Test
+    void fallbackSharesTotalAndHighModelLimitsWithEarlyPass() {
+        var reserved = List.of(candidate(1, 1, true));
+        var pending = List.of(candidate(2, 10, true), candidate(3, 9, false), candidate(4, 8, false));
+        // 调用补画预算，先扣除已发布的高模与总量名额。
+        assertEquals(List.of(pending.get(1)), RVP_RemoteVehicleRenderBudget.selectRemaining(pending, reserved, 2, 1));
+        assertEquals(List.of(), RVP_RemoteVehicleRenderBudget.selectRemaining(pending, reserved, 1, 2));
+    }
+
+    @Test
     void fallbackLimitDoesNotConsumeSlotsNeededByLaterLodCandidates() {
         List<RVP_RemoteVehicleRenderBudget.Candidate> selected = RVP_RemoteVehicleRenderBudget.select(
                 List.of(

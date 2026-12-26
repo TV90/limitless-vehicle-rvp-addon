@@ -6,6 +6,8 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleProjection.ProjectionPlan;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +50,19 @@ public final class RVP_RemoteVehicleFramePlan {
         this.poseStack = poseStack;
         this.projectionPlan = projectionPlan;
         this.partialTick = partialTick;
+    }
+
+    /** 合并互斥的首轮和补画名单，按两组实际入选目标重新确定离屏深度范围。 */
+    RVP_RemoteVehicleFramePlan append(RVP_RemoteVehicleFramePlan extra, org.joml.Matrix4f projection) {
+        var combined = new ArrayList<>(selected);
+        combined.addAll(extra.selected);
+        var allContexts = new HashMap<>(contexts);
+        allContexts.putAll(extra.contexts);
+        // 调用原投影规划器，保留近处补画目标与远处首轮目标。
+        var combinedProjection = RVP_RemoteVehicleProjection.plan(projection, combined.stream()
+                .map(candidate -> allContexts.get(candidate.entityId()).projectionDemand()).toList());
+        return new RVP_RemoteVehicleFramePlan(level, combined, allContexts, cameraPosition, cameraOrientation,
+                poseStack, combinedProjection.orElse(projectionPlan), partialTick);
     }
 
     /** 返回建立计划时的客户端世界。 */

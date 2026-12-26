@@ -47,7 +47,6 @@ import org.ywzj.vehicle.entity.vehicle.NoneVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
 import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
-import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -304,13 +303,9 @@ public final class RVP_ClientOpticalState {
         recordRenderedEntity(event.getEntity());
     }
 
-    /** 本体模型资源完整、实体渲染器已提交载具后才写入本帧名单。 */
-    public static void recordNativeVehicle(AbstractVehicle vehicle) {
-        if (!collectingFrame) return;
-        // 获取本体实体渲染器所用的模型与贴图，排除本体提前返回的情况。
-        var display = ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).orElse(null);
-        if (display != null && display.getTexture() != null && display.getModel() != null
-                && display.getModel().hasBakedModel()) recordRenderedEntity(vehicle);
+    /** 只有图像 HUD 采集期间才需要核对原生模型是否提交。 */
+    public static boolean isCollectingFrame() {
+        return collectingFrame;
     }
 
     /** 远距渲染器也使用真实已加载实体；未加载的绘制代理不会参与候选扫描。 */

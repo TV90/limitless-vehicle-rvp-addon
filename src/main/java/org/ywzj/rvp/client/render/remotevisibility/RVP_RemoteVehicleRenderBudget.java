@@ -15,6 +15,16 @@ public final class RVP_RemoteVehicleRenderBudget {
     private RVP_RemoteVehicleRenderBudget() {
     }
 
+    /** 补画只使用本帧剩余名额，已经接管的目标不能被再次排序挤出。 */
+    static List<Candidate> selectRemaining(List<Candidate> candidates, List<Candidate> reserved,
+                                           int maxTotal, int maxHighModels) {
+        for (Candidate candidate : reserved) {
+            if (candidate.fallbackHighModel()) maxHighModels--;
+        }
+        // 调用同一稳定排序和高模限额策略。
+        return select(candidates, maxTotal - reserved.size(), maxHighModels);
+    }
+
     /**
      * 在总量预算内选择候选，并单独限制没有整模型 LOD 的高模回退数量。
      * 被跳过的高模不会占用总量名额，后续低模候选可以补足。
