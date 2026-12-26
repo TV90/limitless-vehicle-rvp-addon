@@ -70,6 +70,10 @@ public final class RVP_ExternalRadarSyncService {
         if (relayVehicle == null || relayVehicle.isRemoved() || !relayVehicle.isAlive() || relayVehicle.isDestroyed()) {
             return msg;
         }
+        // 雷达车驾驶员接管期间，母车旁座不能用自己的空请求清除同一部中继雷达的照射。
+        if (relayVehicle.getDriver() instanceof ServerPlayer pilot
+                && "radar_relay".equals(org.ywzj.rvp.uav.RVP_LinkedUavStateTable.getDatalinkRole(relayVehicle))
+                && org.ywzj.rvp.uav.RVP_DeployableUavService.activeParent(pilot) == launcher) return msg;
         // 对局内必须有本席位的访问权，不能通过遗留中继关系读取已被缴获的载具。
         var identity = RVP_IffApi.identityOf(player);
         if (identity != null && (!identity.canShareMarks() || resolveCurrentWeaponUnit(player, launcher) == null
@@ -115,7 +119,8 @@ public final class RVP_ExternalRadarSyncService {
             return;
         }
 
-        Entity target = launcher.level().getEntity(requestedId);
+        // 与外置锁请求、在飞弹照射共用真实和虚拟目标查询。
+        Entity target = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.resolve(launcher.level(), requestedId);
         if (target == null || !target.isAlive()) {
             RVP_WeaponLockStateTable.clearExternalRadarRequestedEntityId(root);
             RVP_WeaponLockStateTable.clearExternalRadarLockedEntityId(root);
@@ -145,11 +150,8 @@ public final class RVP_ExternalRadarSyncService {
             return;
         }
 
-        if (RVP_RadarRoleHelper.radarCurrentlyDetects(relayLockRadar, target)) {
-            if (!RVP_RadarRoleHelper.entityMatches(relayLockRadar.getLockedEntity(), requestedId)) {
-                relayLockRadar.setLockedEntity(target);
-            }
-            RVP_WeaponLockStateTable.setExternalRadarLockedEntityId(root, requestedId);
+        // 复用同一确认入口，已确认的雷达锁供母车和子车操作界面共同读取。
+        if (RVP_ExternalRadarLinkHelper.confirmRelayContact(root, relayLockRadar, target)) {
             msg.lockedEntityId = requestedId;
             return;
         }

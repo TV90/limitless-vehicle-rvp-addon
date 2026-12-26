@@ -7,7 +7,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.PacketDistributor;
 import org.ywzj.rvp.artillery.RVP_ArtillerySolver.Context;
-import org.ywzj.rvp.ecm.RVP_UavJamManager;
 import org.ywzj.rvp.network.C2SRemoteArtillery;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CRemoteArtillery;
@@ -81,12 +80,9 @@ public final class RVP_RemoteArtillery {
 
     static Context resolve(ServerPlayer player) {
         // 以服务器上的当前驾驶员、座位和双向关系为准，包中的编号只用于拒绝过期操作。
-        AbstractVehicle vehicle = RVP_DeployableUavService.activeParent(player);
-        if (vehicle == null) return null;
-        var child = (AbstractVehicle) player.getVehicle();
-        if (RVP_DeployableUavService.isUavOutOfSignalRange(child) || RVP_UavJamManager.isJammed(child)) return null;
-        var seat = vehicle.seats.get(RVP_DeployableUavService.getSeatLock(vehicle).seatIndex());
-        if (!(seat.partUnit instanceof WeaponUnit unit) || unit.isDestroyed()) return null;
+        WeaponUnit unit = RVP_DeployableUavService.remoteStation(player);
+        if (unit == null) return null;
+        AbstractVehicle vehicle = unit.getVehicle();
         // 与本地炮兵地图共用叶子武器解析。
         Context c = RVP_ArtillerySolver.resolveContext(vehicle, unit);
         return c == null || c.launchUnit().isDestroyed() ? null : c;

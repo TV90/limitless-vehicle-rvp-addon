@@ -34,6 +34,18 @@ public final class RVP_ExternalRadarLinkHelper {
 
     private RVP_ExternalRadarLinkHelper() {}
 
+    /** 本地和遥控操作共用的外置锁确认。调用方已核对中继身份和遮挡。 */
+    public static boolean confirmRelayContact(WeaponUnit root, RadarUnit radar, Entity target) {
+        // 搜索雷达不具备锁定能力，申请和单纯的航迹不能进入照射链。
+        if (!RVP_RadarRoleHelper.canLock(radar) || !RVP_RadarRoleHelper.radarCurrentlyDetects(radar, target)) {
+            return false;
+        }
+        // 虚实切换后即使编号相同，也要让雷达持有最新的目标实体。
+        if (radar.getLockedEntity() != target) radar.setLockedEntity(target);
+        RVP_WeaponLockStateTable.setExternalRadarLockedEntityId(root, target.getId());
+        return true;
+    }
+
     public static Optional<AbstractVehicle> getLinkedRelayVehicle(AbstractVehicle launcher) {
         UUID childUuid = RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(launcher);
         if (childUuid == null) {

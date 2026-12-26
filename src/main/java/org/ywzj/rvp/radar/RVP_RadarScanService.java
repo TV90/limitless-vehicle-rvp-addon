@@ -198,43 +198,56 @@ public final class RVP_RadarScanService {
         // 调用统一目标源，将虚拟中段记录与真实弹体交给同一套扫描过滤。
         Iterable<Entity> allEntities = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.allEntities(serverLevel);
         for (PartUnit<?> partUnit : vehicle.getPartUnits()) {
-            if (!(partUnit instanceof RadarUnit radar) || !radar.isOn()) {
-                continue;
+            if (partUnit instanceof RadarUnit radar && radar.isOn()) {
+                // 整轮扫描才清理未入选的箔条。
+                RVP_RadarScanHelper.publishScanContacts(radar, scanContacts(radar, allEntities));
             }
-            Vec3 radarPos = radar.worldRadarPosition();
-            float yRotSpeed = radar.getYRotSpeed();
-            float sectorHalf = radar.getScanSectorAngle() / 2.0f;
-            float yMin = radar.getYRotMin();
-            float yMax = radar.getYRotMax();
-            List<Entity> targets = RVP_RadarScanHelper.scanRadarArea(allEntities, vehicle, radarPos, radar.getMaxScanDistance(), (entity, entityPos) -> {
-                if (!RVP_RadarScanHelper.isWithinScanHeight(radar, entity, entityPos)) {
-                    return false;
-                }
-                Vec2 aimRot = radar.aimRot(entityPos);
-                float y = RVP_RadarScanHelper.normalizeYawForLimits((float) aimRot.y, yMin, yMax);
-                if (!RVP_RadarScanHelper.isYawWithin(y, yMin, yMax)) {
-                    return false;
-                }
-                if (yRotSpeed > 0f && Math.abs(y - radar.getYRot()) > yRotSpeed / 2.0f) {
-                    return false;
-                }
-                if (Math.abs(aimRot.x - radar.getXRot()) > sectorHalf) {
-                    return false;
-                }
-                return !RVP_RadarOcclusion.isOccluded(radar, entity);
-            });
-            RVP_RadarScanHelper.filterUndetectableRvpAmmo(targets);
-            // scan_vehicle_only：仅保留载具目标，跳过弹药/干扰物补入（它们都不是载具）
-            if (RVP_RadarScanHelper.isVehicleOnly(radar)) {
-                targets.removeIf(target -> !(target instanceof AbstractVehicle));
-            } else {
-                RVP_RadarScanHelper.appendRvpAmmoTargets(radar, targets, allEntities, yRotSpeed > 0f);
-                // 干扰物雷达可扫描性：热焰弹不入表、箔条入表（可被扫描显示）
-                RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
-                RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, targets, allEntities);
-            }
-            RVP_RadarOcclusion.filterOccluded(radar, targets);
-            RVP_RadarScanHelper.publishScanContacts(radar, targets);
         }
+    }
+
+    /** 空座母车仅核验中继指示的单个目标，不扫描其他实体，也不覆盖本轮其他接触。 */
+    static void scanDesignatedTarget(RadarUnit radar, Entity target) {
+        if (radar.getVehicle().tickCount % SCAN_INTERVAL_TICK != 0) return;
+        // 与完整补扫共用扇区、高度、弹体信号和遮挡条件。
+        if (RVP_RadarScanHelper.hasRoomForContact(radar, target)
+                && scanContacts(radar, List.of(target)).contains(target)) radar.detect(target);
+    }
+
+    private static List<Entity> scanContacts(RadarUnit radar, Iterable<Entity> allEntities) {
+        AbstractVehicle vehicle = radar.getVehicle();
+        Vec3 radarPos = radar.worldRadarPosition();
+        float yRotSpeed = radar.getYRotSpeed();
+        float sectorHalf = radar.getScanSectorAngle() / 2.0f;
+        float yMin = radar.getYRotMin();
+        float yMax = radar.getYRotMax();
+        List<Entity> targets = RVP_RadarScanHelper.scanRadarArea(allEntities, vehicle, radarPos, radar.getMaxScanDistance(), (entity, entityPos) -> {
+            if (!RVP_RadarScanHelper.isWithinScanHeight(radar, entity, entityPos)) {
+                return false;
+            }
+            Vec2 aimRot = radar.aimRot(entityPos);
+            float y = RVP_RadarScanHelper.normalizeYawForLimits((float) aimRot.y, yMin, yMax);
+            if (!RVP_RadarScanHelper.isYawWithin(y, yMin, yMax)) {
+                return false;
+            }
+            if (yRotSpeed > 0f && Math.abs(y - radar.getYRot()) > yRotSpeed / 2.0f) {
+                return false;
+            }
+            if (Math.abs(aimRot.x - radar.getXRot()) > sectorHalf) {
+                return false;
+            }
+            return !RVP_RadarOcclusion.isOccluded(radar, entity);
+        });
+        RVP_RadarScanHelper.filterUndetectableRvpAmmo(targets);
+        // scan_vehicle_only：仅保留载具目标，跳过弹药/干扰物补入（它们都不是载具）
+        if (RVP_RadarScanHelper.isVehicleOnly(radar)) {
+            targets.removeIf(target -> !(target instanceof AbstractVehicle));
+        } else {
+            RVP_RadarScanHelper.appendRvpAmmoTargets(radar, targets, allEntities, yRotSpeed > 0f);
+            // 干扰物雷达可扫描性：热焰弹不入表、箔条入表（可被扫描显示）
+            RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
+            RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radar, targets, allEntities);
+        }
+        RVP_RadarOcclusion.filterOccluded(radar, targets);
+        return targets;
     }
 }

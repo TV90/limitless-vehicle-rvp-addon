@@ -23,6 +23,7 @@ import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.custom.vehicle.BaseVehicleData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 
@@ -341,6 +342,18 @@ public final class RVP_DeployableUavService {
                 || lock.seatIndex() < 0 || lock.seatIndex() >= parent.seats.size()) return null;
         var occupant = parent.seats.get(lock.seatIndex()).passengerId;
         return occupant == null || occupant == -1 ? parent : null;
+    }
+
+    /** 炮兵和防空共用的远程武器入口。失联或受干扰不改变占点位置。 */
+    @Nullable
+    public static WeaponUnit remoteStation(ServerPlayer player) {
+        // 核验原座位后再读部件，绝不回退到默认驾驶位。
+        var parent = activeParent(player);
+        if (parent == null) return null;
+        var child = (AbstractVehicle) player.getVehicle();
+        if (isUavOutOfSignalRange(child) || org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(child)) return null;
+        var seat = parent.seats.get(getSeatLock(parent).seatIndex());
+        return seat.partUnit instanceof WeaponUnit unit && !unit.isDestroyed() ? unit : null;
     }
 
     public static void clearLinkedChild(AbstractVehicle parent) {
