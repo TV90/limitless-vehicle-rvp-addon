@@ -410,6 +410,9 @@ public class RVP_ClientHitlState {
                     ? Minecraft.getInstance().level.getGameTime() : -1L;
             redesignatePressedSinceLaunch = false;
         }
+        // 入镜前用于载具锁定、热像的点击不能作为新导弹的重新指定或视频切换。
+        while (RVP_Keys.HITL_REDESIGNATE.consumeClick()) {}
+        while (RVP_Keys.HITL_SWITCH_VIDEO_MODE.consumeClick()) {}
         while (RVP_Keys.HITL_EXIT.consumeClick()) {
             // Drain the fire-click residue when TV enter is bound to the same mouse button as exit.
         }
