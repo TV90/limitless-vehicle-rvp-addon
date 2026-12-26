@@ -86,7 +86,7 @@ public final class RVP_CountermeasureState {
             return Result.CLEAR;
         }
         if (usesOpticalLineOfSight(guidanceType)
-                && (hasSightObstruction(seeker, target) || isTargetInsideSmoke(target))) {
+                && hasSightObstruction(seeker, target)) {
             return new Result(true, true, false, false);
         }
         boolean flareSensitive = (guidanceType == RVP_EnumGuidanceType.IR
@@ -116,7 +116,7 @@ public final class RVP_CountermeasureState {
             return Result.CLEAR;
         }
         if (usesOpticalLineOfSight(guidanceType)
-                && (hasSightObstruction(seeker, targetPos) || isPointInsideSmoke(targetPos, seeker))) {
+                && hasSightObstruction(seeker, targetPos)) {
             return new Result(true, true, false, false);
         }
         return Result.CLEAR;
@@ -449,34 +449,16 @@ public final class RVP_CountermeasureState {
         return RVP_GuidanceRuntimeGeometry.withinAngle(axis, toDecoy, halfAngle);
     }
 
-    /** 目标是否处于任一存活烟雾云的 AABB（禁视区）内（按目标中心点判定）→ IR/AIR 脱锁进惯导。 */
-    private static boolean isTargetInsideSmoke(Entity target) {
-        return target != null && isPointInsideSmoke(target.getBoundingBox().getCenter(), target);
-    }
-
-    /** 位置是否处于任一存活烟雾云的 AABB（禁视区）内。 */
-    private static boolean isPointInsideSmoke(Vec3 point, @Nullable Entity near) {
-        if (point == null || near == null) {
-            return false;
-        }
-        Level level = near.level();
-        AABB probe = new AABB(point, point).inflate(1.0);
-        return level.getEntities(near, probe, e -> e instanceof RVP_SmokeEntity && isOpticalObstruction(e)).stream()
-                .anyMatch(e -> e.getBoundingBox().contains(point));
-    }
-
-    /** 返回包含目标中心点的存活烟雾云实体（用于烟雾脱锁时记录 AABB 供惯导落点计算）；无则 null。 */
+    /** 获取覆盖目标中心的干扰烟幕，供导弹惯导和 SBW 兼容判定共用。 */
     @Nullable
     public static RVP_SmokeEntity findSmokeContaining(Entity target) {
-        if (target == null) {
-            return null;
-        }
+        if (target == null) return null;
         Vec3 center = target.getBoundingBox().getCenter();
-        Level level = target.level();
-        AABB probe = new AABB(center, center).inflate(1.0);
-        for (Entity e : level.getEntities(target, probe, x -> x instanceof RVP_SmokeEntity && isOpticalObstruction(x))) {
-            if (e.getBoundingBox().contains(center)) {
-                return (RVP_SmokeEntity) e;
+        // 粗筛需覆盖只有干扰层与目标相交的烟幕，随后用当前展开范围精判。
+        AABB probe = new AABB(center, center).inflate(RVP_CountermeasureSmokeData.MAX_INTERFERENCE_RADIUS);
+        for (Entity entity : target.level().getEntities(target, probe, RVP_CountermeasureState::isOpticalObstruction)) {
+            if (entity instanceof RVP_SmokeEntity smoke && smoke.getInterferenceBounds().contains(center)) {
+                return smoke;
             }
         }
         return null;
@@ -522,12 +504,23 @@ public final class RVP_CountermeasureState {
     /** 返回真实视线上的最近遮挡体；包围盒只粗筛，不能把斜线旁边的烟也算作遮挡。 */
     @Nullable
     public static Entity findSightObstruction(Entity seeker, Vec3 start, Vec3 end) {
+        // 普通观瞄保留视觉范围；导弹光电跟踪和电视锁点使用干扰范围。
+        return findSightObstruction(seeker, start, end, seeker instanceof RVP_BaseBullet);
+    }
+
+    @Nullable
+    private static Entity findSightObstruction(Entity seeker, Vec3 start, Vec3 end, boolean missile) {
         Entity closest = null;
         double nearest = Double.POSITIVE_INFINITY;
-        for (Entity entity : seeker.level().getEntities(seeker, new AABB(start, end).inflate(0.1),
+        // 扩大查询盒只为找齐候选，实际遮挡仍要求射线穿过已展开的烟幕。
+        AABB search = new AABB(start, end).inflate(missile ? RVP_CountermeasureSmokeData.MAX_INTERFERENCE_RADIUS : 0.1);
+        for (Entity entity : seeker.level().getEntities(seeker, search,
                 RVP_CountermeasureState::isOpticalObstruction)) {
-            AABB bounds = entity.getBoundingBox();
-            Vec3 entry = bounds.contains(start) ? start : bounds.clip(start, end).orElse(null);
+            // 视线两端也算在内，目标入烟无需重复查询世界。
+            AABB bounds = missile && entity instanceof RVP_SmokeEntity smoke
+                    ? smoke.getInterferenceBounds() : entity.getBoundingBox();
+            Vec3 entry = bounds.contains(start) ? start : bounds.clip(start, end)
+                    .orElse(bounds.contains(end) ? end : null);
             if (entry != null && start.distanceToSqr(entry) < nearest) {
                 nearest = start.distanceToSqr(entry);
                 closest = entity;
@@ -539,7 +532,7 @@ public final class RVP_CountermeasureState {
     /** 搜索候选的只读光学门；不写入脱锁/惯导状态，不让不可见的高分目标堵住自主捕获。 */
     public static boolean isOpticalTargetVisible(Entity seeker, Entity target) {
         return seeker != null && target != null
-                && !hasSightObstruction(seeker, target) && !isTargetInsideSmoke(target);
+                && !hasSightObstruction(seeker, target);
     }
 
     private static boolean hasSightObstruction(Entity seeker, Entity target) {
@@ -549,7 +542,7 @@ public final class RVP_CountermeasureState {
 
     private static boolean hasSightObstruction(Entity seeker, Vec3 targetPos) {
         return isLineOfSightBlocked(seeker, targetPos)
-                || findSightObstruction(seeker, seeker.position(), targetPos) != null;
+                || findSightObstruction(seeker, seeker.position(), targetPos, true) != null;
     }
 
     /**

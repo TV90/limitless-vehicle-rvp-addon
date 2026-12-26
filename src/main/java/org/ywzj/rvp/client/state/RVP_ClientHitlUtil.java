@@ -120,8 +120,11 @@ public final class RVP_ClientHitlUtil {
         var searchBox = new net.minecraft.world.phys.AABB(start, end).inflate(1.0);
         // 调用统一候选入口，让电视导弹也能选择远距显示代理；保留原可选取与所有者排除。
         for (Entity entity : RVP_ClientWeaponTargets.entities(mc.level)) {
+            // 电视导弹的粗筛和精判都使用当前干扰层，普通目标保留实体包围盒。
+            var bounds = entity instanceof org.ywzj.rvp.countermeasure.RVP_SmokeEntity smoke
+                    ? smoke.getInterferenceBounds() : entity.getBoundingBox();
             if (entity == missile || owner != null && entity.is(owner)
-                    || !entity.getBoundingBox().intersects(searchBox)
+                    || !bounds.intersects(searchBox)
                     || !(entity.isPickable() || org.ywzj.rvp.countermeasure.RVP_CountermeasureState.isOpticalObstruction(entity))) {
                 continue;
             }
@@ -138,7 +141,7 @@ public final class RVP_ClientHitlUtil {
                 }
             }
             boolean obstruction = org.ywzj.rvp.countermeasure.RVP_CountermeasureState.isOpticalObstruction(entity);
-            var box = entity.getBoundingBox().inflate(obstruction ? 0.0 : 0.3);
+            var box = bounds.inflate(obstruction ? 0.0 : 0.3);
             var hit = box.contains(start) ? java.util.Optional.of(start) : box.clip(start, end);
             if (hit.isPresent()) {
                 double dist = start.distanceToSqr(hit.get());

@@ -1,13 +1,12 @@
 package org.ywzj.rvp.countermeasure;
 
 import com.google.gson.annotations.SerializedName;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * 烟雾云属性（RVP_CountermeasureSmokeData），载具 JSON {@code countermeasure.smoke.smoke} 子对象。
  *
- * <p>烟雾为地面载具干扰物：生成一团随时间膨胀的云（AABB 即禁视区），实现
- * {@link org.ywzj.vehicle.api.entity.SightObstruction} 遮蔽光学制导；目标中心落入
- * 任一存活烟雾云 AABB 时 IR/AIR 脱锁进惯导。</p>
+ * 视觉和导弹干扰共用展开进度，半径独立配置。
  */
 public final class RVP_CountermeasureSmokeData {
 
@@ -15,9 +14,28 @@ public final class RVP_CountermeasureSmokeData {
     @SerializedName("lifetime_tick")
     private int lifetimeTick = 100;
 
-    /** 烟幕最终半径，单位格，默认 10；仅烟幕爆炸后随时间扩张的遮蔽 AABB 生效，读取时最小为 1，非有限值回退默认值。 */
+    /** 烟幕最终半径，单位格，默认 10；用于起爆后的粒子、渲染与普通光学遮挡，读取时最小为 1，非有限值回退默认值。 */
     @SerializedName("radius")
     private float radius = 10.0F;
+
+    /** 导弹查询按最大干扰半径粗筛，保证云心在视线外时也能找到烟幕，单位格。 */
+    public static final float MAX_INTERFERENCE_RADIUS = 32.0F;
+
+    /** 导弹干扰半径，单位格，起爆后生效；缺省、非正或非有限值跟随视觉半径，显式值上限 32 格。 */
+    @SerializedName("interference_radius")
+    private float interferenceRadius;
+
+    /** 起爆后完全展开所需 tick，正值生效；缺省或非正时取剩余寿命的一半，至少 1、最多 40 tick。 */
+    @SerializedName("grow_tick")
+    private int growTick;
+
+    /** 单轮水平扇形总角度，单位度，默认 0，限制在 0～180；单发始终沿中心线。 */
+    @SerializedName("fan_angle")
+    private float fanAngle;
+
+    /** 相对水平面的发射仰角，单位度，默认约 19.29，限制在 -90～90；只影响出膛方向。 */
+    @SerializedName("launch_pitch")
+    private float launchPitch = (float) Math.toDegrees(Math.atan(0.35));
 
     /** 烟雾弹出膛速度，单位格/Tick，默认 1；沿烟幕发射方向发射时生效，负值按 0，非有限值回退默认值。 */
     @SerializedName("speed")
@@ -49,6 +67,25 @@ public final class RVP_CountermeasureSmokeData {
 
     public float getRadius() {
         return Float.isFinite(radius) ? Math.max(1.0F, radius) : 10.0F;
+    }
+
+    public float getInterferenceRadius() {
+        // 未单独配置时沿用当前烟幕的视觉半径。
+        return Float.isFinite(interferenceRadius) && interferenceRadius > 0
+                ? Math.min(MAX_INTERFERENCE_RADIUS, interferenceRadius) : getRadius();
+    }
+
+    public int getGrowTick() {
+        // 缺省展开时间按有效寿命计算。
+        return growTick > 0 ? growTick : Math.max(1, Math.min(40, (getLifetimeTick() - getExplodeTick()) / 2));
+    }
+
+    /** 把本轮各发从左到右均匀投射；水平单位向量由炮塔朝向给出。 */
+    public Vec3 launchDirection(Vec3 forward, int index, int count) {
+        double yaw = count <= 1 ? 0 : Math.toRadians(Math.max(0, Math.min(180, fanAngle)))
+                * (index / (count - 1.0) - 0.5);
+        double pitch = Math.toRadians(Math.max(-90, Math.min(90, launchPitch)));
+        return forward.yRot((float) -yaw).scale(Math.cos(pitch)).add(0, Math.sin(pitch), 0);
     }
 
     public float getSpeed() {
