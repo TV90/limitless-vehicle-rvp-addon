@@ -45,6 +45,10 @@ public final class RVP_ClientIff {
             }
         }
         // 先撤销旧身份下的显示权限，不能把两个批次的情报合进一个地图。
+        // 同维度换局也清除私人地点，同局的身份刷新则保留。
+        if (scope != null && !java.util.Objects.equals(scope.matchId(), incoming.matchId())) {
+            RVP_AircraftMark.INSTANCE.clear();
+        }
         if (world != null) clearWorld();
         world = level;
         scope = incoming;

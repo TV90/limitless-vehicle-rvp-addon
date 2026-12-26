@@ -55,6 +55,10 @@ public class RVP_Keys {
 
     /** 部署辅助载具。 */
     public static final KeyMapping DEPLOY_DEPLOYABLE_UAV = key("deploy_deployable_uav", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N);
+    /** 个人地点标记与取消，默认 Ctrl+F，限定在飞行器内。 */
+    public static final KeyMapping AIRCRAFT_MARK = new KeyMapping("key.ywzj_rvp.aircraft_mark.desc",
+            org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE, KeyModifier.CONTROL,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F, "key.category.ywzj_rvp");
     /** 切换辅助载具与母车。 */
     public static final KeyMapping SWITCH_DEPLOYABLE_UAV = key("switch_deployable_uav", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M);
     /** 切换无人机自动盘旋。 */
@@ -110,7 +114,7 @@ public class RVP_Keys {
         /** 防御与反制。 */
         DEFENSE(FIRE_FLARE, FIRE_SMOKE, FIRE_CHAFF, FIRE_ECM),
         /** 辅助载具与飞行。 */
-        FLIGHT(DEPLOY_DEPLOYABLE_UAV, SWITCH_DEPLOYABLE_UAV, TOGGLE_UAV_LOITER, TOGGLE_HELI_DOCK),
+        FLIGHT(AIRCRAFT_MARK, DEPLOY_DEPLOYABLE_UAV, SWITCH_DEPLOYABLE_UAV, TOGGLE_UAV_LOITER, TOGGLE_HELI_DOCK),
         /** 开发工具。 */
         DEBUG(OPEN_TUNING, DEBUG_OVERLAY);
 

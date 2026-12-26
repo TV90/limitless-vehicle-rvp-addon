@@ -54,6 +54,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        // 地点和延迟减速板输入只属于原客户端世界。
+        org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.clear();
         // 每次换世界或退出释放本车驾驶凭证和回环端口。
         org.ywzj.rvp.client.drive.RVP_DriveClient.clear();
         // 电视导弹会话与右键保护均绑定客户端世界，卸载时一起释放。

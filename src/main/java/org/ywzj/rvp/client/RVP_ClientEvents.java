@@ -455,6 +455,8 @@ public class RVP_ClientEvents {
         }
         // 调用本项目广播载具插值器，按本体 serverEntities 生命周期淘汰过期 HUD/火控轨迹。
         RVP_ClientBroadcastVehicleInterpolator.clientTick();
+        // 同步个人点与焦点，失焦或离座时丢弃待处理的减速板操作。
+        org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.tick();
         RVP_ClientTacticalRevealState.clientTick();
         RVP_ClientGunnerVehicleState.clientTick();
         // 调用本项目客户端维修顺序侧表清理：维度切换/登出全清，剔除已卸载载具

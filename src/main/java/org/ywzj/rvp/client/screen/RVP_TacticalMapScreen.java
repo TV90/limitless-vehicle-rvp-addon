@@ -47,6 +47,8 @@ import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.iff.api.RVP_EnumIffRelation;
 import org.ywzj.rvp.network.S2CLoiterStateSync.LoiterCircle;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
+import org.ywzj.rvp.client.state.RVP_AircraftMark;
+import org.ywzj.rvp.client.gui.RVP_GPSOverlay;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
 import org.ywzj.rvp.client.state.RVP_ClientHbmMissileState;
 import org.ywzj.rvp.client.state.RVP_ClientHmdState;
@@ -2105,6 +2107,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return;
         }
         ResourceLocation dim = mc.player.level().dimension().location();
+        // 个人地点只绘制，不注册可点击目标。地图设计宽度 960 对应 HUD 参考宽度 1920。
+        Vec3 personal = RVP_AircraftMark.INSTANCE.position(dim);
+        if (personal != null) {
+            Vec3 screen = new Vec3(worldToScreenX(personal.x), worldToScreenY(personal.z), 0);
+            RVP_GPSOverlay.drawPersonalMarker(guiGraphics, screen, 0.5F);
+        }
         List<RVP_ClientGPSState.Point> points = RVP_ClientGPSState.getPoints();
         if (points.isEmpty()) {
             return;
@@ -2555,8 +2563,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             openSidebar(SidebarMode.GPS);
         } else if (itemIndex == 2 && RVP_ClientGPSState.isActive()) {
             clearGPS();
+        } else if (itemIndex == mapBaseItemCount()) {
+            // 地图取点与 Ctrl+F 共用个人点，保持 GPS 与盘旋圆心独立。
+            RVP_AircraftMark.INSTANCE.toggleAt(() -> mapContextTarget);
         } else {
-            // 最后一项：设为盘旋圆心
+            // 设为盘旋圆心
             RVP_Network.CHANNEL.sendToServer(new C2SSetLoiterCenter(
                     mapContextTarget.x, mapContextTarget.y, mapContextTarget.z));
         }
@@ -2599,6 +2610,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             applyGPSTarget(focusPos, false, true);
         } else if (itemIndex == 2) {
             applyGPSTarget(focusPos, true, false);
+        } else if (itemIndex == entityBaseItemCount()) {
+            // 只记录图标当前坐标，不额外建立实体跟踪。
+            RVP_AircraftMark.INSTANCE.toggleAt(() -> focusPos);
         } else if (itemIndex == 3 && targetPos != null) {
             applyGPSTarget(targetPos, false, true);
         } else if (itemIndex == 4 && targetPos != null) {
@@ -4357,7 +4371,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
+    /** 两种菜单均在原有操作末尾追加个人标记，保持 GPS、盘旋和导弹目标的序号不变。 */
     private int contextMenuItemCount() {
+        return mapBaseItemCount() + (RVP_AircraftMark.INSTANCE.inAircraftView() ? 1 : 0);
+    }
+
+    private Component personalMarkLabel() {
+        // 读取同维度的个人点，菜单动作与组合键保持一致。
+        var dim = Minecraft.getInstance().level.dimension().location();
+        return Component.translatable(RVP_AircraftMark.INSTANCE.position(dim) == null
+                ? "gui.ywzj_rvp.tactical_map.menu_mark_here" : "gui.ywzj_rvp.tactical_map.menu_clear_mark");
+    }
+
+    private int mapBaseItemCount() {
         int count = RVP_ClientGPSState.isActive() ? 3 : 2;
         // 玩家在载具中时增加"设为盘旋圆心"选项
         Minecraft mc = Minecraft.getInstance();
@@ -4413,11 +4439,15 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (itemIndex == 2 && RVP_ClientGPSState.isActive()) {
             return Component.translatable("gui.ywzj_rvp.tactical_map.menu_clear_gps");
         }
-        // 最后一项：设为盘旋圆心
+        if (itemIndex == mapBaseItemCount()) return personalMarkLabel();
         return Component.translatable("gui.ywzj_rvp.tactical_map.menu_set_loiter_center");
     }
 
     private int entityContextMenuItemCount() {
+        return entityBaseItemCount() + (RVP_AircraftMark.INSTANCE.inAircraftView() ? 1 : 0);
+    }
+
+    private int entityBaseItemCount() {
         return entityContextTarget != null && entityContextTarget.targetPos != null ? 5 : 3;
     }
 
@@ -4467,6 +4497,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private Component entityContextMenuLabel(int itemIndex) {
+        if (itemIndex == entityBaseItemCount()) return personalMarkLabel();
         if (itemIndex == 0) {
             return Component.translatable("gui.ywzj_rvp.tactical_map.menu_center_target");
         }

@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.state.RVP_ClientGPSState;
+import org.ywzj.rvp.client.state.RVP_AircraftMark;
 import org.ywzj.rvp.client.state.RVP_ClientGPSUtil;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
@@ -18,6 +19,7 @@ import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.client.render.util.Color;
 import org.ywzj.vehicle.util.VectorUtil;
+import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +31,8 @@ public class RVP_GPSOverlay {
     private static final int TARGET_RADIUS = 12;
     private static final int ARMED_RADIUS = 14;
     private static final int MARKER_STROKE = 2;
+    /** 个人地点在飞行视角和地图上共用的暗红色。 */
+    private static final int PERSONAL_COLOR = 0xFFB32D2D;
 
     public static void render(GuiGraphics gg) {
         Minecraft mc = Minecraft.getInstance();
@@ -40,6 +44,13 @@ public class RVP_GPSOverlay {
             return;
         }
 
+        // 个人标记独立于武器和装订状态，沿用 GPS 的屏幕投影、尺寸和四角绘制。
+        Vec3 personal = RVP_AircraftMark.INSTANCE.position(player.level().dimension().location());
+        if (personal != null && RVP_AircraftMark.INSTANCE.inAircraftView()
+                && LocalVehiclePlayer.instance.viewType != LocalVehiclePlayer.ViewType.SCOPE) {
+            Vec3 screen = VectorUtil.worldToScreen(personal);
+            if (screen.z > 0) drawPersonalMarker(gg, screen, RVP_HitlReticleRenderer.scale(gg));
+        }
         if (!RVP_ClientGPSUtil.isGPSBombSelected()) {
             return;
         }
@@ -48,7 +59,7 @@ public class RVP_GPSOverlay {
         if (aimPos != null) {
             Vec3 screenAimPos = VectorUtil.worldToScreen(aimPos);
             if (screenAimPos.z > 0) {
-                drawGpsMarker(gg, screenAimPos, PREVIEW_RADIUS, markerScale, Color.WHITE);
+                drawGpsMarker(gg, screenAimPos, PREVIEW_RADIUS, markerScale, Color.WHITE, MARKER_STROKE);
             }
         }
         if (!RVP_ClientGPSState.isActive()) {
@@ -81,7 +92,7 @@ public class RVP_GPSOverlay {
                 color = Color.AMMO_WARNING;
             }
 
-            drawGpsMarker(gg, screenPos, isNext ? ARMED_RADIUS : TARGET_RADIUS, markerScale, color);
+            drawGpsMarker(gg, screenPos, isNext ? ARMED_RADIUS : TARGET_RADIUS, markerScale, color, MARKER_STROKE);
         }
 
         if (armedWorldPos == null || armedScreenPos == null) {
@@ -106,19 +117,24 @@ public class RVP_GPSOverlay {
         gg.drawString(font, line3, (int) (armedScreenPos.x - w3 / 2f), labelY + 20, Color.GREEN, true);
     }
 
+    /** 复用半径 10 的小框，个人点不附加文字。 */
+    public static void drawPersonalMarker(GuiGraphics gg, Vec3 screen, float scale) {
+        drawGpsMarker(gg, screen, PREVIEW_RADIUS, scale, PERSONAL_COLOR, 3);
+    }
+
     /** 四条角框留出目标视野，中心点指示实际坐标。 */
-    private static void drawGpsMarker(GuiGraphics gg, Vec3 screenPos, int radius, float scale, int color) {
+    private static void drawGpsMarker(GuiGraphics gg, Vec3 screenPos, int radius, float scale, int color, int stroke) {
         int corner = radius / 2;
         PoseStack pose = gg.pose();
         pose.pushPose();
         pose.translate(screenPos.x, screenPos.y, 0);
         pose.scale(scale, scale, 1.0F);
         for (int sign = -1; sign <= 1; sign += 2) {
-            int edge = sign < 0 ? -radius : radius - MARKER_STROKE;
-            gg.fill(-radius, edge, -radius + corner, edge + MARKER_STROKE, color);
-            gg.fill(radius - corner, edge, radius, edge + MARKER_STROKE, color);
-            gg.fill(edge, -radius, edge + MARKER_STROKE, -radius + corner, color);
-            gg.fill(edge, radius - corner, edge + MARKER_STROKE, radius, color);
+            int edge = sign < 0 ? -radius : radius - stroke;
+            gg.fill(-radius, edge, -radius + corner, edge + stroke, color);
+            gg.fill(radius - corner, edge, radius, edge + stroke, color);
+            gg.fill(edge, -radius, edge + stroke, -radius + corner, color);
+            gg.fill(edge, radius - corner, edge + stroke, radius, color);
         }
         gg.fill(-1, -1, 1, 1, color);
         pose.popPose();
