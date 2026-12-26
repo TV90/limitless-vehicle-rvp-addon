@@ -324,6 +324,25 @@ public final class RVP_DeployableUavService {
         return Optional.ofNullable(resolveVehicleByUuid(child.level(), uuid));
     }
 
+    /** 只承认正在驾驶子机且仍独占母车原座位的真人。占点与武器共用身份，武器另验信号。 */
+    @Nullable
+    public static AbstractVehicle activeParent(ServerPlayer player) {
+        // 用真实驾驶关系排除旁座、回传队列和仅保留座位锁的玩家。
+        if (!player.isAlive() || !(player.getVehicle() instanceof AbstractVehicle child)
+                || !RVP_LinkedUavStateTable.isDeployableUavInstance(child)
+                || child.getDriver() != player || !child.isAlive() || child.isDestroyed()) return null;
+        // 双向核对，防止重部署后旧子机继续使用新母车关系。
+        AbstractVehicle parent = getLinkedParent(child).orElse(null);
+        if (parent == null || parent.level() != player.level() || !parent.isAlive() || parent.isDestroyed()
+                || getLinkedChild(parent).orElse(null) != child) return null;
+        SeatLockInfo lock = getSeatLock(parent);
+        if (lock == null || !player.getUUID().equals(lock.ownerPlayerUuid())
+                || lock.seatIndex() != RVP_LinkedUavStateTable.getReturnSeatIndex(child)
+                || lock.seatIndex() < 0 || lock.seatIndex() >= parent.seats.size()) return null;
+        var occupant = parent.seats.get(lock.seatIndex()).passengerId;
+        return occupant == null || occupant == -1 ? parent : null;
+    }
+
     public static void clearLinkedChild(AbstractVehicle parent) {
         RVP_LinkedUavStateTable.setLinkedChildVehicleUuid(parent, null);
         RVP_DeployableUavLinkRegistry.clearByParent(parent.getUUID());
