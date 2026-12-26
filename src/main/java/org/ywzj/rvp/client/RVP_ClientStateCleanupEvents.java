@@ -66,6 +66,8 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_CustomMountRenderLogic.clearPredictedAmmo();
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。
         RVP_ClientEvents.clearRadarSnapshots();
+        // 母车地图资格绑定本世界的子机实体编号。
+        org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient.clear();
         org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights.clear();
         // APS 总开关镜像按实体 ID 记录，换世界/断线后不能遗留到下一局。
         org.ywzj.rvp.client.state.RVP_ClientApsPowerState.clear();

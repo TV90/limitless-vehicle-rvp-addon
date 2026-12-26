@@ -63,6 +63,7 @@ import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
 import org.ywzj.rvp.client.state.RVP_ClientGunnerVehicleState;
 import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
+import org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient;
 import org.ywzj.rvp.client.state.RVP_RocketCcipState;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
@@ -640,7 +641,10 @@ public class RVP_ClientEvents {
                 if (podTool != null) {
                     mc.setScreen(new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode(), podTool));
                 } else {
-                    mc.setScreen(new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode()));
+                    // 普通 K 键入口优先读取服务器确认的母车资格，专用工具仍按上方原有逻辑打开。
+                    var remote = RVP_RemoteArtilleryClient.open();
+                    mc.setScreen(remote == null ? new RVP_TacticalMapScreen(ywzj_rvp$resolveMapMode())
+                            : new RVP_TacticalMapScreen(remote));
                 }
             }
         }

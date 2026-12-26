@@ -9,6 +9,10 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 双端安全的客户端动作入口；专用服务端始终使用 NOOP 实现。 */
 public final class RVP_ClientActionsAccess {
+    /** 通过物理侧桥转交母车武器快照。 */
+    public static void remoteArtillery(org.ywzj.rvp.network.S2CRemoteArtillery state) {
+        INSTANCE.remoteArtillery(state);
+    }
     /** 图鉴同步与未装订时的界面入口。 */
     public static void acceptAtv(org.ywzj.rvp.network.RVP_AtvPacket.Reply message) { INSTANCE.acceptAtv(message); }
     public static boolean readyAtv(AbstractVehicle vehicle) { return INSTANCE.readyAtv(vehicle); }

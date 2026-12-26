@@ -97,6 +97,8 @@ public class RVP_LinkedUavEventHandler {
             tickVehicles(level);
             RVP_DeployableUavService.enforceSeatLocks(level);
         }
+        // 在全部维度的座位和信号状态确定后，每个操作者只推进一次火控。
+        org.ywzj.rvp.artillery.RVP_RemoteArtillery.tick(server);
     }
 
     private static void tickVehicles(ServerLevel level) {
@@ -341,6 +343,7 @@ public class RVP_LinkedUavEventHandler {
         RVP_DeployableUavLinkRegistry.clearRuntime();
         RVP_UavLoiterManager.clearRuntime();
         RVP_DeployableUavService.clearRuntime();
+        org.ywzj.rvp.artillery.RVP_RemoteArtillery.clear();
         RVP_DeployableUavCooldownRegistry.clearRuntime();
         DESTROYED_SINCE.clear();
     }

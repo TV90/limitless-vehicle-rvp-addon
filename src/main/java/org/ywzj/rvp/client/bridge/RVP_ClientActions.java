@@ -26,6 +26,10 @@ import net.minecraft.client.particle.Particle;
 /** 客户端真实动作实现。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_ClientActions implements RVP_IClientActions {
+    @Override public void remoteArtillery(org.ywzj.rvp.network.S2CRemoteArtillery state) {
+        // 供 K 键入口和已打开地图共用。
+        org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient.accept(state);
+    }
     @Override public void suspension(net.minecraft.network.Connection connection, org.ywzj.rvp.network.S2CSuspensionFrame frame) {
         var mc = Minecraft.getInstance();
         if (mc.getConnection() == null || mc.getConnection().getConnection() != connection || mc.level == null

@@ -54,6 +54,7 @@ import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
 import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
+import org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.client.state.RVP_ClientRemoteAmmoState;
 import org.ywzj.rvp.client.RVP_ClientEvents;
@@ -322,6 +323,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private boolean pendingQuickFireEverSeekerReady;
     private boolean pendingQuickFireEverSeekerReadyChecked;
     /** 既有普通/载具炮兵地图模式。 */ private final MapMode mapMode;
+    /** 遥控地图绑定的母车火控，始终不借用无人机当前武器站。 */
+    @Nullable private final RVP_RemoteArtilleryClient remote;
+    /** 消费空格的重复按键，防止同时触发已聚焦的工具栏按钮。 */
+    private boolean remoteSpaceDown;
     /** 可空的地图工具；终端上下文安装炮火工具，普通地图保持为空。 */ @Nullable private final RVP_TacticalMapTool mapTool;
 
     private static ResourceLocation mapIcon(String fileName) {
@@ -365,20 +370,33 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     /** 创建保留既有地图模式、并可安装一个独立工具的战术地图。 */
     public RVP_TacticalMapScreen(MapMode mapMode, @Nullable RVP_TacticalMapTool mapTool) {
+        this(mapMode, mapTool, null);
+    }
+
+    /** 遥控子机时复用炮兵页面及其地图、下拉框和落点标记。 */
+    public RVP_TacticalMapScreen(RVP_RemoteArtilleryClient remote) {
+        this(MapMode.ARTILLERY, null, remote);
+    }
+
+    private RVP_TacticalMapScreen(MapMode mapMode, @Nullable RVP_TacticalMapTool mapTool,
+                                  @Nullable RVP_RemoteArtilleryClient remote) {
         super(mapMode == MapMode.ARTILLERY
                 ? Component.translatable("gui.ywzj_rvp.tactical_map.artillery.title")
                 : Component.translatable("gui.ywzj_rvp.tactical_map.title"));
         this.mapMode = mapMode == null ? MapMode.TACTICAL : mapMode;
         this.mapTool = mapTool;
+        this.remote = remote;
         this.gpsQuickMarkMode = this.mapMode == MapMode.TACTICAL && mapTool == null;
     }
 
     public boolean allowsVehicleInputPassthrough() {
-        return mapMode == MapMode.ARTILLERY;
+        // 遥控页面自行消费武器输入，禁止本地子机同时响应。
+        return isArtilleryMode();
     }
 
+    /** 只允许本地炮兵火控驱动实际乘坐载具，远程地图由服务端调炮。 */
     public boolean isArtilleryMode() {
-        return mapMode == MapMode.ARTILLERY;
+        return remote == null && mapMode == MapMode.ARTILLERY;
     }
 
     @Override
@@ -390,7 +408,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         boolean firstOpen = xBox == null;
         String[] draft = firstOpen ? null : new String[] { xBox.getValue(), yBox.getValue(), zBox.getValue() };
         if (firstOpen) syncViewToPlayer(true);
-        if (isArtilleryMode()) {
+        if (mapMode == MapMode.ARTILLERY) {
             sidebarVisible = false;
             sidebarMode = SidebarMode.NONE;
         }
@@ -448,17 +466,22 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         trajectoryModeButton = addRenderableWidget(new TerminalButton(
                 0, 0, 58, compactToolbarHeight,
                 artilleryTrajectoryLabel(),
-                RVP_ArtilleryFireControlState::toggleTrajectoryMode,
-                () -> RVP_ArtilleryFireControlState.getTrajectoryMode()
-                        == RVP_ArtilleryFireControlState.TrajectoryMode.HIGH
+                // 本地切换作用于当前炮塔，远程切换随地图选点下发。
+                remote == null ? RVP_ArtilleryFireControlState::toggleTrajectoryMode : remote::toggleTrajectory,
+                this::highTrajectory
         ));
         weaponDropdownButton = addRenderableWidget(new TerminalButton(
                 0, 0, 92, compactToolbarHeight,
                 weaponDropdownLabel(),
                 () -> {
                     weaponDropdownOpen = !weaponDropdownOpen;
-                    WeaponUnit station = localWeaponUnit();
-                    if (weaponDropdownOpen && station != null) weaponScroll = weaponRows().clamp(station.getCurrentWeaponIndex(), station.weapons.size());
+                    // 复用武器下拉框，首次展开时定位到对应武器站已选中的槽位。
+                    WeaponUnit station = remote == null ? localWeaponUnit() : null;
+                    if (weaponDropdownOpen && remote != null) {
+                        weaponScroll = weaponRows().clamp(remote.state().selected(), remote.state().weapons().size());
+                    } else if (weaponDropdownOpen && station != null) {
+                        weaponScroll = weaponRows().clamp(station.getCurrentWeaponIndex(), station.weapons.size());
+                    }
                 },
                 () -> weaponDropdownOpen
         ));
@@ -468,7 +491,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     // 与原有手动开火共用入口，沿用席位、弹药和冷却判定。
                     RVP_ClientEvents.fireCurrentWeaponClient();
                 }, () -> false));
-        fireButton.visible = !isArtilleryMode() && mapTool == null;
+        fireButton.visible = mapMode != MapMode.ARTILLERY && mapTool == null;
         radarPanelButton = addRenderableWidget(new TerminalButton(
                 0, 0, 54, compactToolbarHeight,
                 radarPanelLabel(),
@@ -533,9 +556,14 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 : Component.translatable("gui.ywzj_rvp.tactical_map.follow_off");
     }
 
+    private boolean highTrajectory() {
+        // 页面选择由本次实际控制的武器站提供。
+        return remote != null ? remote.high() : RVP_ArtilleryFireControlState.getTrajectoryMode()
+                == RVP_ArtilleryFireControlState.TrajectoryMode.HIGH;
+    }
+
     private Component artilleryTrajectoryLabel() {
-        return Component.literal(RVP_ArtilleryFireControlState.getTrajectoryMode()
-                == RVP_ArtilleryFireControlState.TrajectoryMode.HIGH
+        return Component.literal(highTrajectory()
                 ? I18n.get("gui.ywzj_rvp.tactical_map.trajectory_high")
                 : I18n.get("gui.ywzj_rvp.tactical_map.trajectory_low"));
     }
@@ -571,6 +599,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private Component weaponDropdownLabel() {
+        if (remote != null) {
+            // 母车可能不在实体追踪范围，使用服务端提供的槽位显示名。
+            var state = remote.state();
+            return state.selected() >= 0 && state.selected() < state.weapons().size()
+                    ? state.weapons().get(state.selected()) : Component.translatable("gui.ywzj_rvp.tactical_map.btn.weapon");
+        }
         WeaponUnit weaponUnit = localWeaponUnit();
         if (weaponUnit == null) {
             return Component.translatable("gui.ywzj_rvp.tactical_map.btn.weapon");
@@ -584,7 +618,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void toggleSidebar(SidebarMode mode) {
-        if (isArtilleryMode()) {
+        if (mapMode == MapMode.ARTILLERY) {
             return;
         }
         if (sidebarVisible && sidebarMode == mode) {
@@ -600,7 +634,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     /** 地形铺满屏幕，顶部工具、底部导航、坐标输入和对应命中框使用固定锚点。 */
     private void refreshLayout() {
-        layout = RVP_TacticalLayout.of(width, height, (sidebarVisible || mapTool != null) && !isArtilleryMode(),
+        layout = RVP_TacticalLayout.of(width, height, (sidebarVisible || mapTool != null) && mapMode != MapMode.ARTILLERY,
                 mapTool != null, font.width(title));
         mapLeft=0;
         mapTop=layout.mapTop();
@@ -615,7 +649,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         int pickX=layout.weaponTabX();
         place(weaponDropdownButton,pickX,pad,layout.tabWidth(),row,RVP_MapGlyph.DOWN);
         place(fireButton,layout.fireX(),pad,layout.fireWidth(),row,null);
-        place(trajectoryModeButton,pickX,pad,Math.min(194,gpsPanelButton.getX()-pickX-4),row,null);
+        // 遥控页面将原本隐藏的武器页签放在弹道按钮左侧，预留右侧关闭操作。
+        int trajectoryX = remote == null ? pickX : layout.fireX();
+        int trajectoryEnd = remote == null ? gpsPanelButton.getX() : closeButton.getX();
+        place(trajectoryModeButton,trajectoryX,pad,Math.min(194,trajectoryEnd-trajectoryX-4),row,null);
         int foot=height-pad-row;
         place(centerButton,right-row*2-3,foot,row,row,RVP_MapGlyph.CENTER);
         place(followButton,right-row,foot,row,row,RVP_MapGlyph.FOLLOW);
@@ -649,7 +686,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void refreshSidebarWidgets() {
-        if (isArtilleryMode()) {
+        if (mapMode == MapMode.ARTILLERY) {
             xBox.visible = false;
             yBox.visible = false;
             zBox.visible = false;
@@ -672,8 +709,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             gpsQuickMarkButton.active = false;
             radarHideFriendlyButton.visible = false;
             radarHideFriendlyButton.active = false;
-            weaponDropdownButton.visible = false;
-            weaponDropdownButton.active = false;
+            weaponDropdownButton.visible = remote != null;
+            weaponDropdownButton.active = remote != null && !remote.state().weapons().isEmpty();
             centerButton.visible = true;
             centerButton.active = true;
             followButton.visible = true;
@@ -745,7 +782,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void openSidebar(SidebarMode mode) {
-        if (isArtilleryMode()) {
+        if (mapMode == MapMode.ARTILLERY) {
             return;
         }
         sidebarVisible = true;
@@ -852,6 +889,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     @Override
     public void tick() {
         super.tick();
+        // 更新母车状态并合并悬停选点。关系失效时结束此次地图，不转送给子机。
+        if (remote != null && !remote.tick()) {
+            onClose();
+            return;
+        }
         if (followPlayer && !draggingMap) {
             syncViewToPlayer(false);
         }
@@ -874,6 +916,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     /** 同步操作席和服务器已经选中的武器；工具模式使用各自的操作入口。 */
     private void refreshWeaponButtons() {
+        if (remote != null) {
+            // 远程地图只使用地图点击和空格开火。
+            fireButton.active = false;
+            weaponDropdownButton.active = !remote.state().weapons().isEmpty();
+            return;
+        }
         if (!fireButton.visible) {
             fireButton.active = false;
             return;
@@ -892,6 +940,26 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
+            // 空格按下沿对最后悬停目标请求一次开火，按住不会重复提交。
+            if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(null);
+            remoteSpaceDown = true;
+            return true;
+        }
+        return super.keyPressed(key, scan, modifiers);
+    }
+
+    @Override
+    public boolean keyReleased(int key, int scan, int modifiers) {
+        if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
+            remoteSpaceDown = false;
+            return true;
+        }
+        return super.keyReleased(key, scan, modifiers);
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         mouseX = viewport.mapX(mouseX);
         mouseY = viewport.mapY(mouseY);
@@ -904,14 +972,21 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             followPlayer = false;
             return true;
         }
-        if (isArtilleryMode()) {
+        if (mapMode == MapMode.ARTILLERY) {
+            // 下拉框展开时点击外侧只收起，不能把关闭菜单的点击转成射击。
+            if (weaponDropdownOpen) {
+                weaponDropdownOpen = false;
+                return true;
+            }
             if (isOverToolbarButton(mouseX, mouseY)) {
                 closeTransientMenus();
                 return super.mouseClicked(mouseX, mouseY, button);
             }
             if (isOverMap(mouseX, mouseY) && button == 0) {
                 // 炮兵地图恢复左键开火（工具栏按钮已在上方分流，普通战术地图走另一分支）。
-                RVP_ArtilleryFireControlState.requestFire(pickMapPoint(mouseX, mouseY));
+                Vec3 target = pickMapPoint(mouseX, mouseY);
+                if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
+                else if (target != null) remote.fire(target);
                 draggingMap = false;
                 closeTransientMenus();
                 return true;
@@ -1092,8 +1167,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         mouseX = viewport.mapX(mouseX);
         mouseY = viewport.mapY(mouseY);
         if (weaponDropdownOpen && isOverWeaponDropdown(mouseX, mouseY)) {
-            WeaponUnit station = localWeaponUnit();
-            if (station != null) weaponScroll = weaponRows().clamp(weaponScroll - (int)Math.signum(delta), station.weapons.size());
+            // 列表滚动按当前地图对应的槽位数量限制。
+            weaponScroll = weaponRows().clamp(weaponScroll - (int)Math.signum(delta), weaponCount());
             return true;
         }
         if (mapTool != null && mapTool.mouseScrolled(this, mouseX, mouseY, delta)) return true;
@@ -1190,7 +1265,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 关闭时丢弃采样内容并保留显存分配，下一次打开仍采样当前帧。
         RVP_MapFrost.suspend();
         // 调用炮兵火控取消尚未提交的发射请求。
-        if (isArtilleryMode()) RVP_ArtilleryFireControlState.cancelPendingFire();
+        if (remote != null) remote.close();
+        else if (isArtilleryMode()) RVP_ArtilleryFireControlState.cancelPendingFire();
         super.removed();
     }
 
@@ -1244,7 +1320,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         renderMapHud(guiGraphics,mouseX,mouseY);
         drawFrame(guiGraphics);
         drawMapFooter(guiGraphics, mouseX, mouseY);
-        if (sidebarVisible && !isArtilleryMode()) {
+        if (sidebarVisible && mapMode != MapMode.ARTILLERY) {
             renderSidePanel(guiGraphics);
         }
         super.render(guiGraphics, mouseX, mouseY, partialTick);
@@ -1252,17 +1328,17 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 调用本项目地图工具：在既有地图之上绘制落区、动态侧栏和权威任务状态。
             mapTool.renderOverlay(this, guiGraphics, mouseX, mouseY, partialTick);
         }
-        if (weaponDropdownOpen && !isArtilleryMode()) {
+        if (weaponDropdownOpen && weaponDropdownButton.visible) {
             renderWeaponDropdown(guiGraphics, mouseX, mouseY);
         }
-        if (!isArtilleryMode() && entityContextMenuVisible && entityContextTarget != null) {
+        if (mapMode != MapMode.ARTILLERY && entityContextMenuVisible && entityContextTarget != null) {
             if (entityContextTarget.entity != null && entityContextTarget.entity.isRemoved()) {
                 closeEntityContextMenu();
             } else {
                 renderEntityContextMenu(guiGraphics, mouseX, mouseY);
             }
         }
-        if (!isArtilleryMode() && mapContextMenuVisible && mapContextTarget != null) {
+        if (mapMode != MapMode.ARTILLERY && mapContextMenuVisible && mapContextTarget != null) {
             renderMapContextMenu(guiGraphics, mouseX, mouseY);
         }
         // 细轮廓和扫描线在控件之后按原分辨率画一次，跨过页签和底栏时仍然连续。
@@ -1271,29 +1347,34 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void updateArtilleryHoverTarget(int mouseX, int mouseY) {
-        if (!isArtilleryMode() || draggingMap || RVP_ArtilleryFireControlState.hasPendingFire()
+        if (mapMode != MapMode.ARTILLERY || draggingMap || weaponDropdownOpen
+                || (remote == null && RVP_ArtilleryFireControlState.hasPendingFire())
                 || !isOverMap(mouseX, mouseY)) {
             return;
         }
         Vec3 picked = pickMapPoint(mouseX, mouseY);
         if (picked != null) {
-            RVP_ArtilleryFireControlState.designate(picked);
+            // 遥控目标由服务端解算，当前子机不参与瞄准。
+            if (remote != null) remote.designate(picked);
+            else RVP_ArtilleryFireControlState.designate(picked);
         }
     }
 
     private void renderWeaponDropdown(GuiGraphics g, int mx, int my) {
-        WeaponUnit station = localWeaponUnit();
-        if (station == null || station.weapons.isEmpty()) return;
-        int x = weaponDropdownX(), w = weaponDropdownWidth(), count = station.weapons.size();
+        // 沿用原有弹层和鼠标命中规则，只切换名称与当前索引的数据来源。
+        WeaponUnit station = remote == null ? localWeaponUnit() : null;
+        if (remote == null && (station == null || station.weapons.isEmpty())) return;
+        int x = weaponDropdownX(), w = weaponDropdownWidth(), count = weaponCount();
         RVP_MapChrome.ListArea rows = weaponRows();
         RVP_MapChrome.glass(g,x,rows.top(),x+w,rows.top()+Math.min(count,rows.visible())*rows.step());
         weaponScroll = rows.clamp(weaponScroll, count);
         for (int i = weaponScroll; i < Math.min(count, weaponScroll + rows.visible()); i++) {
             int y = rows.y(i, weaponScroll);
-            boolean selected = i == station.getCurrentWeaponIndex();
+            boolean selected = i == (remote != null ? remote.state().selected() : station.getCurrentWeaponIndex());
             boolean hover = mx >= x && mx < x+w && my >= y && my < y + rows.step();
             RVP_MapChrome.strip(g,x,y,x+w,y+rows.step(),selected,hover);
-            Component label = Component.literal((i+1) + ". ").append(station.weapons.get(i).getDisplayName());
+            Component label = Component.literal((i+1) + ". ").append(remote != null
+                    ? remote.state().weapons().get(i) : station.weapons.get(i).getDisplayName());
             RVP_MapChrome.scrollingLabel(g,font,label,x+2,y,x+w-2,y+rows.step(),
                     selected ? RVP_MapChrome.INK : RVP_MapChrome.TEXT,false);
         }
@@ -1337,7 +1418,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void renderMap(GuiGraphics guiGraphics) {
         markerHits.clear();
         beginTrackedAmmoFrame();
-        if (!isArtilleryMode()) {
+        if (mapMode != MapMode.ARTILLERY) {
             renderGPSAmmoLinks(guiGraphics);
             renderArhAmmoLinks(guiGraphics);
         }
@@ -2029,7 +2110,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 drawScreenIcon(guiGraphics, GPS_ICON, sx, sy, 12, GPS_ICON_COLOR, false, 0.0f, 1.0f);
             }
             // 炮兵地图模式下不显示 GPS 文案，仅保留图标标记
-            if (!isArtilleryMode()) {
+            if (mapMode != MapMode.ARTILLERY) {
                 String label = "GPS " + (i + 1);
                 int w = this.font.width(label);
                 int tx = sx - w / 2;
@@ -2142,13 +2223,30 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(buf.end());
     }
 
+    /** 远程地图沿用本地标记和状态栏的同一种显示数据，不在子机上重新解算。 */
+    private RVP_ArtilleryFireControlState.Snapshot artillerySnapshot() {
+        if (remote == null) return RVP_ArtilleryFireControlState.snapshot();
+        var state = remote.state();
+        return new RVP_ArtilleryFireControlState.Snapshot(state.target(), Double.isFinite(state.elevation()),
+                state.exact(), state.elevation(), Double.NaN);
+    }
+
+    @Nullable
+    private Vec3 artilleryPosition() {
+        // 距离和炮口至落点的连线都从开火载具算起。
+        if (remote != null) return remote.state().position();
+        var player = Minecraft.getInstance().player;
+        return player != null && player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle.position() : null;
+    }
+
     private void renderArtilleryCcipMarker(GuiGraphics guiGraphics) {
-        if (!isArtilleryMode()) {
+        if (mapMode != MapMode.ARTILLERY) {
             return;
         }
-        RVP_ArtilleryFireControlState.Snapshot snapshot = RVP_ArtilleryFireControlState.snapshot();
+        // 统一读取当前控制方的目标和预测落点。
+        RVP_ArtilleryFireControlState.Snapshot snapshot = artillerySnapshot();
         Vec3 target = snapshot.target();
-        Vec3 hitPos = RVP_ArtilleryFireControlState.getCurrentImpact();
+        Vec3 hitPos = remote != null ? remote.state().impact() : RVP_ArtilleryFireControlState.getCurrentImpact();
 
         int targetX = target != null ? Mth.floor(worldToScreenX(target.x)) : Integer.MIN_VALUE;
         int targetY = target != null ? Mth.floor(worldToScreenY(target.z)) : Integer.MIN_VALUE;
@@ -2165,10 +2263,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     circleColor, 0.08F, 0.0F, 0.0F);
         }
         if (hitPos != null && isMarkerVisible(hitX, hitY, 6)) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle vehicle) {
+            Vec3 source = artilleryPosition();
+            if (source != null) {
                 drawDashedWorldLine(guiGraphics,
-                        vehicle.getX(), vehicle.getZ(), hitPos.x, hitPos.z,
+                        source.x, source.z, hitPos.x, hitPos.z,
                         6, 4, withAlpha(GPS_ICON_COLOR, 0xA8));
             }
             guiGraphics.pose().pushPose();
@@ -2179,7 +2277,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void renderMapHud(GuiGraphics g, int mouseX, int mouseY) {
-        if (isArtilleryMode()) renderArtilleryStatus(g);
+        if (mapMode == MapMode.ARTILLERY) renderArtilleryStatus(g);
         else if (gpsQuickMarkMode) {
             String hint=I18n.get("gui.ywzj_rvp.tactical_map.gps_quick_mark_status");
             int x=layout.margin(), y=mapTop+2, w=Math.min(width-2*x,font.width(hint)+10);
@@ -2251,17 +2349,15 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void renderArtilleryStatus(GuiGraphics guiGraphics) {
-        RVP_ArtilleryFireControlState.Snapshot snapshot = RVP_ArtilleryFireControlState.snapshot();
+        // 复用本地状态栏。远程母车的弹药与装填时间直接取自服务端。
+        RVP_ArtilleryFireControlState.Snapshot snapshot = artillerySnapshot();
         Vec3 target = snapshot.target();
-        Minecraft mc = Minecraft.getInstance();
-        AbstractVehicle vehicle = mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle value
-                ? value : null;
-        double distance = target != null && vehicle != null
-                ? horizontalDistance(vehicle.position(), target) : Double.NaN;
-        WeaponUnit weaponUnit = localWeaponUnit();
+        Vec3 source = artilleryPosition();
+        double distance = target != null && source != null ? horizontalDistance(source, target) : Double.NaN;
+        WeaponUnit weaponUnit = remote == null ? localWeaponUnit() : null;
         AbstractVehicleWeapon<?> weapon = weaponUnit != null
                 ? org.ywzj.rvp.weapon.util.RVP_WeaponLeafResolver.resolveLeaf(weaponUnit).orElse(null) : null;
-        int remainAmmo = weapon != null ? weapon.getRemainAmmo() : 0;
+        int remainAmmo = remote != null ? remote.state().ammo() : weapon != null ? weapon.getRemainAmmo() : 0;
         int maxAmmo = weapon != null ? weapon.getMaxCapacity() : 0;
 
         String elevationText = snapshot.hasSolution()
@@ -2275,6 +2371,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 : I18n.get("gui.ywzj_rvp.tactical_map.artillery.no_solution");
         int hitColor = snapshot.exact() ? 0xFF62F58A : 0xFFFF5B5B;
         String ammoText = maxAmmo > 0 ? remainAmmo + "/" + maxAmmo : Integer.toString(remainAmmo);
+        if (remote != null && remote.state().reload() > 0) {
+            ammoText += "  " + I18n.get("gui.ywzj_rvp.hud.value_reload",
+                    String.format(Locale.ROOT, "%.1f", remote.state().reload() / 20.0));
+        }
 
         int x = mapLeft + layout.margin();
         int y = mapTop + layout.buttonHeight();
@@ -4529,14 +4629,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             weaponDropdownOpen = false;
             return false;
         }
-        WeaponUnit weaponUnit = localWeaponUnit();
-        if (weaponUnit == null) {
-            weaponDropdownOpen = false;
-            return true;
-        }
-        int index = weaponRows().rowAt(mouseY, weaponScroll, weaponUnit.weapons.size());
-        if (index >= 0 && index < weaponUnit.weapons.size()) {
-            selectWeaponByIndex(weaponUnit, index);
+        // 母车切换只提交服务器槽位，不能调用实际乘坐的子机切换接口。
+        int count = weaponCount();
+        int index = weaponRows().rowAt(mouseY, weaponScroll, count);
+        if (index >= 0 && index < count) {
+            if (remote != null) remote.select(index);
+            else selectWeaponByIndex(localWeaponUnit(), index);
         }
         weaponDropdownOpen = false;
         return true;
@@ -4575,9 +4673,15 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return new RVP_MapChrome.ListArea(weaponDropdownY(), mapBottom, Math.max(16, layout.buttonHeight()));
     }
 
-    private int weaponDropdownHeight() {
+    private int weaponCount() {
+        // 同一数量用于绘制、滚动与选中判定。
+        if (remote != null) return remote.state().weapons().size();
         WeaponUnit station = localWeaponUnit();
-        return station == null ? 0 : Math.min(weaponRows().visible(), station.weapons.size()) * weaponRows().step();
+        return station == null ? 0 : station.weapons.size();
+    }
+
+    private int weaponDropdownHeight() {
+        return Math.min(weaponRows().visible(), weaponCount()) * weaponRows().step();
     }
 
     private void selectWeaponByIndex(WeaponUnit weaponUnit, int targetIndex) {
