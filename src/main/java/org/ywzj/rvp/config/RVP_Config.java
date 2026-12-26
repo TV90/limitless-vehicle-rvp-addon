@@ -116,8 +116,10 @@ public class RVP_Config {
         vehicleCrushBlocks = builder
                 .comment("轮式和履带式载具与白名单中的方块发生碰撞时立即碾碎方块，不生成掉落物。",
                         "支持方块 ID（如 minecraft:glass）和 #方块标签（如 #minecraft:leaves）。",
-                        "默认只包含原版和模组加入 minecraft:leaves 标签的树叶。填 [] 可关闭。")
-                .defineListAllowEmpty(List.of("blockWhitelist"), () -> List.of("#minecraft:leaves"),
+                        "默认包含树叶、铁栏杆、木栅栏、墙和铁活板门。填 [] 可关闭。")
+                .defineListAllowEmpty(List.of("blockWhitelist"), () -> List.of(
+                                "#minecraft:leaves", "minecraft:iron_bars", "#minecraft:wooden_fences",
+                                "#minecraft:walls", "minecraft:iron_trapdoor"),
                         value -> value instanceof String entry && crushBlockId(entry) != null);
         builder.pop();
     }
