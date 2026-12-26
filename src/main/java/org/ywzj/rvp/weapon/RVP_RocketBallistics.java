@@ -1,8 +1,10 @@
 package org.ywzj.rvp.weapon;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -12,6 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.ext.VehicleRocketWeaponDataExt;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PropulsionMath;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess;
 import org.ywzj.rvp.weapon.core.RVP_AimContexts;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -268,11 +271,14 @@ public final class RVP_RocketBallistics {
         int maxTicks = cannon || ballisticRocket ? Math.min(predictionTick, data.getLife() + 1) : predictionTick;
         double cannonRange = cannon ? data.getProjectileData().resolveSelfDestructDistance(data.getWeaponKind()) : 0;
         double cannonTravel = 0;
+        // 服务端炮兵预测复用只读地形视图，射线和相邻方块形状查询都不触发同步加载。
+        BlockGetter terrain = level instanceof ServerLevel server && fallbackGroundY != null
+                ? RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
         for (int tick = 0; tick < Math.max(maxTicks, 1); tick++) {
             // RVP_BaseBullet performs tickHit() before tickMotion(); collision must use the
             // current velocity, then physics advances the projectile for the next tick.
             Vec3 segmentEnd = pos.add(state.velocity());
-            BlockHitResult hit = level.clip(new ClipContext(pos, segmentEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, clipEntity));
+            BlockHitResult hit = terrain.clip(new ClipContext(pos, segmentEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, clipEntity));
             if (hit.getType() == HitResult.Type.BLOCK) {
                 return hit.getLocation();
             }

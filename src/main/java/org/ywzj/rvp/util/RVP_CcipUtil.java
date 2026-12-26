@@ -1,5 +1,6 @@
 package org.ywzj.rvp.util;
 
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -37,8 +38,7 @@ public final class RVP_CcipUtil {
         boolean bombDefaultGravity = data.getWeaponKind() == RVP_EnumWeaponKind.BOMB
                 && !usesPropulsion
                 && data.getGravity() == 0f;
-        int previousGroundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING,
-                (int) Math.floor(x), (int) Math.floor(z));
+        int previousGroundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
 
         for (int tick = 0; tick < MAX_TICKS; tick++) {
             if (usesPropulsion) {
@@ -55,7 +55,7 @@ public final class RVP_CcipUtil {
             y += velocity.y;
             z += velocity.z;
 
-            int groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(x), (int) Math.floor(z));
+            int groundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
             if (y <= groundY) {
                 // 段内解出穿越地面的比例并插值：整 tick 结算会让高速载具的落点按一步（2~3 格）跳格，
                 // 表现就是 CCIP 准星在高速时抖动。高度同样在前后两列之间插值，保证连续。
@@ -73,6 +73,13 @@ public final class RVP_CcipUtil {
             previousGroundY = groundY;
         }
         return null;
+    }
+
+    /** 服务端预测不等待沿途区块加载，缺失列沿用原版高度查询的最低高度回退。 */
+    private static int bombGroundY(Level level, int x, int z) {
+        if (!(level instanceof ServerLevel server)) return level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+        var chunk = server.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        return chunk == null ? level.getMinBuildHeight() : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1;
     }
 
     private static Vec3 stepBallisticVelocity(Vec3 velocity, RVP_WeaponData data, boolean bombDefaultGravity,
