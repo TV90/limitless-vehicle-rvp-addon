@@ -76,9 +76,15 @@ flowchart LR
 | `apex_ratio` | 0.5 | 参考弧顶占初始水平航程的比例，超出开区间 (0, 1) 使用缺省值。 |
 | `min_launch_distance` | 300 | 初始水平距离门槛，单位格，负值按 0。距离为零或低于门槛时直飞。 |
 
-[弧形路线](../../../src/main/java/org/ywzj/rvp/guidance/loft/RVP_ArcLoftProfile.java)使用原发射点和首次通过包线的目标确定初始水平航程。按当前水平位移占初始航程的比例向前取一成航程的参考点。上升段使用平滑插值，下降段使用二次曲线。进入最后一成或实时目标近于前视距离时直接指向目标。弧顶是路线参考值，实际轨迹受原弹体动力和姿态约束。
+[弧形路线](../../../src/main/java/org/ywzj/rvp/guidance/loft/RVP_ArcLoftProfile.java)使用原发射点和首次通过包线的目标确定初始水平航程。上升段使用平滑插值，下降段使用二次曲线。弧顶是路线参考值，实际轨迹受原弹体动力和姿态约束。
+
+每刻使用转向前的实际速率和本刻气动限制，复用[共用弹道计算](../../../src/main/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_BallisticTrajectoryMath.java)的姿态响应时间与转弯半径估计。前视距离取响应路程与估计半径之和，最多为初始水平航程的 20%。估计半径按气动模型当前可用过载计算，沿用其上下限。路线和执行器共用同一份限制，参考点的水平位置与高度采用相同的前视进度。
+
+前视进度到达终点或实时目标进入前视距离时，转向参考切回真实目标坐标。开启攻角的 ARM 主段在此处复用[固定点控制器](../../../src/main/java/org/ywzj/rvp/guidance/trajectorymath/util/RVP_PointGuidanceController.java)。未达到起弧条件的直飞不会触发这项交接。
 
 换源后水平方向指向新目标，下降段随实时目标高度调整，初始参考不重置。仅转向使用辅助点，原目标仍用于辐射源记忆。实体存档保存发射点和初始目标。这 11 份配置均未启用虚拟中段。数值仿真给 ARM 提供理想的辐射源坐标，选源与记忆由 [Forge GameTest](../../../src/gameTest/java/org/ywzj/rvp/gametest/RVP_ArcLoftGameTests.java) 单独验证。
+
+仿真回放在 ARM 主段执行制导的帧上，按转向前输入只读复算 `arcAvailableGs`（可用过载）、`arcAim`（参考点）、`arcAhead`（实际水平前视距离）和 `arcEndpoint`（是否交回终点）。`aeroLoadFactor` 为载荷使用率，不能当作过载 G 值。仿真进入测试球即停止，球内距离只覆盖停止帧为止的运动段，不代表引信触发或伤害。
 
 ### 一般高抛
 
