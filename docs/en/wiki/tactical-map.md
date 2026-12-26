@@ -8,7 +8,9 @@ lang: en
 
 ## 9. Tactical Map
 
-The tactical map shows terrain, players, vehicles, missiles, and GPS target points, and supports zooming, dragging, following, and quick marking. Right-click a target to bind it as a GPS target or fill its position into the GPS panel.
+The tactical map shows terrain, players, vehicles, missiles, and GPS targets. On both standard and radar vehicle maps, middle-click a location or marker to set a GPS target. Quick marking is on by default and can be disabled in the GPS panel. Left-click to select a target. Clicking empty space keeps the map following you. Right-click for a menu or target selection, right-drag to pan, and scroll to zoom.
+
+Left-click a map marker or radar row once to request a lock without firing. Press Space to quick-fire at the selected target. Rebind Tactical map quick fire in Controls.
 
 ### 9.1 GPS-Guided Weapon Integration
 
