@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 修改文档、归档或切换引用 | [文档治理](规范/文档治理.md) | 文档职责、状态区分、迁移与检查方式 |
 | 添加或运行自动测试 | [RVP 测试分层规范](规范/测试分层.md) | L1 JUnit、L2 Forge GameTest 的适用范围、运行命令与通过条件 |
+| 母子载具远程火控与占点 | [无人机指示母车射击计划](plan/2026-12-26/无人机指示母车射击计划.md) | 已接入母车装填、BFMC 占点和 K 键炮兵地图，真人联机待验证 |
 | 接入或维护载具包资产 | [资产仓库与 Windows Junction 指南](https://github.com/fishking0721/rvp-asset/blob/main/docs/windows-junction.md) | 私有资产仓库权限、LFS、旧目录归档、目录联接与双仓库提交 |
 | 新增或修改配置字段 | [数据字段说明规范](规范/数据字段说明规范.md)、[参数字段说明](RVP武器数据模型/RVP包新增参数字段说明.md) | 核对实际键名、单位、有效默认值、生效条件和调用方 |
 | 新增武器、改弹道或制导 | [火炮导弹火箭数据模型](<RVP武器数据模型/RVP 火炮导弹火箭武器数据模型文档.md>)、[武器类型注册](../src/main/java/org/ywzj/rvp/all/RVP_WeaponTypes.java) | 当前注册 8 个公开类型；旧类型和旧键不作为新配置入口 |
@@ -64,6 +65,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 
 | 项目 | 应遵守的规则 | 观察依据与待核验项 |
 | --- | --- | --- |
+| AIM-260 工坊数值 | 工坊显示与实际弹体参数及统计口径一致 | 2026-12-26 全量 L1 中[工坊测试](../src/test/java/org/ywzj/rvp/client/screen/RVP_WorkshopDamageAuditTest.java#L284)的事实栏组合断言失败，待对照当前资产、显示值及预期值。 |
 | APS 存档 GameTest | 跨重载应保留补给进度和开关状态 | 2026-12-16 [补给测试](../src/gameTest/java/org/ywzj/rvp/gametest/RVP_ApsSupplyGameTests.java)按四项比较，[运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)另写入第五项开关值，导致断言失败。待核对测试预期及开关状态的跨重载覆盖。 |
 | APS 共享参数选择 | [运行时](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsRuntimeManager.java)注释约定按骨块声明顺序取首个可用模块 | [设备解析](../src/main/java/org/ywzj/rvp/weapon/damage/RVP_VehicleHitboxFactorManager.java)的 `resolveApsDevices` 返回 `HashMap`，不能保证声明顺序。当前各车内部的容量、补弹和冷却值一致，待用异值配置核对选择顺序和模块失效后的切换 |
 | 反制设备存档与恢复 | [APS](../src/main/java/org/ywzj/rvp/vehicle/RVP_ApsStateSavedData.java)、[干扰物](../src/main/java/org/ywzj/rvp/countermeasure/server/RVP_CountermeasureStateSavedData.java)、[主动 ECM](../src/main/java/org/ywzj/rvp/ecm/RVP_EcmActiveStateSavedData.java)和 [DIRCM](../src/main/java/org/ywzj/rvp/vehicle/RVP_DircmStateSavedData.java)类说明约定主世界存档，DIRCM 加入回调注释约定保留充能 | 四处均使用传入维度的 `level.getDataStorage()`。[DIRCM 运行时](../src/main/java/org/ywzj/rvp/dircm/RVP_DircmRuntimeManager.java)离开时写入充能，加入时未见将读出的剩余值赋回通道。待核对同维重进、跨维迁移及 BFMC 对局维度回收后的实际状态 |
