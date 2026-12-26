@@ -36,6 +36,8 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
 
     /** 每个外观单独选择加力效果，资源重载后随外观一起更新。 */
     private final boolean proceduralAfterburner;
+    /** 与发动机排列顺序一致，保留空位，支持同机固定与可动喷口混用。 */
+    private final List<String> afterburnerBones;
     private final float afterburnerHeightRatio;
     private final boolean sharedAircraftSight;
 
@@ -72,6 +74,8 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
 
         this.sharedAircraftSight = pojo.sharedAircraftSight;
         this.proceduralAfterburner = pojo.proceduralAfterburner;
+        this.afterburnerBones = pojo.afterburnerBones == null ? List.of()
+                : pojo.afterburnerBones.stream().map(name -> name == null ? "" : name.trim()).toList();
         this.afterburnerHeightRatio = Float.isFinite(pojo.afterburnerHeightRatio)
                 && pojo.afterburnerHeightRatio > 0f && pojo.afterburnerHeightRatio <= 1f
                 ? pojo.afterburnerHeightRatio : 1f;
@@ -106,6 +110,11 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
 
     public float getAfterburnerHeightRatio() {
         return afterburnerHeightRatio;
+    }
+
+    /** 按喷口序号读取绑定。部件全局编号还包含驾驶位等部件，不能用作此处下标。 */
+    public String getAfterburnerBone(int nozzle) {
+        return nozzle >= 0 && nozzle < afterburnerBones.size() ? afterburnerBones.get(nozzle) : "";
     }
 
     public boolean usesProceduralAfterburner() {

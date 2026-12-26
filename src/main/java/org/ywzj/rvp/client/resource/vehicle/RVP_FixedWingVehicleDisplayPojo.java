@@ -11,6 +11,14 @@ public class RVP_FixedWingVehicleDisplayPojo extends FixedWingVehicleDisplayPojo
     @SerializedName("rvp_procedural_afterburner")
     public boolean proceduralAfterburner;
 
+    /**
+     * 按 afterburner_offsets 顺序指定程序尾焰跟随的显示模型骨名。
+     * 使用机体绑定姿态下的原坐标，骨骼矩阵同时带动根部与方向。
+     * 列表缺省、条目留空或骨骼不存在时，该喷口沿用固定坐标和脚本角度。
+     */
+    @SerializedName("rvp_afterburner_bones")
+    public List<String> afterburnerBones = List.of();
+
     /** 喷口局部高度与宽度之比，圆形为 1。 */
     @SerializedName("rvp_afterburner_height_ratio")
     public float afterburnerHeightRatio = 1f;
