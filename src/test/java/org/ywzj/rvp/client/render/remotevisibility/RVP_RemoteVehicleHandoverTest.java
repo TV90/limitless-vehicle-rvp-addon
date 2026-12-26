@@ -2,7 +2,10 @@ package org.ywzj.rvp.client.render.remotevisibility;
 
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Marker;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import org.junit.jupiter.api.Test;
+import org.ywzj.vehicle.client.shader.ThermalHandler;
 import org.joml.Matrix4f;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DhVehicleFrameCoordinator;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DhVehicleFramePlan;
@@ -19,6 +22,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 用同编号对象验证实体提交、代理保留和帧清理，无需图形上下文。 */
 class RVP_RemoteVehicleHandoverTest {
     @Test
+    void mainSubmissionClosesBeforeThermalReplay() throws ReflectiveOperationException {
+        // 比较实际注册的两个监听器，Forge 按优先级枚举顺序调用，同级无法保证关闭时机。
+        var world = RVP_RemoteVehicleVisualRenderer.class.getMethod("finishWorldEntities", RenderLevelStageEvent.class)
+                .getAnnotation(SubscribeEvent.class);
+        var thermal = ThermalHandler.class.getMethod("onRenderLevel", RenderLevelStageEvent.class)
+                .getAnnotation(SubscribeEvent.class);
+        assertTrue(world.priority().compareTo(thermal.priority()) < 0);
+    }
+
+    @Test
     void onlySuccessfulDhCompositeCancelsTheMatchingStandby() {
         // 使用无窗口实体构造真实车保护层，只验证帧协调器的交接，不执行 GPU 绘制。
         RVP_ProjectileSimulationBootstrap.initialize();
@@ -29,7 +42,7 @@ class RVP_RemoteVehicleHandoverTest {
         try {
             // 保护层计划或失败回调均不能提前取消备用项。
             RVP_RemoteVehicleVisualRenderer.awaitNative(vehicle,
-                    new RVP_RemoteVehicleVisualRenderer.CandidateContext(null, 0, null, 0, false, null, null));
+                    new RVP_RemoteVehicleVisualRenderer.Standby(null, null, null));
             RVP_DhVehicleFrameCoordinator.prepare(plan, null);
             RVP_DhVehicleFrameCoordinator.markDhCompositeFailure("test");
             assertTrue(RVP_RemoteVehicleVisualRenderer.awaitingNative(vehicle));
@@ -51,7 +64,7 @@ class RVP_RemoteVehicleHandoverTest {
         var vehicle = new Marker(EntityType.MARKER, level);
         var proxy = new Marker(EntityType.MARKER, level);
         proxy.setId(vehicle.getId());
-        var context = new RVP_RemoteVehicleVisualRenderer.CandidateContext(null, 0, null, 0, false, null, null);
+        var context = new RVP_RemoteVehicleVisualRenderer.Standby(null, null, null);
         try {
             // 同编号代理不能冒充原生实体，未提交时仍在补画名单。
             RVP_RemoteVehicleVisualRenderer.awaitNative(vehicle, context);

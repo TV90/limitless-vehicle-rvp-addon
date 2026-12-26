@@ -16,6 +16,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_RemoteVehicleProjectionTest {
+    @Test
+    void sharedNativeFrustumKeepsPerVehicleCullingAndRejectsInvalidProjection() {
+        // 同一帧逐车检测远平面两侧和相机背后，避免复用视锥时残留上一车结果。
+        var nativeView = RVP_RemoteVehicleProjection.nativeFrustum(
+                perspective(.05F, 256), new Matrix4f(), Vec3.ZERO);
+        assertTrue(nativeView.isVisible(AABB.ofSize(new Vec3(0, 0, -200), 4, 4, 4)));
+        assertFalse(nativeView.isVisible(AABB.ofSize(new Vec3(0, 0, -400), 4, 4, 4)));
+        assertFalse(nativeView.isVisible(AABB.ofSize(new Vec3(0, 0, 200), 4, 4, 4)));
+        assertTrue(RVP_RemoteVehicleProjection.nativeFrustum(new Matrix4f(), new Matrix4f(), Vec3.ZERO) == null);
+    }
+
     /** 水平 100、高度差 1000 的目标在相机正前方，能否原生绘制由当前投影决定。 */
     @Test
     void nativeProjectionUsesCameraAndBoundsForHighAltitudeTargets() {

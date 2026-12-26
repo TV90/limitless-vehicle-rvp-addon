@@ -82,12 +82,8 @@ public final class RVP_ClientRemoteViewDistance {
         return localVehicle || !beyondClientRange && nativeAllowed && !outsideNativeProjection;
     }
 
-    /** 代理与 DH 绘制前统一检查范围，缩小视距无需等待服务端下一份快照。 */
-    public static boolean allowsVehiclePosition(Vec3 targetPosition, DoubleSupplier heightAboveGround) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) {
-            return true;
-        }
+    /** 按实际显示视角计算水平距离，供权限与地形交接共用。 */
+    private static double horizontalDistanceSquared(Minecraft minecraft, Vec3 targetPosition) {
         Vec3 observer = minecraft.player.position();
         // 合法 TV 会话的真实实体来自既有远程窗口；按镜头附近视距显示，不能误用发射点距离。
         if (RVP_ClientHitlState.isActive() && minecraft.options.getCameraType().isFirstPerson()
@@ -96,9 +92,24 @@ public final class RVP_ClientRemoteViewDistance {
         }
         double dx = targetPosition.x - observer.x;
         double dz = targetPosition.z - observer.z;
+        return dx * dx + dz * dz;
+    }
+
+    /** 低空交接只允许在服务端和客户端共同认可的范围内。 */
+    public static boolean withinViewDistance(Vec3 targetPosition) {
+        Minecraft minecraft = Minecraft.getInstance();
+        // 调用同一镜头与服务端策略，TV 视角不使用发射点距离。
+        return minecraft.player != null && RVP_ClientRemoteVehicleVisualState.renderPolicy().viewPolicy()
+                .withinViewDistance(horizontalDistanceSquared(minecraft, targetPosition), minecraft.options.renderDistance().get());
+    }
+
+    /** 代理与 DH 绘制前统一检查范围，缩小视距无需等待服务端下一份快照。 */
+    public static boolean allowsVehiclePosition(Vec3 targetPosition, DoubleSupplier heightAboveGround) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) return true;
         // 调用公共策略，同时约束服务端下发范围和当前客户端偏好，不因 DH 开启而放宽。
         return RVP_ClientRemoteVehicleVisualState.renderPolicy().viewPolicy().allowsDistance(
-                dx * dx + dz * dz, minecraft.options.renderDistance().get(),
+                horizontalDistanceSquared(minecraft, targetPosition), minecraft.options.renderDistance().get(),
                 RVP_ClientConfig.allowsRemoteVehiclesBeyondViewDistance(), heightAboveGround);
     }
 

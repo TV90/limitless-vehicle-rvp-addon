@@ -53,10 +53,13 @@ public final class RVP_RemoteVehicleFramePlan {
     }
 
     /** 合并互斥的首轮和补画名单，按两组实际入选目标重新确定离屏深度范围。 */
-    RVP_RemoteVehicleFramePlan append(RVP_RemoteVehicleFramePlan extra, org.joml.Matrix4f projection) {
-        var combined = new ArrayList<>(selected);
+    RVP_RemoteVehicleFramePlan append(List<RVP_RemoteVehicleRenderBudget.Candidate> retained,
+                                      RVP_RemoteVehicleFramePlan extra, org.joml.Matrix4f projection) {
+        if (retained.isEmpty()) return extra;
+        var combined = new ArrayList<>(retained);
         combined.addAll(extra.selected);
-        var allContexts = new HashMap<>(contexts);
+        var allContexts = new HashMap<Integer, RVP_RemoteVehicleVisualRenderer.CandidateContext>();
+        for (var item : retained) allContexts.put(item.entityId(), contexts.get(item.entityId()));
         allContexts.putAll(extra.contexts);
         // 调用原投影规划器，保留近处补画目标与远处首轮目标。
         var combinedProjection = RVP_RemoteVehicleProjection.plan(projection, combined.stream()

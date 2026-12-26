@@ -35,14 +35,20 @@ public record RVP_RemoteVehicleViewPolicy(boolean allowBeyondViewDistance, int v
                 clientRequestsBeyond && (singleplayer || serverAllowsBeyond), chunks);
     }
 
+    /** 实际水平视距取两端较小值，边界点仍属于视距内。 */
+    public boolean withinViewDistance(double horizontalDistanceSquared, int clientChunks) {
+        double range = Math.min(viewDistanceChunks, clampChunks(clientChunks)) * 16.0D;
+        return horizontalDistanceSquared >= 0.0D && horizontalDistanceSquared <= range * range;
+    }
+
     /** 两端共用边界；仅在视距外且需要判断低空限制时才读取离地高度。 */
     public boolean allowsDistance(double horizontalDistanceSquared, int clientChunks,
                                   boolean clientRequestsBeyond, DoubleSupplier heightAboveGround) {
         if (!Double.isFinite(horizontalDistanceSquared) || horizontalDistanceSquared < 0.0D) {
             return false;
         }
-        double range = Math.min(viewDistanceChunks, clampChunks(clientChunks)) * 16.0D;
-        if (horizontalDistanceSquared <= range * range) {
+        // 复用代理与真实车辆的实际视距边界。
+        if (withinViewDistance(horizontalDistanceSquared, clientChunks)) {
             return true;
         }
         if (!clientRequestsBeyond) {

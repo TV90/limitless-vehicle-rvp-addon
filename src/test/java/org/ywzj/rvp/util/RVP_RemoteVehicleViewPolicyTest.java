@@ -13,6 +13,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证多人平衡、单人豁免、视距动态收紧及授权入口的组合行为。 */
 class RVP_RemoteVehicleViewPolicyTest {
+    @Test
+    void nearFallbackUsesBothViewDistancesEvenWhenBeyondIsAllowed() {
+        // 超视距开关不能扩大普通地形补画范围。
+        var view = new RVP_RemoteVehicleViewPolicy(true, 12);
+        assertTrue(view.withinViewDistance(192 * 192, 32));
+        assertFalse(view.withinViewDistance(193 * 193, 32));
+        assertTrue(view.withinViewDistance(128 * 128, 8));
+        assertFalse(view.withinViewDistance(129 * 129, 8));
+        assertFalse(view.withinViewDistance(Double.NaN, 8));
+    }
+
     /** 专服与 LAN 均不能由客户端单方面请求放开。 */
     @Test
     void multiplayerRequiresBothSidesWhilePrivateSingleplayerIsExempt() {

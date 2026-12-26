@@ -28,6 +28,11 @@ public final class RVP_DhVehicleFrameCoordinator {
         state = plan == null ? State.EMPTY : State.PREPARED;
     }
 
+    /** DH 已写回的远距项不可再由补画替换。 */
+    public static boolean hasComposited() {
+        return state == State.DH_COMPOSITED;
+    }
+
     /** 尚未输出时合并补画，已经合成则由当前世界通道单独提交差集。 */
     public static boolean updatePendingRemote(RVP_RemoteVehicleFramePlan remote) {
         if (state != State.PREPARED && state != State.EMPTY) return false;

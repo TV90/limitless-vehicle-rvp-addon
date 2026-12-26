@@ -41,17 +41,25 @@ public final class RVP_RemoteVehicleProjection {
      */
     public static boolean isOutsideNativeProjection(Matrix4f projection, Matrix4f view,
                                                      Vec3 camera, AABB bounds) {
-        // 调用标准透视校验；未知投影或非法几何不能成为提前隐藏原生实体的理由。
-        if (readDepthRange(projection).isEmpty() || view == null || !view.isFinite()
-                || camera == null || bounds == null
-                || !Double.isFinite(camera.x) || !Double.isFinite(camera.y) || !Double.isFinite(camera.z)
+        if (bounds == null
                 || !Double.isFinite(bounds.minX) || !Double.isFinite(bounds.minY) || !Double.isFinite(bounds.minZ)
                 || !Double.isFinite(bounds.maxX) || !Double.isFinite(bounds.maxY) || !Double.isFinite(bounds.maxZ)) {
             return false;
         }
-        Frustum nativeFrustum = new Frustum(view, projection);
-        nativeFrustum.prepare(camera.x, camera.y, camera.z);
-        return !nativeFrustum.isVisible(bounds);
+        // 与整批载具共用投影有效性检查，非法投影不触发接管。
+        Frustum frustum = nativeFrustum(projection, view, camera);
+        return frustum != null && !frustum.isVisible(bounds);
+    }
+
+    /** 同一帧所有载具复用同一个原生视锥，远距裁剪仍使用实际离屏投影。 */
+    static Frustum nativeFrustum(Matrix4f projection, Matrix4f view, Vec3 camera) {
+        // 验证原生投影和相机数据，未知投影不提前隐藏真实实体。
+        if (readDepthRange(projection).isEmpty() || view == null || !view.isFinite()
+                || camera == null || !Double.isFinite(camera.x) || !Double.isFinite(camera.y)
+                || !Double.isFinite(camera.z)) return null;
+        Frustum frustum = new Frustum(view, projection);
+        frustum.prepare(camera.x, camera.y, camera.z);
+        return frustum;
     }
 
     /** 直接用模型本帧的显示位置生成需求；正向视深度来自同一绘制视矩阵，不能以球面距离代替。 */

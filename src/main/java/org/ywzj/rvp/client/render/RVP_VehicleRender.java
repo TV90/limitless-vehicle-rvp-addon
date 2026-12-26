@@ -17,34 +17,61 @@ import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.rvp.client.resource.vehicle.RVP_FixedWingVehicleDisplay;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.vehicle.client.render.entity.vehicle.VehicleRender;
+import org.ywzj.vehicle.entity.misc.VehiclePart;
+
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 /**
  * RVP 通用载具渲染器：在 {@link VehicleRender} 的完整渲染管线之后追加 RVP 自有视觉层。
  */
 public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<T> {
 
-    /** 仅补画原版因地形段尚未编译而跳过的近车。编译完成后由原版接回。 */
+    /** 本帧通过原生可见性判定、但尚未进入主体绘制的载具。 */
+    private static final Set<AbstractVehicle> PENDING = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** 只收集世界实体阶段，不把热缓冲、界面或 DH 离屏查询当成主画面。 */
+    private static boolean collecting;
+
+    /** 在 DH 收集完成后开始跟踪原版实体遍历。 */
+    public static void beginWorldEntities() {
+        PENDING.clear();
+        collecting = true;
+    }
+
+    /** 退出世界或帧中断时立即释放实体引用。 */
+    public static void clearWorldEntities() {
+        collecting = false;
+        PENDING.clear();
+    }
+
+    /** 原版在 shouldRender 之后检查地形段。只补画因此跳过的真实车辆，不再遍历玩家或全世界。 */
     public static void renderPendingTerrainVehicles(RenderLevelStageEvent event) {
+        collecting = false;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || event.getFrustum() == null) return;
+        if (PENDING.isEmpty() || mc.level == null || mc.player == null || event.getFrustum() == null) return;
         Vec3 camera = event.getCamera().getPosition();
         float partial = event.getPartialTick();
-        for (var driver : mc.level.players()) {
-            if (!(driver.getVehicle() instanceof AbstractVehicle car) || car.getDriver() != driver
-                    || car.isRemoved() || car.isInvisible() || car.isDestroyed()
-                    || car.distanceToSqr(camera) > 128 * 128 || mc.levelRenderer.isChunkCompiled(car.blockPosition())
-                    || !mc.level.hasChunkAt(car.blockPosition()) || mc.level.getEntity(car.getId()) != car) continue;
-            // 复用真实实体的显示许可、近远交接和视锥，排除本机座车和远距代理已经绘制的目标。
-            if (RVP_ClientRemoteViewDistance.isLocalVehicle(car) || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(car)
-                    || !RVP_ClientRemoteViewDistance.allowsNativeVehicle(car)
-                    || !car.shouldRender(camera.x, camera.y, camera.z)
+        var dispatcher = mc.getEntityRenderDispatcher();
+        boolean submitted = false;
+        for (var car : PENDING) {
+            if (car.isRemoved() || car.isInvisible() || car.isDestroyed() || car instanceof VehiclePart
+                    || car == event.getCamera().getEntity() || mc.level.getEntity(car.getId()) != car
+                    || mc.levelRenderer.isChunkCompiled(car.blockPosition()) || !mc.level.hasChunkAt(car.blockPosition())) continue;
+            // 只覆盖实际视距内的未编译地形，不绕过原生视锥、本机座车及已确定的远距来源。
+            if (RVP_ClientRemoteViewDistance.isLocalVehicle(car)
+                    || !RVP_ClientRemoteViewDistance.withinViewDistance(car.position())
+                    || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(car)
                     || !event.getFrustum().isVisible(car.getBoundingBoxForCulling().inflate(0.5))) continue;
             Vec3 pos = car.getPosition(partial).subtract(camera);
-            var dispatcher = mc.getEntityRenderDispatcher();
             // 沿用本体模型、贴图、光照和世界深度测试，不创建代理实体。
             dispatcher.render(car, pos.x, pos.y, pos.z, car.getViewYRot(partial), partial,
                     event.getPoseStack(), mc.renderBuffers().bufferSource(), dispatcher.getPackedLightCoords(car, partial));
+            submitted = true;
         }
+        PENDING.clear();
+        // 热像会切换帧缓冲，补画顶点必须在当前世界目标上一次提交完毕。
+        if (submitted) mc.renderBuffers().bufferSource().endBatch();
     }
 
     public RVP_VehicleRender(EntityRendererProvider.Context context) {
@@ -61,6 +88,8 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
     @Override
     public void render(T vehicle, float entityYaw, float partialTick, PoseStack poseStack,
                        MultiBufferSource bufferSource, int packedLight) {
+        // 进入过原生绘制的对象不再因地形补画，模型缺失仍可交给远距备用项。
+        if (collecting) PENDING.remove(vehicle);
         // 调用本帧交接名单，远距计划已接管时不再绘制真实载具及其附加视觉层。
         if (!RVP_ClientRemoteViewDistance.allowsNativeVehicle(vehicle)
                 || RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(vehicle)) {
@@ -93,8 +122,10 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
     @Override
     public boolean shouldRender(T vehicle, Frustum frustum, double cameraX, double cameraY, double cameraZ) {
         // 调用同一交接名单，原生实体通道与 DH 真实载具保护层都会跳过已接管目标。
-        return RVP_ClientRemoteViewDistance.allowsNativeVehicle(vehicle)
+        boolean visible = RVP_ClientRemoteViewDistance.allowsNativeVehicle(vehicle)
                 && !RVP_RemoteVehicleVisualRenderer.ownsLoadedEntity(vehicle)
                 && super.shouldRender(vehicle, frustum, cameraX, cameraY, cameraZ);
+        if (collecting && visible) PENDING.add(vehicle);
+        return visible;
     }
 }
