@@ -37,6 +37,8 @@ public final class RVP_CustomMountReloadListener extends SimplePreparableReloadL
      */
     @Override
     protected void apply(@NotNull Void object, @NotNull ResourceManager resourceManager, @NotNull ProfilerFiller profiler) {
+        // 作废旧资源代的后台结果，禁止在切换资源包后装回旧模型。
+        org.ywzj.rvp.client.resource.vehicle.RVP_VehicleModelMemory.reset();
         RVP_CustomMountRenderLogic.clearModelCache();
         // 共享烘焙缓存按 POJO 弱键存储；reload 时主动清一遍，避免旧 display 尚未被 GC 时继续命中旧模型。
         org.ywzj.rvp.client.resource.vehicle.RVP_VehicleModelFactory.clearBakeCache();

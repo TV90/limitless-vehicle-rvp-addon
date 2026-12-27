@@ -262,6 +262,13 @@ public final class RVP_ClientRemoteVehicleVisualState {
         return renderPolicy;
     }
 
+    /** 收集所有代理的显示 ID，包含暂时不在视锥内的目标。不推进快照、不改变超视距选级。 */
+    public static void collectDisplayIds(Set<ResourceLocation> ids) {
+        for (ProxyState state : PROXIES.values()) {
+            ids.add(state.proxy.getDisplayId());
+        }
+    }
+
     /** 返回当前保存的代理数量，供测试和调试统计使用。 */
     static int proxyCount() {
         return PROXIES.size();

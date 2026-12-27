@@ -127,6 +127,11 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
     }
 
     @Override
+    public RVP_DeferredVehicleModel deferredBody() {
+        return deferredModel;
+    }
+
+    @Override
     public VehicleBedrockModel getLoadedModel() {
         return super.getModel();
     }
@@ -154,6 +159,11 @@ public class RVP_FixedWingVehicleDisplay extends FixedWingVehicleDisplay impleme
     private void installModel(VehicleBedrockModel loadedModel, Map<String, BedrockAnimation> loadedAnimations) {
         this.model = loadedModel;
         this.animations = loadedAnimations;
+        if (loadedModel == null) {
+            // 旧控制器和脚本可能保留骨骼索引；重新建模时用新索引一起初始化。
+            animationController = null;
+            scriptFunctions.clear();
+        }
     }
 
     @Override

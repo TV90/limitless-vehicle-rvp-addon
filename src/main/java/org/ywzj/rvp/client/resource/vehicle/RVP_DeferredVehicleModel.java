@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
+import org.ywzj.rvp.client.resource.RVP_ModelScan;
 import org.ywzj.vehicle.client.resource.ClientAssetsManager;
 import org.ywzj.vehicle.client.resource.vehicle.BaseDisplay;
 import org.ywzj.vehicle.client.resource.vehicle.FixedWingVehicleDisplayPojo;
@@ -26,21 +27,32 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 /** 保留资源入口，在载具初始化或预览首次使用时生成渲染模型和动画。 */
 final class RVP_DeferredVehicleModel {
+    // 记录资源不可读或模型构建失败。
     private static final Logger LOGGER = LogUtils.getLogger();
     // 可重新从当前这次重载的资源入口读取，避免 display 长期持有完整网格 POJO。
     private final ResourceHandle<BedrockModelPOJO> modelSource;
+    // 与主体一起按需恢复的骨骼动画文件。
     private final ResourceHandle<BedrockAnimationFile> animationSource;
+    // 烘焙时要保留的特殊骨。
     private final List<SpecialBoneEffect> effects;
+    // 对应这次重载的本体显示对象。
     private final BaseDisplay display;
     // 将模型和动画一起交给本体的显示对象，控制器随后使用同一份骨骼索引。
     private final BiConsumer<VehicleBedrockModel, Map<String, BedrockAnimation>> install;
+    // 控制器工厂在模型释放后继续可用。
     private @Nullable Runnable initializeController;
+    // 只保存已交给显示对象使用的模型。
     private @Nullable VehicleBedrockModel model;
+    // 控制器初始化期间可能重入同一显示对象。
     private boolean loading;
+    // 通知后台任务本次构建已经完成，避免重复发布。
     private volatile boolean loaded;
+    // 只由真实访问续期。扫描候选、检查活跃代理和后台解析都不算使用。
+    private volatile long lastUsed;
 
     RVP_DeferredVehicleModel(BaseDisplay display, VehicleDisplayPojo pojo,
                              BiConsumer<VehicleBedrockModel, Map<String, BedrockAnimation>> install) {
@@ -51,11 +63,56 @@ final class RVP_DeferredVehicleModel {
         this.animationSource = new ResourceHandle<>(pojo.animations, "animations/bedrock", BedrockAnimationFile.class);
     }
 
-    @Nullable VehicleBedrockModel get() {
+    /** 取用与摘除共享短锁。后台构建不持此锁，前台无需等待预热结果。 */
+    synchronized @Nullable VehicleBedrockModel get() {
         if (!loaded) {
             load();
         }
+        lastUsed = System.nanoTime();
         return model;
+    }
+
+    /** 仅可从 RVP 原包重新读取的主模型参与预热或回收。 */
+    private boolean reloadable() {
+        return modelSource.file != null && modelSource.resource != null
+                && RVP_ModelScan.bundled(modelSource.file.getNamespace(), modelSource.resource.sourcePackId());
+    }
+
+    boolean canPrefetch() {
+        return !loaded && reloadable();
+    }
+
+    /** 使用独立的解析对象构建 CPU 网格，后台不读写当前显示对象，也不绑定脚本或上传显存。 */
+    @Nullable VehicleBedrockModel prepare(BooleanSupplier obsolete) throws IOException {
+        if (!canPrefetch() || obsolete.getAsBoolean()) return null;
+        BedrockModelPOJO pojo;
+        try (var reader = modelSource.resource.openAsReader()) {
+            pojo = GsonUtil.GSON.fromJson(reader, BedrockModelPOJO.class);
+        }
+        if (pojo == null || loaded || obsolete.getAsBoolean()) return null;
+        return RVP_VehicleModelFactory.createVehicleModel(pojo, effects, RVP_BedrockBackend.RVP);
+    }
+
+    /** 活实例可能来自预览、回放或代理。即便不在实体列表中也要等实例自然释放。 */
+    boolean idleCandidate() {
+        return loaded && model instanceof RVP_VehicleBedrockModel rvp && reloadable() && !rvp.hasLiveInstances();
+    }
+
+    @Nullable ResourceLocation modelId() {
+        return modelSource.file;
+    }
+
+    long lastUsed() {
+        return lastUsed;
+    }
+
+    /** 主线程摘除闲置显示对象的强引用。保留原始资源、控制器初始化入口和共享的远景资源。 */
+    synchronized boolean evict(long observedUse) {
+        if (loading || lastUsed != observedUse || !idleCandidate()) return false;
+        install.accept(null, Map.of());
+        model = null;
+        loaded = false;
+        return true;
     }
 
     @Nullable BedrockModelPOJO getModelPojo() {
@@ -63,15 +120,12 @@ final class RVP_DeferredVehicleModel {
     }
 
     synchronized void initializeController(Runnable action) {
-        if (loaded || loading) {
-            action.run();
-        } else {
-            // 保存本体原有的动画控制器初始化入口，等动画及骨骼索引可用时调用。
-            initializeController = action;
-        }
+        // 每次回收后都需要用新骨骼索引重新编译，不能复用旧控制器。
+        initializeController = action;
+        if (loaded || loading) action.run();
     }
 
-    private synchronized void load() {
+    private void load() {
         if (loaded || loading) {
             return;
         }
@@ -91,11 +145,16 @@ final class RVP_DeferredVehicleModel {
     }
 
     private void build() {
-        BedrockModelPOJO pojo = modelSource.read();
+        // 只接收同一显示对象已完成的任务。未完成时立即沿用同步路径，不等后台、不返回占位空模型。
+        model = RVP_VehicleModelMemory.takeReady(this);
+        if (model == null) {
+            BedrockModelPOJO pojo = modelSource.read();
+            if (pojo != null) {
+                model = RVP_VehicleModelFactory.createVehicleModel(pojo, effects, RVP_BedrockBackend.RVP);
+            }
+        }
         Map<String, BedrockAnimation> animations = new HashMap<>();
-        if (pojo != null) {
-            // 直接使用 RVP 后端的模型工厂生成最终模型，并保持原有特殊骨处理。
-            model = RVP_VehicleModelFactory.createVehicleModel(pojo, effects, RVP_BedrockBackend.RVP);
+        if (model != null) {
             BedrockAnimationFile source = animationSource.read();
             if (source != null) {
                 BoneIndexProvider indices = model.getBakedModel();
@@ -110,9 +169,7 @@ final class RVP_DeferredVehicleModel {
             RVP_DisplayBackendUtil.bindModel(display, model);
         }
         if (initializeController != null) {
-            Runnable action = initializeController;
-            initializeController = null;
-            action.run();
+            initializeController.run();
         }
     }
 

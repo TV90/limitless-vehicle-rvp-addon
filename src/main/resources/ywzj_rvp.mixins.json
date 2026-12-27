@@ -44,6 +44,7 @@
     "CommonAssetsManagerSyncMixin"
   ],
   "client": [
+    "ClientVehicleModelScanMixin",
     "AfterburnerUnitMixin",
     "tacz.TaczLocalPlayerAimMixin",
     "tacz.TaczCameraSetupEventMixin",

@@ -38,6 +38,22 @@ import java.util.Map;
 /** RVP 模型保留本体动画与特殊骨绘制，通过顶点转发补上炮口贴图的屏幕空间受光。 */
 public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
 
+    // 仅追踪外部创建的实例。弱键不会延长载具、远景代理、回放或预览的生命周期。
+    private final Map<BakedModelInstance, Boolean> instances =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    @Override
+    public BakedModelInstance createBakedInstance() {
+        // 由本体初始化特殊骨后再登记，模型自带的默认实例不参与计数。
+        BakedModelInstance instance = super.createBakedInstance();
+        if (instance != null) instances.put(instance, Boolean.TRUE);
+        return instance;
+    }
+
+    boolean hasLiveInstances() {
+        return !instances.isEmpty();
+    }
+
     /** 资源加载时冻结的特殊骨条目；只读取类型和贴图，不根据武器或骨骼名称猜测炮口。 */
     private final List<SpecialBoneEffect> effects;
     /** 资源加载时统计的最大 mesh 顶点数，避免小模型逐帧创建加速包装。 */
