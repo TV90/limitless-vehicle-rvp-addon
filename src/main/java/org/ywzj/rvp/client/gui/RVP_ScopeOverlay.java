@@ -3,6 +3,7 @@ package org.ywzj.rvp.client.gui;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
+import org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
@@ -113,7 +114,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                 if (weaponUnit != null
                         && weaponUnit.getFireControlSensorType() != WeaponUnitData.FireControlSensorType.RF) {
                     // 调用本项目雷达角色解析，获取当前实际持锁的雷达而非只读主雷达。
-                    RadarUnit lockedRadar = RVP_RadarRoleHelper.getLockedRadar(weaponUnit);
+                    RadarUnit lockedRadar = RVP_RemoteAirDefenseClient.displayRadar(weaponUnit);
                     renderLocalRadarHardLock(guiGraphics, partialTick, weaponUnit, lockedRadar);
                 }
             }
@@ -705,8 +706,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         boolean rfAim = RVP_WeaponSensorHelper.effectiveSensorType(weaponUnit) == WeaponUnitData.FireControlSensorType.RF
                 && weaponUnit.getOpticalSightType() == WeaponUnitData.OpticalSightType.NONE;
         // 调用本项目雷达角色解析，确保任何武器/光学配置下的真实雷达硬锁都由平滑渲染器接管。
-        RadarUnit lockedRadar = RVP_RadarRoleHelper.getLockedRadar(weaponUnit);
-        boolean localRadarHardLock = lockedRadar != null && lockedRadar.getLockedEntity() != null;
+        RadarUnit lockedRadar = RVP_RemoteAirDefenseClient.displayRadar(weaponUnit);
+        boolean localRadarHardLock = RVP_RemoteAirDefenseClient.displayLock(lockedRadar) != null;
         // 调用本体合并航迹表：近距目标也需要逐帧插值，不能只接管远距广播目标。
         boolean hasRadarContacts = !weaponUnit.getRadarDetectedEntities().isEmpty();
         // 调用本项目外置航迹判断，保证中继目标也走统一平滑绘制。
@@ -794,8 +795,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         // [RVP] 先解析两把锁：雷达锁（BVR 框分支）与武器站锁（导引头圈分支）。手动锁定时
         // 锁路由会双写同一目标——两分支若都画，锚点不同（bbox 中心 vs 探测记录位置）会在
         // 近距分离成"两个近乎重叠的框"。同目标时导引头圈并入 BVR 框同锚点组合绘制。
-        RadarUnit mainRadarUnit = RVP_RadarRoleHelper.getLockedRadar(weaponUnit);
-        Entity radarLocked = mainRadarUnit == null ? null : mainRadarUnit.getLockedEntity();
+        RadarUnit mainRadarUnit = RVP_RemoteAirDefenseClient.displayRadar(weaponUnit);
+        Entity radarLocked = RVP_RemoteAirDefenseClient.displayLock(mainRadarUnit);
         // 武器站锁定目标（雷达锁分支接管同目标时跳过，避免双框）
         Entity entity = weaponUnit.getLockedEntity();
         if (entity != null && entity != radarLocked && (sensorType != WeaponUnitData.FireControlSensorType.RF
@@ -871,8 +872,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
         if (mainRadarUnit != null) {
             for (RadarUnit.DetectedObject detectedObject : weaponUnit.getRadarDetectedEntities()) {
                 if (RVP_ClientRadarFriendlyFilter.hides(detectedObject.entity)) continue;
-                Entity lockedEntity = mainRadarUnit.getLockedEntity();
-                if (lockedEntity != null && detectedObject.entity.getId() == lockedEntity.getId()) {
+                if (radarLocked != null && detectedObject.entity.getId() == radarLocked.getId()) {
                     continue;
                 }
                 // 调用本项目统一显示位置解析，让缺口单框与硬锁双框共用逐帧位置，禁止回退探测快照。
@@ -914,10 +914,9 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
      */
     private static boolean renderLocalRadarHardLock(GuiGraphics guiGraphics, float partialTick,
                                                     WeaponUnit weaponUnit, @Nullable RadarUnit lockedRadar) {
-        if (lockedRadar == null || lockedRadar.getLockedEntity() == null) {
-            return false;
-        }
-        Entity radarLocked = lockedRadar.getLockedEntity();
+        // 遥控与普通站共用现有硬锁框，未确认时只显示扫描航迹。
+        Entity radarLocked = RVP_RemoteAirDefenseClient.displayLock(lockedRadar);
+        if (radarLocked == null) return false;
         if (RVP_ClientRadarFriendlyFilter.hides(radarLocked)) return false;
         // 调用本项目探测记录解析，确保锁定框只使用本机雷达实际持有的航迹数据。
         RadarUnit.DetectedObject detectedObject = resolveDetectedObject(weaponUnit, lockedRadar, radarLocked);

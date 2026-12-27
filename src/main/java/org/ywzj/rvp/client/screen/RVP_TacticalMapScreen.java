@@ -1970,8 +1970,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     segments, foreground ? withAlpha(relation,145) : sectorColor, foreground);
             if (!foreground) continue;
 
+            // 遥控时以回执和本帧图标为准，纯快照弹药也能连线，不依赖客户端本地落锁。
             Entity lockedEntity = radarUnit.getLockedEntity();
-            if (lockedEntity == null) {
+            MarkerHit confirmed = airDefense == null || airDefense.confirmedId() == Integer.MIN_VALUE
+                    ? null : findMarkerByEntityId(airDefense.confirmedId());
+            if (confirmed != null && radarUnit == RVP_RemoteAirDefenseClient.displayRadar(localWeaponUnit())) {
+                drawWorldLine(guiGraphics, centerWorldX, centerWorldZ, screenToWorldX(confirmed.screenX), screenToWorldZ(confirmed.screenY), lineColor);
+            } else if (airDefense != null || lockedEntity == null) {
                 float scanAngle = computeRadarScanAngle(radarUnit, partialTick, radarUnit.yRotO, radarUnit.getYRot());
                 drawRadarScanLineOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels, radarYaw, scanAngle, 1.0f, lineColor);
             } else {
@@ -2952,9 +2957,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private boolean radarAction(int id, @Nullable Entity target, boolean quickFire) {
-        // 只有探测表中的目标才可请求锁定。仅有远程快照时沿用实体编号。
-        if ((!tacticalRadarVisibleIds.contains(id) && !(airDefense != null && target == null))
-                || (quickFire && airDefense == null && target == null)) return false;
+        // 局内授权弹药可能在快照和实体间交接，沿用地图的授权检查，不按实体是否存在分流。
+        if (!tacticalRadarVisibleIds.contains(id) && !(airDefense != null
+                && RVP_ClientRemoteAmmoState.hasAuthorizedPosition(currentLevelDimension(), id))) return false;
+        if (quickFire && airDefense == null && target == null) return false;
         if (airDefense != null) {
             airDefense.lock(id, quickFire);
             return true;
@@ -3319,7 +3325,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (entity == null) {
             return false;
         }
-        if (airDefense != null) return airDefense.state().locked() == entity.getId();
+        if (airDefense != null) return airDefense.confirmedId() == entity.getId();
         if (isExternalRadarLockedEntity(entity)) {
             return true;
         }

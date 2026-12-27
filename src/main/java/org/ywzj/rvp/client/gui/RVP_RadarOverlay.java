@@ -3,6 +3,8 @@ package org.ywzj.rvp.client.gui;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
+import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
+import org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.GameRenderer;
@@ -134,7 +136,9 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                         drawRadarSector(matrix, 0, 0, radius, (float) yRotMin, (float) yRotMax, 32, radarColor);
                         drawRotatedText(guiGraphics, maxScanDistance + " m", 0, 0, radius + 8, 0, Color.GREEN);
                         // 扫描线
-                        if (radarUnit.getLockedEntity() == null) {
+                        // 同一帧的扫描线和锁定线共用确认结果，搜索型中继仍保留扫线。
+                        Entity lockedEntity = RVP_RemoteAirDefenseClient.displayLock(radarUnit);
+                        if (lockedEntity == null || !RVP_RadarRoleHelper.canLock(radarUnit)) {
                             float scanAngle = ywzj_rvp$computeScanAngle(radarUnit, partialTick, yRotO, yRot);
                             drawScanLine(matrix, 0, 0, radius, scanAngle, 0.4f, lineColor);
                         }
@@ -151,8 +155,7 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                             // 目标
                             drawTarget(guiGraphics, v.x, v.z, 1, Color.GREEN, detectedObject, radarUnit);
                             // 锁定线
-                            Entity lockedEntity = radarUnit.getLockedEntity();
-                            if (lockedEntity != null && lockedEntity == detectedObject.entity) {
+                            if (lockedEntity != null && lockedEntity.getId() == detectedObject.entity.getId()) {
                                 RenderHelper.drawLine(poseStack, v, 0.5f, Color.GREEN, 3, 1);
                             }
                         });
