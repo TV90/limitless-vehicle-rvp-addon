@@ -75,13 +75,13 @@ public final class RVP_FireSupportAirstrikeController {
         if (now > safetyDeadlineTick(mission)) return Status.SCHEDULE_TIMEOUT;
         ServerLevel level = server.getLevel(mission.dimension);
         if (level == null) return Status.AIRCRAFT_UNAVAILABLE;
-        Status targetStatus = prepareTargetChunks(server, level, mission);
+        Status targetStatus = prepareTargetChunks(level, mission);
         if (targetStatus != Status.READY) return targetStatus;
 
         Map<UUID, RouteState> serverStates = STATES.computeIfAbsent(server, ignored -> new LinkedHashMap<>());
         RouteState state = serverStates.get(mission.missionId);
         if (state == null) {
-            state = buildRoute(server, mission, now);
+            state = buildRoute(level, mission, now);
             if (state == null) return Status.TRAJECTORY_UNREACHABLE;
             serverStates.put(mission.missionId, state);
         }
@@ -489,9 +489,17 @@ public final class RVP_FireSupportAirstrikeController {
         STATES.remove(event.getServer());
     }
 
+    /** 航线规划阶段没有真实挂架，投送上下文的时刻不得早于投送世界当前刻。 */
+    private static RVP_FireSupportDeliveryContext createPlanningContext(
+            ServerLevel level, RVP_FireSupportMission mission, RVP_FireSupportSchedulePlanner.PlannedRound round) {
+        long releaseTick = Math.addExact(mission.callDeadlineTick, round.strikeOffsetTicks());
+        // 用任务冻结的落点和武器创建规划上下文，航线自身仍沿用原计划释放时刻。
+        return RVP_FireSupportDeliveryContextFactory.create(level, mission, round,
+                Math.max(releaseTick, level.getGameTime()), null, null, null, false);
+    }
+
     /** 在路线解算前准备全部目标区块，避免高度图查询触发同步加载。 */
-    private static Status prepareTargetChunks(MinecraftServer server, ServerLevel level,
-                                              RVP_FireSupportMission mission) {
+    private static Status prepareTargetChunks(ServerLevel level, RVP_FireSupportMission mission) {
         long earliestStartTick = Long.MAX_VALUE;
         for (RVP_FireSupportSchedulePlanner.PlannedRound round : mission.plan.rounds()) {
             RVP_FireSupportMissionWeapon weapon = mission.weapons.get(round.munitionWeaponIndex());
@@ -503,8 +511,8 @@ public final class RVP_FireSupportAirstrikeController {
         }
         for (RVP_FireSupportSchedulePlanner.PlannedRound round : mission.plan.rounds()) {
             RVP_FireSupportMissionWeapon weapon = mission.weapons.get(round.munitionWeaponIndex());
-            RVP_FireSupportDeliveryContext context = RVP_FireSupportMissionManager.createDeliveryContext(
-                    server, level, mission, round, null, null, null, false);
+            // 按规划时的单发上下文确定目标区块，使用与实际投送一致的落点。
+            RVP_FireSupportDeliveryContext context = createPlanningContext(level, mission, round);
             RVP_FireSupportSpawnChunkLeaseManager.LeaseStatus lease =
                     RVP_FireSupportSpawnChunkLeaseManager.request(level, mission.missionId,
                             new ChunkPos(BlockPos.containing(context.impactPoint().x(), level.getMinBuildHeight(),
@@ -605,7 +613,7 @@ public final class RVP_FireSupportAirstrikeController {
     }
 
     /** 用各单发航点策略的结果建立公共平滑参考航线和按武器 ID 分组的待投送池。 */
-    private static RouteState buildRoute(MinecraftServer server, RVP_FireSupportMission mission, long actualStartTick) {
+    private static RouteState buildRoute(ServerLevel level, RVP_FireSupportMission mission, long actualStartTick) {
         RVP_FireSupportDeliveryTypes.AirLaunchedProjectileData config = null;
         List<RVP_FireSupportSchedulePlanner.PlannedRound> rounds = mission.plan.rounds();
         ArrayList<RVP_FireSupportAirstrikeRoutePlanner.ReleaseTarget> releases = new ArrayList<>();
@@ -614,8 +622,8 @@ public final class RVP_FireSupportAirstrikeController {
             RVP_FireSupportMissionWeapon missionWeapon = mission.weapons.get(round.munitionWeaponIndex());
             if (!(missionWeapon.delivery() instanceof RVP_AirLaunchedProjectileDelivery delivery)) return null;
             if (config == null) config = delivery.data();
-            RVP_FireSupportDeliveryContext context = RVP_FireSupportMissionManager.createDeliveryContext(
-                    server, server.getLevel(mission.dimension), mission, round, null, null, null, false);
+            // 取得无挂架的规划上下文，参考航点保留本发原计划释放时刻。
+            RVP_FireSupportDeliveryContext context = createPlanningContext(level, mission, round);
             // 调用本项目空投投送器的策略入口，让 GPS 与普通弹体分别解析本发参考释放点。
             RVP_AirLaunchedProjectileDelivery.AirPlan plan = delivery.resolvePlan(context);
             if (plan == null) return null;
