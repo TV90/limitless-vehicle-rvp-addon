@@ -45,6 +45,11 @@ final class RVP_TestIff implements RVP_IffMatch, AutoCloseable {
         identities.put(entity, new RVP_IffIdentity(match, faction, null, deployed));
     }
 
+    /** 模拟对局保存的弹药历史归属，只有射手本人可查看制导点。 */
+    void assignShot(Entity shot, ServerPlayer shooter) {
+        identities.put(shot, new RVP_IffIdentity(match, identityOf(shooter).faction(), shooter.getUUID(), false));
+    }
+
     void expire(Entity entity) {
         // 保留同一编号和已有标记，只改变来源有效性。
         assign(entity, "");

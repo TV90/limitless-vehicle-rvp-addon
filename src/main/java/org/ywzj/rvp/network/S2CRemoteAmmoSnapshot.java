@@ -41,7 +41,11 @@ public class S2CRemoteAmmoSnapshot {
             double y,
             double z,
             float yaw,
-            @Nullable Vec3 guidancePos
+            @Nullable Vec3 guidancePos,
+            /** 本弹当前跟踪且观察者获准查看的目标编号，负数有效，空表示不绑定图标。 */
+            @Nullable Integer targetId,
+            /** 本弹是否实际截获当前目标，仅用于实线与虚线显示。 */
+            boolean caught
     ) {}
 
     public static void encode(S2CRemoteAmmoSnapshot msg, FriendlyByteBuf buf) {
@@ -64,12 +68,15 @@ public class S2CRemoteAmmoSnapshot {
             buf.writeDouble(entry.y());
             buf.writeDouble(entry.z());
             buf.writeFloat(entry.yaw());
-            buf.writeBoolean(entry.guidancePos() != null);
+            // 复用原坐标存在位所在字节，仅有目标时附带编号。
+            buf.writeByte((entry.guidancePos() != null ? 1 : 0) | (entry.targetId() != null ? 2 : 0)
+                    | (entry.caught() ? 4 : 0));
             if (entry.guidancePos() != null) {
                 buf.writeDouble(entry.guidancePos().x);
                 buf.writeDouble(entry.guidancePos().y);
                 buf.writeDouble(entry.guidancePos().z);
             }
+            if (entry.targetId() != null) buf.writeVarInt(entry.targetId());
         }
     }
 
@@ -92,11 +99,14 @@ public class S2CRemoteAmmoSnapshot {
             double y = buf.readDouble();
             double z = buf.readDouble();
             float yaw = buf.readFloat();
+            int flags = buf.readUnsignedByte();
             Vec3 guidancePos = null;
-            if (buf.readBoolean()) {
+            if ((flags & 1) != 0) {
                 guidancePos = new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
             }
-            entries.add(new Entry(entityId, weaponId, displayName, weaponKind, affiliation, gpsCapable, speedKmh, x, y, z, yaw, guidancePos));
+            Integer targetId = (flags & 2) != 0 ? buf.readVarInt() : null;
+            entries.add(new Entry(entityId, weaponId, displayName, weaponKind, affiliation, gpsCapable,
+                    speedKmh, x, y, z, yaw, guidancePos, targetId, (flags & 4) != 0));
         }
         msg.entries = entries;
         return msg;

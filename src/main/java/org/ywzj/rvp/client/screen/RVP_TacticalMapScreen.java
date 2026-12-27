@@ -1437,10 +1437,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void renderMap(GuiGraphics guiGraphics) {
         markerHits.clear();
         beginTrackedAmmoFrame();
-        if (mapMode != MapMode.ARTILLERY) {
-            renderGPSAmmoLinks(guiGraphics);
-            renderArhAmmoLinks(guiGraphics);
-        }
         renderLocalProjectiles(guiGraphics);
         renderRemoteAmmoCache(guiGraphics);
         renderRemoteHbmMissiles(guiGraphics);
@@ -1450,6 +1446,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         renderRemoteEntities(guiGraphics);
         renderInfraredContacts(guiGraphics);
         renderVehicleAndPlayer(guiGraphics);
+        // 等本帧所有目标图标完成定位，避免读取上一帧的命中表。
+        if (mapMode != MapMode.ARTILLERY) renderAmmoLinks(guiGraphics);
         renderLoiterCenter(guiGraphics);
         renderArtilleryCcipMarker(guiGraphics);
         renderRecentImpactCrosses(guiGraphics);
@@ -1501,143 +1499,55 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    private void renderGPSAmmoLinks(GuiGraphics guiGraphics) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return;
+    /** 同一枚弹只画一次。已收到快照时以其制导点为准，包括清空目标的回执。 */
+    private void renderAmmoLinks(GuiGraphics g) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return;
+        var dimension = mc.level.dimension().location();
+        // 遍历本人弹药快照，不再重复扫描世界和广播实体。目标图标不可见时只用授权制导点。
+        for (var entry : RVP_ClientRemoteAmmoState.getEntries(dimension)) {
+            if (entry.affiliation() != S2CRemoteAmmoSnapshot.Affiliation.OWN) continue;
+            boolean active = isArhAmmo(entry.weaponId());
+            if (!active && !entry.gpsCapable()) continue;
+            Vec3 target = active ? RVP_ClientRemoteAmmoState.linkTarget(entry, this::markerPosition)
+                    : entry.guidancePos();
+            if (target == null) continue;
+            drawAmmoLink(g, remoteAmmoRenderPosition(entry), target, entry.gpsCapable(), active,
+                    entry.caught(), relationColorForAffiliation(entry.affiliation()));
         }
-        AbstractVehicle playerVehicle = mc.player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
-        Set<Integer> renderedIds = new HashSet<>();
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof RVP_BaseBullet bullet)) {
-                continue;
-            }
-            if (!renderGPSAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
-                continue;
-            }
-            renderedIds.add(entity.getId());
-        }
-        for (LocalVehiclePlayer.ServerEntity serverEntity : localServerEntities()) {
-            if (!(serverEntity.entity instanceof RVP_BaseBullet bullet)) {
-                continue;
-            }
-            if (RVP_RemoteAmmoVisualRenderer.isVisualOnlyRvpAmmo(bullet)) {
-                continue;
-            }
-            if (renderedIds.contains(bullet.getId())) {
-                continue;
-            }
-            if (!renderGPSAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
-                continue;
-            }
-            renderedIds.add(bullet.getId());
-        }
-        ResourceLocation dimension = mc.level.dimension().location();
-        for (S2CRemoteAmmoSnapshot.Entry entry : RVP_ClientRemoteAmmoState.getEntries(dimension)) {
-            if (renderedIds.contains(entry.entityId())) {
-                continue;
-            }
-            if (!renderRemoteGPSAmmoLink(guiGraphics, entry)) {
-                continue;
-            }
-            renderedIds.add(entry.entityId());
+        // 对局中缺快照不能用出生包绕过位置授权。独立世界首包前仅保留本地实体连线。
+        if (RVP_ClientIff.managed()) return;
+        var vehicle = localVehicle();
+        for (var hit : markerHits) {
+            if (!(hit.entity instanceof RVP_BaseBullet bullet)
+                    || RVP_ClientRemoteAmmoState.getEntry(dimension, hit.entityId) != null
+                    || !isOwnAmmo(mc.player, vehicle, bullet)) continue;
+            boolean active = isArhAmmo(bullet.getWeaponId());
+            Vec3 target = active ? resolveArhAmmoTargetPos(bullet) : hit.targetPos;
+            if (target != null) drawAmmoLink(g, mapRenderPosition(bullet), target, hit.gpsAmmo, active,
+                    bullet.isActiveRadarCatch(), hit.accentColor);
         }
     }
 
-    private boolean renderGPSAmmoLink(GuiGraphics guiGraphics, Entity player, AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
-        if (!isOwnAmmo(player, playerVehicle, bullet)) {
-            return false;
-        }
-        if (!isGPSAmmo(bullet)) {
-            return false;
-        }
-        Vec3 target = bullet.getTargetPos();
-        if (target == null) {
-            target = bullet.getLastGuidancePos();
-        }
-        if (target == null) {
-            return false;
-        }
-        int lineColor = withAlpha(relationColorForBullet(player instanceof LocalPlayer localPlayer ? localPlayer : null, playerVehicle, bullet), 0xC0);
-        // 调用本项目统一显示位置，使制导连线起点贴合弹体图标。
-        Vec3 renderPosition = mapRenderPosition(bullet);
-        drawDashedWorldLine(guiGraphics,
-                renderPosition.x, renderPosition.z,
-                target.x, target.z,
-                4, 4,
-                lineColor);
-        return true;
+    /** 只解析本帧可见的图标，实体和纯快照分别复用各自的平滑位置。 */
+    @Nullable private Vec3 markerPosition(int id) {
+        var hit = findMarkerByEntityId(id);
+        if (hit == null) return null;
+        if (hit.entity != null) return mapRenderPosition(hit.entity);
+        var entry = RVP_ClientRemoteAmmoState.getEntry(currentLevelDimension(), id);
+        return entry == null ? null : remoteAmmoRenderPosition(entry);
     }
 
-    private boolean renderRemoteGPSAmmoLink(GuiGraphics guiGraphics, S2CRemoteAmmoSnapshot.Entry entry) {
-        if (entry.affiliation() != S2CRemoteAmmoSnapshot.Affiliation.OWN || !entry.gpsCapable() || entry.guidancePos() == null) {
-            return false;
+    /** 混合制导只画一条线。沿用主动截获实线、未截获和 GPS 虚线。 */
+    private void drawAmmoLink(GuiGraphics g, Vec3 start, Vec3 target, boolean gps, boolean active,
+                              boolean caught, int color) {
+        if (active && caught) {
+            drawWorldLine(g, start.x, start.z, target.x, target.z, withAlpha(color, 0xD8));
+        } else if (gps || active) {
+            int dash = active ? 3 : 4;
+            drawDashedWorldLine(g, start.x, start.z, target.x, target.z, dash, dash,
+                    withAlpha(color, active ? 0xA8 : 0xC0));
         }
-        int lineColor = withAlpha(relationColorForAffiliation(entry.affiliation()), 0xC0);
-        // 调用本项目快照平滑入口，与只有快照的弹体图标保持一致。
-        Vec3 renderPosition = remoteAmmoRenderPosition(entry);
-        drawDashedWorldLine(guiGraphics,
-                renderPosition.x, renderPosition.z,
-                entry.guidancePos().x, entry.guidancePos().z,
-                4, 4,
-                lineColor);
-        return true;
-    }
-
-    private void renderArhAmmoLinks(GuiGraphics guiGraphics) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return;
-        }
-        AbstractVehicle playerVehicle = mc.player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle : null;
-        Set<Integer> renderedIds = new HashSet<>();
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof RVP_BaseBullet bullet)) {
-                continue;
-            }
-            if (!renderArhAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
-                continue;
-            }
-            renderedIds.add(entity.getId());
-        }
-        for (LocalVehiclePlayer.ServerEntity serverEntity : localServerEntities()) {
-            if (!(serverEntity.entity instanceof RVP_BaseBullet bullet)) {
-                continue;
-            }
-            if (renderedIds.contains(bullet.getId())) {
-                continue;
-            }
-            if (!renderArhAmmoLink(guiGraphics, mc.player, playerVehicle, bullet)) {
-                continue;
-            }
-            renderedIds.add(bullet.getId());
-        }
-    }
-
-    private boolean renderArhAmmoLink(GuiGraphics guiGraphics, Entity player, @Nullable AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
-        if (!isOwnAmmo(player, playerVehicle, bullet) || !isArhAmmo(bullet)) {
-            return false;
-        }
-        Vec3 target = resolveArhAmmoTargetPos(bullet);
-        if (target == null) {
-            return false;
-        }
-        int baseColor = relationColorForBullet(player instanceof LocalPlayer localPlayer ? localPlayer : null, playerVehicle, bullet);
-        // 调用本项目统一显示位置，使主动雷达导弹的连线始终从图标出发。
-        Vec3 renderPosition = mapRenderPosition(bullet);
-        if (bullet.isActiveRadarCatch()) {
-            drawWorldLine(guiGraphics,
-                    renderPosition.x, renderPosition.z,
-                    target.x, target.z,
-                    withAlpha(baseColor, 0xD8));
-        } else {
-            drawDashedWorldLine(guiGraphics,
-                    renderPosition.x, renderPosition.z,
-                    target.x, target.z,
-                    3, 3,
-                    withAlpha(baseColor, 0xA8));
-        }
-        return true;
     }
 
     public static boolean isOwnAmmo(Entity player, AbstractVehicle playerVehicle, RVP_BaseBullet bullet) {
@@ -1660,8 +1570,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 .orElse(false);
     }
 
-    private boolean isArhAmmo(RVP_BaseBullet bullet) {
-        ResourceLocation weaponId = bullet.getWeaponId();
+    private boolean isArhAmmo(@Nullable ResourceLocation weaponId) {
         if (weaponId == null) {
             return false;
         }
@@ -1872,9 +1781,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         ResourceLocation dimension = mc.level.dimension().location();
         for (S2CRemoteAmmoSnapshot.Entry entry : RVP_ClientRemoteAmmoState.getEntries(dimension)) {
-            // 局内只有本帧真实画出的同编号对象才算重复，不能因存在纯渲染替身丢掉授权坐标。
-            if (RVP_ClientIff.managed() ? visibleTrackedAmmoIds.contains(entry.entityId())
-                    : hasTrackedEntity(mc, entry.entityId())) {
+            // 局内及本人弹药只按本帧已绘制的图标去重，避免实体存在但未显示时只有线没有弹。
+            boolean authorized = RVP_ClientIff.managed() || entry.affiliation() == S2CRemoteAmmoSnapshot.Affiliation.OWN;
+            if (authorized ? visibleTrackedAmmoIds.contains(entry.entityId()) : hasTrackedEntity(mc, entry.entityId())) {
                 continue;
             }
             if (!shouldShowRemoteAmmoOnTacticalMap(entry)) {
@@ -4208,9 +4117,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 2026-10-06：快照的制导目标点每 5 tick 实时刷新（含视距内弹），
             // 优先于客户端出生快照的 targetPos（中途改靶不反映的冻结值）
             S2CRemoteAmmoSnapshot.Entry remoteEntry = RVP_ClientRemoteAmmoState.getEntry(dimension, entity.getId());
-            if (remoteEntry != null && remoteEntry.guidancePos() != null) {
-                return remoteEntry.guidancePos();
-            }
+            if (remoteEntry != null) return remoteEntry.guidancePos();
+            if (RVP_ClientIff.managed()) return null;
             Vec3 target = bullet.getTargetPos();
             return target != null ? target : bullet.getLastGuidancePos();
         }

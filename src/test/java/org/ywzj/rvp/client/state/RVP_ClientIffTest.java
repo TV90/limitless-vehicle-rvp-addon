@@ -108,7 +108,7 @@ class RVP_ClientIffTest {
         var level = world();
         var packet = new S2CRemoteAmmoSnapshot();
         packet.entries = List.of(new S2CRemoteAmmoSnapshot.Entry(38, null, "test", RVP_EnumWeaponKind.ROCKET,
-                S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN, false, 0, 1, 2, 3, 0, null));
+                S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN, false, 0, 1, 2, 3, 0, null, null, false));
         // 同一条记录在局外不能绕过本地发现条件。
         RVP_ClientRemoteAmmoState.applySnapshot(level, 10, packet);
         assertFalse(RVP_ClientRemoteAmmoState.hasAuthorizedPosition(packet.dimension, 38));

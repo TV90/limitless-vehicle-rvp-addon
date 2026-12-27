@@ -68,6 +68,10 @@ public final class RVP_RemoteAmmoSyncService {
                 candidates.add(new Candidate(bullet, RVP_IffApi.identityOf(match, bullet)));
             }
         }
+        // 虚拟中段沿用原弹编号和权威计算对象，不从纯视觉包推导战术位置。
+        for (var missile : org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileManager.targets(level)) {
+            if (shouldSync(missile)) candidates.add(new Candidate(missile, RVP_IffApi.identityOf(match, missile)));
+        }
         return candidates;
     }
 
@@ -90,7 +94,11 @@ public final class RVP_RemoteAmmoSyncService {
             if (!rangeBox.intersects(bullet.getBoundingBox())) continue;
             // 过滤和分类复用同一次解析，绝不发送未获授权的坐标。
             var relation = match == null ? null : RVP_IffService.relation(player, access.viewer(), bullet, candidate.identity());
-            if (access.canSee(bullet, relation)) entries.add(toEntry(player, bullet, relation));
+            if (!access.canSee(bullet, relation)) continue;
+            var affiliation = classify(player, bullet, relation);
+            // 虚拟中段只补本人弹药，不扩大其他观察者原有地图范围。
+            if (bullet.isVirtualMidcourseTarget() && affiliation != S2CRemoteAmmoSnapshot.Affiliation.OWN) continue;
+            entries.add(toEntry(access, bullet, affiliation));
         }
         msg.entries = entries;
         return msg;
@@ -103,11 +111,16 @@ public final class RVP_RemoteAmmoSyncService {
                 || kind == RVP_EnumWeaponKind.BOMB;
     }
 
-    private static S2CRemoteAmmoSnapshot.Entry toEntry(ServerPlayer player, RVP_BaseBullet bullet, @Nullable RVP_EnumIffRelation relation) {
-        Vec3 guidancePos = bullet.getTargetPos() != null ? bullet.getTargetPos() : bullet.getLastGuidancePos();
-        var affiliation = classify(player, bullet, relation);
-        // 共享当前位置不附带其他玩家的个人目标点。
-        if (affiliation != S2CRemoteAmmoSnapshot.Affiliation.OWN && relation != null) guidancePos = null;
+    private static S2CRemoteAmmoSnapshot.Entry toEntry(RVP_TacticalVisibility.Access access, RVP_BaseBullet bullet,
+                                                        S2CRemoteAmmoSnapshot.Affiliation affiliation) {
+        // 只读取本弹真实跟踪对象，不能把发射站新锁或失锁前指定的目标当作正在跟踪。
+        Entity target = bullet.getTargetEntity();
+        boolean tracking = target != null && target.isAlive();
+        boolean own = affiliation == S2CRemoteAmmoSnapshot.Affiliation.OWN;
+        // 对在跟目标单独核对位置权限，拒绝时同时隐藏编号和制导坐标。
+        boolean visible = own && (!tracking || access.canSee(target));
+        Vec3 guidancePos = visible ? bullet.getTargetPos() : null;
+        if (visible && guidancePos == null) guidancePos = bullet.getLastGuidancePos();
         return new S2CRemoteAmmoSnapshot.Entry(
                 bullet.getId(),
                 bullet.getWeaponId(),
@@ -120,7 +133,9 @@ public final class RVP_RemoteAmmoSyncService {
                 bullet.getY(),
                 bullet.getZ(),
                 bullet.getYRot(),
-                guidancePos
+                guidancePos,
+                visible && tracking ? target.getId() : null,
+                visible && tracking && bullet.isActiveRadarCatch()
         );
     }
 
