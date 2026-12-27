@@ -102,6 +102,12 @@ public interface RVP_IClientActions {
     /** 接收服务端地面载具击毁时间表；专用服务端实现为空操作。 */
     void acceptWreckDestructionState(org.ywzj.rvp.network.S2CWreckDestructionState message);
 
+    /** 返回本段视觉尾迹的实际采样数。非客户端实现维持原值。 */
+    default int trailSamples(int source, net.minecraft.world.phys.Vec3 pos,
+                             net.minecraft.core.particles.ParticleOptions type, boolean custom, int count) {
+        return count;
+    }
+
     /** 按客户端实体 Tick 更新纯粒子弹体表现。 */
     void tickParticleProjectile(RVP_BaseBullet projectile);
 

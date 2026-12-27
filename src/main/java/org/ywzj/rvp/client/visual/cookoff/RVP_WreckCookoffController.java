@@ -741,6 +741,8 @@ public final class RVP_WreckCookoffController {
             return true;
         });
         ORDERED.clear();
+        // begin 已清空本刻统计，没有活跃残骸时跳过排序、配置快照和预算分配。
+        if (INSTANCES.isEmpty()) return;
         ORDERED.addAll(INSTANCES.values());
         ORDERED.sort(Comparator.comparingDouble(instance -> instance.distance));
         // 调用统一参数快照；本刻新生火焰与火星共享，已有粒子保持各自出生参数。
@@ -754,13 +756,17 @@ public final class RVP_WreckCookoffController {
                 continue;
             }
             // 调用本类出口类别收集，再交给预算表统一算权重，避免发射与估算两处各写一份权重表
-            List<Kind> presentKinds = new ArrayList<>();
-            for (Kind kind : Kind.values()) {
-                if (instance.columns.stream().anyMatch(c -> c.current != null && c.anchor.kind() == kind)) {
-                    presentKinds.add(kind);
-                }
+            // 一次遍历，每类出口只计一次需求，权重仍取殉爆预算表。
+            int mask = 0;
+            int base = 0;
+            for (Column column : instance.columns) {
+                if (column.current == null) continue;
+                Kind kind = column.anchor.kind();
+                int bit = 1 << kind.ordinal();
+                if ((mask & bit) != 0) continue;
+                mask |= bit;
+                base += RVP_WreckCookoffBudget.weightOf(kind);
             }
-            int base = RVP_WreckCookoffBudget.baseDemand(presentKinds);
             // 调用距离预算规则，低粒子设置进一步减少，绝不强制绕过原版设置。
             double setting = switch (Minecraft.getInstance().options.particles().get()) {
                 case ALL -> 1;
@@ -787,7 +793,7 @@ public final class RVP_WreckCookoffController {
      * 炮口已不喷火星，因此火星出口只有舱盖与接缝两类。
      */
     private static int emit(Instance instance, int count, Snapshot settings) {
-        if (instance.isEnding()) return 0;
+        if (count <= 0 || instance.isEnding()) return 0;
         List<Column> weighted = new ArrayList<>();
         for (Kind kind : Kind.values()) {
             // 炮口出口不参与火星；这里跳过，避免权重表里留一项永不发射的死配置
@@ -818,9 +824,9 @@ public final class RVP_WreckCookoffController {
                     (currentLevel.random.nextDouble() - 0.5) * spread);
             Vec3 axis = pose.direction();
             // 调用殉燃专用入口，接通轻重、冷却和拖影；命中装甲复用的普通spawn不读取这些覆盖。
-            RVP_WreckSparkParticle.spawnCookoff(Minecraft.getInstance().particleEngine, currentLevel,
-                    origin, axis, pressure, settings);
-            spawned++;
+            // 仅统计实际入队的火星，预算拒绝的候选不计入调试面板。
+            if (RVP_WreckSparkParticle.trySpawnCookoff(Minecraft.getInstance().particleEngine, currentLevel,
+                    origin, axis, pressure, settings)) spawned++;
         }
         return spawned;
     }
@@ -889,9 +895,11 @@ public final class RVP_WreckCookoffController {
                     continue;
                 }
                 // 调用本项目单枚殉燃效果入口：车顶固定静态火焰贴图，炮口改用灰黑烟动画贴图。
-                spawnCookoffEffectParticle(column, lifecycleScale, layer, settings);
+                // 原预算按候选计费，避免丢弃火焰后继续遍历高层补发，统计只计真实的入队数。
+                boolean accepted = spawnCookoffEffectParticle(column, lifecycleScale, layer, settings);
                 perVehicle.put(column.vehicleId(), vehicleCount + 1);
                 spawned++;
+                if (!accepted) continue;
                 if (column.isRoofColumn()) {
                     flameSpawned++;
                 } else {
@@ -904,14 +912,14 @@ public final class RVP_WreckCookoffController {
     }
 
     /** 创建一枚车顶火焰或炮口灰烟粒子；车顶出口额外使用连续分层和倒梯形圆锥分布。 */
-    private static void spawnCookoffEffectParticle(RenderColumn column, double lifecycleScale, int layer, Snapshot settings) {
+    private static boolean spawnCookoffEffectParticle(RenderColumn column, double lifecycleScale, int layer, Snapshot settings) {
         Pose pose = column.currentPose();
         if (pose == null) {
-            return;
+            return false;
         }
         Vec3 axis = column.columnDirection();
         if (axis == null || axis.lengthSqr() < 1.0E-8D) {
-            return;
+            return false;
         }
         axis = axis.normalize();
         Vec3 side = axis.cross(new Vec3(0.0D, 1.0D, 0.0D));
@@ -926,7 +934,7 @@ public final class RVP_WreckCookoffController {
         if (!roofColumn) {
             // 炮口不再调用车顶火焰工厂，改为沿炮管轴向离口并持续向上漂移的灰黑烟。
             spawnMuzzleSmokeParticle(column, pose, axis, length, width, lifecycleScale, layer);
-            return;
+            return true;
         }
         int layerCount = effectLayerCount(column);
         // 调用压力包络，同时影响高度、速度和浓度；峰值仍服从原有配置高度。
@@ -967,7 +975,7 @@ public final class RVP_WreckCookoffController {
         float blue = 0.03F + currentLevel.random.nextFloat() * 0.10F;
         // 调用本项目粒子工厂：沿柱向发射并加入客户端粒子引擎，不改变载具物理或服务端状态。
         // 调用本项目有界喷燃粒子入口：把速度与目标高度解耦，防止高速粒子冲出可预测火柱范围。
-        RVP_WreckFlameParticle.spawnBounded(Minecraft.getInstance().particleEngine, currentLevel,
+        return RVP_WreckFlameParticle.trySpawnBounded(Minecraft.getInstance().particleEngine, currentLevel,
                 position, velocity, flameOrigin, axis, travel,
                 size, alpha, lifetime, textureIndex, red, green, blue, settings);
     }

@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import org.ywzj.rvp.client.particle.RVP_ClientParticleBudget;
 import org.ywzj.rvp.client.particle.RVP_WreckSparkParticle;
 import org.ywzj.rvp.network.S2CVehicleImpactSparks;
 import org.ywzj.rvp.weapon.impact.RVP_VehicleImpactSparks;
@@ -41,8 +42,10 @@ public final class RVP_VehicleImpactSparkEffects {
         }
         // 调用统一口径规则；远处减数量而不放大粒子，保持口径间的尺寸关系。
         int desired = RVP_VehicleImpactSparks.sparkCount(message.caliber());
-        int count = Math.min(distance > 96 ? Math.max(3, desired / 2) : desired,
-                MAX_PARTICLES_PER_TICK - usedParticles);
+        // 先记录完整需求，防止丢失同刻靠后的命中点，再套用原有硬上限（含关闭新预算时）。
+        int requested = distance > 96 ? Math.max(3, desired / 2) : desired;
+        int count = Math.min(MAX_PARTICLES_PER_TICK - usedParticles,
+                RVP_ClientParticleBudget.vehicleHit(level, message.position(), requested));
         if (count <= 0) {
             return;
         }

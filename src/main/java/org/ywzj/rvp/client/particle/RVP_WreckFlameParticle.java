@@ -1,5 +1,7 @@
 package org.ywzj.rvp.client.particle;
 
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.ParticleEngine;
 import net.minecraft.client.particle.ParticleRenderType;
@@ -50,6 +52,8 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
     private final Snapshot settings;
     /** 原有逐片随机橙黄配色，分层配色为0时严格保留。 */
     private final Vec3 originalColor;
+    /** 未启用翻卷和随高度偏转时，加速度由出生快照决定。 */
+    private final Vec3 constantAcceleration;
 
     private RVP_WreckFlameParticle(ClientLevel level, double x, double y, double z,
                                    double vx, double vy, double vz,
@@ -77,6 +81,11 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
         this.gCol = Mth.clamp(green, 0.0f, 1.0f);
         this.bCol = Mth.clamp(blue, 0.0f, 1.0f);
         this.originalColor = new Vec3(this.rCol, this.gCol, this.bCol);
+        // 复用殉燃气流公式。关闭时空变化项时，静态风和喷口浮力只计算一次。
+        this.constantAcceleration = settings.value(CURL_STRENGTH) == 0 && settings.value(WORLD_UP_MIX) == 0
+                ? RVP_WreckCookoffDynamics.flameAcceleration(Vec3.ZERO,
+                        this.travelAxis == null ? new Vec3(0, 1, 0) : this.travelAxis, 0, 0, settings)
+                : null;
         this.roll = level.random.nextFloat() * Mth.TWO_PI;
         this.oRoll = this.roll;
         this.hasPhysics = false;
@@ -148,14 +157,25 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
                                     Vec3 travelOrigin, Vec3 travelAxis, double maxTravelDistance,
                                     float size, float alpha, int lifetime, int textureIndex,
                                     float red, float green, float blue, Snapshot settings) {
+        // 兼容既有调用方，控制器通过带返回值的入口统计实际入队数。
+        trySpawnBounded(engine, level, position, velocity, travelOrigin, travelAxis, maxTravelDistance,
+                size, alpha, lifetime, textureIndex, red, green, blue, settings);
+    }
+
+    /** 在分配火柱粒子及热成像登记之前检查同屏负载。 */
+    public static boolean trySpawnBounded(ParticleEngine engine, ClientLevel level, Vec3 position, Vec3 velocity,
+                                           Vec3 travelOrigin, Vec3 travelAxis, double maxTravelDistance,
+                                           float size, float alpha, int lifetime, int textureIndex,
+                                           float red, float green, float blue, Snapshot settings) {
         if (engine == null || level == null || position == null || velocity == null
-                || travelOrigin == null || travelAxis == null) {
-            return;
-        }
+                || travelOrigin == null || travelAxis == null || settings == null) return false;
+        // 多个喷口竞争时按原有分层遍历裁剪，不改变喷口方向或单颗寿命。
+        if (!RVP_ClientParticleBudget.roof(level, position)) return false;
         // 调用本类构造器：登记轴向边界，让高速车顶喷燃仍服从目标高度。
         engine.add(new RVP_WreckFlameParticle(level, position.x, position.y, position.z,
                 velocity.x, velocity.y, velocity.z, size, alpha, lifetime, textureIndex,
                 red, green, blue, travelOrigin, travelAxis, maxTravelDistance, settings));
+        return true;
     }
 
     /** 返回静态贴图数量，供控制器和单元测试共享边界。 */
@@ -208,7 +228,8 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
         this.yd *= 0.975;
         this.zd *= 0.965;
         // 调用连续气流和近口/远端上浮过渡，默认仍沿喷口自身上方。
-        Vec3 acceleration = RVP_WreckCookoffDynamics.flameAcceleration(new Vec3(this.x, this.y, this.z),
+        Vec3 acceleration = constantAcceleration != null ? constantAcceleration
+                : RVP_WreckCookoffDynamics.flameAcceleration(new Vec3(this.x, this.y, this.z),
                 this.travelAxis == null ? new Vec3(0, 1, 0) : this.travelAxis,
                 this.axialProgress(), this.level.getGameTime(), this.settings);
         this.xd += acceleration.x;
@@ -228,7 +249,13 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
     /** 沿喷口轴向的归一化进度；无边界入口以年龄推进配色。 */
     private double axialProgress() {
         return this.travelOrigin == null || this.travelAxis == null ? this.age / (double) this.lifetime
-                : new Vec3(this.x, this.y, this.z).subtract(this.travelOrigin).dot(this.travelAxis) / this.maxTravelDistance;
+                : projectedDistance(x, y, z) / maxTravelDistance;
+    }
+
+    /** 标量投影与 (位置 - 喷口) 点乘喷口轴等价，省去每次更新的临时向量。 */
+    private double projectedDistance(double px, double py, double pz) {
+        return (px - travelOrigin.x) * travelAxis.x + (py - travelOrigin.y) * travelAxis.y
+                + (pz - travelOrigin.z) * travelAxis.z;
     }
 
     /** 现有贴图只做程序配色、膨胀和淡出，不增加动画帧或替换共用资源。 */
@@ -239,6 +266,8 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
         this.quadSize = this.initialQuadSize * grow;
         // 调用共用空间/年龄曲线，同时更新颜色和不透明度。
         this.alpha = (float) (this.initialAlpha * RVP_WreckCookoffDynamics.flameFade(progress, axial, this.settings));
+        // 未启用渐变时只需在出生帧应用一次亮度，之后仍逐刻更新大小与透明度。
+        if (age > 0 && settings.value(FLAME_GRADIENT) == 0) return;
         Vec3 color = RVP_WreckCookoffDynamics.flameColor(axial, progress, this.originalColor, this.settings);
         this.rCol = (float) color.x;
         this.gCol = (float) color.y;
@@ -247,9 +276,8 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
 
     /** 在车顶轴向范围内移动；循环和末端消散均由粒子自行处理。 */
     private void moveWithinTravelBoundary() {
-        Vec3 current = new Vec3(this.x, this.y, this.z);
-        Vec3 next = current.add(this.xd, this.yd, this.zd);
-        double nextDistance = next.subtract(this.travelOrigin).dot(this.travelAxis);
+        // 直接将下一位置投影到喷口轴。
+        double nextDistance = projectedDistance(x + xd, y + yd, z + zd);
         if (nextDistance >= 0.0D && nextDistance <= this.maxTravelDistance) {
             this.move(this.xd, this.yd, this.zd);
             return;
@@ -261,15 +289,26 @@ public final class RVP_WreckFlameParticle extends SingleQuadParticle {
             return;
         }
 
-        Vec3 relative = next.subtract(this.travelOrigin);
-        Vec3 perpendicular = relative.subtract(this.travelAxis.scale(nextDistance));
-        Vec3 capped = this.travelOrigin.add(perpendicular)
-                .add(this.travelAxis.scale(wrapTravelDistance(nextDistance, this.maxTravelDistance)));
-        this.setPos(capped.x, capped.y, capped.z);
+        // 只修正轴向距离，保留原有径向偏移。
+        double offset = wrapTravelDistance(nextDistance, maxTravelDistance) - nextDistance;
+        setPos(x + xd + travelAxis.x * offset, y + yd + travelAxis.y * offset, z + zd + travelAxis.z * offset);
         // 循环是同一粒子的重新铺设，不应把上一帧位置插值成贯穿整根火柱的逆向移动。
         this.xo = this.x;
         this.yo = this.y;
         this.zo = this.z;
+    }
+
+    @Override
+    public void render(VertexConsumer buffer, Camera camera, float partialTick) {
+        Vec3 eye = camera.getPosition();
+        // 与原版单面片相同的相机朝向和滚转，旋转与四角临时对象由渲染线程复用。
+        var orientation = RVP_ParticleQuad.LOCAL.get().rotation.set(camera.rotation());
+        if (roll != 0) orientation.rotateZ(Mth.lerp(partialTick, oRoll, roll));
+        RVP_ParticleQuad.billboard(buffer, orientation,
+                (float) (Mth.lerp(partialTick, xo, x) - eye.x),
+                (float) (Mth.lerp(partialTick, yo, y) - eye.y),
+                (float) (Mth.lerp(partialTick, zo, z) - eye.z),
+                getQuadSize(partialTick), rCol, gCol, bCol, alpha, getLightColor(partialTick));
     }
 
     @Override

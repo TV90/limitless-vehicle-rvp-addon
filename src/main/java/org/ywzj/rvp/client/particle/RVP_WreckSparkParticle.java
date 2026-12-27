@@ -183,7 +183,16 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
     /** 殉燃独立入口；所有新粒子共享本刻参数快照，普通命中火星仍走原spawn。 */
     public static void spawnCookoff(ParticleEngine engine, ClientLevel level, Vec3 origin, Vec3 axis,
                                      double pressure, Snapshot settings) {
-        if (engine == null || level == null || origin == null || axis == null || settings == null) return;
+        // 保留现有粒子调用签名，控制器还需要知道实际生成数。
+        trySpawnCookoff(engine, level, origin, axis, pressure, settings);
+    }
+
+    /** 返回是否确实进入粒子队列，用于殉爆调试统计。 */
+    public static boolean trySpawnCookoff(ParticleEngine engine, ClientLevel level, Vec3 origin, Vec3 axis,
+                                          double pressure, Snapshot settings) {
+        if (engine == null || level == null || origin == null || axis == null || settings == null) return false;
+        // 多个残骸同时喷射时，在随机寿命和弹道分配前限制新增火星。
+        if (!RVP_ClientParticleBudget.cookoff(level, origin)) return false;
         // 调用统一类别和寿命采样，默认权重保持全中等火星。
         SparkKind kind = RVP_WreckCookoffDynamics.sparkKind(level.random.nextDouble(), settings);
         int lifetime = RVP_WreckCookoffDynamics.sparkLifetime(level.random.nextDouble(), kind, settings);
@@ -194,6 +203,7 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         // 调用带快照的构造入口，出生后调参不会反向改变正在飞行的颗粒。
         engine.add(new RVP_WreckSparkParticle(level, origin.x, origin.y, origin.z,
                 axis.x * speed, axis.y * speed, axis.z * speed, size, lifetime, settings, kind));
+        return true;
     }
 
     @Override
@@ -223,7 +233,8 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         double impactYd = this.yd;
         // 调用基类碰撞位移：它按运动扫掠求交并只推进到接触点，遇方块/水会清零对应轴速度
         this.move(this.xd, this.yd, this.zd);
-        this.applyGroundContact(impactYd);
+        // 仅触地时求反弹。空中保留 move 的碰撞结果，省去每刻构造无变化的接触记录。
+        if (this.onGround) this.applyGroundContact(impactYd);
         this.updateFade();
     }
 
@@ -287,11 +298,14 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         float progress = this.age / (float) this.lifetime;
         if (this.cookoffSettings != null) {
             // 调用连续冷却配色和寿命曲线，拖影不改变碰撞尺寸或运动轨迹。
-            Vec3 color = RVP_WreckCookoffDynamics.sparkColor(progress, this.cookoffSettings);
+            // 默认关闭冷却，颜色由出生快照决定。仅启用冷却时逐刻计算变化。
+            if (this.age == 0 || this.cookoffSettings.value(SPARK_COOLING) != 0) {
+                Vec3 color = RVP_WreckCookoffDynamics.sparkColor(progress, this.cookoffSettings);
+                this.rCol = (float) color.x;
+                this.gCol = (float) color.y;
+                this.bCol = (float) color.z;
+            }
             float fade = (float) RVP_WreckCookoffDynamics.fade(progress, this.cookoffSettings.value(SPARK_FADE_START));
-            this.rCol = (float) color.x;
-            this.gCol = (float) color.y;
-            this.bCol = (float) color.z;
             this.alpha = this.startAlpha * fade;
             this.quadSize = this.startQuadSize * (0.5f + 0.5f * fade);
             return;
@@ -306,12 +320,22 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         this.alpha = this.startAlpha * (1.0f - fade);
     }
 
+    private void renderRound(VertexConsumer buffer, Camera camera, float partialTick) {
+        Vec3 eye = camera.getPosition();
+        // 圆形火花复用顶点临时空间，保留原有帧间插值、颜色和亮度。
+        RVP_ParticleQuad.billboard(buffer, camera.rotation(),
+                (float) (Mth.lerp(partialTick, xo, x) - eye.x),
+                (float) (Mth.lerp(partialTick, yo, y) - eye.y),
+                (float) (Mth.lerp(partialTick, zo, z) - eye.z),
+                getQuadSize(partialTick), rCol, gCol, bCol, alpha, getLightColor(partialTick));
+    }
+
     /** 用现有光斑沿画面内速度短暂拉伸；默认关闭，命中装甲火花始终用原面片。 */
     @Override
     public void render(VertexConsumer buffer, Camera camera, float partialTick) {
         if (this.cookoffSettings == null || this.cookoffSettings.value(SPARK_TRAIL_TIME) == 0) {
-            // 调用原版面向相机渲染，不影响旧入口。
-            super.render(buffer, camera, partialTick);
+            // 普通命中和未开启拖尾的殉爆火花沿用圆形面片。
+            renderRound(buffer, camera, partialTick);
             return;
         }
         // 调用投影计算，朝相机飞行的速度不形成错误横向拖影。
@@ -319,7 +343,8 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
                 new Vec3(this.xd, this.yd, this.zd), camera.rotation(), this.cookoffSettings);
         double length = trail.length();
         if (length < 1.0E-8) {
-            super.render(buffer, camera, partialTick);
+            // 投影过短时退回圆形面片。
+            renderRound(buffer, camera, partialTick);
             return;
         }
         float dx = (float) (trail.x / length), dy = (float) (trail.y / length);

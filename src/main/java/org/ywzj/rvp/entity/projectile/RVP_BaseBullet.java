@@ -104,6 +104,7 @@ import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionVisualService;
 import org.ywzj.rvp.weapon.visual.RVP_NuclearExplosionVisualService;
 import org.ywzj.rvp.weapon.visual.RVP_AutomaticShockwaveService;
 import org.ywzj.rvp.weapon.visual.RVP_RocketFlameRuntimeTuning;
+import org.ywzj.rvp.weapon.visual.RVP_TrailSampling;
 import org.ywzj.rvp.weapon.visual.RVP_VisualEffects;
 import org.ywzj.rvp.weapon.visual.api.RVP_DetonationVisualContext;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
@@ -6425,7 +6426,6 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             return;
         }
 
-        boolean heavy = isHeavyProjectile();
         Vec3 pos = this.position().add(this.getLookAngle().scale(-3));
         if (!trailMotorBurningO || trailParticleTickO != getFlightTickCount() - 1) {
             particlePosO = pos;
@@ -6434,20 +6434,30 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
         Vec3 step = pos.subtract(particlePosO);
         double dist = step.length();
-        int segments = Math.max(0, (int) (dist / 0.5D));
-        Vec3 dir = dist > 1.0E-6D ? step.normalize() : Vec3.ZERO;
         String configured = config != null ? effects.getTrajectoryParticle() : "";
         ParticleOptions primary = resolveParticle(configured, ParticleTypes.CAMPFIRE_SIGNAL_SMOKE);
         if (primary != null) {
-            double spacing = segments <= 0 ? 0.0D : dist / segments;
-            for (int i = 0; i <= segments; i++) {
-                Vec3 particlePos = segments <= 0 ? pos : particlePosO.add(dir.scale(i * spacing));
-                level().addParticle(primary, true,
-                        particlePos.x, particlePos.y, particlePos.z,
-                        0.0D, 0.0D, 0.0D);
+            // 先按原间距申请，再沿整段均匀布点。
+            int requested = 1 + (int) Math.min(Integer.MAX_VALUE - 1D, dist / 0.5D);
+            int count = RVP_ClientActionsAccess.trailSamples(getId(), pos, primary, false, requested);
+            // 只为已知原版烟、火补偿面积，第三方粒子保留自己的缩放逻辑和添加入口。
+            boolean smoke = primary == ParticleTypes.CAMPFIRE_SIGNAL_SMOKE || primary == ParticleTypes.CAMPFIRE_COSY_SMOKE;
+            float size = primary == ParticleTypes.FLAME || smoke
+                    ? RVP_TrailSampling.size(count, requested, smoke ? 1.36f : 1.46f) : 1;
+            for (int i = 0; i < count; i++) {
+                // 减量时不同弹药错开采样，避免同刻多条轨迹对齐成断续的烟团。
+                double u = RVP_TrailSampling.fraction(getId(), i, count, requested);
+                double px = particlePosO.x + step.x * u, py = particlePosO.y + step.y * u, pz = particlePosO.z + step.z * u;
+                if (size > 1) {
+                    // 沿用现有客户端桥的原版粒子创建与缩放，仍使用原版材质和寿命。
+                    RVP_ClientActionsAccess.addScaledParticle(primary, px, py, pz, size);
+                } else {
+                    level().addParticle(primary, true, px, py, pz, 0.0D, 0.0D, 0.0D);
+                }
             }
         }
-        if (isMotorPropulsion() && getFlightTickCount() % 2 == 0) {
+        // 复用上方弹药配置判断动力类型，保留弹头附近原有隔刻的火焰和烟。
+        if (config != null && config.usesPropulsion() && getFlightTickCount() % 2 == 0) {
             level().addParticle(ParticleTypes.FLAME, true,
                     getX(), getY(), getZ(),
                     -getDeltaMovement().x * 0.02, -getDeltaMovement().y * 0.02, -getDeltaMovement().z * 0.02);
@@ -6481,8 +6491,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (primary == null) {
             return;
         }
-        for (int i = 0; i < 2; i++) {
-            Vec3 visualPos = position().add(rvp$getSightDisguiseVisualOffset(0.0f));
+        // 同一弹同一刻只算一次瞄准修正，客户端按当前齐射负载决定补渲点数。
+        Vec3 visualPos = position().add(rvp$getSightDisguiseVisualOffset(0.0f));
+        int count = RVP_ClientActionsAccess.trailSamples(getId(), visualPos, primary, false, 2);
+        for (int i = 0; i < count; i++) {
             level().addParticle(primary, true,
                     visualPos.x, visualPos.y, visualPos.z,
                     level().random.nextGaussian() * 0.1D,
@@ -6558,6 +6570,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     private void spawnVanillaTrailBurst(ParticleOptions particle, Vec3 pos, int count, double spread, double speed) {
         Level clientLevel = level();
         RandomSource random = clientLevel.random;
+        // 在六次高斯采样之前分配原版导弹烟火的名额。
+        count = RVP_ClientActionsAccess.trailSamples(getId(), pos, particle, false, count);
         for (int i = 0; i < count; i++) {
             clientLevel.addParticle(particle, false,
                     pos.x + random.nextGaussian() * spread,
@@ -6625,10 +6639,12 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             float densityScale = rocketFlameStyle
                     ? RVP_RocketFlameRuntimeTuning.resolveDensityScale(configuredDensityScale)
                     : configuredDensityScale;
-            int segments = densityScale <= 0f ? -1 : Math.max(0, Math.round(baseSegments * densityScale));
+            // 自定义尾焰独立于原版烟火。即使没有名额，仍在下方推进采样起点，避免恢复时追补一整段。
+            int requested = densityScale <= 0f ? 0
+                    : 1 + Math.min(Integer.MAX_VALUE - 1, Math.max(0, Math.round(baseSegments * densityScale)));
+            int segments = RVP_ClientActionsAccess.trailSamples(getId(), pos, primary,
+                    rocketFlameStyle || rvpSmokeStyle || keroseneBlackStyle, requested) - 1;
             if (segments >= 0) {
-                Vec3 dir = dist > 1.0E-6D ? step.normalize() : Vec3.ZERO;
-                double spacing = segments <= 0 ? 0.0D : dist / segments;
                 // 目的：尾迹观感可配（effects_data.missile_native_trail_particle_style + _particle_scale）。
                 // vanilla：经客户端桥缩放原版粒子渲染尺寸；rvp_smoke：直接构造 MCHR 风格翻滚烟团；
                 // rvp_rocket_flame：HBM 风格火箭尾焰·固体发动机凝结云款（先火后烟膨胀柱，初速沿弹轴
@@ -6656,25 +6672,29 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                 // 在一级燃烧窗口（motorBurnEndTick = 点火延迟 + 一级燃烧时长，随生成数据包同步）
                 // 内随飞行进度线性回落到 1.0，发射时全额加粗、一级燃尽恢复常规粗细，平滑无突变
                 particleScale *= resolveLaunchBoostFactor(effects);
+                // 多层尾焰只做小幅宽度补偿，维持原本随寿命增长的半宽曲线。
+                if (rocketFlameStyle) particleScale *= RVP_TrailSampling.size(segments + 1, requested, 1.13f);
                 // HBM 风格粒子沿同一弹尾方向喷出，粒子自身随阻尼 0.91/tick 后抛。
                 for (int i = 0; i <= segments; i++) {
-                    Vec3 particlePos = segments <= 0 ? pos : posO.add(dir.scale(i * spacing));
+                    // 插值只用标量，避免按层发射时每个采样都创建方向和位置向量。
+                    double u = RVP_TrailSampling.fraction(getId(), i, segments + 1, requested);
+                    double px = posO.x + step.x * u, py = posO.y + step.y * u, pz = posO.z + step.z * u;
                     if (rocketFlameStyle) {
                         RVP_ClientActionsAccess.addRocketFlameTrailParticle(
-                                particlePos.x, particlePos.y, particlePos.z,
+                                px, py, pz,
                                 exhaust.x, exhaust.y, exhaust.z, particleScale, holdTicks,
                                 trailHoldMinTicks, trailFadeTicks, trailFadeRandomTicks,
                                 trailAlphaHoldRatio);
                     } else if (keroseneBlackStyle) {
                         RVP_ClientActionsAccess.addKeroseneBlackSmokeTrailParticle(
-                                particlePos.x, particlePos.y, particlePos.z,
+                                px, py, pz,
                                 exhaust.x, exhaust.y, exhaust.z, particleScale);
                     } else if (rvpSmokeStyle) {
                         RVP_ClientActionsAccess.addTrailSmokeParticle(
-                                particlePos.x, particlePos.y, particlePos.z, particleScale);
+                                px, py, pz, particleScale);
                     } else {
                         RVP_ClientActionsAccess.addScaledParticle(primary,
-                                particlePos.x, particlePos.y, particlePos.z, particleScale);
+                                px, py, pz, particleScale);
                     }
                 }
             }

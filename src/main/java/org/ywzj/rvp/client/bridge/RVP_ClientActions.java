@@ -265,6 +265,13 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     }
 
     @Override
+    public int trailSamples(int source, net.minecraft.world.phys.Vec3 pos,
+                             net.minecraft.core.particles.ParticleOptions type, boolean custom, int count) {
+        // 调用客户端粒子预算，在生成路径插值点之前限制单段和齐射开销。
+        return org.ywzj.rvp.client.particle.RVP_ClientParticleBudget.trail(source, pos, type, custom, count);
+    }
+
+    @Override
     public void tickParticleProjectile(RVP_BaseBullet projectile) {
         // 调用本项目粒子弹体发射器：按 Tick 生成主体及历史路径采样点。
         RVP_ParticleProjectileEmitter.tick(projectile);
@@ -385,6 +392,8 @@ public final class RVP_ClientActions implements RVP_IClientActions {
         if (level == null) {
             return;
         }
+        // 发射烟浪走独立限额，保留原有点火判定与地面高度。
+        if (!org.ywzj.rvp.client.particle.RVP_ClientParticleBudget.wash(level, x, y, z)) return;
         Minecraft.getInstance().particleEngine.add(
                 org.ywzj.rvp.client.particle.RVP_RocketFlameParticle.ofLaunchWash(
                         level, x, y, z, sizeScale));

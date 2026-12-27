@@ -5,7 +5,10 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.Camera;
+import net.minecraft.util.Mth;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.ParticleEngine;
 import net.minecraft.client.particle.ParticleRenderType;
@@ -80,7 +83,20 @@ public final class RVP_ImpactSparkParticle extends SingleQuadParticle {
         if (engine == null || level == null || options == null) {
             return;
         }
+        // 在构造散射锥和分配粒子之前判断本地命中特效的预算。
+        if (!RVP_ClientParticleBudget.impact(level, x, y, z)) return;
         engine.add(create(level, x, y, z, options));
+    }
+
+    @Override
+    public void render(VertexConsumer buffer, Camera camera, float partialTick) {
+        Vec3 eye = camera.getPosition();
+        // 圆形火花复用顶点临时空间，保留原有帧间插值、颜色和亮度。
+        RVP_ParticleQuad.billboard(buffer, camera.rotation(),
+                (float) (Mth.lerp(partialTick, xo, x) - eye.x),
+                (float) (Mth.lerp(partialTick, yo, y) - eye.y),
+                (float) (Mth.lerp(partialTick, zo, z) - eye.z),
+                getQuadSize(partialTick), rCol, gCol, bCol, alpha, getLightColor(partialTick));
     }
 
     @Override
@@ -171,7 +187,8 @@ public final class RVP_ImpactSparkParticle extends SingleQuadParticle {
                                                                     ClientLevel level,
                                                                     double x, double y, double z,
                                                                     double xd, double yd, double zd) {
-            return create(level, x, y, z, options);
+            // 原版粒子包也能进入此工厂，与本地直发路径共用名额，每粒只申请一次。
+            return RVP_ClientParticleBudget.impact(level, x, y, z) ? create(level, x, y, z, options) : null;
         }
     }
 

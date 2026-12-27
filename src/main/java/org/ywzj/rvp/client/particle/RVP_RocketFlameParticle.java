@@ -135,9 +135,10 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
      * 由 {@code missile_native_trail_alpha_hold_ratio} 按寿命比例压低，与 {@link #holdEndTick} 分离
      * ——前者决定总寿命，后者只决定"浓多久"。默认两者相等（原始行为）。 */
     private int alphaHoldTick;
-    /** 层间抖动基值 [层][轴]：按 jitterInterval 间隔重掷，渲染跨间隔 smoothstep 插值——低频且连续。 */
-    private final float[][] jitterCur = new float[MAX_TRAIL_LAYERS][3];
-    private final float[][] jitterPrev = new float[MAX_TRAIL_LAYERS][3];
+    /** 每层连续存放 XYZ 三个抖动分量，地面烟浪无需分配尾焰数组。 */
+    private float[] jitterCur;
+    /** 上一组抖动值，重掷时直接交换两段缓冲。 */
+    private float[] jitterPrev;
     /** 上次重掷抖动基值时的粒子年龄（tick）：与渲染插值共同决定跨间隔进度。 */
     private int jitterRollAge;
     /** 当前抖动重掷间隔（tick）：随寿命从 2t（湍急）增大到 14t（趋于稳定）。 */
@@ -209,10 +210,10 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             }
             // 抖动基值出生即掷（间隔重掷后不再依赖首 tick 补掷，首帧即有体积感）；
             // jitterRollAge=0、interval=2t：年轻粒子重掷最频繁（湍急），随寿命间隔递增（趋于稳定）
-            for (int l = 0; l < MAX_TRAIL_LAYERS; l++) {
-                for (int a = 0; a < 3; a++) {
-                    this.jitterCur[l][a] = (float) this.random.nextGaussian();
-                }
+            this.jitterCur = new float[MAX_TRAIL_LAYERS * 3];
+            this.jitterPrev = new float[MAX_TRAIL_LAYERS * 3];
+            for (int i = 0; i < this.jitterCur.length; i++) {
+                this.jitterCur[i] = (float) this.random.nextGaussian();
             }
         } else {
             // HBM ParticleSmokePlume：寿命 80~100t 基准，随尺寸倍率（尾迹 scale × 发射段加粗）
@@ -360,11 +361,11 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             if (this.age - this.jitterRollAge >= this.jitterInterval) {
                 this.jitterRollAge = this.age;
                 this.jitterInterval = nextJitterInterval();
-                for (int l = 0; l < MAX_TRAIL_LAYERS; l++) {
-                    System.arraycopy(this.jitterCur[l], 0, this.jitterPrev[l], 0, 3);
-                    for (int a = 0; a < 3; a++) {
-                        this.jitterCur[l][a] = (float) this.random.nextGaussian();
-                    }
+                float[] next = this.jitterPrev;
+                this.jitterPrev = this.jitterCur;
+                this.jitterCur = next;
+                for (int i = 0; i < next.length; i++) {
+                    next[i] = (float) this.random.nextGaussian();
                 }
             }
         } else {
@@ -494,10 +495,12 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             turbulence *= 1.0f - jitterFade;
         }
         int light = this.getLightColor(partialTicks);
-        // 距离 LOD 单层档（>128 格）：TRAIL 退化为单层渲染（顶点数省 3 倍），尺寸补 1.25×
+        // 距离 LOD 单层档（>256 格）：TRAIL 退化为单层渲染（顶点数省 3 倍），尺寸补 1.25×
         // 维持远观质量——仿视觉工厂 RVP_ExplosionVisualManager 的距离分档（layerStep + lodSizeBoost）
         boolean lodSingleLayer = this.mode == Mode.TRAIL
                 && baseX * baseX + baseY * baseY + baseZ * baseZ > LOD_SINGLE_LAYER_DISTANCE_SQ;
+        // 单层档必须同时限制实际提交的面片数，防止全量透明度重复混合。
+        if (lodSingleLayer) layers = 1;
         float lodSizeBoost = lodSingleLayer ? 1.25f : 1.0f;
         // 目的：3 层抖动 quad 若每层都用全量 α（0.75），叠加等效不透明度 ≈ 1-(0.25)³ ≈ 98%，
         // 烟柱即实心墙——层间按 1/N 分摊 α，叠加后 ≈ 58%，半透明可透见载具（核爆云观感）；
@@ -508,64 +511,45 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
         float u1 = this.getU1();
         float v0 = this.getV0();
         float v1 = this.getV1();
+        // 同一帧的投影、局部滚转和抖动插值对各层相同，只在粒子级计算一次。
+        float rollT = 0, horizontal = 0, vertical = 0;
+        float yScale = 1;
+        if (this.mode == Mode.TRAIL) {
+            float linear = Mth.clamp((this.age - this.jitterRollAge + partialTicks) / this.jitterInterval, 0, 1);
+            float smooth = linear * linear * (3.0f - 2.0f * linear);
+            // 调用本项目调参入口，保留每帧可调的插值曲线和水平、垂直抖动。
+            rollT = Mth.lerp(RVP_RocketFlameRuntimeTuning.resolveJitterInterpolation(), linear, smooth);
+            horizontal = RVP_RocketFlameRuntimeTuning.resolveJitterHorizontalScale() * spread * turbulence;
+            vertical = RVP_RocketFlameRuntimeTuning.resolveJitterVerticalScale() * spread * turbulence;
+        } else {
+            yScale = Mth.lerp(ageRatio, 1.0F, WASH_FLATTEN_END);
+        }
+        // 复用局部四角，地面烟浪仍沿局部纵轴压扁，尾焰各层共用旋转后的单位面片。
+        Vector3f[] corners = RVP_ParticleQuad.LOCAL.get().reset(-1, 1);
+        float angle = (float) Math.toRadians(
+                RVP_RocketFlameRuntimeTuning.resolveRotationRandomDegrees()) * this.rotationRandomFactor;
+        for (Vector3f corner : corners) {
+            corner.y *= yScale;
+            if (angle != 0) corner.rotateZ(angle);
+            corner.rotate(rotation);
+        }
         for (int layer = 0; layer < layers; layer++) {
-            // 目的：每层独立掷半宽（层间尺寸差 + 位置抖动共同构成体积感）；曲线同 tick 期一致
-            float quadSize = (this.mode == Mode.TRAIL ? trailQuadSize(layer, ageRatio) : this.getQuadSize(partialTicks))
+            // 保留独立的层间半宽、抖动种子和随寿命增长的扩散。
+            float size = (this.mode == Mode.TRAIL ? trailQuadSize(layer, ageRatio) : getQuadSize(partialTicks))
                     * lodSizeBoost;
-            // 目的：层间位置抖动为 TRAIL 专属（体积感；XZ 小抖 + Y 大抖，幅度随寿命扩大）。
-            // WASH 严禁逐帧抖动——单层大 quad 每帧重掷高斯会呈现高频颤动（2026-09-15 实机反馈），
-            // 其位置只由径向初速 + 浮升驱动。
-            float jitterX = 0.0F;
-            float jitterY = 0.0F;
-            float jitterZ = 0.0F;
-            // 目的：WASH 随寿命压扁——初始脏灰烟 1:1 圆团，扩散发白期线性压到 0.45 高宽比
-            // （横铺的贴地扁白云；在 billboard 本地纵轴上缩放，朝向仍取相机旋转）
-            float yScale = 1.0F;
+            float cx = baseX, cy = baseY, cz = baseZ;
             if (this.mode == Mode.TRAIL) {
-                // 抖动取该层 prev/current 跨间隔插值：进度 = (age - 上次重掷age + partialTicks)/当前间隔
-                // （间隔随寿命 2t→14t 递增，见 nextJitterInterval），smoothstep 消除重掷瞬间折角；
-                // 层与层之间基值独立（体积感来源保留）
-                float linearRollT = Mth.clamp(
-                        (this.age - this.jitterRollAge + partialTicks) / (float) this.jitterInterval,
-                        0.0f, 1.0f);
-                float smoothRollT = linearRollT * linearRollT * (3.0f - 2.0f * linearRollT);
-                // 调用本项目运行时调参入口：在保持默认 smoothstep 的前提下，可切换线性插值观察抖动折角。
-                float interpolation = RVP_RocketFlameRuntimeTuning.resolveJitterInterpolation();
-                float rollT = Mth.lerp(interpolation, linearRollT, smoothRollT);
-                float[] prev = this.jitterPrev[layer];
-                float[] cur = this.jitterCur[layer];
-                // 调用本项目运行时调参入口：分别控制水平和垂直抖动幅度，便于调柱状/扁宽观感。
-                float horizontalJitterScale = RVP_RocketFlameRuntimeTuning.resolveJitterHorizontalScale();
-                float verticalJitterScale = RVP_RocketFlameRuntimeTuning.resolveJitterVerticalScale();
-                jitterX = Mth.lerp(rollT, prev[0], cur[0]) * horizontalJitterScale * spread * turbulence;
-                jitterY = Mth.lerp(rollT, prev[1], cur[1]) * verticalJitterScale * spread * turbulence;
-                jitterZ = Mth.lerp(rollT, prev[2], cur[2]) * horizontalJitterScale * spread * turbulence;
-            } else {
-                yScale = Mth.lerp(ageRatio, 1.0F, WASH_FLATTEN_END);
+                int j = 3 * layer;
+                cx += Mth.lerp(rollT, jitterPrev[j], jitterCur[j]) * horizontal;
+                cy += Mth.lerp(rollT, jitterPrev[j + 1], jitterCur[j + 1]) * vertical;
+                cz += Mth.lerp(rollT, jitterPrev[j + 2], jitterCur[j + 2]) * horizontal;
             }
-            Vector3f[] corners = RVP_ParticleQuad.LOCAL.get().reset(-1, 1);
-            // 调用本项目运行时调参入口：在保持 billboard 朝向的前提下，为每个粒子增加稳定随机旋转。
-            float randomRotationRadians = (float) Math.toRadians(
-                    RVP_RocketFlameRuntimeTuning.resolveRotationRandomDegrees()) * this.rotationRandomFactor;
-            // 目的：billboard 朝向取相机旋转，抖动和旋转只影响面片局部形态，不破坏面向
-            float cx = baseX + jitterX;
-            float cy = baseY + jitterY;
-            float cz = baseZ + jitterZ;
-            for (Vector3f corner : corners) {
-                corner.y *= yScale;
-                corner.rotateZ(randomRotationRadians);
-                corner.rotate(rotation);
-                corner.mul(quadSize);
-                corner.add(cx, cy, cz);
+            for (int i = 0; i < 4; i++) {
+                Vector3f c = corners[i];
+                buffer.vertex(cx + size * c.x, cy + size * c.y, cz + size * c.z)
+                        .uv(i < 2 ? u1 : u0, i == 0 || i == 3 ? v1 : v0)
+                        .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
             }
-            buffer.vertex(corners[0].x(), corners[0].y(), corners[0].z()).uv(u1, v1)
-                    .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
-            buffer.vertex(corners[1].x(), corners[1].y(), corners[1].z()).uv(u1, v0)
-                    .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
-            buffer.vertex(corners[2].x(), corners[2].y(), corners[2].z()).uv(u0, v0)
-                    .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
-            buffer.vertex(corners[3].x(), corners[3].y(), corners[3].z()).uv(u0, v1)
-                    .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
         }
     }
 

@@ -187,6 +187,12 @@ public final class RVP_ClientActionsAccess {
         INSTANCE.acceptWreckDestructionState(message);
     }
 
+    /** 只向客户端转发视觉采样预算，公共实体不加载客户端类。 */
+    public static int trailSamples(int source, net.minecraft.world.phys.Vec3 pos,
+                             net.minecraft.core.particles.ParticleOptions type, boolean custom, int count) {
+        return INSTANCE.trailSamples(source, pos, type, custom, count);
+    }
+
     public static void tickParticleProjectile(RVP_BaseBullet projectile) {
         INSTANCE.tickParticleProjectile(projectile);
     }
