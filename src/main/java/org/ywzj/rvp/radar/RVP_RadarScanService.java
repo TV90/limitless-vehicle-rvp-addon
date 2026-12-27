@@ -205,9 +205,10 @@ public final class RVP_RadarScanService {
         }
     }
 
-    /** 空座母车仅核验中继指示的单个目标，不扫描其他实体，也不覆盖本轮其他接触。 */
+    /** 仅核验中继指示的单个目标。已持锁的雷达缺失接触时当刻复核，首次搜索仍按原节奏。 */
     static void scanDesignatedTarget(RadarUnit radar, Entity target) {
-        if (radar.getVehicle().tickCount % SCAN_INTERVAL_TICK != 0) return;
+        if (radar.getVehicle().tickCount % SCAN_INTERVAL_TICK != 0
+                && !RVP_RadarRoleHelper.entityMatches(radar.getLockedEntity(), target.getId())) return;
         // 与完整补扫共用扇区、高度、弹体信号和遮挡条件。
         if (RVP_RadarScanHelper.hasRoomForContact(radar, target)
                 && scanContacts(radar, List.of(target)).contains(target)) radar.detect(target);

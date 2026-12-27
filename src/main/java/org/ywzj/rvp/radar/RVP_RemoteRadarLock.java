@@ -16,6 +16,8 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 /** 每名雷达车驾驶员只指示一个目标。关图不结束照射，实际硬锁保存在雷达和母车根站。 */
 public final class RVP_RemoteRadarLock {
+    /** 服务端只记录请求、首次确认与失败，不逐刻输出跟踪状态。 */
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     /** 与外置雷达快照共用的无目标编号。 */
     private static final int NONE = Integer.MIN_VALUE;
     /** 母车实际操作站，用于退出遥控时定向清理。 */
@@ -41,6 +43,9 @@ public final class RVP_RemoteRadarLock {
     }
 
     public boolean request(Context c, int entityId) {
+        // 关联驾驶员、双车及目标编号，便于按同一局的服务端日志追踪。
+        LOGGER.info("[RVP-UAV] 雷达指示 driver={} parent={} relay={} target={}",
+                c.relay().getDriver() == null ? NONE : c.relay().getDriver().getId(), c.parent().getId(), c.relay().getId(), entityId);
         // 单击指示后紧接快捷发射时沿用同一目标的同步和捕获进度，不重置照射或超时。
         if (root == c.root() && requested == entityId) {
             tick(c);
@@ -48,10 +53,11 @@ public final class RVP_RemoteRadarLock {
         }
         // 先验证目标身份与中继能力，未同步的接触只允许进入等待，不能凭编号写入硬锁。
         Entity target = resolve(c, entityId);
-        if (target == null) return reject("target_invalid");
+        if (target == null) return reject(c, entityId, "target_invalid");
         RadarUnit sensor = RVP_ExternalRadarLinkHelper.getPreferredRelayLockRadar(c.relay());
         if (sensor == null) sensor = RVP_ExternalRadarLinkHelper.getPreferredRelaySearchRadar(c.relay());
-        if (!operational(sensor)) return reject("radar_off");
+        String unavailable = radarFailure(sensor);
+        if (unavailable != null) return reject(c, entityId, unavailable);
         clear();
         root = c.root();
         relay = sensor;
@@ -74,29 +80,31 @@ public final class RVP_RemoteRadarLock {
         // 雷达关机、目标失效和母子换车均结束本次指示，恢复后需重新手选。
         Entity target = resolve(c, requested);
         if (root != c.root() || relay.getVehicle() != c.relay() || target == null) {
-            reject("target_invalid");
+            reject(c, requested, "target_invalid");
             return;
         }
         long now = c.parent().level().getGameTime();
+        // 主动干扰或其他操作已解除实际硬锁时，不能凭仍在探测表里的航迹逐刻重新落锁。
+        // 本体切弹只清武器站软锁，保持照射的雷达不受影响。
+        if (source != null && !stillHeld(target)) {
+            // 本体关机会同步清锁，日志优先记录实际原因。
+            String unavailable = radarFailure(source);
+            reject(c, requested, unavailable == null ? "lost" : unavailable);
+            return;
+        }
+        boolean acquiring = source == null;
         String reason = trackingFailure(relay, target);
-        // 仅在其他条件均满足时补扫缺失的首次接触，不让失效航迹或包络外目标进入探测表。
-        if (syncing() && "no_contact".equals(reason)) {
+        // 本体按现实时间清理接触。雷达仍持锁时允许当刻重新探测，不能凭旧锁跳过包络或遮挡。
+        if ((syncing() || source == relay) && "no_contact".equals(reason)) {
             RVP_RadarScanService.scanDesignatedTarget(relay, target);
             if (RVP_RadarRoleHelper.radarCurrentlyDetects(relay, target)) reason = null;
             else if (now < syncUntil) return;
         }
         if (reason != null) {
-            reject(reason);
+            reject(c, requested, reason);
             return;
         }
         syncUntil = 0;
-        // 主动干扰或其他操作已解除实际硬锁时，不能凭仍在探测表里的航迹逐刻重新落锁。
-        // 本体切弹只清武器站软锁，保持照射的雷达不受影响。
-        if (source != null && !stillHeld(target)) {
-            // 本体关机会同步清锁，日志优先记录实际原因。
-            reject(operational(source) ? "lost" : "radar_off");
-            return;
-        }
         // 让可转向的母车操作站跟踪目标，发射架俯仰仍由原展开状态机负责。
         root.aim(target.getBoundingBox().getCenter());
         if (RVP_RadarRoleHelper.canLock(relay)) {
@@ -106,8 +114,9 @@ public final class RVP_RemoteRadarLock {
         } else {
             // 搜索车只指示方位。母车仍按真实转速调炮，并只补扫正在指示的目标。
             RadarUnit radar = RVP_RadarRoleHelper.resolveLockRadarForTarget(root, target);
-            if (!operational(radar)) {
-                reject("radar_off");
+            String unavailable = radarFailure(radar);
+            if (unavailable != null) {
+                reject(c, requested, unavailable);
                 return;
             }
             if (!RVP_RadarRoleHelper.radarCurrentlyDetects(radar, target)) {
@@ -115,8 +124,8 @@ public final class RVP_RemoteRadarLock {
             }
             reason = trackingFailure(radar, target);
             if (reason != null) {
-                if (source != null) reject(reason);
-                else if (now >= deadline) reject("no_contact".equals(reason) ? "capture_timeout" : reason);
+                if (source != null) reject(c, requested, reason);
+                else if (now >= deadline) reject(c, requested, "no_contact".equals(reason) ? "capture_timeout" : reason);
                 return;
             }
             // 本体目标引用可能因虚实切换更换，更新实际承载照射的雷达。
@@ -124,6 +133,11 @@ public final class RVP_RemoteRadarLock {
             source = radar;
         }
         if (root.getLockedEntity() != target) root.setLockedEntity(target);
+        // 只在首次确认时输出实际照射源，区分搜索中继和全功能中继。
+        if (acquiring && source != null) {
+            LOGGER.info("[RVP-UAV] 雷达确认 parent={} relay={} source={} target={}",
+                    c.parent().getId(), c.relay().getId(), source.getVehicle().getId(), requested);
+        }
     }
 
     private boolean stillHeld(Entity target) {
@@ -167,15 +181,19 @@ public final class RVP_RemoteRadarLock {
         return relation == RVP_EnumIffRelation.HOSTILE || (!managed && relation == RVP_EnumIffRelation.UNKNOWN);
     }
 
-    private static boolean operational(RadarUnit radar) {
-        // 本体雷达启动与电源条件，损坏雷达由模块服务同步关机。
-        return radar != null && radar.isOn() && !radar.isDestroyed() && radar.getVehicle().hasPower();
+    /** 区分雷达开关、部件损坏和整车失电，便于对照服务端实车状态。 */
+    @Nullable
+    private static String radarFailure(@Nullable RadarUnit radar) {
+        if (radar == null || !radar.isOn()) return "radar_off";
+        if (radar.isDestroyed()) return "radar_destroyed";
+        return radar.getVehicle().hasPower() ? null : "no_power";
     }
 
     @Nullable
     private static String trackingFailure(RadarUnit radar, Entity target) {
         // 既要有真实接触，又要通过当前照射包络、扫描扇区和方块遮挡检查。
-        if (!operational(radar)) return "radar_off";
+        String unavailable = radarFailure(radar);
+        if (unavailable != null) return unavailable;
         if (RVP_RadarScanHelper.isVehicleOnly(radar)
                 && !(target instanceof org.ywzj.vehicle.entity.vehicle.AbstractVehicle)) return "target_invalid";
         if (!RVP_RadarScanHelper.isWithinIlluminationEnvelope(radar, target)) return "outside";
@@ -185,11 +203,10 @@ public final class RVP_RemoteRadarLock {
         return RVP_RadarRoleHelper.radarCurrentlyDetects(radar, target) ? null : "no_contact";
     }
 
-    private boolean reject(String reason) {
+    private boolean reject(Context c, int target, String reason) {
         // 失败后清空旧目标和照射，禁止残留航迹恢复后自行重锁。
-        if (org.ywzj.rvp.debug.RVP_DebugFlags.UAV.isEnabled()) {
-            com.mojang.logging.LogUtils.getLogger().info("[RVP-UAV] 雷达锁定结束 reason={}", reason);
-        }
+        LOGGER.info("[RVP-UAV] 雷达锁定结束 parent={} relay={} target={} reason={}",
+                c.parent().getId(), c.relay().getId(), target, reason);
         clear();
         return false;
     }
