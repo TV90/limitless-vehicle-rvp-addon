@@ -19,6 +19,7 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.all.RVP_Entities;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileManager;
 import org.ywzj.rvp.entity.projectile.RVP_BulletEntity;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.network.remotevisibility.RVP_RemoteAmmoVisualBroadcastService;
@@ -89,6 +90,69 @@ public class RVP_RemoteAmmoAuthorizationGameTests {
             }
         }
         helper.succeed();
+    }
+
+    /** 分别验证弹药与目标授权。队友能看到弹体也不应获得其制导信息。 */
+    @GameTest(template = "empty", batch = "rvp_remote_ammo")
+    public static void missileLinkRequiresTargetGrant(GameTestHelper h) {
+        try (var scene = new Scene(h); var iff = new RVP_TestIff()) {
+            var viewer = scene.player;
+            var friend = scene.observer("link_friend");
+            iff.assign(viewer, "A");
+            iff.assign(friend, "A");
+            var target = scene.missile(24);
+            iff.assign(target, "B");
+            // 通过实际快照入口检查导弹换靶、撤权及失锁，不能从车站推断。
+            var id = ResourceLocation.parse("ywzj_rvp:gametest_link");
+            var shot = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), scene.level, id);
+            var data = GsonUtil.GSON.fromJson("""
+                    {"life":100,"virtual_midcourse_data":{"enabled":true,"entry_min_distance_from_launch":0,
+                    "entry_min_target_distance":10,"restore_target_distance":5}}
+                    """, RVP_WeaponData.class);
+            data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+            data.setWeaponId(id);
+            shot.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, scene.vehicle, viewer,
+                    scene.origin.add(0, 5, 0), new RVP_MissileEntity.AimRot(0, 0), new Vec3(0, 1, 0));
+            scene.add(shot);
+            iff.assignShot(shot, viewer);
+            shot.setTargetEntity(target);
+            shot.markAutonomousSeekerCatch();
+            var hidden = tacticalEntry(viewer, shot);
+            h.assertTrue(hidden.targetId() == null && hidden.guidancePos() == null && !hidden.caught(),
+                    "自己的弹药泄漏未授权目标");
+            RVP_MarkedTargetManager.markEntity(viewer, target, scene.level.getGameTime() + 30, false);
+            var live = tacticalEntry(viewer, shot);
+            h.assertTrue(live.targetId() != null && live.targetId() == target.getId()
+                    && live.caught() && live.guidancePos() != null, "已授权目标未同步");
+            var other = tacticalEntry(friend, shot);
+            h.assertTrue(other.targetId() == null && other.guidancePos() == null && !other.caught(), "队友获得私人锁定");
+            iff.expire(target);
+            var revoked = tacticalEntry(viewer, shot);
+            h.assertTrue(revoked.targetId() == null && revoked.guidancePos() == null, "撤权后继续追踪");
+            // 改靶后进入真实的虚拟中段容器，旧目标和原版追踪实体均不可作为连线依据。
+            var next = scene.missile(42);
+            iff.assign(next, "B");
+            RVP_MarkedTargetManager.markEntity(viewer, next, scene.level.getGameTime() + 30, false);
+            shot.setTargetEntity(next);
+            shot.setGuidanceTargetPos(next.position());
+            h.assertTrue(RVP_VirtualMissileManager.tryVirtualize(shot), "未进入虚拟中段");
+            try {
+                var virtual = tacticalEntry(viewer, shot);
+                h.assertTrue(scene.level.getEntity(shot.getId()) == null && virtual != null
+                        && virtual.targetId() != null && virtual.targetId() == next.getId()
+                        && tacticalEntry(friend, shot) == null, "虚拟中段丢失目标或泄漏私人连线");
+                // 失锁只保留制导记忆，清除记忆后两项都为空。
+                shot.clearTarget();
+                var memory = tacticalEntry(viewer, shot);
+                h.assertTrue(memory.targetId() == null && !memory.caught()
+                        && next.position().equals(memory.guidancePos()), "失锁后仍绑定目标或丢失记忆");
+                shot.clearGuidanceMemory();
+                h.assertTrue(tacticalEntry(viewer, shot).guidancePos() == null, "记忆清空后仍有连线");
+            } finally {
+                RVP_VirtualMissileManager.removeTarget(shot);
+            }
+        }
+        h.succeed();
     }
 
     private static S2CRemoteAmmoSnapshot.Entry tacticalEntry(ServerPlayer viewer, Entity target) {

@@ -137,8 +137,9 @@ public final class RVP_FireSupportSpawnChunkLeaseManager {
     private static void processServerTick(MinecraftServer server) {
         ServerState state = STATES.get(server);
         if (state == null) return;
-        long now = server.overworld().getGameTime();
         state.leases.values().removeIf(lease -> {
+            // 申请和超时必须使用同一世界的游戏时间。动态战场可能比主世界晚启动数千刻。
+            long now = lease.level.getGameTime();
             if (now > lease.timeoutTick) lease.timedOut = true;
             return lease.timedOut && now > lease.timeoutTick + 20;
         });

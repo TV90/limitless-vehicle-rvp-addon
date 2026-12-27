@@ -1,6 +1,9 @@
 package org.ywzj.rvp.client.state;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
+import org.ywzj.vehicle.vehicle.part.RadarUnit;
+import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.network.C2SRemoteAirDefense;
@@ -77,14 +80,36 @@ public final class RVP_RemoteAirDefenseClient {
         return state.requested() != NONE ? state.requested() : state.locked();
     }
 
+    /** 只画服务端确认的同一目标，不能将新指示或旧锁画成当前硬锁。 */
+    public int confirmedId() {
+        return state.locked() == target() ? state.locked() : NONE;
+    }
+
+    /** 沿用服务端的中继选择顺序。搜索车显示母车确认的目标，不给搜索雷达写锁。 */
+    @Nullable public static RadarUnit displayRadar(WeaponUnit unit) {
+        if (unit == null || current() == null) return RVP_RadarRoleHelper.getLockedRadar(unit);
+        var radar = RVP_ExternalRadarLinkHelper.getPreferredRelayLockRadar(unit.getVehicle());
+        return radar != null ? radar : RVP_ExternalRadarLinkHelper.getPreferredRelaySearchRadar(unit.getVehicle());
+    }
+
+    /** 只读显示，避免本体 setLockedEntity 在客户端反向发包。 */
+    @Nullable public static Entity displayLock(@Nullable RadarUnit radar) {
+        if (radar == null) return null;
+        var remote = current();
+        if (remote == null) return radar.getLockedEntity();
+        // 沿用雷达探测表中的实际实体或远距克隆，绝不按指示编号创建航迹。
+        var hit = radar.getDetectedEntities().get(remote.confirmedId());
+        return hit == null ? null : hit.entity;
+    }
+
     public boolean canFire() {
-        return state.revision() == revision && state.locked() != NONE && state.locked() == target()
+        return state.revision() == revision && confirmedId() != NONE
                 && !state.pending() && state.ammo() > 0 && state.reload() <= 0;
     }
 
     public Component status() {
         String key = state.pending() ? "pending" : target() == NONE ? "idle"
-                : state.locked() == target() ? "locked" : "tracking";
+                : confirmedId() != NONE ? "locked" : "tracking";
         var text = Component.translatable("gui.ywzj_rvp.tactical_map.relay." + key);
         if (state.selected() >= 0 && state.selected() < state.weapons().size())
             text.append("  ").append(state.weapons().get(state.selected()));

@@ -11,6 +11,7 @@ import org.ywzj.rvp.network.S2CRemoteAmmoSnapshot;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 public final class RVP_ClientRemoteAmmoState {
 
@@ -83,6 +84,14 @@ public final class RVP_ClientRemoteAmmoState {
             return null;
         }
         return ENTRIES.get(entityId);
+    }
+
+    /** 每枚弹只读取本次快照绑定的图标。无可见图标时保留授权坐标，不追旧目标。 */
+    @Nullable
+    public static Vec3 linkTarget(S2CRemoteAmmoSnapshot.Entry entry, IntFunction<Vec3> markerPosition) {
+        if (entry.affiliation() != S2CRemoteAmmoSnapshot.Affiliation.OWN) return null;
+        Vec3 marker = entry.targetId() == null ? null : markerPosition.apply(entry.targetId());
+        return marker != null ? marker : entry.guidancePos();
     }
 
     public static void clientTick() {

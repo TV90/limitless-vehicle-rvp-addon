@@ -17,6 +17,18 @@ class RVP_RemoteAirDefenseClientTest {
     /** 无目标与虚拟目标的负数实体编号分开。 */
     private static final int NONE = Integer.MIN_VALUE;
 
+    @Test void displayOnlyConfirmedTargetIncludingVirtualMissiles() {
+        // 指示、确认、换目标和撤锁依次到达，显示不得把旧锁移到新图标。
+        var input = new RVP_RemoteAirDefenseClient(state(1, 0, -31, NONE, false, 1), sent::add);
+        assertEquals(NONE, input.confirmedId());
+        input.update(state(1, 0, -31, -31, false, 1));
+        assertEquals(-31, input.confirmedId());
+        input.update(state(1, 0, 7, -31, false, 2));
+        assertEquals(NONE, input.confirmedId());
+        input.update(state(1, 0, NONE, NONE, false, 2));
+        assertEquals(NONE, input.confirmedId());
+    }
+
     @Test void designationDoesNotAuthorizeLaunchOrReuseOldLock() {
         // 指示另一个目标后，即便收到旧硬锁状态也不能向旧目标发射。
         var input = new RVP_RemoteAirDefenseClient(state(2, 0, 9, 9, false, 4), sent::add);

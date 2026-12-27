@@ -1,6 +1,5 @@
 package org.ywzj.rvp.firesupport.server;
 
-import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -12,11 +11,6 @@ import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -27,18 +21,13 @@ import net.minecraftforge.network.NetworkDirection;
 import org.slf4j.Logger;
 import org.ywzj.rvp.firesupport.api.RVP_FireSupportDeliveryContext;
 import org.ywzj.rvp.firesupport.api.RVP_FireSupportDeliveryResult;
-import org.ywzj.rvp.firesupport.api.RVP_FireSupportPattern;
 import org.ywzj.rvp.firesupport.config.RVP_FireSupportProfileManager;
-import org.ywzj.rvp.firesupport.data.RVP_FireSupportImpactPoint;
 import org.ywzj.rvp.firesupport.data.RVP_FireSupportRequest;
-import org.ywzj.rvp.firesupport.delivery.RVP_FireSupportDeliveryTypes;
 import org.ywzj.rvp.firesupport.schedule.RVP_FireSupportSchedulePlanner;
 import org.ywzj.rvp.network.firesupport.S2CFireSupportMissionUpdate;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.RVP_MOD;
-import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
-import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 服务端权威任务管理器：按游戏 Tick 公平推进呼叫、打击、失败重试与延迟停火。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -398,8 +387,7 @@ public final class RVP_FireSupportMissionManager {
         }
     }
 
-    /** 把冻结任务与本发弹序组合为 prepare/deliver 共用的完全一致上下文。 */
-    /** 组合单发上下文，并在空中任务中注入当前飞机和真实挂架位置。 */
+    /** 确定准备和投送共用的发射时刻，并为实际空投取得当前载机快照。 */
     private static RVP_FireSupportDeliveryContext createDeliveryContextForRound(
             MinecraftServer server, ServerLevel level, RVP_FireSupportMission mission,
             RVP_FireSupportSchedulePlanner.PlannedRound round) {
@@ -414,45 +402,11 @@ public final class RVP_FireSupportMissionManager {
         // 空投实时解算已经把载机速度纳入 initializedMotion，禁止 RVP 生成器再次叠加 sourceVehicle 速度。
         boolean inherit = !airMission && missionWeapon.weaponData().getWeaponKind() != RVP_EnumWeaponKind.BOMB
                 && snapshot != null;
-        return createDeliveryContext(server, level, mission, round,
+        // 将本轮的有效投送时刻和挂架状态交给公共工厂，避免重复计算调度时间。
+        return RVP_FireSupportDeliveryContextFactory.create(level, mission, round, effectiveTick,
                 snapshot == null ? null : snapshot.aircraft(),
                 snapshot == null ? null : snapshot.rackPosition(),
                 snapshot == null ? null : snapshot.motion(), inherit);
-    }
-
-    static RVP_FireSupportDeliveryContext createDeliveryContext(
-            MinecraftServer server, ServerLevel level, RVP_FireSupportMission mission,
-            RVP_FireSupportSchedulePlanner.PlannedRound round,
-            AbstractVehicle sourceVehicle, Vec3 sourcePosition, Vec3 sourceMotion,
-            boolean inheritVehicleVelocity) {
-        LivingEntity owner = resolveOwner(server, level, mission);
-        // 调用阶段 A 几何实现：按冻结 seed、全局轮次和规范化参数计算本发权威落点。
-        RVP_FireSupportImpactPoint impact = mission.patternPreset.pattern().resolve(new RVP_FireSupportPattern.Context(
-                mission.targetX, mission.targetZ, mission.headingDegrees, round.roundIndex(),
-                mission.plan.rounds().size(), mission.authoritativeSeed, mission.parameters,
-                mission.fireMode.dispersionMultiplier()));
-        RVP_FireSupportMissionWeapon missionWeapon = mission.weapons.get(round.munitionWeaponIndex());
-        long plannedTick = Math.addExact(mission.callDeadlineTick, round.strikeOffsetTicks());
-        long effectiveTick = RVP_FireSupportAirstrikeController.isAirMission(mission)
-                ? Math.max(plannedTick, level.getGameTime())
-                : RVP_FireSupportAirstrikeController.nextReleaseTick(server, mission, round.roundIndex(), plannedTick);
-        Vec3 designatedTarget = null;
-        // 调用本体武器制导能力解析，并读取插件投送类型：只有空/地射 GPS 弹需要每发地表目标。
-        boolean gpsDelivery = missionWeapon.weaponData().usesGuidanceType(RVP_EnumGuidanceType.GPS)
-                && (RVP_FireSupportDeliveryTypes.AIR_LAUNCHED_PROJECTILE.equals(missionWeapon.delivery().typeId())
-                || RVP_FireSupportDeliveryTypes.GROUND_LAUNCHED_PROJECTILE.equals(missionWeapon.delivery().typeId()));
-        if (gpsDelivery) {
-            int x = Mth.floor(impact.x());
-            int z = Mth.floor(impact.z());
-            int groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-            // 每发 GPS 目标固定为该发 pattern 落点的地表坐标；不读取玩家 GPS 队列，也不依赖真实载具存在。
-            designatedTarget = new Vec3(impact.x(), groundY, impact.z());
-        }
-        return new RVP_FireSupportDeliveryContext(level, owner, missionWeapon.weaponData(), impact,
-                mission.targetX, mission.targetZ, mission.headingDegrees, mission.inboundHeadingDegrees,
-                mission.missionId, round.roundIndex(), mission.authoritativeSeed, effectiveTick,
-                mission.profile.limits().maxLoadedChunksPerMission(), sourceVehicle, sourcePosition, sourceMotion,
-                designatedTarget, inheritVehicleVelocity);
     }
 
     /** @return 是否已把不可恢复的准备错误转换为任务终态。 */
@@ -507,14 +461,6 @@ public final class RVP_FireSupportMissionManager {
                 "(" + mission.targetX + "," + mission.targetZ + ")", result.spawnPosition(),
                 Math.addExact(mission.callDeadlineTick, round.strikeOffsetTicks()),
                 result.diagnostic() == null ? "未提供详细诊断" : result.diagnostic());
-    }
-
-    private static LivingEntity resolveOwner(MinecraftServer server, ServerLevel level,
-                                              RVP_FireSupportMission mission) {
-        ServerPlayer online = server.getPlayerList().getPlayer(mission.ownerId);
-        if (online != null && online.level() == level && online.isAlive()) return online;
-        // 调用 Forge 假玩家工厂仅重建离线伤害归属实体；不伪造载具或武器站，也不缓存可变 Player。
-        return FakePlayerFactory.get(level, new GameProfile(mission.ownerId, mission.ownerName));
     }
 
     private static void finish(MinecraftServer server, RVP_FireSupportMission mission,

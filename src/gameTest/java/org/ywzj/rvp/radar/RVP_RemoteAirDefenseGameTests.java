@@ -10,6 +10,7 @@ import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.config.RVP_DeployableUavCatalog;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
@@ -85,7 +86,8 @@ public class RVP_RemoteAirDefenseGameTests {
             control.toggle(true);
             h.assertTrue(lock.request(c, target.getId()) && lock.syncing()
                     && lock.confirmed(c) == null && lock.locked() == Integer.MIN_VALUE, id + " 未探测已落锁");
-            sensor.detect(target);
+            // 不注入接触，交给下一次实际单目标补扫。
+            scene.relay.tickCount++;
             lock.tick(c);
             h.assertTrue(!lock.syncing() && lock.requested() == target.getId(), id + " 航迹到达后仍需再次点击");
             if (searchOnly) {
@@ -99,6 +101,12 @@ public class RVP_RemoteAirDefenseGameTests {
                     && control.getLockedEntity() == target
                     && RVP_RadarRoleHelper.getConfirmedRFHardLockedEntity(c.root()) == target,
                     id + " 母车硬锁未同步");
+            // 模拟接触过期而硬锁仍在，非补扫刻必须经真实探测恢复，不能误判为干扰解锁。
+            control.getVehicle().tickCount++;
+            control.getDetectedEntities().remove(target.getId());
+            lock.tick(c);
+            h.assertTrue(lock.confirmed(c) == target && control.getDetectedEntities().containsKey(target.getId()),
+                    id + " 持锁期间单刻接触过期后未复核");
             // 切弹只清武器软锁，干扰解除实际雷达硬锁后则不得靠旧航迹重新落锁。
             c.root().setLockedEntity(null);
             lock.tick(c);
@@ -148,6 +156,37 @@ public class RVP_RemoteAirDefenseGameTests {
         verifyLaunch(h, "rvp_america:pac4m_tel");
         verifyLaunch(h, "rvp_sponsor:man8x8_irist_slm_tel");
         verifyLaunch(h, "rvp:bukm3");
+        h.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "rvp_remote_air_defense")
+    public static void radarMissileContact(GameTestHelper h) {
+        try (var scene = new Scene(h, "rvp_america:pac4m_tel")) {
+            // 独立世界的可探测弹体，无预填航迹；复用地图指示、服务端单目标扫描及回执。
+            var c = RVP_RemoteAirDefense.resolve(scene.pilot);
+            var map = new RVP_RemoteAirDefense(c);
+            var radar = radar(scene.relay);
+            radar.toggle(true);
+            scene.relay.tickCount = 4;
+            var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), h.getLevel());
+            missile.setPos(scene.relay.position().add(0, 32, 48));
+            h.assertTrue(h.getLevel().addFreshEntity(missile), "测试弹体入世失败");
+            try {
+                int id = missile.getId();
+                map.accept(scene.pilot, c, new C2SRemoteAirDefense(scene.relay.getId(), scene.parent.getId(),
+                        Action.LOCK, 0, id, 1));
+                var state = map.advance(scene.pilot, c);
+                h.assertTrue(state.locked() == id && radar.getLockedEntity() == missile
+                        && !state.pending(), "导弹指示没有建立子车硬锁或错误触发发射");
+                // 真实解除后不能继续显示旧锁，也不可按遗留编号重新建立照射。
+                radar.setLockedEntity(null);
+                var lost = map.advance(scene.pilot, c);
+                h.assertTrue(lost.locked() == Integer.MIN_VALUE && lost.requested() == Integer.MIN_VALUE,
+                        "导弹硬锁解除后回执仍有旧目标");
+            } finally {
+                missile.discard();
+            }
+        }
         h.succeed();
     }
 

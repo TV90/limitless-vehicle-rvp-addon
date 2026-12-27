@@ -68,7 +68,11 @@ class RVP_TacticalRevealIffPacketTest {
         var remote = new S2CRemoteAmmoSnapshot();
         remote.scope = scope;
         remote.entries = List.of(new S2CRemoteAmmoSnapshot.Entry(5, null, "test", RVP_EnumWeaponKind.MISSILE,
-                S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN, false, 0, 0, 0, 0, 0, null));
+                S2CRemoteAmmoSnapshot.Affiliation.UNKNOWN, false, 0, 0, 0, 0, 0, null, null, false),
+                new S2CRemoteAmmoSnapshot.Entry(6, null, "own", RVP_EnumWeaponKind.MISSILE,
+                        S2CRemoteAmmoSnapshot.Affiliation.OWN, false, 1, 2, 3, 4, 5, Vec3.ZERO, -31, true),
+                new S2CRemoteAmmoSnapshot.Entry(7, null, "memory", RVP_EnumWeaponKind.MISSILE,
+                        S2CRemoteAmmoSnapshot.Affiliation.OWN, false, 0, 2, 3, 4, 0, Vec3.ZERO, null, false));
         var proxy = new S2CHbmMissileSnapshot();
         proxy.scope = scope;
         proxy.entries = List.of(new S2CHbmMissileSnapshot.Entry(6, S2CHbmMissileSnapshot.Affiliation.UNKNOWN,
