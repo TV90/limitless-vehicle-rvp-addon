@@ -22,12 +22,38 @@ import org.ywzj.rvp.countermeasure.RVP_CountermeasureSmokeData;
 import org.ywzj.rvp.countermeasure.RVP_SmokeEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.GunnerProfileManager;
 import org.ywzj.rvp.firesupport.server.RVP_FireSupportTerminalIdentity;
+import org.ywzj.rvp.firesupport.server.RVP_FireSupportSpawnChunkLeaseManager;
 import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 
 /** 在真实服务端世界验证资源加载、实体生命周期和物品交互。每个用例使用独立的空场景。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ServerGameTests {
+    /** 在独立批次验证炮火租约从请求、跨刻发票到主动释放的生命周期。 */
+    @GameTest(template = "empty", batch = "rvp_support_lease")
+    public static void fireSupportLeaseLivesUntilRelease(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var mission = UUID.randomUUID();
+        var chunk = new net.minecraft.world.level.ChunkPos(helper.absolutePos(net.minecraft.core.BlockPos.ZERO));
+        // 按投送世界当前刻申请，等待服务端刷新临时票。
+        RVP_FireSupportSpawnChunkLeaseManager.request(level, mission, chunk, level.getGameTime(), 0, 1,
+                RVP_FireSupportSpawnChunkLeaseManager.LeasePurpose.TARGET);
+        helper.runAfterDelay(2, () -> {
+            try {
+                // 核对申请没有提前过期，且确实获得区块票。
+                var active = RVP_FireSupportSpawnChunkLeaseManager.statistics(level.getServer());
+                helper.assertTrue(active.issuedTicketCount() == 1 && active.timedOutCount() == 0, "炮火租约没有正常发票");
+            } finally {
+                // 结束测试投送，确保临时租约不残留。
+                RVP_FireSupportSpawnChunkLeaseManager.releaseMission(level.getServer(), mission);
+            }
+            // 验证任务及对应的租约已回收。
+            var closed = RVP_FireSupportSpawnChunkLeaseManager.statistics(level.getServer());
+            helper.assertTrue(closed.missionCount() == 0 && closed.activeLeaseCount() == 0, "炮火租约未释放");
+            helper.succeed();
+        });
+    }
+
     /** 用真实实体广播核对音效补发所依赖的配对记录，覆盖大高度差和停止跟踪。 */
     @GameTest(template = "empty", batch = "rvp_sound_tracking")
     public static void vehicleSoundTrackingMatchesBroadcast(GameTestHelper helper) {
