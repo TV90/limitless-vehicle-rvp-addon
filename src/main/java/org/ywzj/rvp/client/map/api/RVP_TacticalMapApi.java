@@ -2,7 +2,10 @@ package org.ywzj.rvp.client.map.api;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
 
 /** 客户端战术地图扩展。纹理由提供方持有，地图只在当前帧借用。 */
 public final class RVP_TacticalMapApi {
@@ -49,6 +52,33 @@ public final class RVP_TacticalMapApi {
         void drawContact(GuiGraphics graphics, double x, double z);
     }
 
+    /**
+     * 右键短按松开时的命中，实体菜单也保留鼠标位置，不追踪实体。
+     * @param screenX 地图设计横坐标
+     * @param screenY 地图设计纵坐标
+     * @param worldX 连续世界 X
+     * @param worldZ 连续世界 Z
+     * @param entity 是否由实体菜单打开
+     */
+    public record Hit(double screenX, double screenY, double worldX, double worldZ, boolean entity) {}
+
+    /**
+     * @param id 动作的稳定标识，在本菜单中唯一
+     * @param label 供玩家阅读的译文
+     * @param enabled 是否允许点击
+     */
+    public record Action(String id, Component label, boolean enabled) {}
+
+    /** 单次右键创建的菜单。取消时丢弃菜单实例，不执行动作。 */
+    public interface Menu {
+        /** 当前页的有序操作，空列表表示已失效。 */
+        List<Action> actions();
+        /** 按最近绘制的稳定标识执行，提供方复查权限与目标。返回 true 关闭，false 刷新。 */
+        boolean activate(String id);
+        /** 根页追加在原生项之后，子页独占列表。 */
+        boolean root();
+    }
+
     public interface Session {
         /** 每帧复查归属，失效后本次开屏不再重新绑定。 */
         boolean valid(ResourceLocation dimension);
@@ -60,6 +90,10 @@ public final class RVP_TacticalMapApi {
         default void drawSymbols(View view, GuiGraphics graphics, float partialTick) {}
         /** 原生单位绘制后同步补画，不得保存当帧查询或从绘制结果推断权限。 */
         default void drawUnits(Units units, GuiGraphics graphics) {}
+        /** 仅普通战术模式可提供菜单，返回空表示沿用原生菜单。 */
+        default @Nullable Menu actionsAt(Hit hit) { return null; }
+        /** 在地图 HUD 上方、菜单下方绘制本会话的操作反馈。 */
+        default void drawFeedback(View view, GuiGraphics graphics) {}
     }
 
     /**

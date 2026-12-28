@@ -35,6 +35,7 @@ import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi;
+import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi.Action;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapHost;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapTool;
 import org.ywzj.rvp.client.render.RVP_MapIconTexture;
@@ -295,6 +296,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private static final double RIGHT_CLICK_DRAG_THRESHOLD_PIXELS = 5.0;
     private boolean sidebarVisible;
     private SidebarMode sidebarMode = SidebarMode.NONE;
+    /** 单次右键创建的外部选择，关闭菜单时与画面快照一起丢弃。 */
+    @Nullable private RVP_TacticalMapApi.Menu extensionMenu;
+    /** 鼠标只命中这一帧真正绘制过的动作。 */
+    @Nullable private RVP_TacticalMenuFrame menuFrame;
+    /** 右键菜单的首个可见行。 */
+    private int menuScroll;
     private boolean mapContextMenuVisible;
     private int mapContextMenuX;
     private int mapContextMenuY;
@@ -416,6 +423,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         width = viewport.width();
         height = viewport.height();
         boolean firstOpen = xBox == null;
+        // 修改视口后，原先的鼠标行坐标已不再有效。
+        if (!firstOpen) closeTransientMenus();
         String[] draft = firstOpen ? null : new String[] { xBox.getValue(), yBox.getValue(), zBox.getValue() };
         if (firstOpen) {
             // 初始化跟随位置并按当前维度绑定底图。
@@ -815,12 +824,20 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         refreshSidebarWidgets();
     }
 
+    private void clearMenuPage() {
+        extensionMenu = null;
+        menuFrame = null;
+        menuScroll = 0;
+    }
+
     private void closeMapContextMenu() {
+        if (mapContextMenuVisible) clearMenuPage();
         mapContextMenuVisible = false;
         mapContextTarget = null;
     }
 
     private void closeEntityContextMenu() {
+        if (entityContextMenuVisible) clearMenuPage();
         entityContextMenuVisible = false;
         entityContextTarget = null;
     }
@@ -912,6 +929,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     @Override
     public void tick() {
         super.tick();
+        // 失去窗口焦点后旧确认不再有效。
+        if (extensionMenu != null && !Minecraft.getInstance().isWindowActive()) closeTransientMenus();
         // 更新母车状态并合并悬停选点。关系失效时结束此次地图，不转送给子机。
         if (remote != null && !remote.tick()
                 || airDefense != null && airDefense != RVP_RemoteAirDefenseClient.current()) {
@@ -971,6 +990,14 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
+        if (mapContextMenuVisible || entityContextMenuVisible) {
+            // 先撤销菜单，子页中不允许空格或回车转为开火。
+            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
+                closeTransientMenus();
+                return true;
+            }
+            if (extensionMenu != null) return true;
+        }
         if (mapMode == MapMode.TACTICAL && mapTool == null && !(getFocused() instanceof EditBox)
                 && RVP_Keys.MAP_QUICK_FIRE.isActiveAndMatches(InputConstants.getKey(key, scan))) {
             // 消费快捷键，避免空格同时触发上次获得焦点的工具栏按钮。
@@ -1006,8 +1033,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         mouseY = viewport.mapY(mouseY);
         // 弹层按绘制逆序命中，覆盖在雷达或工具栏前的选项应先接收点击。
         if (weaponDropdownOpen && isOverWeaponDropdown(mouseX, mouseY) && handleWeaponDropdownClick(mouseX, mouseY, button)) return true;
-        if (entityContextMenuVisible && handleEntityContextMenuClick(mouseX, mouseY, button)) return true;
-        if (mapContextMenuVisible && handleMapContextMenuClick(mouseX, mouseY, button)) return true;
+        if (mapContextMenuVisible || entityContextMenuVisible) {
+            // 菜单前景独占左键，重新右击可开始一次独立选点。
+            if (button == 0) return handleContextClick(mouseX, mouseY);
+            closeTransientMenus();
+            if (button != 1 || !isOverMap(mouseX, mouseY)) return true;
+        }
         if (mapTool != null && mapTool.mouseClicked(this, mouseX, mouseY, button)) {
             closeTransientMenus();
             followPlayer = false;
@@ -1057,18 +1088,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 玩家改绑鼠标时仍使用已选目标，不向光标下的其他航迹发射。
             quickFireSelected();
             return true;
-        }
-        if (entityContextMenuVisible) {
-            closeEntityContextMenu();
-            if (button != 1 || !isOverMap(mouseX, mouseY)) {
-                return super.mouseClicked(mouseX, mouseY, button);
-            }
-        }
-        if (mapContextMenuVisible) {
-            closeMapContextMenu();
-            if (button != 1 || !isOverMap(mouseX, mouseY)) {
-                return super.mouseClicked(mouseX, mouseY, button);
-            }
         }
         if (isOverMap(mouseX, mouseY)) {
             if (button == 0) {
@@ -1203,6 +1222,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             weaponScroll = weaponRows().clamp(weaponScroll - (int)Math.signum(delta), weaponCount());
             return true;
         }
+        if (menuFrame != null && mouseX >= menuFrame.x() && mouseX < menuFrame.x() + menuFrame.width()
+                && mouseY >= menuFrame.y() && mouseY < menuFrame.bottom()) {
+            // 列表到达边界时仍消费滚轮，不能缩放下方地图。
+            menuScroll = menuFrame.scroll(menuScroll, delta);
+            return true;
+        }
         if (mapTool != null && mapTool.mouseScrolled(this, mouseX, mouseY, delta)) return true;
         if (sidebarVisible && sidebarMode == SidebarMode.GPS && mouseX >= sideLeft && mouseX < sideRight &&
                 mouseY >= sidePanelTitleY() + sidePanelTitleHeight() && mouseY < xBox.getY() - font.lineHeight) {
@@ -1230,8 +1255,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             blocksPerPixel = Math.max(0.15, blocksPerPixel / 1.2);
         } else if (delta < 0) {
             // 仅普通地图按可用画布扩展缩放范围，保留专用火控的原限制。
-            double limit = background != null && mapMode == MapMode.TACTICAL && mapTool == null
-                    && remote == null && airDefense == null
+            double limit = background != null && ordinaryMap()
                     ? background.zoomLimit(mapRight - mapLeft, mapBottom - mapTop) : 32.0;
             blocksPerPixel = Math.min(limit, blocksPerPixel * 1.2);
         }
@@ -1298,6 +1322,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     @Override
     public void removed() {
+        // 页面替换或断开连接时只撤销选择，不触发提交。
+        closeTransientMenus();
         mapSession = null;
         background = null;
         // 关闭时丢弃采样内容并保留显存分配，下一次打开仍采样当前帧。
@@ -1392,22 +1418,22 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 调用本项目地图工具：在既有地图之上绘制落区、动态侧栏和权威任务状态。
             mapTool.renderOverlay(this, guiGraphics, mouseX, mouseY, partialTick);
         }
+        // 细轮廓与扫描线仍跨过工具栏连续绘制，但不允许穿过前景菜单。
+        renderRadarCoverage(guiGraphics, partialTick, true);
+        if (mapSession != null && ordinaryMap() && !entityContextMenuVisible && !mapContextMenuVisible) {
+            // 操作回执仅在菜单收起时显示，避免与下一次操作重叠。
+            mapSession.drawFeedback(this, guiGraphics);
+        }
         if (weaponDropdownOpen && weaponDropdownButton.visible) {
             renderWeaponDropdown(guiGraphics, mouseX, mouseY);
         }
-        if (mapMode != MapMode.ARTILLERY && entityContextMenuVisible && entityContextTarget != null) {
-            if (entityContextTarget.entity != null && entityContextTarget.entity.isRemoved()) {
-                closeEntityContextMenu();
-            } else {
-                renderEntityContextMenu(guiGraphics, mouseX, mouseY);
-            }
+        if (entityContextMenuVisible || mapContextMenuVisible) {
+            // 渲染时复查会话，防止旧目标继续显示确认按钮。
+            if (menuExpired()) closeTransientMenus();
+            else drawContextMenu(guiGraphics, mouseX, mouseY, entityContextMenuVisible);
+        } else {
+            renderControlTip(guiGraphics,mouseX,mouseY);
         }
-        if (mapMode != MapMode.ARTILLERY && mapContextMenuVisible && mapContextTarget != null) {
-            renderMapContextMenu(guiGraphics, mouseX, mouseY);
-        }
-        // 细轮廓和扫描线在控件之后按原分辨率画一次，跨过页签和底栏时仍然连续。
-        renderRadarCoverage(guiGraphics, partialTick, true);
-        renderControlTip(guiGraphics,mouseX,mouseY);
     }
 
     private void updateArtilleryHoverTarget(int mouseX, int mouseY) {
@@ -1641,7 +1667,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void renderMapTerrain(GuiGraphics graphics) {
         // 核对真实维度与会话，图片迟到时在原视口直接替换。
         ResourceLocation dimension = currentLevelDimension();
-        if (mapSession != null && (dimension == null || !mapSession.valid(dimension))) mapSession = null;
+        if (mapSession != null && (dimension == null || !mapSession.valid(dimension))) {
+            closeTransientMenus();
+            mapSession = null;
+        }
         background = mapSession == null ? null : mapSession.background();
         if (background == null) {
             // 未接入或加载中沿用原生区块缓存。
@@ -2336,7 +2365,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             RVP_MapChrome.glass(g,x,y,x+w,y+font.lineHeight+6);
             g.drawString(font,font.plainSubstrByWidth(hint,w-8),x+4,y+3,RVP_MapChrome.TEXT,true);
         }
-        MarkerHit hover = isOverMap(mouseX,mouseY) && !weaponDropdownOpen && !mapContextMenuVisible && !entityContextMenuVisible
+        // 选中的车辆详情会从半透明菜单下透出。仅收起标签，保留原生选中和火控状态。
+        if (mapContextMenuVisible || entityContextMenuVisible) return;
+        MarkerHit hover = isOverMap(mouseX,mouseY) && !weaponDropdownOpen
                 ? hitTestMarker(mouseX,mouseY) : null;
         MarkerHit detail=hover==null ? selectedMarkerHit : hover;
         renderRoleLabels(g,detail);
@@ -2548,6 +2579,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         mapContextMenuX = Mth.floor(mouseX);
         mapContextMenuY = Mth.floor(mouseY);
         mapContextTarget = target;
+        // 与地图焦点独立，提供方使用右键松开时的连续坐标。
+        openExtensionMenu(mouseX, mouseY, false);
     }
 
     private void openEntityContextMenu(double mouseX, double mouseY, MarkerHit markerHit) {
@@ -2556,122 +2589,146 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         entityContextMenuX = Mth.floor(mouseX);
         entityContextMenuY = Mth.floor(mouseY);
         entityContextTarget = markerHit;
+        // 实体只决定原生菜单，扩展不接收实体或目标引用。
+        openExtensionMenu(mouseX, mouseY, true);
     }
 
-    private boolean handleMapContextMenuClick(double mouseX, double mouseY, int button) {
-        if (!mapContextMenuVisible || mapContextTarget == null) {
-            return false;
-        }
-        if (button != 0) {
-            return false;
-        }
-        int menuX = contextMenuRenderX();
-        int menuY = contextMenuRenderY();
-        int menuWidth = contextMenuWidth();
-        int itemHeight = contextMenuItemHeight();
-        int headerHeight = contextMenuHeaderHeight();
-        int menuHeight = contextMenuHeight();
-        if (mouseX < menuX || mouseX > menuX + menuWidth || mouseY < menuY || mouseY > menuY + menuHeight) {
-            return false;
-        }
+    private boolean ordinaryMap() {
+        return mapMode == MapMode.TACTICAL && mapTool == null && remote == null && airDefense == null;
+    }
 
-        if (mouseY < menuY + headerHeight + 3) return true;
-        int itemIndex = (Mth.floor(mouseY) - (menuY + headerHeight + 3)) / itemHeight;
-        if (itemIndex < 0 || itemIndex >= contextMenuItemCount()) {
+    private void openExtensionMenu(double x, double y, boolean entity) {
+        // 按地图实际交互区过滤抽屉，冻结本次点击位置，不跟随子页鼠标或实体移动。
+        if (mapSession == null || !ordinaryMap() || !isOverMap(x, y) || !Minecraft.getInstance().isWindowActive()) return;
+        var dimension = currentLevelDimension();
+        if (dimension != null && mapSession.valid(dimension)) {
+            extensionMenu = mapSession.actionsAt(new RVP_TacticalMapApi.Hit(x, y, screenToWorldX(x), screenToWorldZ(y), entity));
+        }
+    }
+
+    private boolean menuExpired() {
+        if (entityContextTarget != null && entityContextTarget.entity != null && entityContextTarget.entity.isRemoved()) return true;
+        if (extensionMenu == null) return false;
+        // 点击可能早于下一帧，不能仅依靠绘制时的校验。
+        var dimension = currentLevelDimension();
+        return !Minecraft.getInstance().isWindowActive() || dimension == null || mapSession == null || !mapSession.valid(dimension);
+    }
+
+    private boolean handleContextClick(double mx, double my) {
+        // 未绘制的下一页不会接收前一页的连击。
+        var frame = menuFrame;
+        if (frame == null) return true;
+        if (menuExpired() || mx < frame.x() || mx >= frame.x() + frame.width()
+                || my < frame.y() || my >= frame.bottom()) {
+            closeTransientMenus();
             return true;
         }
-
-        if (itemIndex == 0) {
-            setGPSFields(mapContextTarget);
-            bindGPS();
-        } else if (itemIndex == 1) {
-            setGPSFields(mapContextTarget);
-            openSidebar(SidebarMode.GPS);
-        } else if (itemIndex == 2 && RVP_ClientGPSState.isActive()) {
-            clearGPS();
-        } else if (itemIndex == mapBaseItemCount()) {
-            // 地图取点与 Ctrl+F 共用个人点，保持 GPS 与盘旋圆心独立。
-            RVP_AircraftMark.INSTANCE.toggleAt(() -> mapContextTarget);
+        int index = frame.rowAt(mx, my);
+        if (index < 0) return true;
+        var action = frame.rows().get(index);
+        if (!action.enabled()) return true;
+        if (index < frame.nativeCount()) {
+            // 状态变化只会取消已失效的动作，不能把同一行换成另一条指令。
+            if (nativeActions(entityContextMenuVisible).stream().anyMatch(row -> row.id().equals(action.id())))
+                activateNative(action.id());
+            closeTransientMenus();
         } else {
-            // 设为盘旋圆心
-            RVP_Network.CHANNEL.sendToServer(new C2SSetLoiterCenter(
-                    mapContextTarget.x, mapContextTarget.y, mapContextTarget.z));
+            // 按最后可见的稳定标识交给提供方复查，不以新列表下标重新解释本次点击。
+            menuFrame = null;
+            if (extensionMenu.activate(action.id())) closeTransientMenus();
+            else if (extensionMenu.root() || frame.nativeCount() != 0) menuScroll = 0;
         }
-        closeMapContextMenu();
         return true;
     }
 
-    private void renderMapContextMenu(GuiGraphics g, int mx, int my) {
-        if (mapContextTarget != null) drawContextMenu(g, mx, my, false);
+    private static Action nativeAction(String name) {
+        return new Action(name, Component.translatable("gui.ywzj_rvp.tactical_map.menu_" + name), true);
     }
 
-    private boolean handleEntityContextMenuClick(double mouseX, double mouseY, int button) {
-        if (!entityContextMenuVisible || entityContextTarget == null) {
-            return false;
+    private List<Action> nativeActions(boolean entity) {
+        var rows = new ArrayList<Action>();
+        // 保持原生 GPS、导弹目标、盘旋、个人标记的顺序，动作不依赖显示序号。
+        if (entity) {
+            rows.add(nativeAction("center_target"));
+            rows.add(nativeAction("open_entity_gps_panel"));
+            rows.add(nativeAction("bind_entity_pos"));
+            if (entityContextTarget.targetPos != null) {
+                rows.add(nativeAction("open_missile_target_panel"));
+                rows.add(nativeAction("bind_missile_target"));
+            }
+        } else {
+            rows.add(nativeAction("bind_here"));
+            rows.add(nativeAction("open_gps_panel"));
+            if (RVP_ClientGPSState.isActive()) rows.add(nativeAction("clear_gps"));
+            var player = Minecraft.getInstance().player;
+            if (player != null && player.getVehicle() != null) rows.add(nativeAction("set_loiter_center"));
         }
-        if (button != 0) {
-            return false;
+        if (RVP_AircraftMark.INSTANCE.inAircraftView()) {
+            // 读取同维度的个人点，菜单与组合键共用开关。
+            var dim = currentLevelDimension();
+            if (dim != null) rows.add(nativeAction(RVP_AircraftMark.INSTANCE.position(dim) == null ? "mark_here" : "clear_mark"));
         }
-        int menuX = entityContextMenuRenderX();
-        int menuY = entityContextMenuRenderY();
-        int menuWidth = entityContextMenuWidth();
-        int menuHeight = entityContextMenuHeight();
-        int headerHeight = entityContextMenuHeaderHeight();
-        int itemHeight = entityContextMenuItemHeight();
-        if (mouseX < menuX || mouseX > menuX + menuWidth || mouseY < menuY || mouseY > menuY + menuHeight) {
-            return false;
-        }
-
-        if (mouseY < menuY + headerHeight + 3) return true;
-        int itemIndex = (Mth.floor(mouseY) - (menuY + headerHeight + 3)) / itemHeight;
-        if (itemIndex < 0 || itemIndex >= entityContextMenuItemCount()) {
-            return true;
-        }
-
-        Vec3 focusPos = entityContextTarget.focusPos;
-        Vec3 targetPos = entityContextTarget.targetPos;
-        if (itemIndex == 0) {
-            centerViewOn(focusPos);
-        } else if (itemIndex == 1) {
-            applyGPSTarget(focusPos, false, true);
-        } else if (itemIndex == 2) {
-            applyGPSTarget(focusPos, true, false);
-        } else if (itemIndex == entityBaseItemCount()) {
-            // 只记录图标当前坐标，不额外建立实体跟踪。
-            RVP_AircraftMark.INSTANCE.toggleAt(() -> focusPos);
-        } else if (itemIndex == 3 && targetPos != null) {
-            applyGPSTarget(targetPos, false, true);
-        } else if (itemIndex == 4 && targetPos != null) {
-            applyGPSTarget(targetPos, true, false);
-        }
-        closeEntityContextMenu();
-        return true;
+        return rows;
     }
 
-    private void renderEntityContextMenu(GuiGraphics g, int mx, int my) {
-        if (entityContextTarget != null) drawContextMenu(g, mx, my, true);
+    private void activateNative(String id) {
+        Vec3 focus = entityContextMenuVisible ? entityContextTarget.focusPos : mapContextTarget;
+        // 原生指令继续使用实体焦点、导弹目标或地图地表坐标，互不替代。
+        switch (id) {
+            case "bind_here" -> { setGPSFields(focus); bindGPS(); }
+            case "open_gps_panel" -> { setGPSFields(focus); openSidebar(SidebarMode.GPS); }
+            case "clear_gps" -> clearGPS();
+            case "set_loiter_center" -> RVP_Network.CHANNEL.sendToServer(new C2SSetLoiterCenter(focus.x, focus.y, focus.z));
+            case "center_target" -> centerViewOn(focus);
+            case "open_entity_gps_panel" -> applyGPSTarget(focus, false, true);
+            case "bind_entity_pos" -> applyGPSTarget(focus, true, false);
+            case "open_missile_target_panel" -> applyGPSTarget(entityContextTarget.targetPos, false, true);
+            case "bind_missile_target" -> applyGPSTarget(entityContextTarget.targetPos, true, false);
+            case "mark_here", "clear_mark" -> RVP_AircraftMark.INSTANCE.toggleAt(() -> focus);
+        }
     }
 
-    /** 地形与实体的快捷菜单共享样式；绘制、悬停、点击均使用相同的行起点。 */
+    /** 原生行与扩展行共用一个布局快照，子页不再显示原生行。 */
     private void drawContextMenu(GuiGraphics g, int mx, int my, boolean entity) {
-        int x = entity ? entityContextMenuRenderX() : contextMenuRenderX();
-        int y = entity ? entityContextMenuRenderY() : contextMenuRenderY();
-        int w = entity ? entityContextMenuWidth() : contextMenuWidth();
-        int count = entity ? entityContextMenuItemCount() : contextMenuItemCount();
-        int header = entity ? entityContextMenuHeaderHeight() : contextMenuHeaderHeight();
-        int row = entity ? entityContextMenuItemHeight() : contextMenuItemHeight();
+        var extra = extensionMenu == null ? List.<Action>of() : extensionMenu.actions();
+        boolean root = extensionMenu == null || extensionMenu.root();
+        if (!root && extra.isEmpty()) {
+            closeTransientMenus();
+            return;
+        }
+        var rows = root ? nativeActions(entity) : new ArrayList<Action>();
+        int nativeCount = rows.size();
+        rows.addAll(extra);
         Vec3 point = entity ? entityContextTarget.focusPos : mapContextTarget;
         String title = entity ? markerLabel(entityContextTarget).getString() : I18n.get("gui.ywzj_rvp.tactical_map.menu_title");
-        RVP_MapChrome.glass(g, x, y, x+w, y+header+6+count*row);
-        RVP_MapChrome.title(g, font, title, x, y, x+w, y+15);
-        RVP_MapChrome.line(g, font, I18n.get("gui.ywzj_rvp.tactical_map.cursor", Mth.floor(point.x), Mth.floor(point.y),
-                Mth.floor(point.z)), x+6, y+18, w-12, RVP_MapChrome.MUTED);
-        for (int i=0; i<count; i++) {
-            int top = y + header + 3 + i*row;
-            boolean hover = mx >= x && mx < x+w && my >= top && my < top+row;
-            RVP_MapChrome.strip(g, x+1, top, x+w-1, top+row, hover, false);
-            String label = (entity ? entityContextMenuLabel(i) : contextMenuLabel(i)).getString();
-            RVP_MapChrome.line(g, font, label, x+6, top+(row-font.lineHeight)/2, w-12, hover ? RVP_MapChrome.INK : RVP_MapChrome.TEXT);
+        String coordinates = I18n.get("gui.ywzj_rvp.tactical_map.cursor", Mth.floor(point.x), Mth.floor(point.y), Mth.floor(point.z));
+        int textWidth = Math.max(font.width(title), font.width(coordinates));
+        for (var action : rows) textWidth = Math.max(textWidth, font.width(action.label()));
+        // 菜单靠边时整块回收进视口，超高列表按完整行滚动。
+        menuFrame = RVP_TacticalMenuFrame.layout(entity ? entityContextMenuX : mapContextMenuX,
+                entity ? entityContextMenuY : mapContextMenuY, textWidth, mapLeft, mapTop, mapRight(), mapBottom,
+                menuScroll, nativeCount, rows);
+        menuScroll = menuFrame.first();
+        int x = menuFrame.x(), y = menuFrame.y(), right = x + menuFrame.width();
+        int hovered = menuFrame.rowAt(mx, my);
+        RVP_MapChrome.glass(g, x, y, right, menuFrame.bottom());
+        RVP_MapChrome.title(g, font, title, x, y, right, y+15);
+        RVP_MapChrome.line(g, font, coordinates, x+6, y+18, right-x-12, RVP_MapChrome.MUTED);
+        for (int i=0; i<menuFrame.visible(); i++) {
+            int index = menuScroll + i;
+            Action action = menuFrame.rows().get(index);
+            int top = y + RVP_TacticalMenuFrame.START + i * RVP_TacticalMenuFrame.ROW;
+            int bottom = top + RVP_TacticalMenuFrame.ROW;
+            boolean hover = action.enabled() && hovered == index;
+            RVP_MapChrome.strip(g, x+1, top, right-1, bottom, hover, false);
+            int ink = !action.enabled() ? RVP_MapChrome.MUTED : hover ? RVP_MapChrome.INK : RVP_MapChrome.TEXT;
+            RVP_MapChrome.scrollingLabel(g, font, action.label(), x+3, top, right-3, bottom, ink, false);
+        }
+        if (rows.size() > menuFrame.visible()) {
+            int track = menuFrame.visible() * RVP_TacticalMenuFrame.ROW;
+            int top = y + RVP_TacticalMenuFrame.START;
+            g.fill(right-3, top + track * menuScroll / rows.size(), right-1,
+                    top + track * (menuScroll + menuFrame.visible()) / rows.size(), RVP_MapChrome.TEXT);
         }
     }
 
@@ -4438,121 +4495,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
     }
 
-    /** 两种菜单均在原有操作末尾追加个人标记，保持 GPS、盘旋和导弹目标的序号不变。 */
-    private int contextMenuItemCount() {
-        return mapBaseItemCount() + (RVP_AircraftMark.INSTANCE.inAircraftView() ? 1 : 0);
-    }
-
-    private Component personalMarkLabel() {
-        // 读取同维度的个人点，菜单动作与组合键保持一致。
-        var dim = Minecraft.getInstance().level.dimension().location();
-        return Component.translatable(RVP_AircraftMark.INSTANCE.position(dim) == null
-                ? "gui.ywzj_rvp.tactical_map.menu_mark_here" : "gui.ywzj_rvp.tactical_map.menu_clear_mark");
-    }
-
-    private int mapBaseItemCount() {
-        int count = RVP_ClientGPSState.isActive() ? 3 : 2;
-        // 玩家在载具中时增加"设为盘旋圆心"选项
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null && mc.player.getVehicle() != null) {
-            count++;
-        }
-        return count;
-    }
-
-    private int contextMenuItemHeight() {
-        return 14;
-    }
-
-    private int contextMenuHeaderHeight() {
-        return 28;
-    }
-
-    private int contextMenuWidth() {
-        int width = 0;
-        for (int i = 0; i < contextMenuItemCount(); i++) {
-            width = Math.max(width, this.font.width(contextMenuLabel(i)));
-        }
-        if (mapContextTarget != null) {
-            width = Math.max(width, this.font.width(Component.translatable("gui.ywzj_rvp.tactical_map.cursor",
-                    Mth.floor(mapContextTarget.x), Mth.floor(mapContextTarget.y), Mth.floor(mapContextTarget.z))));
-        }
-        width = Math.max(width, this.font.width(Component.translatable("gui.ywzj_rvp.tactical_map.menu_title")));
-        return Math.min(width + 16, mapRight - mapLeft - 8);
-    }
-
-    private int contextMenuHeight() {
-        return contextMenuHeaderHeight() + 6 + contextMenuItemCount() * contextMenuItemHeight();
-    }
-
-    private int contextMenuRenderX() {
-        int menuWidth = contextMenuWidth();
-        int x = mapContextMenuX + 8;
-        return Mth.clamp(x, mapLeft + 4, Math.max(mapLeft + 4, mapRight - menuWidth - 4));
-    }
-
-    private int contextMenuRenderY() {
-        int menuHeight = contextMenuHeight();
-        return Mth.clamp(mapContextMenuY, mapTop + 4, Math.max(mapTop + 4, mapBottom - menuHeight - 4));
-    }
-
-    private Component contextMenuLabel(int itemIndex) {
-        if (itemIndex == 0) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_bind_here");
-        }
-        if (itemIndex == 1) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_open_gps_panel");
-        }
-        if (itemIndex == 2 && RVP_ClientGPSState.isActive()) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_clear_gps");
-        }
-        if (itemIndex == mapBaseItemCount()) return personalMarkLabel();
-        return Component.translatable("gui.ywzj_rvp.tactical_map.menu_set_loiter_center");
-    }
-
-    private int entityContextMenuItemCount() {
-        return entityBaseItemCount() + (RVP_AircraftMark.INSTANCE.inAircraftView() ? 1 : 0);
-    }
-
-    private int entityBaseItemCount() {
-        return entityContextTarget != null && entityContextTarget.targetPos != null ? 5 : 3;
-    }
-
-    private int entityContextMenuItemHeight() {
-        return 14;
-    }
-
-    private int entityContextMenuHeaderHeight() {
-        return 28;
-    }
-
-    private int entityContextMenuWidth() {
-        int width = this.font.width(markerLabel(entityContextTarget));
-        width = Math.max(width, this.font.width(Component.translatable("gui.ywzj_rvp.tactical_map.cursor",
-                Mth.floor(entityContextTarget.focusPos.x),
-                Mth.floor(entityContextTarget.focusPos.y),
-                Mth.floor(entityContextTarget.focusPos.z))));
-        for (int i = 0; i < entityContextMenuItemCount(); i++) {
-            width = Math.max(width, this.font.width(entityContextMenuLabel(i)));
-        }
-        return Math.min(width + 16, mapRight - mapLeft - 8);
-    }
-
-    private int entityContextMenuHeight() {
-        return entityContextMenuHeaderHeight() + 6 + entityContextMenuItemCount() * entityContextMenuItemHeight();
-    }
-
-    private int entityContextMenuRenderX() {
-        int menuWidth = entityContextMenuWidth();
-        int x = entityContextMenuX + 8;
-        return Mth.clamp(x, mapLeft + 4, Math.max(mapLeft + 4, mapRight - menuWidth - 4));
-    }
-
-    private int entityContextMenuRenderY() {
-        int menuHeight = entityContextMenuHeight();
-        return Mth.clamp(entityContextMenuY, mapTop + 4, Math.max(mapTop + 4, mapBottom - menuHeight - 4));
-    }
-
     private Component markerLabel(MarkerHit markerHit) {
         if (markerHit == null) {
             return Component.empty();
@@ -4561,23 +4503,6 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return Component.translatable("gui.ywzj_rvp.tactical_map.menu_player");
         }
         return markerHit.displayName;
-    }
-
-    private Component entityContextMenuLabel(int itemIndex) {
-        if (itemIndex == entityBaseItemCount()) return personalMarkLabel();
-        if (itemIndex == 0) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_center_target");
-        }
-        if (itemIndex == 1) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_open_entity_gps_panel");
-        }
-        if (itemIndex == 2) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_bind_entity_pos");
-        }
-        if (itemIndex == 3) {
-            return Component.translatable("gui.ywzj_rvp.tactical_map.menu_open_missile_target_panel");
-        }
-        return Component.translatable("gui.ywzj_rvp.tactical_map.menu_bind_missile_target");
     }
 
     private void drawDiamond(GuiGraphics guiGraphics, int cx, int cy, int radius, int color, boolean filled) {
