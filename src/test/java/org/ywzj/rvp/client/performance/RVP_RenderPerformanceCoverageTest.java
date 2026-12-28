@@ -16,7 +16,7 @@ class RVP_RenderPerformanceCoverageTest {
     @Test
     void everyCatalogStageIsUsedByAProductionRenderPathWithoutNewMixins() throws Exception {
         List<String> classes = List.of("performance/RVP_RenderPerformanceRecorder", "light/RVP_ScreenLightPass",
-                "light/RVP_ScreenFrameResources", "light/RVP_RocketPlumePass", "light/RVP_RocketTrailPass",
+                "light/RVP_ScreenFrameResources", "light/RVP_ExhaustHeatHaze", "light/RVP_RocketPlumePass", "light/RVP_RocketTrailPass",
                 "light/RVP_SmokeLightPass", "light/RVP_VehicleExplosionPass", "visual/shockwave/RVP_PressureWavePass",
                 "render/remotevisibility/RVP_RemoteThermalRenderer",
                 "nuclear/RVP_NuclearShockwaveRenderer", "nuclear/RVP_NuclearVisualManager", "shader/RVP_NvgHandler",

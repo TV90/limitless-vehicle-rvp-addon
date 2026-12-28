@@ -24,6 +24,8 @@ public enum RVP_RenderStage {
     BLOOM_COMPOSITE("screen.bloom_composite", "光晕最终合成", "screen.composite"),
     /** 发光核心的独立显示。 */
     EMISSION("screen.emission", "爆炸及炮口自发光核心", "screen.composite"),
+    /** 攻击机局部喷口热折射，包含背景复制与双喷口绘制。 */
+    EXHAUST_HEAT("screen.exhaust_heat", "喷口热折射", "frame.render"),
     /** 定向喷焰的光晕来源和显示峰值。 */
     PLUME("screen.plume", "程序喷焰", "screen.composite"),
     /** 喷焰广域光晕与一像素可见度检测。 */
