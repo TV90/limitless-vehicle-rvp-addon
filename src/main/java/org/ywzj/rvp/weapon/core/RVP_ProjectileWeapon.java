@@ -638,7 +638,8 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
     }
 
     private void maybeEnterHitlView(RVP_WeaponData data, LivingEntity shooter, RVP_BaseBullet projectile, int projectileIndex) {
-        if (!(projectile instanceof RVP_MissileEntity missile) || projectileIndex != 0
+        // 入世预热时可能已因越界自毁，不能再把玩家镜头交给已移除的弹体。
+        if (!(projectile instanceof RVP_MissileEntity missile) || projectileIndex != 0 || !missile.isAlive()
                 || !(shooter instanceof net.minecraft.server.level.ServerPlayer player)) return;
         if (missile.isOpticalMissile() && data.getGuidanceData().allowsMissileView()) {
             org.ywzj.rvp.network.S2COpticalFeedback.launched(player, getVehicle().getId(), data.getWeaponId(), missile.getId());

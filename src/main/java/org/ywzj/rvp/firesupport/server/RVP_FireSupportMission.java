@@ -15,6 +15,8 @@ public final class RVP_FireSupportMission {
     /** 发起玩家 UUID。 */ public final UUID ownerId;
     /** 用于离线归属代理的已过滤玩家名。 */ public final String ownerName;
     /** 新呼叫绑定的具体终端实例 UUID。 */ public final UUID terminalInstanceId;
+    /** 仅由服务端在请求验证成功时写入，区分吊舱与手持终端的同类投送。 */
+    boolean requestedByPod;
     /** 接受请求时玩家所在维度。 */ public final ResourceKey<Level> dimension;
     /** 创建任务所用 profile ID。 */ public final ResourceLocation profileId;
     /** 创建任务所用 profile revision。 */ public final long profileRevision;

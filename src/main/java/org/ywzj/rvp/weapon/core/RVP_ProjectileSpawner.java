@@ -176,6 +176,12 @@ public final class RVP_ProjectileSpawner {
      * 不会触发弹仓、热量、后坐力、武器站锁定或 GPS 消耗。
      */
     public static RVP_ProjectileSpawnResult spawn(RVP_ProjectileSpawnContext context) {
+        // 普通发射及既有外部调用不携带服务端炮火任务。
+        return spawn(context, null);
+    }
+
+    /** 火力支援投送器传入任务 ID，来源在首次预热和任何实体入世事件前固定。 */
+    public static RVP_ProjectileSpawnResult spawn(RVP_ProjectileSpawnContext context, @Nullable UUID missionId) {
         RVP_BaseBullet projectile = RVP_ProjectileEntityFactory.create(
                 context.weaponKind(), context.entityType(), context.level(), context.weaponData());
         if (projectile == null) {
@@ -190,6 +196,11 @@ public final class RVP_ProjectileSpawner {
         // 观瞄伪装数据必须在 addFreshEntity 前烙上：生成包（writeSpawnData）在客户端开始追踪时即读
         if (context.sightFireDisguise() != null) {
             projectile.rvp$applySightFireDisguise(context.sightFireDisguise());
+        }
+        // 调用任务管理器查询已验证的吊舱来源，保留终端支援的区域限制。
+        if (missionId != null && org.ywzj.rvp.firesupport.server.RVP_FireSupportMissionManager
+                .isPodMission(context.level(), missionId)) {
+            projectile.markPodFireSupport();
         }
         projectile.setRemoteChunkPathEnabled(
                 context.chunkLoadingPolicy() == RVP_ProjectileChunkLoadingPolicy.REMOTE_FIRE_SUPPORT);

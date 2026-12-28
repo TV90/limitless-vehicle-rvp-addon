@@ -16,6 +16,7 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import org.ywzj.rvp.api.RVP_ProjectileAreaApi;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -711,6 +712,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     private int chunkWaitTicks;
     /** 是否由炮火支援无载具入口显式启用远程 Chunk 路径；普通弹体默认关闭。 */
     private boolean remoteChunkPathEnabled;
+    /** 仅记录经服务端核验的吊舱支援来源，独立于远程区块策略、武器 ID 和射手。 */
+    private boolean podFireSupport;
 
     public RVP_BaseBullet(EntityType<? extends Projectile> type, Level level, ResourceLocation weaponId) {
         super(type, level, weaponId);
@@ -2341,6 +2344,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void addAdditionalSaveData(CompoundTag tag) {
         // 调用本体/原版存档入口保留所有父类字段。
         super.addAdditionalSaveData(tag);
+        if (podFireSupport) tag.putBoolean("rvpPodFireSupport", true);
         datalinkFlight.save(tag);
         tag.putBoolean("rvpTerminalSeekerCaptured", terminalSeekerCaptured);
         if (detonationSmokeSpawned) {
@@ -2368,6 +2372,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     protected void readAdditionalSaveData(CompoundTag tag) {
         // 调用本体/原版恢复入口后，再校验并恢复本项目双轴状态。
         super.readAdditionalSaveData(tag);
+        podFireSupport = tag.getBoolean("rvpPodFireSupport");
         datalinkFlight.load(tag);
         terminalSeekerCaptured = tag.getBoolean("rvpTerminalSeekerCaptured");
         detonationSmokeSpawned = tag.getBoolean("rvpDetonationSmokeSpawned");
@@ -2468,6 +2473,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      */
     @Override
     public void tick() {
+        // 在本体 Tick、等待区块和机炮分流前重新检查当前位置，兼容运行中收缩的航空区。
+        if (enforceFlightArea(position(), position())) return;
         // 命中历史只记录玩家弹体的刻起点；不复制模型，不强载区块。
         org.ywzj.rvp.replay.RVP_HitReplayRecorder.recordProjectile(this);
         boolean traceLifecycle = RVP_ProjectileLifecycleDebug.isEnabled() && !level().isClientSide();
@@ -2547,6 +2554,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
             }
             // 调用实体与独立数值环境共用的单刻准备，避免气动载荷或“已积分”标记残留。
             tickKinematicGuidance();
+            // 只用完成制导的本刻扫掠段判定越界，预加载窗口越界不能提前引爆。
+            if (flightStepRejected()) return;
             RVP_ChunkPathLoader.PathLoadResult pathLoadResult = requestDynamicChunkPath(
                     RVP_ChunkPathLoadManager.RequestPriority.ACTIVE_PROJECTILE);
             if (!pathLoadResult.currentTickPathReady()) {
@@ -2564,7 +2573,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     RVP_ProjectileLifecycleDebug.NotAliveCheckpoint.AFTER_HIT)) {
                 return;
             }
+            Vec3 flightStart = position();
             tickMotion();
+            // 风漂、推进和重力可改变实际位移，刷新新区块路径之前核对实际运动段。
+            if (isAlive() && enforceFlightArea(flightStart, position())) return;
             if (RVP_ProjectileLifecycleDebug.noteNotAliveTickExit(
                     this,
                     RVP_ProjectileLifecycleDebug.NotAliveCheckpoint.AFTER_MOTION)) {
@@ -2741,6 +2753,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 调用真实实体同一制导和动态分派运动方法，推力、二脉冲、风偏、恒速与阻力均不另行计算。
         tickKinematicGuidance();
         tickMotion();
+        // 虚拟态按真实积分结果结算，移除会同步收回虚拟记录，无需恢复为世界实体。
+        if (enforceFlightArea(origin, position())) return;
         // 复用真实运动段累计口径，延迟引信、测距空爆和距离自毁不会在虚拟段丢失计数。
         double travelled = position().distanceTo(origin);
         var fuse = rvpData.getFuseData();
@@ -2923,6 +2937,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (!getPersistentData().isEmpty()) tag.put("ForgeData", getPersistentData().copy());
         // 实体时钟与飞行时钟分别保存，区块等待前的干扰截止刻不能在重建后错位。
         tag.putInt("runtimeVersion", 1);
+        if (podFireSupport) tag.putBoolean("rvpPodFireSupport", true);
         datalinkFlight.save(tag);
         tag.putBoolean("virtualLifeEndPending", virtualLifeEndPending);
         if (detonationSmokeSpawned) {
@@ -3043,6 +3058,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (tag.isEmpty()) return;
         // 在重新入世事件前恢复原始对局与派生授权，保持其它运行数据不变。
         if (tag.contains("ForgeData", 10)) getPersistentData().merge(tag.getCompound("ForgeData"));
+        podFireSupport = tag.getBoolean("rvpPodFireSupport");
         datalinkFlight.load(tag);
         virtualLifeEndPending = tag.getBoolean("virtualLifeEndPending");
         detonationSmokeSpawned = tag.getBoolean("detonationSmokeSpawned");
@@ -3273,6 +3289,32 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return true;
     }
 
+    /** 吊舱任务和由其派生的子弹药在入世前固定来源，不信任客户端同步数据。 */
+    public final void markPodFireSupport() {
+        podFireSupport = true;
+    }
+
+    /** @return 当前弹体是否豁免航空区域限制。 */
+    public final boolean isPodFireSupport() {
+        return podFireSupport;
+    }
+
+    /** 服务端判定一个实际飞行段或当前位置，返回 true 表示调用方必须停止本刻处理。 */
+    public final boolean enforceFlightArea(Vec3 from, Vec3 to) {
+        if (podFireSupport || !RVP_ProjectileAreaApi.hasProvider() || !(level() instanceof ServerLevel server)) {
+            return false;
+        }
+        // 调用外部区域规则，实际移除统一走标准弹体清理链。
+        return !isAlive() || (!RVP_ProjectileAreaApi.allows(server, from, to)
+                && RVP_ProjectileAreaApi.selfDestruct(this));
+    }
+
+    /** 与本刻碰撞检测使用相同的起终点。未注册时不为机炮齐射额外分配向量。 */
+    protected final boolean flightStepRejected() {
+        return !podFireSupport && RVP_ProjectileAreaApi.hasProvider()
+                && enforceFlightArea(collisionSegmentStart(), collisionSegmentEnd());
+    }
+
     /** 炮火支援生成器在实体入世前调用；不改变普通载具弹体的默认策略。 */
     public final void setRemoteChunkPathEnabled(boolean enabled) {
         this.remoteChunkPathEnabled = enabled;
@@ -3287,6 +3329,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
      * 弹体成功加入世界后提交首个路径窗口；Ticket 仍由下一 ServerTick START 统一分配。
      */
     public final void primeDynamicChunkPath() {
+        // 出生点已经越界时，在提交首个路径请求前立即销毁，包含不申请路径的机炮弹。
+        if (enforceFlightArea(position(), position())) return;
         if (!level().isClientSide() && isAlive() && shouldKeepDynamicChunkPathLoaded()) {
             requestDynamicChunkPath(RVP_ChunkPathLoadManager.RequestPriority.ACTIVE_PROJECTILE);
         }
@@ -3356,8 +3400,15 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
                     0, 0, 0, null, RVP_ChunkPathLoader.ChunkReadiness.READY,
                     false, false, true);
         }
+        Vec3 motion = getDeltaMovement();
+        int horizon = PROJECTILE_CHUNK_HORIZON_TICKS;
+        if (!podFireSupport && RVP_ProjectileAreaApi.hasProvider() && level() instanceof ServerLevel server) {
+            // 首刻速度还可能因制导改变。仅预热允许的连续窗口，零刻只保留脚下区块。
+            horizon = RVP_ProjectileAreaPath.allowedTicks(server, position(), motion, horizon);
+            if (horizon == 0) motion = Vec3.ZERO;
+        }
         return RVP_ChunkPathLoader.requestProjectedPath(
-                this, position(), getDeltaMovement(), PROJECTILE_CHUNK_HORIZON_TICKS, priority);
+                this, position(), motion, Math.max(1, horizon), priority);
     }
 
     /** 生命周期转换日志的统一字段，便于直接定位预算、截断或区块就绪问题。 */
@@ -4445,6 +4496,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         double remainingTime = 1.0;
         try {
             for (int leg = 0; ; leg++) {
+                // 跳弹后的方向不在原始扫掠段内，不能继续向边界外查询碰撞。
+                if (leg > 0 && !client && enforceFlightArea(startVec, endVec)) return;
                 collisionSweepStart = startVec;
                 collisionSweepEnd = endVec;
                 ricochetContact = null;

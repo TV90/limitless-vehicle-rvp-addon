@@ -52,6 +52,7 @@ $env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=D:\WgameProject'
 | 主题 | 当前可确认范围与代码依据 | 现状说明与操作入口 |
 | --- | --- | --- |
 | BFMC 敌我识别 | 统一敌我 API、载具控制方、标记与战术快照权限、友伤归属及验证范围 | [RVP 与 BFMC 敌我识别协作](现状/载具与部件/RVP与BFMC敌我识别协作.md) |
+| BFMC 航空区域 | 弹体路径回调、越界自毁、吊舱支援豁免与联调 | [航空区域接入](现状/载具与部件/RVP航空区域接入.md) |
 | 载具装备与弹药补给 | APS 据点许可、干扰物整仓恢复、车内库存、生成与特殊补给、设备冷却 | [载具装备与弹药补给现状](现状/载具与部件/载具装备与弹药补给.md)、[APS 据点补给验收](plan/2026-12-12/RVP与BFMC的APS据点补给.md) |
 | 弹体、制导与虚实交接 | 当前虚拟轨迹执行入口为 [RVP_EntityTrajectoryIntegrator](../src/main/java/org/ywzj/rvp/virtualflight/server/RVP_EntityTrajectoryIntegrator.java)；逐刻对照入口见 [RVP_EntityFlightParityTest](../src/test/java/org/ywzj/rvp/entity/projectile/RVP_EntityFlightParityTest.java) | [弹体运动学](现状/弹体与制导/弹体运动学开发与测试.md)、[数据链](现状/弹体与制导/导弹数据链.md)、[虚拟中段](现状/弹体与制导/导弹虚拟中段弹道.md)、[PPN 与高抛](现状/弹体与制导/实体寻的PPN与高抛衔接.md) |
 | 导弹制导职责与验收 | 第 0～4 批实现及自动验收已完成，代码提交 `9d6f2099`；联机 HUD、玩家声画和启用 SBW 的验证仍待实测 | [制导运行时](现状/弹体与制导/导弹制导运行时.md)、[实机待验清单](plan/2026-12-02/导弹制导实机待验清单.md) |

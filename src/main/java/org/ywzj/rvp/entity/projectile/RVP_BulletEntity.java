@@ -254,6 +254,8 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
         }
         tickSubmunition();
         tickGuidance();
+        // 普通机枪/机炮弹不申请动态路径，仍须在碰撞、近地引信前检查飞行段。
+        if (flightStepRejected()) return false;
         // 调用本项目近地引信扫掠：机炮弹同样必须在本 Tick 碰撞检测前于配置高度起爆。
         if (tickGroundProximityFuse()) {
             return false;
@@ -264,6 +266,8 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
     }
 
     private void tickBulletServerPostMotion() {
+        // 跳弹或穿透可能改变最终位置，刷新路径前确认当前位置仍然允许。
+        if (enforceFlightArea(position(), position())) return;
         if (shouldKeepDynamicChunkPathLoaded()) {
             // 调用本项目动态路径加载器，为远程炮弹下一 Tick 的连续路径提前申请租约。
             requestDynamicChunkPath(RVP_ChunkPathLoadManager.RequestPriority.ACTIVE_PROJECTILE);

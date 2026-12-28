@@ -127,7 +127,8 @@ final class RVP_FireSupportDeliverySupport {
         RVP_ProjectileSpawnResult spawnResult = RVP_ProjectileSpawner.spawn(new RVP_ProjectileSpawnContext(
                 context.level(), context.weaponData(), context.weaponData().getWeaponKind(), null,
                 context.sourceVehicle(), null, null, context.owner(), spawn, aim, spawnContextMotion,
-                null, context.designatedTarget(), context.inheritVehicleVelocity(), false, null, chunkPolicy));
+                null, context.designatedTarget(), context.inheritVehicleVelocity(), false, null, chunkPolicy),
+                context.missionId());
         return spawnResult.spawned()
                 ? result(RVP_FireSupportDeliveryResult.Status.DELIVERED, spawnResult.projectile(), spawn,
                 "RVP 弹体已加入世界")

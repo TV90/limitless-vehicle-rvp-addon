@@ -42,6 +42,14 @@ public final class RVP_FireSupportMissionManager {
 
     private RVP_FireSupportMissionManager() {}
 
+    /** 投送入世前按任务身份核验来源，既不依赖武器 ID，也不把所有远程炮火当成吊舱。 */
+    public static boolean isPodMission(ServerLevel level, UUID missionId) {
+        ServerState state = STATES.get(level.getServer());
+        RVP_FireSupportMission mission = state == null ? null : state.missions.get(missionId);
+        return mission != null && mission.requestedByPod && mission.dimension.equals(level.dimension())
+                && !mission.terminal();
+    }
+
     /** 处理一次新呼叫；重复 nonce 同内容返回第一次结果，不会创建第二个任务。 */
     public static SubmissionResult submit(ServerPlayer player, RVP_FireSupportRequest request) {
         if (player == null || request == null || request.nonce() == null) {
@@ -81,6 +89,8 @@ public final class RVP_FireSupportMissionManager {
                     accepted.parameters(), request.targetX(), request.targetZ(),
                     accepted.normalizedHeading(), accepted.normalizedInboundHeading(), accepted.seed(), now,
                     accepted.plan());
+            // 网络请求固定为 TERMINAL，仅服务端吊舱调用能产生通过校验的 POD 任务。
+            mission.requestedByPod = request.source() == RVP_FireSupportRequest.Source.POD;
             state.missions.put(missionId, mission);
             state.cooldownUntil.put(player.getUUID(), Math.addExact(now,
                     accepted.profile().limits().requestCooldownTicks()));

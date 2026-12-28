@@ -119,7 +119,8 @@ public final class RVP_VerticalProjectileDelivery implements RVP_FireSupportDeli
         // 调用本项目无载具生成核心：sourceVehicle/sourceWeaponUnit/launchUnit 均为空，明确跳过载具副作用。
         RVP_ProjectileSpawnResult spawnResult = RVP_ProjectileSpawner.spawn(new RVP_ProjectileSpawnContext(
                 context.level(), weapon, kind, null, null, null, null, context.owner(), spawn, aim, motion,
-                null, null, false, false, null, RVP_ProjectileChunkLoadingPolicy.REMOTE_FIRE_SUPPORT));
+                null, null, false, false, null, RVP_ProjectileChunkLoadingPolicy.REMOTE_FIRE_SUPPORT),
+                context.missionId());
         if (!spawnResult.spawned()) {
             return result(RVP_FireSupportDeliveryResult.Status.SPAWN_FAILED, spawnResult.projectile(), spawn,
                     "垂直投送弹体加入世界失败；spawnStatus=" + spawnResult.status()

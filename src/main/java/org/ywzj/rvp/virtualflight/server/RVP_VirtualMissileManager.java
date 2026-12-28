@@ -169,6 +169,9 @@ public final class RVP_VirtualMissileManager {
             // 等待恢复的记录也必须保留可探测、可拦截的目标对象，读档后重新分配会话 ID。
             RVP_EntityTrajectoryIntegrator.getOrCreateEntity(ref.level, state, data,
                     resolveVehicle(ref.level, state.shooterVehicleUuid), resolveLivingEntity(ref.level, state.ownerUuid));
+            // 虚拟巡航与等待恢复都要检查当前区域。越界即清理已有记录，禁止继续申请恢复票。
+            Vec3 point = state.trajectory().position();
+            if (state.trajectoryEntity.enforceFlightArea(point, point)) continue;
             if (state.phase == RVP_VirtualFlightPhase.VIRTUAL_CRUISE) {
                 // 所有制导类型均可虚拟；即将发生碰撞、引信或布撒时先停在当前点申请恢复。
                 if (state.trajectoryEntity.needsVirtualWorldRestoration()) {

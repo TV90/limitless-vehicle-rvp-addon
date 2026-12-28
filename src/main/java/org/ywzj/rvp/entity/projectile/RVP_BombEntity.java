@@ -330,7 +330,11 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         if (level().isClientSide()) {
             return;
         }
+        // 已部署弹跳过基类 Tick，须独立处理区域收缩和宿主载具携弹越界。
+        Vec3 beforeFollow = position();
+        if (enforceFlightArea(beforeFollow, beforeFollow)) return;
         tickHostFollow();
+        if (position() != beforeFollow && enforceFlightArea(beforeFollow, position())) return;
         life--;
         if (life < 0) {
             // 调用基类配置解析：读档后 rvpData 为空时仍按 weaponId 回查 fuse_data.detonate_on_life_end。

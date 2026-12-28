@@ -145,6 +145,8 @@ public final class RVP_SubmunitionSpawner {
         child.initFromWeapon(childData, kind, vehicle, shooter, pos,
                 launchAim, velocity);
         // 调用本项目弹体风向捕获：按子体配置固化世界风向或释放 Tick 母弹当前朝向的反向。
+        // 吊舱投送的多级子弹药沿用母弹来源，任务结束后仍然有效。
+        if (parent.isPodFireSupport()) child.markPodFireSupport();
         child.captureWindDirectionFromParent(parent);
         child.setShooterWeaponUnit(parent.getShooterWeaponUnit());
         child.name = Component.translatable(childData.getName());
@@ -202,6 +204,8 @@ public final class RVP_SubmunitionSpawner {
                 payload.getSpread(), pelletIndex, pelletCount, level.getRandom());
         entity.moveTo(pos.x, pos.y, pos.z, launchAim.yRot(), launchAim.xRot());
         applyEntityNbt(entity, payload.getEntityNbt());
+        // 通用实体载荷也可生成 RVP 弹体，只向此类子体传递吊舱来源。
+        if (entity instanceof RVP_BaseBullet child && parent.isPodFireSupport()) child.markPodFireSupport();
         // 调用本项目速度生成器：普通实体载荷也复用最终出生点对应的云心外向采样规则。
         SpawnVelocity spawnVelocity = buildVelocity(parent, payload, launchAim, refAim,
                 pos.subtract(base), pelletIndex, pelletCount);
