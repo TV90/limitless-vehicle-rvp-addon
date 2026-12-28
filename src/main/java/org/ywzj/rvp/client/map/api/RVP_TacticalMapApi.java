@@ -36,6 +36,19 @@ public final class RVP_TacticalMapApi {
         boolean hasOrbit(double x, double z, double radius);
     }
 
+    /** 只提供当帧可见性查询和纯绘制能力，不创建可点击目标或武器锁定。 */
+    public interface Units {
+        /** 本帧在当前世界已绘制的单位或即将绘制的原生远程标记。 */
+        boolean drawn(int entityId);
+        /** 在世界位置补画人员，返回是否在可见区域内。 */
+        boolean drawPerson(GuiGraphics graphics, double x, double z, int color);
+        /** 按载具资源和世界航向补画车型图标，返回是否在可见区域内。 */
+        boolean drawVehicle(GuiGraphics graphics, double x, double z, float yaw,
+                            ResourceLocation model, boolean uav, int color);
+        /** 无实体身份的区域情报仅画中性位置点。 */
+        void drawContact(GuiGraphics graphics, double x, double z);
+    }
+
     public interface Session {
         /** 每帧复查归属，失效后本次开屏不再重新绑定。 */
         boolean valid(ResourceLocation dimension);
@@ -45,6 +58,8 @@ public final class RVP_TacticalMapApi {
         default void drawGround(View view, GuiGraphics graphics) {}
         /** 雷达之后、实体之前绘制标注。 */
         default void drawSymbols(View view, GuiGraphics graphics, float partialTick) {}
+        /** 原生单位绘制后同步补画，不得保存当帧查询或从绘制结果推断权限。 */
+        default void drawUnits(Units units, GuiGraphics graphics) {}
     }
 
     /**

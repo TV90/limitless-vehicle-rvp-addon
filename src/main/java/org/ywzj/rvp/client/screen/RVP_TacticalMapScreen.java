@@ -110,7 +110,7 @@ import java.util.Set;
 import java.util.Optional;
 import java.lang.reflect.Method;
 
-public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost {
+public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost, RVP_TacticalMapApi.Units {
 
     public enum MapMode {
         TACTICAL,
@@ -282,6 +282,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private RVP_TacticalMapApi.Session mapSession;
     /** 当前帧借用的底图，失效后立即恢复瓦片。 */
     private RVP_TacticalMapApi.Background background;
+    /** 仅用于同帧图层去重，独立于雷达、选中目标和鼠标命中表。 */
+    private final Set<Integer> nativeUnitIds = new HashSet<>();
     private boolean followPlayer = true;
     private boolean draggingMap;
     // 右键拖动优化：记录右键按下时间和初始位置，松开时再判断是否弹出菜单
@@ -844,6 +846,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         trackedAmmoPositions.clear();
         visibleTrackedAmmoIds.clear();
         recentImpactCrosses.clear();
+        nativeUnitIds.clear();
         renderPositions.clear();
     }
 
@@ -1329,6 +1332,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     private void renderMapScreen(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         renderPartialTick = partialTick;
+        nativeUnitIds.clear();
         renderPositions.clear();
         if (followPlayer && !draggingMap && Minecraft.getInstance().player != null) {
             // 调用原版玩家帧插值，让地图跟随中心与逐帧移动的目标保持同一时间基准。
@@ -1358,13 +1362,24 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         RVP_TacticalViewport.scissor(guiGraphics, mapLeft, mapTop, mapRight, mapBottom);
         renderMap(guiGraphics);
+        // 远程标记在玻璃采样后绘制，先登记这一帧实际可见的目标。
+        var marks = visibleUntrackedMarks();
         guiGraphics.disableScissor();
+        if (mapSession != null) {
+            // 只允许在地图画布补画，不注册实体命中或传递检测列表。
+            RVP_TacticalViewport.scissor(guiGraphics, mapLeft, mapTop, mapRight(), mapBottom);
+            mapSession.drawUnits(this, guiGraphics);
+            guiGraphics.disableScissor();
+        }
         // 在绘制界面之前采样地形与实际标记，整页共用一份模糊图像。
         RVP_MapFrost.capture(guiGraphics);
         RVP_TacticalViewport.scissor(guiGraphics, mapLeft,mapTop,mapRight,mapBottom);
         renderGPSMarker(guiGraphics);
         renderMarkedBlocks(guiGraphics);
-        renderUntrackedMarkedEntities(guiGraphics);
+        for (var mark : marks) {
+            // 复用原生吊舱标记的图形和敌我颜色。
+            RVP_TargetingPodMarkerRenderer.drawEntityMarker(guiGraphics, mark.x(), mark.y(), 1.0F, mark.iffType());
+        }
         guiGraphics.disableScissor();
         renderMapHud(guiGraphics,mouseX,mouseY);
         drawFrame(guiGraphics);
@@ -2059,6 +2074,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private boolean isDuplicateOfPlayerVehicle(AbstractVehicle playerVehicle, AbstractVehicle remoteVehicle) {
+        // 对局内同型车辆可能重叠，只有同一个实体编号才是自身的副本。
+        if (mapSession != null) return playerVehicle.getId() == remoteVehicle.getId();
         if (playerVehicle == remoteVehicle) {
             return true;
         }
@@ -2183,19 +2200,25 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     /** 超出实体追踪范围的目标使用服务端位置和倒三角，已有实体仍由常规图标绘制。 */
-    private void renderUntrackedMarkedEntities(GuiGraphics guiGraphics) {
+    private List<VisibleMark> visibleUntrackedMarks() {
         Minecraft mc = Minecraft.getInstance();
-        for (var mark : RVP_ClientTacticalRevealState.getMarkedEntries(currentLevelDimension())) {
-            if (hasTrackedEntity(mc, mark.entityId())) {
-                continue;
-            }
+        // 只读取当前维度的授权标记，未追踪时按同步坐标投影。
+        var entries = RVP_ClientTacticalRevealState.getMarkedEntries(currentLevelDimension());
+        if (entries.isEmpty()) return List.of();
+        var visible = new ArrayList<VisibleMark>();
+        for (var mark : entries) {
+            if (hasTrackedEntity(mc, mark.entityId())) continue;
             int sx = Mth.floor(worldToScreenX(mark.pos().x));
             int sy = Mth.floor(worldToScreenY(mark.pos().z));
-            if (isMarkerVisible(sx, sy, 6)) {
-                RVP_TargetingPodMarkerRenderer.drawEntityMarker(guiGraphics, sx, sy, 1.0F, mark.iffType());
+            if (isMarkerVisible(sx, sy, 6) && (mapSession == null || nativeUnitIds.add(mark.entityId()))) {
+                visible.add(new VisibleMark(sx, sy, mark.iffType()));
             }
         }
+        return visible;
     }
+
+    /** 当前帧延后绘制的屏幕横纵坐标与授权敌我分类。 */
+    private record VisibleMark(int x, int y, int iffType) {}
 
     private void drawWaypointLabel(GuiGraphics g, String text, int x, int y, int w) {
         RVP_MapChrome.glass(g,x-3,y-2,x+w+3,y+font.lineHeight+1);
@@ -3491,14 +3514,14 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 调用本帧位置缓存，让普通雷达目标也逐帧移动。
         Vec3 position = mapRenderPosition(entity);
         if (RVP_RadarContactHelper.usesMonsterIcon(entity)) {
-            drawMarkerIcon(guiGraphics, MONSTER_ICON, position.x, position.z, entity.getViewYRot(renderPartialTick), CREATURE_ICON_SIZE, 0xFFFFFFFF, false, false);
+            drawNativeUnit(guiGraphics, entity, MONSTER_ICON, position.x, position.z, entity.getViewYRot(renderPartialTick), CREATURE_ICON_SIZE, 0xFFFFFFFF, false, false);
             return;
         }
         if (RVP_RadarContactHelper.usesNeutralIcon(entity)) {
-            drawMarkerIcon(guiGraphics, NORMAL_ICON, position.x, position.z, entity.getViewYRot(renderPartialTick), CREATURE_ICON_SIZE, 0xFFFFFFFF, false, false);
+            drawNativeUnit(guiGraphics, entity, NORMAL_ICON, position.x, position.z, entity.getViewYRot(renderPartialTick), CREATURE_ICON_SIZE, 0xFFFFFFFF, false, false);
             return;
         }
-        drawMarkerIcon(guiGraphics, resolveFallbackEntityIcon(entity), position.x, position.z, entity.getViewYRot(renderPartialTick), 10, color, true, true);
+        drawNativeUnit(guiGraphics, entity, resolveFallbackEntityIcon(entity), position.x, position.z, entity.getViewYRot(renderPartialTick), 10, color, true, true);
     }
 
     private void drawVehicleMarker(GuiGraphics guiGraphics, AbstractVehicle vehicle, int color, MarkerKind kind) {
@@ -3507,7 +3530,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 以完整窗口短边定尺。切换侧栏、滚轮缩放地形时，坦克图标保持相同的屏幕尺寸。
         int size=RVP_TacticalLayout.trackedMarkerSize(width,height);
         if (!(vehicle instanceof org.ywzj.vehicle.entity.vehicle.TrackedVehicle)) size=Math.max(15,Math.round(size*.86f));
-        drawMarkerIcon(guiGraphics, resolveVehicleIcon(vehicle), position.x, position.z, vehicle.getViewYRot(renderPartialTick), size, color, true, true);
+        drawNativeUnit(guiGraphics, vehicle, resolveVehicleIcon(vehicle), position.x, position.z, vehicle.getViewYRot(renderPartialTick), size, color, true, true);
         int sx=Mth.floor(worldToScreenX(position.x)), sy=Mth.floor(worldToScreenY(position.z));
         if (isMarkerVisible(sx,sy,size)) {
             if (RVP_ClientLoiterState.isVehicleLoitering(vehicle.getId()))
@@ -3526,7 +3549,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private void drawPlayerMarker(GuiGraphics guiGraphics, Player player, int color) {
         // 调用本帧位置缓存，使玩家标记与地图跟随中心逐帧更新。
         Vec3 position = mapRenderPosition(player);
-        drawMarkerIcon(guiGraphics, PLAYER_ICON, position.x, position.z, player.getViewYRot(renderPartialTick), 11, color, false, true);
+        drawNativeUnit(guiGraphics, player, PLAYER_ICON, position.x, position.z, player.getViewYRot(renderPartialTick), 11, color, false, true);
     }
 
     private void drawMissileMarker(GuiGraphics guiGraphics, Entity entity, int color) {
@@ -3564,16 +3587,49 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         drawMarkerIcon(guiGraphics, icon, worldX, worldZ, yaw, size, color, rotate, true);
     }
 
-    private void drawMarkerIcon(GuiGraphics guiGraphics, ResourceLocation icon, double worldX, double worldZ, float yaw, int size, int color,
+    private void drawNativeUnit(GuiGraphics graphics, Entity entity, ResourceLocation icon, double x, double z,
+                                float yaw, int size, int color, boolean rotate, boolean tint) {
+        // 按实际绘制结果登记，视口外和仅有命中记录的目标不占用编号。
+        if (mapSession != null && nativeUnitIds.contains(entity.getId())) return;
+        if (drawMarkerIcon(graphics, icon, x, z, yaw, size, color, rotate, tint) && mapSession != null)
+            nativeUnitIds.add(entity.getId());
+    }
+
+    @Override public boolean drawn(int entityId) {
+        return nativeUnitIds.contains(entityId);
+    }
+
+    @Override public boolean drawPerson(GuiGraphics graphics, double x, double z, int color) {
+        // 补画与原生玩家保持同一图标、尺寸和朝向。
+        return drawMarkerIcon(graphics, PLAYER_ICON, x, z, 0, 11, color, false, true);
+    }
+
+    @Override public boolean drawVehicle(GuiGraphics graphics, double x, double z, float yaw,
+                                         ResourceLocation model, boolean uav, int color) {
+        // 远距目标无需构造载具实体，直接按车型使用原生图标和投影。
+        var icon = resolveModelIcon(model, uav);
+        int size = RVP_TacticalLayout.trackedMarkerSize(width, height);
+        if (!GROUND_ICON.equals(icon)) size = Math.max(15, Math.round(size * .86f));
+        return drawMarkerIcon(graphics, icon, x, z, yaw, size, color, true, true);
+    }
+
+    @Override public void drawContact(GuiGraphics graphics, double x, double z) {
+        // 匿名接触点不参与实体选择。
+        int sx = Mth.floor(worldToScreenX(x)), sy = Mth.floor(worldToScreenY(z));
+        if (isMarkerVisible(sx, sy, 3)) fillDiamond(graphics, sx, sy, 3, NEUTRAL_ICON_COLOR);
+    }
+
+    private boolean drawMarkerIcon(GuiGraphics guiGraphics, ResourceLocation icon, double worldX, double worldZ, float yaw, int size, int color,
                                 boolean rotate, boolean tint) {
         int sx = Mth.floor(worldToScreenX(worldX));
         int sy = Mth.floor(worldToScreenY(worldZ));
         if (!isMarkerVisible(sx, sy, size / 2 + 2)) {
-            return;
+            return false;
         }
         float iconYaw = mapIconYaw(yaw);
         // 2026-10-07 用户定版：删除航向指示短线（drawHeadingTick），icon 旋转本身已表达朝向
         drawScreenIcon(guiGraphics, icon, sx, sy, size, color, rotate, iconYaw, 1.0f, tint);
+        return true;
     }
 
     private void drawScreenIcon(GuiGraphics guiGraphics, ResourceLocation icon, int centerX, int centerY, int size, int color,
@@ -3723,6 +3779,9 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     private boolean shouldShowEntityOnTacticalMap(@Nullable LocalPlayer player, @Nullable AbstractVehicle playerVehicle, Entity entity) {
         // 跨图加载中的空状态不能获得默认可见性。探测与揭示集合在本帧已合并。
+        // 远程玩家与机器人乘员同样由车体表示，避免回落到普通接触图标。
+        if (mapSession != null && entity instanceof LivingEntity && entity.getVehicle() instanceof AbstractVehicle)
+            return false;
         if (RVP_ClientIff.managed()) {
             return player != null && entity != null && entity.level() == player.level()
                     && (RVP_ClientIff.relation(entity).friendly() || tacticalRadarVisibleIds.contains(entity.getId())
@@ -3810,13 +3869,18 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     public static ResourceLocation resolveVehicleIcon(AbstractVehicle vehicle) {
+        // 用实体的盘旋能力区分无人机和普通固定翼。
+        return resolveModelIcon(vehicle.getVehicleId(), org.ywzj.rvp.client.state.RVP_ClientLoiterSupport.applicable(vehicle));
+    }
+
+    private static ResourceLocation resolveModelIcon(ResourceLocation model, boolean uav) {
         // 调用本项目载具 JSON 扩展缓存：tactical_map_icon 优先于类型默认图标
         ResourceLocation packConfigured = resolveConfiguredIcon(
-                VehicleUIPresetCache.getTacticalMapIcon(vehicle.getVehicleId()));
+                VehicleUIPresetCache.getTacticalMapIcon(model));
         if (packConfigured != null) {
             return packConfigured;
         }
-        BaseVehicleData<?> data = CommonAssetsManager.vehicleDataManager().getVehicleData(vehicle.getVehicleId()).orElse(null);
+        BaseVehicleData<?> data = CommonAssetsManager.vehicleDataManager().getVehicleData(model).orElse(null);
         if (data != null) {
             ResourceLocation configured = resolveConfiguredIcon(readVehicleIconOverride(data));
             if (configured != null) {
@@ -3832,7 +3896,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             }
             if (data instanceof org.ywzj.vehicle.custom.vehicle.WheeledVehicleData) return mapIcon("car.png");
             if (data instanceof FixedWingVehicleData) {
-                if (org.ywzj.rvp.client.state.RVP_ClientLoiterSupport.applicable(vehicle)) return mapIcon("uav.png");
+                if (uav) return mapIcon("uav.png");
                 return JET_ICON;
             }
         }
