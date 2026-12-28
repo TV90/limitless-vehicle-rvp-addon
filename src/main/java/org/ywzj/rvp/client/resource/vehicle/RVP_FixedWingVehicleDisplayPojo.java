@@ -11,6 +11,10 @@ public class RVP_FixedWingVehicleDisplayPojo extends FixedWingVehicleDisplayPojo
     @SerializedName("rvp_procedural_afterburner")
     public boolean proceduralAfterburner;
 
+    /** 无单位，默认关闭。为真时只显示喷口附近的热折射，优先于程序火焰和模型尾焰。 */
+    @SerializedName("rvp_exhaust_heat_haze")
+    public boolean exhaustHeatHaze;
+
     /**
      * 按 afterburner_offsets 顺序指定程序尾焰跟随的显示模型骨名。
      * 使用机体绑定姿态下的原坐标，骨骼矩阵同时带动根部与方向。

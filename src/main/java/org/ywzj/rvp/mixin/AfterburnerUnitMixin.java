@@ -80,6 +80,13 @@ public abstract class AfterburnerUnitMixin {
                 if (unit.getYRot() != 0) pose.mulPose(Axis.YP.rotationDegrees(unit.getYRot()));
                 if (unit.getXRot() != 0) pose.mulPose(Axis.XP.rotationDegrees(unit.getXRot()));
             }
+            // 热折射与发光尾焰互斥，超出可视距离也不会回退到战斗机火焰。
+            if (display.usesExhaustHeatHaze()) {
+                // 复用同一处局部矩阵、喷口偏移和点火插值，只暂存可见的近景热流。
+                org.ywzj.rvp.client.light.RVP_ExhaustHeatHaze.submit(pose.last().pose(), distanceSq,
+                        aircraft.tickCount + partial, intensity);
+                return;
+            }
             // 在机体局部变换栈内提交该喷口的加力效果。
             RVP_AircraftPlumeRenderer.submit(pose.last().pose(), buffers, distanceSq,
                     aircraft.tickCount + partial, intensity, display.getAfterburnerHeightRatio());

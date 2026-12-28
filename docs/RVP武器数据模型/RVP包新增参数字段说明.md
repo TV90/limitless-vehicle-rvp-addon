@@ -2205,6 +2205,10 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 **手动收放覆盖**：玩家一旦手动操作起落架（收放按键），该载具即进入**手动覆盖模式**，自动收放逻辑完全停用（覆盖式，最高优先级），直到该载具销毁。
 
+#### 固定翼极速（`rvp_max_speed_kmh`）
+
+载具 JSON 顶层可选数值，单位为 km/h，与 HUD 三维合速度一致。服务端在物理结算后按比例限制速度，保留飞行方向，加力与俯冲同样受限。未填写、非数字、非有限值或非正值均不启用。苏-25SM3 设为 150。
+
 #### 直升机自动总距（`rvp_auto_collective`）
 
 `rvp_auto_collective` 是载具 JSON 顶层对象，与 `parts`、`physics_info` 同级，不属于武器的 `guidance_data`。对象内字段的完整路径为 `rvp_auto_collective.enabled`、`rvp_auto_collective.threshold_climb`、`rvp_auto_collective.threshold_descent` 和 `rvp_auto_collective.rate_per_tick`。
@@ -3239,3 +3243,7 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 ---
 
 > 新增或修改配置字段时，同步维护对应说明；炮火支援字段统一在独立现行指南维护，其他已登记字段继续维护本手册相应章节。
+
+## 固定翼喷口热折射
+
+在固定翼载具外观文件 `assets/<命名空间>/display/vehicle/*.json` 中设置 `rvp_exhaust_heat_haze`。布尔值，无单位，默认为 `false`。设为 `true` 时优先于 `rvp_procedural_afterburner` 和模型尾焰，沿用 `attributes.afterburner_offsets` 的喷口位置和尺寸。仅加力点火与熄火过渡时在世界视图产生透明背景折射，不改变动力。当前载具观瞄、非主绘制目标、96 格以外和投影半径小于 2 像素时跳过。每帧最多 12 个喷口，颜色复制总量不超过 768 × 768 像素。

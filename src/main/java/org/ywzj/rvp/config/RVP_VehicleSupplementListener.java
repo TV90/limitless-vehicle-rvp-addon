@@ -15,6 +15,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.flight.RVP_FixedWingSpeedLimit;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.util.ResourceScanner;
 
@@ -78,6 +79,7 @@ public final class RVP_VehicleSupplementListener
         if (resources == null || resources.isEmpty()) {
             return;
         }
+        Map<ResourceLocation, Double> speedLimits = new HashMap<>();
         Map<ResourceLocation, List<RVP_CustomMountConfig>> customMountsByVehicle = new HashMap<>();
         Map<ResourceLocation, AutoLandingGearCache.AutoLandingGearConfig> autoGearByVehicle = new HashMap<>();
         Map<ResourceLocation, List<RVP_DeployableUavCatalog.Option>> uavOptionsByParent = new HashMap<>();
@@ -100,6 +102,13 @@ public final class RVP_VehicleSupplementListener
             JsonElement json = entry.getValue();
             try {
                 var obj = GsonHelper.convertToJsonObject(json, "vehicle data");
+
+                // 仅收录有效的固定翼限速，按仪表速度换算一次。错误字段不影响其余配置。
+                var limit = obj.get("rvp_max_speed_kmh");
+                if (limit != null && limit.isJsonPrimitive() && limit.getAsJsonPrimitive().isNumber()) {
+                    double perTick = RVP_FixedWingSpeedLimit.blocksPerTick(limit.getAsDouble());
+                    if (perTick > 0) speedLimits.put(vehicleId, perTick);
+                }
 
                 // ui_preset
                 String uiPreset = GsonHelper.getAsString(obj, "ui_preset", "");
@@ -184,6 +193,8 @@ public final class RVP_VehicleSupplementListener
         RVP_CustomMountConfigCache.replace(customMountsByVehicle);
         RVP_VehicleWeaponHeatConfigCache.replace(weaponHeatByVehicle);
         AutoLandingGearCache.replace(autoGearByVehicle);
+        // 整表替换使删除限速字段的机型在重载后恢复原有行为。
+        RVP_FixedWingSpeedLimit.replace(speedLimits);
         org.ywzj.rvp.mount.RVP_ShootBoltQueueResolver.applyTemplateBolts(resources);
         // 复用本轮已解析的悬挂定义，服务端生成部件时安装增量过滤。
         org.ywzj.rvp.vehicle.RVP_SuspensionSync.install(resources.keySet());
