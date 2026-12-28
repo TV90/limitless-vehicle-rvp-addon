@@ -9,6 +9,7 @@
     "HitlRemoteTrackedEntityMixin",
     "HitlRemoteChunkMapMixin",
     "VehiclePartSpawnerMixin",
+    "FixedWingNoseSuspensionMixin",
     "VehiclePassageMixin",
     "VehiclePassageQueryMixin",
     "ControlUnitMixin",

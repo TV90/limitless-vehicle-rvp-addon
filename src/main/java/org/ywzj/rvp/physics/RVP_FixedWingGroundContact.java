@@ -5,20 +5,15 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.vehicle.api.event.VehicleMoveEvent;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.vehicle.DamageSystem;
 
-/** LV 对移动后的盒面采样。高速下降时，机体可能在相邻两次采样之间越过整层地面。 */
-@Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
+/** 已停用固定翼高速触地补偿，碰撞和撞击伤害统一交给本体处理。 */
 public final class RVP_FixedWingGroundContact {
     private RVP_FixedWingGroundContact() {}
 
-    @SubscribeEvent
-    public static void afterMovement(VehicleMoveEvent event) {
+    private static void afterMovement(VehicleMoveEvent event) {
         // 仅在服务端、本体已处理碰撞后仍快速下降时检查一次。常规滑行、着陆和悬挂车沿用 LV。
         if (!(event.getVehicle() instanceof FixedWingVehicle plane) || plane.level().isClientSide()
                 || !plane.collision || plane.noPhysics || plane.isRemoved() || plane.hasSuspension()
