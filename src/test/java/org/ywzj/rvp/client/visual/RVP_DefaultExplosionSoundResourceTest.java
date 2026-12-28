@@ -28,6 +28,7 @@ class RVP_DefaultExplosionSoundResourceTest {
     @Test
     void newExplosionVariantsAreRegisteredInExpectedSoundEvents() throws IOException {
         JsonObject sounds = readSounds();
+        assertEventContains(sounds, "nuclear_explosion", List.of("ywzj_rvp:nuclear/nuclear_explosion"));
 
         assertEventContains(sounds, "mchr_explosion_cannon_near", List.of(
                 "ywzj_rvp:defaultexplosion/cannon_exp/near/cannon_def_explode_near1",

@@ -9,6 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_NuclearExplosionEffectTest {
     @Test
+    void oldHbmSoundDelayTracksListenerDistance() {
+        assertEquals(0, org.ywzj.rvp.client.nuclear.RVP_NuclearVisualManager.nuclearSoundDelay(0));
+        assertEquals(10, org.ywzj.rvp.client.nuclear.RVP_NuclearVisualManager.nuclearSoundDelay(170));
+        assertEquals(60, org.ywzj.rvp.client.nuclear.RVP_NuclearVisualManager.nuclearSoundDelay(1024));
+    }
+
+    @Test
     void enlargesReferenceCloudAndPreservesTierSeparation() {
         // 调用客户端实际使用的尺寸公式，验证小半径连续缩放、两档尺寸和最终上限。
         var small = RVP_NuclearExplosionEffect.mushroomSize(8.0F);

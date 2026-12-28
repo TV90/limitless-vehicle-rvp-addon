@@ -94,6 +94,16 @@ public final class RVP_NuclearVisualManager {
 
     private RVP_NuclearVisualManager() {}
 
+    /** 内置 HBM 与 RVP 蘑菇云共用原版核爆声的传播时序。 */
+    public static int nuclearSoundDelay(double distance) {
+        return Mth.clamp((int) Math.ceil(distance / 17.15D), 0, 20 * 60);
+    }
+
+    public static void playNuclearSound(ClientLevel level, Vec3 center) {
+        level.playLocalSound(center.x, center.y, center.z,
+                RVP_Sounds.NUCLEAR_EXPLOSION.get(), SoundSource.BLOCKS, 10_000.0F, 1.0F, false);
+    }
+
     public static void spawn(S2CNuclearVisualEffect message) {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
@@ -548,7 +558,7 @@ public final class RVP_NuclearVisualManager {
             soundEnabled = message.sound();
             shakeEnabled = message.shake();
             double distance = player == null ? 0.0D : player.position().distanceTo(center);
-            soundDelayTicks = Mth.clamp((int) Math.ceil(distance / 17.15D), 0, 20 * 60);
+            soundDelayTicks = nuclearSoundDelay(distance);
             random = new Random(message.seed());
             Random flareRandom = new Random(message.seed() ^ 0x5DEECE66DL);
             for (float[] offset : flareOffsets) {
@@ -746,9 +756,7 @@ public final class RVP_NuclearVisualManager {
             if (!soundEnabled || soundPlayed || age < soundDelayTicks) {
                 return;
             }
-            level.playLocalSound(center.x, center.y, center.z,
-                    RVP_Sounds.NUCLEAR_EXPLOSION.get(), SoundSource.BLOCKS,
-                    10_000.0F, 1.0F, false);
+            playNuclearSound(level, center);
             soundPlayed = true;
             if (shakeEnabled && player != null) {
                 player.animateHurt(0.0F);

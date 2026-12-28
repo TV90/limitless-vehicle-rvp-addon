@@ -8,7 +8,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.client.nuclear.RVP_NuclearShockwaveRenderer;
 import org.ywzj.rvp.client.particle.RVP_NuclearExplosionParticle;
-import org.ywzj.rvp.weapon.visual.RVP_DefaultExplosionEventData;
+import org.ywzj.rvp.client.nuclear.RVP_NuclearVisualManager;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
 import org.ywzj.vehicle.particle.SmokeCloudOption;
 
@@ -41,8 +41,8 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
     private final float cappedExplosionRadius;
     /** 距离、粒子选项和事件密度合并后的粒子预算倍率。 */
     private final float density;
-    /** 沿用 RVP 普通爆音的传播、延迟和自定义音效逻辑。 */
-    private final RVP_DefaultExplosionSoundController sound;
+    /** 声音从爆心传播至玩家。负数表示静音或已经播放。 */
+    private int soundArrival;
     /** 沿地表推进并在外缘留下烟尘的冲击波。 */
     private final RVP_NuclearGroundWave groundWave;
     /** 自爆炸以来经过的 Tick。 */
@@ -73,9 +73,10 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
         // 调用地面波实例，复用主云团的视觉基准并按实际地表生成烟环。
         groundWave = new RVP_NuclearGroundWave(level, event.position(), cappedExplosionRadius * CLOUD_SIZE_MULTIPLIER,
                 density, event.seed());
-        // 调用已有爆音控制器，复用原来的爆炸音色和传播规则。
-        sound = new RVP_DefaultExplosionSoundController(level, event,
-                RVP_DefaultExplosionEventData.decodeWeaponKind(event.canonicalPresetDataJson()), age);
+        double listenerDistance = minecraft.player == null ? distance
+                : minecraft.player.position().distanceTo(event.position());
+        soundArrival = event.sound() ? RVP_NuclearVisualManager.nuclearSoundDelay(listenerDistance) : -1;
+        playSoundIfDue();
     }
 
     /** 由客户端视觉分派器按公共事件 ID 调用。 */
@@ -110,8 +111,16 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
         if (!USE_BASE_NUCLEAR_PARTICLE) {
             groundWave.tick(age);
         }
-        // 调用爆音控制器，按声波抵达时刻播放一次爆音。
-        sound.tick(++age);
+        age++;
+        playSoundIfDue();
+    }
+
+    private void playSoundIfDue() {
+        if (soundArrival < 0 || age < soundArrival) return;
+        soundArrival = -1;
+        if (Minecraft.getInstance().level == level) {
+            RVP_NuclearVisualManager.playNuclearSound(level, event.position());
+        }
     }
 
     private int batchCount(int maximum) {
@@ -249,12 +258,11 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
     public boolean isFinished() {
         // 地面波结束后，已生成的长寿命烟云由本体粒子引擎继续推进。
         return emissionTick >= EMISSION_TICKS && (USE_BASE_NUCLEAR_PARTICLE || groundWave.isFinished(age))
-                && sound.isFinished();
+                && (soundArrival < 0 || Minecraft.getInstance().level != level);
     }
 
     @Override
     public void close() {
-        // 调用爆音控制器取消该实例尚未播放的声音。
-        sound.close();
+        soundArrival = -1;
     }
 }
