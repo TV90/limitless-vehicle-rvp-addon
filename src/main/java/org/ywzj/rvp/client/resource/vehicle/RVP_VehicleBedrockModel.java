@@ -66,6 +66,21 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
     private enum Target { WORLD, SHARED_WORLD, THERMAL, PANEL }
     /** 与本体同规则筛出的特殊骨；主体绘制时隐藏，随后仍交给本体独立材质通道。 */
     private int[] specialBoneIndices;
+    /** 缺省为 null，单图模型仍走原来的快速路径。 */
+    private RVP_BoneTextures boneTextures;
+
+    void bindTextures(Map<String, ResourceLocation> rules) {
+        if (bodyModel == null || rules.isEmpty()) return;
+        boneTextures = new RVP_BoneTextures(bodyModel, rules);
+        boneTextures.setNoCull(bodyModel, RVP_DisplayBackendUtil.getNoCullBones(this));
+    }
+
+    private RenderType meshMaterial(BakedGeometryChunk chunk, ResourceLocation base, RenderType fallback) {
+        if (boneTextures == null) return fallback;
+        ResourceLocation id = boneTextures.resolve(chunk, base);
+        if (boneTextures.noCull(chunk)) return RVP_RenderTypes.polyMeshCutoutNoCull(id);
+        return id == base ? fallback : RVP_RenderTypes.polyMeshCutout(id);
+    }
     /** 弹药/武器 display：同屏大量重复模型，共享 mesh 不再按顶点阈值筛选。 */
     private final boolean unconditionalSharedMesh;
 
@@ -120,7 +135,7 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
             int minimum = RVP_SharedOpaqueMesh.worldBatchMinVertices();
             for (var chunk : bodyModel.meshChunks()) {
                 if (chunk.vertices().vertexCount() >= minimum) {
-                    RVP_SharedOpaqueMesh.submitOpaque(batch, chunk, material, pose, LightTexture.FULL_BRIGHT);
+                    RVP_SharedOpaqueMesh.submitOpaque(batch, chunk, meshMaterial(chunk, texture, material), pose, LightTexture.FULL_BRIGHT);
                 }
             }
         }
@@ -182,6 +197,11 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
                 return;
             }
         }
+        // 光影、描边、离屏预览及禁用共享缓存时也要逐块绑定材质。
+        if (boneTextures != null && texture != null) {
+            renderBody(instance, poseStack, meshSource, texture, packedLight, Target.WORLD, null);
+            return;
+        }
         super.renderToBuffer(instance, poseStack, meshSource, texture, packedLight);
     }
 
@@ -192,6 +212,7 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
         if (bodyModel != baked) {
             bodyModel = baked;
             bodyPass = new RVP_BakedMeshPass(baked);
+            if (boneTextures != null) bindTextures(boneTextures.rules());
             specialBoneIndices = effects.stream().filter(SpecialBoneEffect::isValid)
                     .mapToInt(effect -> baked.getIndex(effect.bone)).filter(index -> index >= 0).distinct().toArray();
         }
@@ -205,10 +226,18 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
             if (prepared.hasCubes()) {
                 // 按 SBM 原先的方块材质与剔除规则输出，避免纯 mesh 空转和无效材质切换。
                 RenderType cubeMaterial = RenderType.entityCutout(texture);
-                VertexConsumer cubes = source.getBuffer(cubeMaterial);
+                // 消费者切换后旧引用可能已被冲刷，多图模式必须重新取得。
+                VertexConsumer cubes = boneTextures == null ? source.getBuffer(cubeMaterial) : null;
                 prepared.cubes(light, (chunk, stack, boneLight) -> baked.renderChunkForPass(
-                        chunk, stack, cubes, boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, true, false));
-                if (target == Target.THERMAL) ((MultiBufferSource.BufferSource) source).endBatch(cubeMaterial);
+                        chunk, stack, cubes != null ? cubes : source.getBuffer(
+                                RenderType.entityCutout(boneTextures.resolve(chunk, texture))), boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, true, false));
+                if (target == Target.THERMAL) {
+                    var stream = (MultiBufferSource.BufferSource) source;
+                    stream.endBatch(cubeMaterial);
+                    if (boneTextures != null) {
+                        for (var id : boneTextures.rules().values()) stream.endBatch(RenderType.entityCutout(id));
+                    }
+                }
             }
             // 展板在即时绘制前仍需冲刷此前积累的几何。
             if (target == Target.PANEL) RVP_HitPanelMesh.flush();
@@ -216,14 +245,16 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
                 RenderType material = RVP_RenderTypes.polyMeshCutout(texture);
                 if (target == Target.WORLD) {
                     // 调用 SBM 原三角形入口，保留 AR 消费者与缓存，整车只取一次材质。
-                    VertexConsumer meshes = source.getBuffer(material);
+                    VertexConsumer meshes = boneTextures == null ? source.getBuffer(material) : null;
                     prepared.meshes(light, (chunk, stack, boneLight) -> baked.renderChunkForPass(
-                            chunk, stack, meshes, boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, false, false));
+                            chunk, stack, meshes != null ? meshes : source.getBuffer(
+                                    meshMaterial(chunk, texture, material)), boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, false, false));
                 } else {
-                    renderSharedMeshes(prepared, source, material, light, target, frame);
+                    renderSharedMeshes(prepared, source, texture, material, light, target, frame);
                 }
             }
         }
+        if (boneTextures != null) return;
         // 调用既有 display no_cull_bones 白名单，严格保留指定薄片补画，其余主体仍单面剔除。
         for (String name : RVP_DisplayBackendUtil.getNoCullBones(this)) {
             int index = baked.getIndex(name);
@@ -233,7 +264,8 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
         }
     }
 
-    private void renderSharedMeshes(RVP_BakedMeshPass.Prepared prepared, MultiBufferSource source, RenderType material,
+    private void renderSharedMeshes(RVP_BakedMeshPass.Prepared prepared, MultiBufferSource source,
+                                    ResourceLocation texture, RenderType fallback,
                                     int light, Target target, RVP_ThermalVehicleFrame.Scope frame) {
         int threshold = target == Target.THERMAL || unconditionalSharedMesh ? 0
                 : target == Target.SHARED_WORLD ? RVP_SharedOpaqueMesh.worldBatchMinVertices()
@@ -242,6 +274,7 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
         try (var batch = target == Target.PANEL ? null : RVP_SharedOpaqueMesh.openOpaqueBatch()) {
             // 提交可见几何，亮度按本次目标计算。
             prepared.meshes(light, (chunk, stack, boneLight) -> {
+                RenderType material = meshMaterial(chunk, texture, fallback);
                 // 调用当前窗口的静态网格入口；缓存待上传或不支持的骨骼继续走原顶点流。
                 boolean drawn = target != Target.PANEL ? chunk.vertices().vertexCount() >= threshold
                         && (frame == null || !frame.useStream(chunk))
@@ -257,6 +290,7 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
             if (batch != null && batch.endBatch().discardedItems() != 0) {
                 // 调用原三角网格绘制补回被驱动或缓存丢弃的车身，避免出现热成像缺面。
                 prepared.meshes(light, (chunk, stack, boneLight) -> {
+                    RenderType material = meshMaterial(chunk, texture, fallback);
                     if (frame != null) frame.fallback(chunk);
                     renderUncachedMesh(chunk, stack, source, material, boneLight);
                 });

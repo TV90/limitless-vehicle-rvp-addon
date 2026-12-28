@@ -12,6 +12,10 @@ public class RVP_TrackedVehicleDisplayPojo extends TrackedVehicleDisplayPojo {
     @SerializedName("bedrock_backend")
     public String bedrockBackend = "vehicle";
 
+    /** 仅 RVP 主体生效。骨名映射到完整 PNG 资源名，子骨就近继承，缺省为空并沿用整车贴图。 */
+    @SerializedName("rvp_bone_textures")
+    public Map<String, String> boneTextures = Map.of();
+
     @SerializedName("no_cull_bones")
     public List<String> noCullBones = List.of();
 

@@ -3244,6 +3244,21 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 
 > 新增或修改配置字段时，同步维护对应说明；炮火支援字段统一在独立现行指南维护，其他已登记字段继续维护本手册相应章节。
 
-## 固定翼喷口热折射
+## 普通骨骼的独立贴图
+
+载具 display 顶层可选 `rvp_bone_textures`，类型为骨名到完整 PNG 资源路径的映射。仅 `bedrock_backend` 为 `rvp` 的主体模型生效，默认空映射。骨名区分大小写。子骨继承最近祖先的配置，可单独覆盖。无匹配时使用当前主体贴图。无效资源名被忽略，文件需实际存在。每个材质的 UV 按自身尺寸归一化。
+
+```json
+{
+  "bedrock_backend": "rvp",
+  "rvp_bone_textures": {
+    "ew": "rvp:textures/entity/j16d_ew.png"
+  }
+}
+```
+
+普通方块与网格沿用原动画、光照、隐藏及深度规则。动态屏幕、透明件等特殊骨仍由各自的效果处理。此字段不自动覆盖独立 LOD、挂载和 cabin_model。
+
+### 固定翼喷口热折射
 
 在固定翼载具外观文件 `assets/<命名空间>/display/vehicle/*.json` 中设置 `rvp_exhaust_heat_haze`。布尔值，无单位，默认为 `false`。设为 `true` 时优先于 `rvp_procedural_afterburner` 和模型尾焰，沿用 `attributes.afterburner_offsets` 的喷口位置和尺寸。仅加力点火与熄火过渡时在世界视图产生透明背景折射，不改变动力。当前载具观瞄、非主绘制目标、96 格以外和投影半径小于 2 像素时跳过。每帧最多 12 个喷口，颜色复制总量不超过 768 × 768 像素。

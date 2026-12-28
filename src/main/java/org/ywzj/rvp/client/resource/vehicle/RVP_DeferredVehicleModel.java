@@ -39,6 +39,8 @@ final class RVP_DeferredVehicleModel {
     private final ResourceHandle<BedrockAnimationFile> animationSource;
     // 烘焙时要保留的特殊骨。
     private final List<SpecialBoneEffect> effects;
+    // 重建时按新骨骼索引重新绑定各部件材质。
+    private final Map<String, ResourceLocation> boneTextures;
     // 对应这次重载的本体显示对象。
     private final BaseDisplay display;
     // 将模型和动画一起交给本体的显示对象，控制器随后使用同一份骨骼索引。
@@ -57,6 +59,7 @@ final class RVP_DeferredVehicleModel {
     RVP_DeferredVehicleModel(BaseDisplay display, VehicleDisplayPojo pojo,
                              BiConsumer<VehicleBedrockModel, Map<String, BedrockAnimation>> install) {
         this.display = display;
+        boneTextures = RVP_BoneTextures.read(pojo);
         this.install = install;
         this.effects = pojo.specialBoneEffects == null ? List.of() : List.copyOf(pojo.specialBoneEffects);
         this.modelSource = new ResourceHandle<>(pojo.model, "models/bedrock", BedrockModelPOJO.class);
@@ -167,6 +170,7 @@ final class RVP_DeferredVehicleModel {
         if (model != null) {
             // 资源重载时的全量遍历会跳过未使用模型，这里补齐当前模型的渲染规则。
             RVP_DisplayBackendUtil.bindModel(display, model);
+            if (model instanceof RVP_VehicleBedrockModel rvp) rvp.bindTextures(boneTextures);
         }
         if (initializeController != null) {
             initializeController.run();
