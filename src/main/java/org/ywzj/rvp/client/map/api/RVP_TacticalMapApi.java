@@ -1,6 +1,7 @@
 package org.ywzj.rvp.client.map.api;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.client.gui.GuiGraphics;
 import org.jetbrains.annotations.Nullable;
 
 /** 客户端战术地图扩展。纹理由提供方持有，地图只在当前帧借用。 */
@@ -15,11 +16,35 @@ public final class RVP_TacticalMapApi {
         @Nullable Session open(ResourceLocation dimension);
     }
 
+    /** 只读地图投影，使用原生地图的设计坐标，限绘制回调期间使用。 */
+    public interface View {
+        /** @return 地图左边界，单位 GUI 像素。 */ int mapLeft();
+        /** @return 地图上边界，单位 GUI 像素。 */ int mapTop();
+        /** @return 地图右边界，单位 GUI 像素。 */ int mapRight();
+        /** @return 地图下边界，单位 GUI 像素。 */ int mapBottom();
+        /** @return 当前地图比例，单位格/像素。 */ double blocksPerPixel();
+        /** 把屏幕横坐标转换为世界 X。 */ double screenToWorldX(double screenX);
+        /** 把屏幕纵坐标转换为世界 Z。 */ double screenToWorldZ(double screenY);
+        /** 把世界 X 转换为屏幕横坐标。 */ double worldToScreenX(double worldX);
+        /** 把世界 Z 转换为屏幕纵坐标。 */ double worldToScreenY(double worldZ);
+        /** 绘制一条经过地图裁剪的世界坐标线段。 */
+        void drawWorldLine(GuiGraphics graphics, double worldX0, double worldZ0,
+                           double worldX1, double worldZ1, int color);
+        /** 当前地图已有同一位置、半径和角宽的雷达范围。 */
+        boolean hasRadar(double x, double z, double radius, double span);
+        /** 当前地图已有同一轨道。 */
+        boolean hasOrbit(double x, double z, double radius);
+    }
+
     public interface Session {
         /** 每帧复查归属，失效后本次开屏不再重新绑定。 */
         boolean valid(ResourceLocation dimension);
         /** 纹理未就绪时继续使用原生地形。 */
         @Nullable Background background();
+        /** 网格之后、雷达之前绘制地面范围。 */
+        default void drawGround(View view, GuiGraphics graphics) {}
+        /** 雷达之后、实体之前绘制标注。 */
+        default void drawSymbols(View view, GuiGraphics graphics, float partialTick) {}
     }
 
     /**

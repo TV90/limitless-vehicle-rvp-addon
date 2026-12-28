@@ -1343,7 +1343,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         renderGrid(guiGraphics);
         // 扇面铺到整张底图并参与玻璃采样；图标、页签和侧栏各自保留命中区域。
         refreshTacticalRadarContext();
+        if (mapSession != null) {
+            // 扩展只在地图可操作区域绘制，不向侧栏和工具区溢出。
+            RVP_TacticalViewport.scissor(guiGraphics, mapLeft, mapTop, mapRight(), mapBottom);
+            mapSession.drawGround(this, guiGraphics);
+            guiGraphics.disableScissor();
+        }
         renderRadarCoverage(guiGraphics, partialTick, false);
+        if (mapSession != null) {
+            // 标注压在原生实体下方，不进入实体命中表。
+            RVP_TacticalViewport.scissor(guiGraphics, mapLeft, mapTop, mapRight(), mapBottom);
+            mapSession.drawSymbols(this, guiGraphics, partialTick);
+            guiGraphics.disableScissor();
+        }
         RVP_TacticalViewport.scissor(guiGraphics, mapLeft, mapTop, mapRight, mapBottom);
         renderMap(guiGraphics);
         guiGraphics.disableScissor();
@@ -1892,6 +1904,40 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         for (S2CExternalRadarSnapshot.Entry entry : currentExternalRadarEntries()) {
             tacticalRadarVisibleIds.add(entry.entityId());
         }
+    }
+
+    @Override
+    public boolean hasRadar(double x, double z, double radius, double span) {
+        // 查询本帧已授权的雷达源，不对外传递实体或检测列表。中心允许一格插值差。
+        for (RadarUnit radar : tacticalRadarUnits) {
+            Vec3 pos = radar.worldRadarPosition();
+            if (sameSector(x, z, radius, span, pos, radar.getMaxScanDistance(),
+                    radar.getYRotMax() - radar.getYRotMin())) return true;
+        }
+        var mc = Minecraft.getInstance();
+        if (mc.player != null && mc.player.getVehicle() instanceof AbstractVehicle launcher) {
+            // 外部雷达与原生绘制使用相同的发射车和维度。
+            for (var sector : RVP_ClientExternalRadarState.getSectors(mc.player.level().dimension().location(), launcher.getUUID())) {
+                if (sameSector(x, z, radius, span, sector.position(), sector.maxDistance(),
+                        sector.yRotMax() - sector.yRotMin())) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean sameSector(double x, double z, double radius, double span, Vec3 pos, double range, double width) {
+        return Math.abs(radius - range) < 0.01 && Math.abs(Math.min(360, span) - Math.min(360, width)) < 0.01
+                && Math.hypot(x - pos.x, z - pos.z) <= 1;
+    }
+
+    @Override
+    public boolean hasOrbit(double x, double z, double radius) {
+        // 只检查本维度可见的盘旋轨道，不暴露载具身份。
+        for (var circle : RVP_ClientLoiterState.getCircles(currentLevelDimension())) {
+            if (Math.abs(radius - circle.radius()) < 0.01
+                    && Math.hypot(x - circle.centerX(), z - circle.centerZ()) < 0.01) return true;
+        }
+        return false;
     }
 
     private void renderRadarCoverage(GuiGraphics guiGraphics, float partialTick, boolean foreground) {
