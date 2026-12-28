@@ -134,12 +134,14 @@ public final class RVP_DistanceBoneHider {
         if (rules.isEmpty()) {
             return;
         }
+        // LOD off must still run the visibility pass to restore previously hidden bones and glass.
+        boolean lodEnabled = RVP_LodModelManager.isEnabled();
         double dist = Math.max(0.0D, cameraDistance);
         // 缩放过滤：缩放中视场载具少、压力低，隐藏距离阈值放大（更远才隐藏骨骼）
         double factor = RVP_ClientZoomState.lodDistanceMultiplier();
         Set<String> hidden = null;
         for (RVP_DistanceHiddenBone rule : rules) {
-            if (dist > rule.distance * factor) {
+            if (lodEnabled && dist > rule.distance * factor) {
                 if (hidden == null) {
                     hidden = new HashSet<>();
                 }
