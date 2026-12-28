@@ -12,6 +12,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
@@ -26,6 +27,7 @@ import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.visual.S2CNapalmArea;
 import org.ywzj.rvp.network.visual.S2CNapalmArea.Surface;
 import org.ywzj.rvp.weapon.data.RVP_DamageFactor;
+import org.ywzj.rvp.weapon.data.RVP_IncendiaryData;
 import org.ywzj.rvp.weapon.data.RVP_NapalmData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
@@ -66,7 +68,7 @@ public final class RVP_NapalmAreas {
         long start = level.getGameTime();
         S2CNapalmArea packet = new S2CNapalmArea(level.dimension().location(), UUID.randomUUID(), center,
                 radius, start, start + config.getAreaDurationTicks(), cells);
-        Area area = new Area(packet, config, factors, shooter, direct);
+        Area area = new Area(center, radius, List.of(packet), config.getBurn(), factors, shooter, direct);
         synchronize(level, area);
         // 粒子替换爆炸视觉后，沿用爆炸声音配置；缺省播放原版爆炸声。
         ResourceLocation soundId = explosionSound == null ? null : ResourceLocation.tryParse(explosionSound);
@@ -74,6 +76,73 @@ public final class RVP_NapalmAreas {
         level.playSound(null, center.x, center.y, center.z, sound == null ? SoundEvents.GENERIC_EXPLODE : sound,
                 SoundSource.PLAYERS, 3.0F, 1.0F);
         if (!cells.isEmpty()) ACTIVE.computeIfAbsent(level, key -> new ArrayList<>()).add(area);
+    }
+
+    /** 地形结算之后取已驻留区块的高度图，按碰撞顶面铺火，避免逐列从空爆高度向下扫描。 */
+    public static void spawnNuclear(ServerLevel level, Vec3 center, float explosionRadius,
+                                    @Nullable Entity shooter, @Nullable Entity direct) {
+        float radius = nuclearRadius(explosionRadius);
+        if (radius <= 0) return;
+        var cells = new ArrayList<Surface>();
+        var cursor = new BlockPos.MutableBlockPos();
+        int minX = Mth.floor(center.x - radius), maxX = Mth.floor(center.x + radius);
+        int minZ = Mth.floor(center.z - radius), maxZ = Mth.floor(center.z + radius);
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                var chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
+                for (int x = Math.max(minX, cx*16); x <= Math.min(maxX, cx*16+15); x++) {
+                    for (int z = Math.max(minZ, cz*16); z <= Math.min(maxZ, cz*16+15); z++) {
+                        if (!insideDisk(center.x, center.z, radius, x+.5, z+.5)) continue;
+                        int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15);
+                        if (y < level.getMinBuildHeight() || y > center.y + radius || y+2 < center.y-radius) continue;
+                        cursor.set(x,y,z);
+                        var state = chunk.getBlockState(cursor);
+                        if (!state.getFluidState().isEmpty()) continue;
+                        var shape = state.getCollisionShape(chunk, cursor);
+                        double surface = shape == net.minecraft.world.phys.shapes.Shapes.block()
+                                ? y + 1.0 : surfaceHeight(shape, y);
+                        if (Math.abs(surface - center.y) <= radius) cells.add(new Surface(x,z,surface));
+                    }
+                }
+            }
+        }
+        if (cells.isEmpty()) return;
+        var packets = nuclearSnapshots(level.dimension().location(), center, radius, level.getGameTime(), cells);
+        // 整个圆只使用一份接触记录，跨分片的载具不会重复点燃，也不播放燃烧弹的普通爆音。
+        var area = new Area(center, radius, packets, RVP_IncendiaryData.nuclearGroundFire(),
+                RVP_DamageFactor.nuclearGroundFire(), shooter, direct);
+        ACTIVE.computeIfAbsent(level, key -> new ArrayList<>()).add(area);
+        synchronize(level, area);
+    }
+
+    static float nuclearRadius(float radius) {
+        return Float.isFinite(radius) && radius > 0 ? radius * .5f : 0;
+    }
+
+    /** 只分割网络快照，保留普通燃烧弹 64 格上限。88 格方片连角点也在半径 64 内。 */
+    static List<S2CNapalmArea> nuclearSnapshots(ResourceLocation dimension, Vec3 center, float radius,
+                                                long start, List<Surface> cells) {
+        if (radius <= RVP_NapalmData.MAX_RADIUS) {
+            return List.of(new S2CNapalmArea(dimension, UUID.randomUUID(), center, radius, start,
+                    start + 200, List.copyOf(cells), true));
+        }
+        int x0 = Mth.floor(center.x), z0 = Mth.floor(center.z);
+        record Tile(int x, int y, int z) {}
+        var tiles = new HashMap<Tile, List<Surface>>();
+        // 高度独立分片，保证坡地、深坑上的相对高度也不超过解码范围。
+        for (Surface cell : cells) {
+            var tile = new Tile(Math.floorDiv(cell.x()-x0,88), Mth.floor((cell.y()-center.y+56)/112),
+                    Math.floorDiv(cell.z()-z0,88));
+            tiles.computeIfAbsent(tile, k -> new ArrayList<>()).add(cell);
+        }
+        List<S2CNapalmArea> packets = new ArrayList<>(tiles.size());
+        tiles.forEach((tile, samples) -> {
+            var origin = new Vec3(x0 + tile.x()*88 + 44, center.y + tile.y()*112, z0 + tile.z()*88 + 44);
+            packets.add(new S2CNapalmArea(dimension, UUID.randomUUID(), origin, RVP_NapalmData.MAX_RADIUS,
+                    start, start + 200, List.copyOf(samples), true));
+        });
+        return List.copyOf(packets);
     }
 
     private static List<Surface> sample(ServerLevel level, Vec3 center, float radius) {
@@ -108,16 +177,21 @@ public final class RVP_NapalmAreas {
             var state = chunk.getBlockState(pos);
             if (!state.getFluidState().isEmpty()) return Double.NaN;
             var shape = state.getCollisionShape(level, pos);
-            double surface = Double.NEGATIVE_INFINITY;
-            for (AABB box : shape.toAabbs()) {
-                if (box.minX <= CELL_CENTER && box.maxX >= CELL_CENTER
-                        && box.minZ <= CELL_CENTER && box.maxZ >= CELL_CENTER) {
-                    surface = Math.max(surface, y + box.maxY);
-                }
-            }
+            double surface = surfaceHeight(shape, y);
             if (surface != Double.NEGATIVE_INFINITY) return surface <= upperLimit ? surface : Double.NaN;
         }
         return Double.NaN;
+    }
+
+    static double surfaceHeight(net.minecraft.world.phys.shapes.VoxelShape shape, int y) {
+        double surface = Double.NEGATIVE_INFINITY;
+        for (AABB box : shape.toAabbs()) {
+            if (box.minX <= CELL_CENTER && box.maxX >= CELL_CENTER
+                    && box.minZ <= CELL_CENTER && box.maxZ >= CELL_CENTER) {
+                surface = Math.max(surface, y + box.maxY);
+            }
+        }
+        return surface;
     }
 
     @SubscribeEvent
@@ -126,7 +200,7 @@ public final class RVP_NapalmAreas {
         List<Area> areas = ACTIVE.get(level);
         if (areas == null) return;
         long now = level.getGameTime();
-        areas.removeIf(area -> now >= area.packet.end());
+        areas.removeIf(area -> now >= area.packets.get(0).end());
         if (areas.isEmpty()) {
             ACTIVE.remove(level);
             return;
@@ -149,7 +223,7 @@ public final class RVP_NapalmAreas {
             if (!touchesFire(level, area, target)) continue;
             UUID id = target.getUUID();
             if (area.failedExposure.contains(id)
-                    || !RVP_IncendiaryFire.tryIgniteFromGround(target, area.shooter, area.direct, area.config.getBurn(), area.factors)) {
+                    || !RVP_IncendiaryFire.tryIgniteFromGround(target, area.shooter, area.direct, area.burn, area.factors)) {
                 failedThisTick.add(id);
             }
         }
@@ -167,8 +241,8 @@ public final class RVP_NapalmAreas {
         AABB box = target.getBoundingBox();
         double range = target instanceof AbstractVehicle ? 0.65 : 0.22;
         double foot = box.minY;
-        Vec3 center = area.packet.center();
-        float radius = area.packet.radius();
+        Vec3 center = area.center;
+        float radius = area.radius;
         var cursor = new BlockPos.MutableBlockPos();
         int minX = Math.max(Mth.floor(box.minX), Mth.floor(center.x - radius));
         int maxX = Math.min(Mth.floor(box.maxX - 1e-5), Mth.floor(center.x + radius));
@@ -195,18 +269,21 @@ public final class RVP_NapalmAreas {
     }
 
     private static void synchronize(ServerLevel level, Area area) {
-        double view = S2CNapalmArea.VIEW_DISTANCE + area.packet.radius();
+        double view = S2CNapalmArea.VIEW_DISTANCE + area.radius;
         for (ServerPlayer player : level.players()) {
-            if (player.distanceToSqr(area.packet.center()) <= view * view && area.viewers.add(player)) {
-                RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), area.packet);
+            if (player.distanceToSqr(area.center) <= view * view && area.viewers.add(player)) {
+                var recipient = PacketDistributor.PLAYER.with(() -> player);
+                for (var packet : area.packets) RVP_Network.CHANNEL.send(recipient, packet);
             }
         }
     }
 
     private static final class Area {
         /** 用于本地显示、范围及存活时间的不可变快照。 */
-        final S2CNapalmArea packet;
-        final RVP_NapalmData config;
+        final Vec3 center;
+        final float radius;
+        final List<S2CNapalmArea> packets;
+        final RVP_IncendiaryData burn;
         @Nullable final RVP_DamageFactor factors;
         @Nullable final Entity shooter;
         /** 原始事件只用于对局归属，独立存档不保存。 */
@@ -220,19 +297,24 @@ public final class RVP_NapalmAreas {
         /** 本次停留中掷骰失败的目标。 */
         Set<UUID> failedExposure = Set.of();
 
-        Area(S2CNapalmArea packet, RVP_NapalmData config, @Nullable RVP_DamageFactor factors,
+        Area(Vec3 center, float radius, List<S2CNapalmArea> packets, RVP_IncendiaryData burn, @Nullable RVP_DamageFactor factors,
              @Nullable Entity shooter, @Nullable Entity direct) {
-            this.packet = packet;
-            this.config = config;
+            this.center = center;
+            this.radius = radius;
+            this.packets = packets;
+            this.burn = burn;
             this.factors = factors;
             this.shooter = shooter;
             // 沿用创建时的对局身份。
             this.direct = org.ywzj.rvp.iff.api.RVP_IffApi.identityOf(direct) == null ? null : direct;
-            Vec3 center = packet.center();
-            float radius = packet.radius();
-            bounds = new AABB(center.x - radius, center.y - MAX_DROP - 1, center.z - radius,
-                    center.x + radius, center.y + MAX_RISE + 1, center.z + radius);
-            for (Surface cell : packet.surfaces()) byColumn.put(ChunkPos.asLong(cell.x(), cell.z()), cell);
+            double low = center.y, high = center.y;
+            for (var packet : packets) for (Surface cell : packet.surfaces()) {
+                byColumn.put(ChunkPos.asLong(cell.x(), cell.z()), cell);
+                low = Math.min(low, cell.y());
+                high = Math.max(high, cell.y());
+            }
+            bounds = new AABB(center.x - radius, low - 1, center.z - radius,
+                    center.x + radius, high + 1, center.z + radius);
         }
     }
 }

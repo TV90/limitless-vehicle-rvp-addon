@@ -5820,7 +5820,7 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 先解析引信和水下覆盖，后续爆炸和火场使用同一个半径。
         float radius = hasExplosion ? resolveDetonationRadius(kind, inWater) : 0f;
         var napalm = detonateData == null ? null : detonateData.getNapalmData();
-        boolean napalmEnabled = napalm != null && napalm.isEnabled(radius);
+        boolean napalmEnabled = !rvpNuclearVisual && napalm != null && napalm.isEnabled(radius);
         // 调用自动冲击波服务，按原始 explosion_data.radius >= 8 准备附加效果；
         // 必须早于 HBM 和普通爆炸破坏地形，且不使用引信覆盖或 destroy_radius 作为门槛。
         RVP_VisualEffectEvent automaticShockwave = hasExplosion && !napalmEnabled && !rvpNuclearVisual
@@ -6074,7 +6074,10 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
         // 调用烟幕生成入口，等爆炸伤害完成后再把遮挡实体加入世界。
         spawnDetonationSmoke(detonateData, pos);
-        if (napalmEnabled && level() instanceof ServerLevel serverLevel) {
+        if (rvpNuclearVisual && !inWater && level() instanceof ServerLevel serverLevel) {
+            // 地形结算后只采样一次，音效由核爆事件负责。水下爆炸不建立火场。
+            RVP_NapalmAreas.spawnNuclear(serverLevel, pos, resolvedRadius, getOwner(), this);
+        } else if (napalmEnabled && level() instanceof ServerLevel serverLevel) {
             // 爆炸只创建一次火场，使用已结算的实际半径及地面。
             RVP_NapalmAreas.spawn(serverLevel, pos, resolvedRadius, napalm, explosionDamageFactor,
                     getOwner(), this, detonateData.getExplosionData().getExplosionSound());

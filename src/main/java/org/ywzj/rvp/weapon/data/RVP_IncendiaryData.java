@@ -18,6 +18,15 @@ public final class RVP_IncendiaryData {
     @SerializedName("duration_ticks")
     private int durationTicks;
 
+    /** 固定采用当前 250-1 的一次完整燃烧参数，独立于核爆瞬时伤害。 */
+    public static RVP_IncendiaryData nuclearGroundFire() {
+        var burn = new RVP_IncendiaryData();
+        burn.igniteChance = 1f;
+        burn.totalDamage = 50f;
+        burn.durationTicks = 100;
+        return burn;
+    }
+
     public float getIgniteChance() {
         return Float.isFinite(igniteChance) ? Mth.clamp(igniteChance, 0f, 1f) : 0f;
     }

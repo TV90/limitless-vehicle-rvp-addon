@@ -39,7 +39,7 @@ public final class RVP_ClientNapalmAreas {
         if (level == null || !packet.dimension().equals(level.dimension().location())
                 || level.getGameTime() >= packet.end()) return;
         AREAS.computeIfAbsent(packet.id(), ignored -> new Visual(packet,
-                level.getGameTime() - packet.start() <= 10));
+                !packet.groundOnly() && level.getGameTime() - packet.start() <= 10));
     }
 
     @SubscribeEvent
@@ -76,6 +76,8 @@ public final class RVP_ClientNapalmAreas {
             if (area.surfaces().isEmpty() || now % stride != 0
                     || distance > S2CNapalmArea.VIEW_DISTANCE + area.radius()) continue;
             int count = Math.min(budget, Math.min(30, 2 + area.surfaces().size() / 18) / (stride / 2));
+            // 多个核爆分片共享原粒子上限，按有效面积分摊，避免前几片耗尽当刻预算。
+            if (area.groundOnly()) count = Math.min(count, 1 + area.surfaces().size() / (360 * (stride / 2)));
             float scale = 2.35F + (float) Math.min(4.35, distance / 115.0);
             for (int i = 0; i < count; i++) {
                 var cell = area.surfaces().get(random.nextInt(area.surfaces().size()));

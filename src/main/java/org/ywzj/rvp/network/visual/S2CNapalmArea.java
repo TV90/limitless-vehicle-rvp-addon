@@ -15,7 +15,11 @@ import java.util.function.Supplier;
 
 /** 一次性同步火场地表及起止时间，供客户端本地生成火星。 */
 public record S2CNapalmArea(ResourceLocation dimension, UUID id, Vec3 center, float radius,
-                            long start, long end, List<Surface> surfaces) {
+                            long start, long end, List<Surface> surfaces, boolean groundOnly) {
+    public S2CNapalmArea(ResourceLocation dimension, UUID id, Vec3 center, float radius,
+                         long start, long end, List<Surface> surfaces) {
+        this(dimension, id, center, radius, start, end, surfaces, false);
+    }
     /** 地面火场快照的双端显示距离，单位格。 */
     public static final int VIEW_DISTANCE = 1024;
     /** 半径上限内，整个采样正方形的最大列数。 */
@@ -47,6 +51,8 @@ public record S2CNapalmArea(ResourceLocation dimension, UUID id, Vec3 center, fl
             buf.writeByte(cell.z - z0);
             buf.writeFloat((float) (cell.y - packet.center.y));
         }
+        // 普通燃烧弹沿用原格式。核爆分片只画地表，分片中心并非真实爆心。
+        if (packet.groundOnly) buf.writeBoolean(true);
     }
 
     public static S2CNapalmArea decode(FriendlyByteBuf buf) {
@@ -76,7 +82,8 @@ public record S2CNapalmArea(ResourceLocation dimension, UUID id, Vec3 center, fl
             }
             surfaces.add(new Surface(x0 + dx, z0 + dz, pos.y + dy));
         }
-        return new S2CNapalmArea(dimension, id, pos, radius, start, end, List.copyOf(surfaces));
+        boolean groundOnly = buf.isReadable() && buf.readBoolean();
+        return new S2CNapalmArea(dimension, id, pos, radius, start, end, List.copyOf(surfaces), groundOnly);
     }
 
     public static void handle(S2CNapalmArea packet, Supplier<NetworkEvent.Context> context) {

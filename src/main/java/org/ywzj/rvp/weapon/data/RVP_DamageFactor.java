@@ -44,6 +44,18 @@ public class RVP_DamageFactor {
     @SerializedName("vehicles")
     private Map<String, Float> vehicles = new HashMap<>();
 
+    /** 只给核爆后续地表燃烧使用，沿用 250-1 的载具倍率。 */
+    public static RVP_DamageFactor nuclearGroundFire() {
+        var factors = new RVP_DamageFactor();
+        factors.vehicles = Map.of(
+                "ywzj_vehicle:wheeled_vehicle", 10f,
+                "ywzj_vehicle:vessel_vehicle", 10f,
+                "ywzj_vehicle:fixed_wing_vehicle", 10f,
+                "ywzj_vehicle:rotary_wing_vehicle", 10f,
+                "ywzj_vehicle:tracked_vehicle", 4f);
+        return factors;
+    }
+
     public float getPlayer() {
         return player;
     }
