@@ -35,6 +35,26 @@ class RVP_ProjectileWeaponLaunchTest {
     }
 
     @Test
+    void unarmedInfraredMissileCannotFireOrConsumeAmmo() throws Exception {
+        TestWeapon weapon = weapon();
+        weapon.useRealGate = true;
+        Gson gson = new Gson();
+        RVP_WeaponData data = weapon.getData();
+        data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        set(RVP_WeaponData.class, data, "guidanceData",
+                gson.fromJson("{\"guidance_type\":\"IR\"}", RVP_GuidanceDataIR.class));
+        set(RVP_WeaponData.class, data, "fireData",
+                gson.fromJson("{\"require_lock\":true}", RVP_FireData.class));
+
+        assertTrue(weapon.requiresEntityLock(data));
+        assertFalse(dispatch(weapon, List.of(new AimContext())));
+        assertEquals(6, weapon.getRemainAmmo());
+        assertEquals(20, weapon.getChargeTickValue());
+        assertEquals(0, weapon.spawnCalls);
+        assertEquals(0, weapon.chargeConsumes);
+    }
+
+    @Test
     void unarmedInfraredBombIsRejectedBeforeAmmoOrChargeConsumption() throws Exception {
         TestWeapon weapon = weapon();
         weapon.useRealGate = true;
