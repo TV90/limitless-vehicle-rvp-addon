@@ -79,10 +79,14 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+            // 只批写当前贴图、混合状态下的标准粒子顶点。
+            RVP_ParticleQuad.beginBatch(builder);
         }
 
         @Override
         public void end(Tesselator tesselator) {
+            // 绘制前先提交未满一批的尾部面片。
+            RVP_ParticleQuad.endBatch();
             tesselator.end();
         }
 
@@ -525,13 +529,18 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
             yScale = Mth.lerp(ageRatio, 1.0F, WASH_FLATTEN_END);
         }
         // 复用局部四角，地面烟浪仍沿局部纵轴压扁，尾焰各层共用旋转后的单位面片。
-        Vector3f[] corners = RVP_ParticleQuad.LOCAL.get().reset(-1, 1);
+        RVP_ParticleQuad quad = RVP_ParticleQuad.LOCAL.get();
         float angle = (float) Math.toRadians(
                 RVP_RocketFlameRuntimeTuning.resolveRotationRandomDegrees()) * this.rotationRandomFactor;
-        for (Vector3f corner : corners) {
-            corner.y *= yScale;
-            if (angle != 0) corner.rotateZ(angle);
-            corner.rotate(rotation);
+        Vector3f[] corners;
+        if (angle == 0 && yScale == 1) {
+            corners = quad.facing(rotation);
+        } else {
+            corners = quad.reset(-yScale, yScale);
+            for (Vector3f corner : corners) {
+                if (angle != 0) corner.rotateZ(angle);
+                corner.rotate(rotation);
+            }
         }
         for (int layer = 0; layer < layers; layer++) {
             // 保留独立的层间半宽、抖动种子和随寿命增长的扩散。
@@ -544,12 +553,9 @@ public class RVP_RocketFlameParticle extends SingleQuadParticle {
                 cy += Mth.lerp(rollT, jitterPrev[j + 1], jitterCur[j + 1]) * vertical;
                 cz += Mth.lerp(rollT, jitterPrev[j + 2], jitterCur[j + 2]) * horizontal;
             }
-            for (int i = 0; i < 4; i++) {
-                Vector3f c = corners[i];
-                buffer.vertex(cx + size * c.x, cy + size * c.y, cz + size * c.z)
-                        .uv(i < 2 ? u1 : u0, i == 0 || i == 3 ? v1 : v0)
-                        .color(this.rCol, this.gCol, this.bCol, layerAlpha).uv2(light).endVertex();
-            }
+            // 贴图坐标和层间透明度保持不变，按原顺序写入当前批次。
+            quad.submit(buffer, corners, cx, cy, cz, size, u0, u1, v0, v1,
+                    rCol, gCol, bCol, layerAlpha, light);
         }
     }
 

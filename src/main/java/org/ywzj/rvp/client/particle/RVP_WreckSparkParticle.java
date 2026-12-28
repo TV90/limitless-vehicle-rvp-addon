@@ -15,6 +15,8 @@ import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import org.ywzj.rvp.client.visual.cookoff.RVP_WreckCookoffDynamics;
@@ -99,10 +101,14 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
             RenderSystem.enableBlend();
             RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
             builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+            // 只批写当前贴图、混合状态下的标准粒子顶点。
+            RVP_ParticleQuad.beginBatch(builder);
         }
 
         @Override
         public void end(Tesselator tesselator) {
+            // 绘制前先提交未满一批的尾部面片。
+            RVP_ParticleQuad.endBatch();
             tesselator.end();
         }
 
@@ -231,11 +237,56 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         }
         // 记录位移前速度：基类 move 会把被挡住的速度清零，反射必须用这一步的撞击速度
         double impactYd = this.yd;
-        // 调用基类碰撞位移：它按运动扫掠求交并只推进到接触点，遇方块/水会清零对应轴速度
-        this.move(this.xd, this.yd, this.zd);
+        // 在纯空气区段跳过无效求交，临近方块时保留完整碰撞。
+        moveSpark();
         // 仅触地时求反弹。空中保留 move 的碰撞结果，省去每刻构造无变化的接触记录。
         if (this.onGround) this.applyGroundContact(impactYd);
         this.updateFade();
+    }
+
+    /** 只有包含碰撞外扩边界的整段路径都在已加载的纯空气区段内，才省去方块碰撞求交。 */
+    private void moveSpark() {
+        if (!hasPhysics || onGround || !emptySweep(level, getBoundingBox(), xd, yd, zd)) {
+            move(xd, yd, zd);
+            return;
+        }
+        // 仍用基类推进包围盒、位置和触地状态，下一次移动前恢复碰撞。
+        hasPhysics = false;
+        try {
+            move(xd, yd, zd);
+        } finally {
+            hasPhysics = true;
+        }
+    }
+
+    /** 对齐方块碰撞迭代器的下界，包含可伸入邻格的栅栏和活塞。 */
+    static int lowSection(double min, double delta) {
+        return (Mth.floor(min + Math.min(0, delta) - 1.0E-7) - 1) >> 4;
+    }
+
+    /** 对齐方块碰撞迭代器的上界，跨区段时两端都检查。 */
+    static int highSection(double max, double delta) {
+        return (Mth.floor(max + Math.max(0, delta) + 1.0E-7) + 1) >> 4;
+    }
+
+    /** 不加载区块、不缓存空气状态。长距离位移和缺少区块信息时交给原版。 */
+    private static boolean emptySweep(ClientLevel level, AABB box, double dx, double dy, double dz) {
+        if (!(dx * dx + dy * dy + dz * dz < 256)) return false;
+        int y0 = lowSection(box.minY, dy) - level.getMinSection();
+        int y1 = highSection(box.maxY, dy) - level.getMinSection();
+        if (y0 < 0 || y1 >= level.getSectionsCount()) return false;
+        int x0 = lowSection(box.minX, dx), x1 = highSection(box.maxX, dx);
+        int z0 = lowSection(box.minZ, dz), z1 = highSection(box.maxZ, dz);
+        for (int cx = x0; cx <= x1; cx++) {
+            for (int cz = z0; cz <= z1; cz++) {
+                var chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+                if (chunk == null) return false;
+                for (int cy = y0; cy <= y1; cy++) {
+                    if (!chunk.getSections()[cy].hasOnlyAir()) return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -361,12 +412,10 @@ public final class RVP_WreckSparkParticle extends SingleQuadParticle {
         float y = (float) (Mth.lerp(partialTick, this.yo, this.y) - cameraPosition.y);
         float z = (float) (Mth.lerp(partialTick, this.zo, this.z) - cameraPosition.z);
         int light = this.getLightColor(partialTick);
-        for (int index = 0; index < corners.length; index++) {
-            Vector3f corner = corners[index].rotate(camera.rotation()).add(x, y, z);
-            buffer.vertex(corner.x, corner.y, corner.z).uv(index < 2 ? this.getU1() : this.getU0(),
-                            index == 0 || index == 3 ? this.getV1() : this.getV0())
-                    .color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
-        }
+        for (Vector3f corner : corners) corner.rotate(camera.rotation());
+        // 拉伸形状已在局部坐标算好，提交时只需平移。
+        RVP_ParticleQuad.LOCAL.get().submit(buffer, corners, x, y, z, 1, getU0(), getU1(), getV0(), getV1(),
+                rCol, gCol, bCol, alpha, light);
     }
 
     /** 全亮自发光：光斑贴图自带径向衰减，无需方块光。 */

@@ -166,10 +166,14 @@ public final class RVP_ImpactSparkParticle extends SingleQuadParticle {
             RenderSystem.enableBlend();
             RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
             builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+            // 只批写当前贴图、混合状态下的标准粒子顶点。
+            RVP_ParticleQuad.beginBatch(builder);
         }
 
         @Override
         public void end(Tesselator tesselator) {
+            // 绘制前先提交未满一批的尾部面片。
+            RVP_ParticleQuad.endBatch();
             tesselator.end();
         }
 

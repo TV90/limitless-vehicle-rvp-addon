@@ -130,10 +130,10 @@ public class RVP_ClientConfig {
                         "false 保留世界 dense 优化并恢复 AR 展开，展板恢复原 SBM 提交，用于对照或兼容回退。")
                 .define("sharedOpaqueMesh", true);
         acceleratedDenseMinVertices = builder
-                .comment("普通世界车体开批、展板及 AR dense 使用的单块顶点记录阈值，默认 8192。",
+                .comment("普通世界车体开批、展板及 AR dense 使用的单块顶点记录阈值，默认 2048。",
                         "无 AR 的普通世界车体开批后，同批其他部件使用一半阈值，最低 1024。",
                         "小 mesh 继续遵从 AR 自身的 sparse/dense 策略，不改全局阈值。")
-                .defineInRange("acceleratedDenseMinVertices", 8192, 1024, 1000000);
+                .defineInRange("acceleratedDenseMinVertices", 2048, 1024, 1000000);
         builder.pop();
 
         builder.push("lod");
@@ -314,10 +314,10 @@ public class RVP_ClientConfig {
         return isAcceleratedDenseMeshEnabled() && INSTANCE.sharedOpaqueMesh.get();
     }
 
-    /** 返回单个 mesh 的顶点记录阈值；未加载配置时使用默认 8192。 */
+    /** 返回单个 mesh 的顶点记录阈值；未加载配置时使用默认 2048。 */
     public static int getAcceleratedDenseMinVertices() {
         return INSTANCE != null && CLIENT_SPEC != null && CLIENT_SPEC.isLoaded()
-                ? INSTANCE.acceleratedDenseMinVertices.get() : 8192;
+                ? INSTANCE.acceleratedDenseMinVertices.get() : 2048;
     }
 
     public static boolean isLodZoomEnabled() {
