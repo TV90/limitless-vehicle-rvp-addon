@@ -76,6 +76,7 @@
     "VehicleRenderRenderHitboxMixin",
     "VehicleScopeOverlayWeaponUnitsMixin",
     "VehicleCrossHairOverlayMixin",
+    "VehicleCockpitAttitudeMixin",
     "VehicleWeaponOverlayMixin",
     "VehicleWeaponOverlayMetricsMixin",
     "VehicleOverlayWeaponListSuppressMixin",

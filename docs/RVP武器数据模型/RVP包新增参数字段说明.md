@@ -2461,6 +2461,22 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 配置了座舱屏（`texture` 填 `rvp:cockpit/<类型>`）的 `special_bone_effects[]` 条目可加自定义字段 `ywzj_rvp_screen_size`：屏纹理边长档位 `256` / `512` / `1024`（其它值归档到最近档；同 RL 多载具取最大）。缺省 `512`。显存占用 256 档 ≈ 256KB、512 档 ≈ 1MB、1024 档 ≈ 4MB。
 
+#### 方形水平仪屏骨
+
+在显示模型上用独立的正方形屏面骨，例如 `illum_attitude_screen`。在 `display/vehicle` 的 `special_bone_effects` 数组内给该骨绑定 `rvp:cockpit/attitude`。只选屏面，不选外框、按键或玻璃。沿用已有的屏幕距离、分辨率和 UV 规则。
+
+```json
+{
+  "bone": "illum_attitude_screen",
+  "texture": "rvp:cockpit/attitude",
+  "type": "transparent",
+  "ywzj_rvp_screen_size": 512,
+  "ywzj_rvp_screen_uv_mode": "fill"
+}
+```
+
+方屏按机体俯仰和滚转绘制，每 5 度一格、每 10 度标数。屏面可见时每游戏刻最多刷新一次。未绑定时不申请专用渲染目标。若模型已按整幅画面展开 UV，可省略 `ywzj_rvp_screen_uv_mode`，使用默认的 `model`。同一屏面只绑定一个内容源。左下角的圆形驾驶员水平仪独立工作，不需要屏骨。
+
 #### `special_bone_effects[]` 内 RVP 透明模式扩展
 
 `special_bone_effects` 为本体字段，RVP 在其条目中扩展透明渲染模式：

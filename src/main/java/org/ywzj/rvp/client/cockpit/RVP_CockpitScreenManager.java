@@ -22,7 +22,7 @@ import java.util.Map;
 /**
  * 座舱屏幕管理器（2026-10-14 座舱屏幕批，方案 B 定案，纯客户端）。
  *
- * <p>职责：①客户端注册三张屏纹理（RL {@code rvp:cockpit/{radar,rwr,map}}，供 display
+ * <p>职责：①客户端注册屏纹理（RL {@code rvp:cockpit/{radar,rwr,map,attitude}}，供 display
  * 文件 {@code special_bone_effects.texture} 引用）——纹理为**离屏 RT 颜色纹理的包装**
  * （bind 直绑 RT 的 GL 纹理 id，零回读零上传，方案 B：RT 画完即所见，消灭
  * DynamicTexture 回灌管线的全部 GL 生命周期问题）；②ClientTick 降频驱动内容渲染
@@ -36,7 +36,8 @@ public final class RVP_CockpitScreenManager {
     public enum ScreenKind {
         /** 雷达屏（探测符号+扫描线）。 */ RADAR("radar", 1),
         /** RWR 告警屏（威胁罗盘）。 */ RWR("rwr", 1),
-        /** 战术地图屏（瓦片+图标，去按钮/去照射扇形）。 */ MAP("map", 4);
+        /** 战术地图屏（瓦片+图标，去按钮/去照射扇形）。 */ MAP("map", 4),
+        /** 方形水平仪，独立于圆形驾驶员 HUD。 */ ATTITUDE("attitude", 1);
 
         /** RL path 后缀。 */ final String path;
         /** 重绘间隔（Tick）。 */ final int intervalTicks;
@@ -182,6 +183,9 @@ public final class RVP_CockpitScreenManager {
     private static final Map<ScreenKind, Long> LAST_RENDER = new HashMap<>();
     /** 纹理是否已注册（懒初始化，首次 ClientTick 时执行）。 */
     private static boolean registered;
+    /** 只有实际画到水平仪屏骨时才申请离屏目标。 */
+    private static final ResourceLocation ATTITUDE_TEXTURE = rl(ScreenKind.ATTITUDE);
+    private static boolean attitudeRequested;
     /** 透明填充是否已写入（避免每 tick 重复填充）。 */
     private static boolean idleFilled;
 
@@ -203,11 +207,13 @@ public final class RVP_CockpitScreenManager {
      * 避免首帧屏骨渲染出未定义像素。
      */
     private static void ensureRegistered(Minecraft mc) {
-        if (registered) {
+        if (registered && (!attitudeRequested || TARGETS.containsKey(ATTITUDE_TEXTURE))) {
             return;
         }
         for (ScreenKind kind : ScreenKind.values()) {
+            if (kind == ScreenKind.ATTITUDE && !attitudeRequested) continue;
             ResourceLocation rl = rl(kind);
+            if (TARGETS.containsKey(rl)) continue;
             int size = screenSize(rl);
             com.mojang.blaze3d.pipeline.TextureTarget target = RVP_CockpitCanvas.createTarget(size);
             // 初始画一帧全透明（清屏色 alpha=1 但 fillTransparent 语义由内容层负责——
@@ -259,6 +265,7 @@ public final class RVP_CockpitScreenManager {
                         }
                     }
                     TARGETS.clear();
+                    attitudeRequested = false;
                     LAST_RENDER.clear();
                     idleFilled = false;
                     registered = false;
@@ -369,6 +376,7 @@ public final class RVP_CockpitScreenManager {
 
     /** @return 屏型对应的离屏渲染目标（世界空间直绘采样其颜色纹理；未注册返回 null）。 */
     public static com.mojang.blaze3d.pipeline.TextureTarget getScreenTarget(ResourceLocation rl) {
+        if (ATTITUDE_TEXTURE.equals(rl)) attitudeRequested = true;
         return TARGETS.get(rl);
     }
 
@@ -398,6 +406,8 @@ public final class RVP_CockpitScreenManager {
             return;
         }
         ensureRegistered(mc);
+        boolean drawAttitude = attitudeRequested;
+        attitudeRequested = false;
         // 排查期诊断走专有文件 RVP_CockpitDiag（开启时每 20 tick=1 秒写一组心跳，不进 latest.log）。
         if (RVP_CockpitDiag.isEnabled()) {
             long nowDiag = mc.level.getGameTime();
@@ -465,10 +475,11 @@ public final class RVP_CockpitScreenManager {
         }
         idleFilled = false;
         for (ScreenKind kind : ScreenKind.values()) {
+            if (kind == ScreenKind.ATTITUDE && !drawAttitude) continue;
             long last = LAST_RENDER.getOrDefault(kind, Long.MIN_VALUE);
             // 同 lastDiagTick 溢出坑：哨兵帧必须放行重绘，否则首轮即 continue 且 LAST_RENDER
             // 永不更新——三张屏一行内容都画不出（2026-10-14 屏骨"消失"根因之一）。
-            if (last != Long.MIN_VALUE && now - last < kind.intervalTicks) {
+            if (last != Long.MIN_VALUE && now >= last && now - last < kind.intervalTicks) {
                 continue;
             }
             LAST_RENDER.put(kind, now);
@@ -513,6 +524,7 @@ public final class RVP_CockpitScreenManager {
             case RADAR -> RVP_RadarScreenRenderer.render(graphics, width, height, vehicle, textScale, elementScale);
             case RWR -> RVP_RwrScreenRenderer.render(graphics, width, height, vehicle, textScale, elementScale);
             case MAP -> RVP_MapScreenRenderer.render(graphics, width, height, vehicle, textScale, elementScale);
+            case ATTITUDE -> org.ywzj.rvp.client.gui.RVP_CockpitAttitude.renderScreen(graphics, width, height, vehicle);
         }
     }
 
@@ -552,6 +564,7 @@ public final class RVP_CockpitScreenManager {
                             + " LOCK=" + lock + " SEARCH=" + search;
                 }
                 case MAP -> RVP_MapScreenRenderer.describe(vehicle);
+                case ATTITUDE -> "俯仰=" + (-vehicle.getXRot()) + " 滚转=" + (-vehicle.getZRot());
             };
         } catch (Throwable throwable) {
             return "签名异常 " + throwable;
