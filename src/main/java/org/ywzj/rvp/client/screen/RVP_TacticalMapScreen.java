@@ -34,6 +34,7 @@ import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
+import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapHost;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapTool;
 import org.ywzj.rvp.client.render.RVP_MapIconTexture;
@@ -277,6 +278,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     /** 单帧实体位置缓存；按对象身份区分，避免同 ID 的本地实体和广播代理串用。 */
     private final Map<Entity, Vec3> renderPositions = new java.util.IdentityHashMap<>();
     private double blocksPerPixel = 2.5;
+    /** 本次开屏绑定的外部地图，窗口缩放时沿用。 */
+    private RVP_TacticalMapApi.Session mapSession;
+    /** 当前帧借用的底图，失效后立即恢复瓦片。 */
+    private RVP_TacticalMapApi.Background background;
     private boolean followPlayer = true;
     private boolean draggingMap;
     // 右键拖动优化：记录右键按下时间和初始位置，松开时再判断是否弹出菜单
@@ -410,7 +415,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         height = viewport.height();
         boolean firstOpen = xBox == null;
         String[] draft = firstOpen ? null : new String[] { xBox.getValue(), yBox.getValue(), zBox.getValue() };
-        if (firstOpen) syncViewToPlayer(true);
+        if (firstOpen) {
+            // 初始化跟随位置并按当前维度绑定底图。
+            syncViewToPlayer(true);
+            mapSession = RVP_TacticalMapApi.open(currentLevelDimension());
+        }
         if (mapMode == MapMode.ARTILLERY) {
             sidebarVisible = false;
             sidebarMode = SidebarMode.NONE;
@@ -1217,7 +1226,11 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (delta > 0) {
             blocksPerPixel = Math.max(0.15, blocksPerPixel / 1.2);
         } else if (delta < 0) {
-            blocksPerPixel = Math.min(32.0, blocksPerPixel * 1.2);
+            // 仅普通地图按可用画布扩展缩放范围，保留专用火控的原限制。
+            double limit = background != null && mapMode == MapMode.TACTICAL && mapTool == null
+                    && remote == null && airDefense == null
+                    ? background.zoomLimit(mapRight - mapLeft, mapBottom - mapTop) : 32.0;
+            blocksPerPixel = Math.min(limit, blocksPerPixel * 1.2);
         }
         viewWorldX += worldXBefore - screenToWorldX(mouseX);
         viewWorldZ += worldZBefore - screenToWorldZ(mouseY);
@@ -1282,6 +1295,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     @Override
     public void removed() {
+        mapSession = null;
+        background = null;
         // 关闭时丢弃采样内容并保留显存分配，下一次打开仍采样当前帧。
         RVP_MapFrost.suspend();
         // 调用炮兵火控取消尚未提交的发射请求。
@@ -1323,7 +1338,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         updateArtilleryHoverTarget(mouseX, mouseY);
         guiGraphics.fill(0,0,width,height,0xFF252D30);
-        renderTerrainTiles(guiGraphics);
+        // 底图替换仅影响地形绘制，保留原生高度采样、网格与雷达。
+        renderMapTerrain(guiGraphics);
         renderGrid(guiGraphics);
         // 扇面铺到整张底图并参与玻璃采样；图标、页签和侧栏各自保留命中区域。
         refreshTacticalRadarContext();
@@ -1593,6 +1609,33 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             return targetPos;
         }
         return bullet.getLastGuidancePos();
+    }
+
+    private void renderMapTerrain(GuiGraphics graphics) {
+        // 核对真实维度与会话，图片迟到时在原视口直接替换。
+        ResourceLocation dimension = currentLevelDimension();
+        if (mapSession != null && (dimension == null || !mapSession.valid(dimension))) mapSession = null;
+        background = mapSession == null ? null : mapSession.background();
+        if (background == null) {
+            // 未接入或加载中沿用原生区块缓存。
+            renderTerrainTiles(graphics);
+            return;
+        }
+        // 统一使用地图投影。整幅纹理映射到单位矩形，由 GPU 裁剪并插值 UV。
+        double left = worldToScreenX(background.minX());
+        double top = worldToScreenY(background.minZ());
+        double right = worldToScreenX(background.maxX());
+        double bottom = worldToScreenY(background.maxZ());
+        if (right <= 0 || bottom <= 0 || left >= width || top >= height) return;
+        // 与原生瓦片共用全屏裁剪，以便侧栏毛玻璃采样。
+        RVP_TacticalViewport.scissor(graphics, 0, 0, width, height);
+        var pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(left, top, 0);
+        pose.scale((float) (right - left), (float) (bottom - top), 1);
+        graphics.blit(background.texture(), 0, 0, 0f, 0f, 1, 1, 1, 1);
+        pose.popPose();
+        graphics.disableScissor();
     }
 
     private void renderTerrainTiles(GuiGraphics guiGraphics) {
