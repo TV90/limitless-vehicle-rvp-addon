@@ -21,6 +21,7 @@ import org.ywzj.rvp.weapon.RVP_ArmIff;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadProgrammer;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
 import org.ywzj.rvp.weapon.data.RVP_EnumSpreadShape;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_FireData;
 import org.ywzj.rvp.weapon.data.RVP_Range;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
@@ -28,6 +29,8 @@ import org.ywzj.rvp.weapon.util.RVP_CanisterGridUtil;
 import org.ywzj.rvp.weapon.util.RVP_SpreadDistributionUtil;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
+import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -256,8 +259,10 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             // 每个出弹点消费一枚弹药；霰弹/子弹束至少成功生成一个实体才算该枚发射成功。
             if (spawnShot(data, shooter, aim, approved, chargeScale)) {
                 fired++;
-                // 仅实际出弹才施加本体后坐力。
-                applyShotRecoil(data);
+                // 每发按当前接地状态判定，连射中离地或触地也能立即切换。
+                if (shouldApplyShotRecoil(data)) {
+                    applyShotRecoil(data);
+                }
             } else {
                 // 工厂构造失败或世界拒绝加入实体时退还该发弹药，不能只看是否拿到 Java 对象。
                 setRemainAmmo(getRemainAmmo() + 1);
@@ -501,6 +506,17 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         // 普通弹体携带本次目标快照与反辐射预选信息。
         return shootProjectiles(data, shooter, aim, lock, rootUnit, launchUnit, chargeScale,
                 armPreselectVehicleId, armPreselectRadarIndex, armPreselectPos);
+    }
+
+    /** 本体的接地标志覆盖起落架和机体支撑，放下起落架或低空掠过时仍可正常射击。 */
+    private boolean shouldApplyShotRecoil(RVP_WeaponData data) {
+        // 只过滤航空机炮的物理冲量，保留同一弹种在地面载具上的后坐力。
+        if (data.getWeaponKind() != RVP_EnumWeaponKind.MACHINEGUN) return true;
+        AbstractVehicle vehicle = getVehicle();
+        if (vehicle instanceof FixedWingVehicle || vehicle instanceof RotaryWingVehicle) {
+            return vehicle.onGround();
+        }
+        return true;
     }
 
     /** 发射成功后把后坐力交给本体物理引擎。 */

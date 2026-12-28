@@ -1,9 +1,11 @@
 package org.ywzj.rvp.weapon.core;
 
 import com.google.gson.Gson;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.ywzj.rvp.entity.gunner.behavior.action.RVP_GunnerWeaponActions;
+import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
@@ -13,6 +15,9 @@ import org.ywzj.rvp.weapon.data.RVP_GuidanceDataGPS;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceDataIR;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
+import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
+import org.ywzj.vehicle.entity.vehicle.WheeledVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
@@ -30,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class RVP_ProjectileWeaponLaunchTest {
     @BeforeAll
     static void initializeGameDirectory() {
+        // 初始化真实飞行器类所需的实体数据注册表，不启动客户端或游戏世界。
+        RVP_ProjectileSimulationBootstrap.initialize();
         // 为真实诊断类提供 Forge 游戏目录；监测保持关闭，测试不创建游戏世界或日志。
         FMLPaths.loadAbsolutePaths(Path.of("build", "launch-test-game"));
     }
@@ -140,6 +147,43 @@ class RVP_ProjectileWeaponLaunchTest {
     }
 
     @Test
+    void aircraftGunRecoilFollowsGroundContactDuringContinuousFire() throws Exception {
+        for (var type : List.of(FixedWingVehicle.class, RotaryWingVehicle.class)) {
+            var aircraft = allocate(type);
+            TestWeapon weapon = weapon();
+            set(AbstractVehicleWeapon.class, weapon, "vehicle", aircraft);
+            weapon.getData().setWeaponKind(RVP_EnumWeaponKind.MACHINEGUN);
+            // 同一门机炮滑跑、离地双发、再接地，仅两发地面射击产生冲量。
+            // 只注入物理解算结果，避免无世界的测试实体在 setOnGround 中查询支撑方块。
+            set(Entity.class, aircraft, "onGround", true);
+            assertTrue(dispatch(weapon, List.of(new AimContext())));
+            assertEquals(1, weapon.recoilCalls);
+            set(Entity.class, aircraft, "onGround", false);
+            assertTrue(dispatch(weapon, List.of(new AimContext(), new AimContext())));
+            assertEquals(1, weapon.recoilCalls);
+            set(Entity.class, aircraft, "onGround", true);
+            assertTrue(dispatch(weapon, List.of(new AimContext())));
+            assertEquals(2, weapon.recoilCalls);
+            assertEquals(4, weapon.spawnCalls);
+            assertEquals(2, weapon.getRemainAmmo());
+        }
+    }
+
+    @Test
+    void aircraftRocketsAndAirborneWheeledVehiclesKeepRecoil() throws Exception {
+        TestWeapon weapon = weapon();
+        // 其他航空武器以及腾空的地面载具仍调用本体后坐力。
+        set(AbstractVehicleWeapon.class, weapon, "vehicle", allocate(FixedWingVehicle.class));
+        weapon.getData().setWeaponKind(RVP_EnumWeaponKind.ROCKET);
+        assertTrue(dispatch(weapon, List.of(new AimContext())));
+        assertEquals(1, weapon.recoilCalls);
+        set(AbstractVehicleWeapon.class, weapon, "vehicle", allocate(WheeledVehicle.class));
+        weapon.getData().setWeaponKind(RVP_EnumWeaponKind.MACHINEGUN);
+        assertTrue(dispatch(weapon, List.of(new AimContext())));
+        assertEquals(2, weapon.recoilCalls);
+    }
+
+    @Test
     void rejectedFollowupPreservesAmmoAfterSuccessfulFirstShot() throws Exception {
         TestWeapon weapon = weapon();
         List<AimContext> aim = List.of(new AimContext());
@@ -212,7 +256,7 @@ class RVP_ProjectileWeaponLaunchTest {
         return (boolean) method.invoke(weapon, aims, null);
     }
 
-    /** 沿用项目现有测试的无注册表夹具；仅绕过构造器，不替换待验证的本体扣弹代码。 */
+    /** 沿用项目现有测试的无世界夹具；仅绕过构造器，不替换待验证的本体扣弹代码。 */
     private static TestWeapon weapon() throws Exception {
         TestWeapon weapon = allocate(TestWeapon.class);
         RVP_WeaponData data = allocate(RVP_WeaponData.class);
