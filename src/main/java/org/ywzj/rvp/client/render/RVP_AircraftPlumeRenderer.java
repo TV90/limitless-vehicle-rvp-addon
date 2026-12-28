@@ -35,15 +35,18 @@ public final class RVP_AircraftPlumeRenderer {
                 double t = x / 191.0;
                 double phase = 2 * Math.PI * (7.2 * t + 1.7 * t * t);
                 double wave = Math.cos(phase);
-                double radius = (0.69 + 0.035 * wave) * (1 - 0.42 * t);
+                // 前段保留激波纹理，后段逐渐收束到中心线，末列完全透明。
+                double tail = Math.max(0, (t - .36) / .64);
+                double radius = (0.69 + 0.035 * wave * (1 - tail)) * (1 - 0.42 * t)
+                        * Math.max(.001, 1 - tail * tail);
                 double r = v / radius;
                 double edge = Math.min(1, (1 - Math.abs(v)) * 5);
-                double fade = Math.pow(1 - t, .96) * edge;
+                double fade = Math.pow(1 - t, .76) * edge;
                 double envelope = Math.exp(-1.55 * r * r) * fade;
                 double core = .55 * Math.exp(-4 * r * r - 8 * t) * edge;
                 double cell = Math.exp(-2.2 * (1 + Math.cos(phase - 1.35 * r * r))) * fade;
                 double rim = Math.exp(-34 * Math.pow(Math.abs(r) - 0.81, 2)) * fade;
-                double pink = cell * Math.exp(-1.15 * r * r);
+                double pink = cell * Math.exp(-1.15 * r * r) * (1 - tail * tail);
                 double hot = .48 * Math.exp(-11 * t - 2.35 * r * r) * edge;
                 image.setPixelRGBA(x, y, rgb(hot + core + .53 * envelope + .92 * pink + .20 * rim,
                         hot + core + .48 * envelope + .53 * pink + .20 * rim,
@@ -72,6 +75,11 @@ public final class RVP_AircraftPlumeRenderer {
     private static float ramp(float t) {
         t = Mth.clamp(t, 0f, 1f);
         return t * t * (3 - 2 * t);
+    }
+
+    /** 外焰和局部热折射共用的点火进度。 */
+    public static float jetProgress(float power) {
+        return ramp((power - .40f) / .60f);
     }
 
     /**
@@ -134,7 +142,7 @@ public final class RVP_AircraftPlumeRenderer {
         float transverse = x * x + y * y;
         float z = m.m20() * m.m30() + m.m21() * m.m31() + m.m22() * m.m32();
         // 喷口定位点略靠外。+Z 指向发动机内部。先在管底点火，热芯向出口扩展，再拉长外焰。
-        float jet = ramp((power - .40f) / .60f);
+        float jet = jetProgress(power);
         float view = z > 0 ? z * z / (transverse + z * z) : 0;
         if (view > .02f) {
             // 管底、喉部、出口均保留机体深度测试。斜视时收敛片遮住管内光，不向镜头偏移。

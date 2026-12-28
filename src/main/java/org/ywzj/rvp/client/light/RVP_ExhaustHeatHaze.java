@@ -24,7 +24,7 @@ public final class RVP_ExhaustHeatHaze {
     /** 单块颜色缓存上限，所有喷口共用约 2.25 MiB。 */
     private static final int SIDE = RVP_HeatRegion.SIDE;
     /** 最多处理十二个可见喷口，复用投影记录，避免每帧为实体分配数组。 */
-    private static final float[][] jets = new float[12][9];
+    private static final float[][] jets = new float[12][10];
     /** 当前帧通过初筛的喷口数。 */
     private static int count;
     /** 仅在主世界实体绘制区间内提交。 */
@@ -73,17 +73,34 @@ public final class RVP_ExhaustHeatHaze {
 
     /** 接收带实体姿态和喷口尺寸的视图变换，负 Z 为机尾。 */
     public static void submit(Matrix4f pose, double distanceSq, float time, float power) {
+        // 无明焰机型保留原来的短喷流与强度曲线。
+        submitFlow(pose, distanceSq, time, power, false);
+    }
+
+    /** 明焰已在更早的世界阶段优先级写入颜色，复用同一局部快照扭曲尾焰和背景。 */
+    public static void submitAfterburner(Matrix4f pose, double distanceSq, float time, float jet) {
+        // 近距才值得折射。远处只保留原发光绘制，不额外复制屏幕。
+        if (jet <= .03f || distanceSq >= 72 * 72) return;
+        submitFlow(pose, distanceSq, time, jet, true);
+    }
+
+    /** 两种热流共享同一喷口数量和像素预算，避免多机同屏重复开辟缓冲。 */
+    private static void submitFlow(Matrix4f pose, double distanceSq, float time, float power, boolean lit) {
         if (!collecting || shader == null || power <= .005f || distanceSq >= 96 * 96 || count >= jets.length) return;
         // 视图空间坐标延迟到世界阶段再投影，避免实体渲染结束后继续引用姿态栈。
-        pose.transform(start.set(0, 0, -.03f, 1));
-        pose.transform(end.set(0, 0, -3.6f * power, 1));
+        // 明焰避开喷口前缘，从首个激波附近开始，热流淡出位置略长于 6.2 倍的可见火焰。
+        pose.transform(start.set(0, 0, lit ? -.52f * power : -.03f, 1));
+        pose.transform(end.set(0, 0, (lit ? -7.6f : -3.6f) * power, 1));
         if (start.z >= -.35f || end.z >= -.35f) return;
         float[] j = jets[count++];
         j[0] = start.x; j[1] = start.y; j[2] = start.z;
         j[3] = end.x; j[4] = end.y; j[5] = end.z;
         j[6] = (float) Math.sqrt(pose.m00()*pose.m00()+pose.m01()*pose.m01()+pose.m02()*pose.m02());
-        j[7] = power * Math.min(1f, (float) (9216 - distanceSq) / 5120f);
+        j[7] = lit ? power * Math.min(1f, (float) (5184 - distanceSq) / 2880f)
+                : power * Math.min(1f, (float) (9216 - distanceSq) / 5120f);
         j[8] = time + start.x * .06f;
+        // 投影后用像素宽度过滤，不让远景的小火苗反复进入局部复制通道。
+        j[9] = lit ? 1 : 0;
     }
 
     @SubscribeEvent
@@ -116,6 +133,10 @@ public final class RVP_ExhaustHeatHaze {
             if (start.w <= 0 || end.w <= 0) continue;
             float r = .32f * Math.abs(proj.m11()) * h * j[6] / start.w;
             if (!Float.isFinite(r) || r < 2) continue;
+            if (j[9] != 0) {
+                if (r <= 5 || j[7] < .05f) continue;
+                j[7] *= Math.min(1f, (r - 5) / 8);
+            }
             start.div(start.w); end.div(end.w);
             float x = (start.x + 1) * w * .5f, y = (start.y + 1) * h * .5f;
             float u = (end.x + 1) * w * .5f, v = (end.y + 1) * h * .5f;
