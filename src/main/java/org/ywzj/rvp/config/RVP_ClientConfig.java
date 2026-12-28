@@ -71,6 +71,8 @@ public class RVP_ClientConfig {
     /** 启用 dense 的单个 mesh 最小顶点记录数，不是模型总面数。 */
     private final ForgeConfigSpec.IntValue acceleratedDenseMinVertices;
 
+    /** 允许世界实体和超视距代理按 display 规则切换整车低模，默认开启。 */
+    private final ForgeConfigSpec.BooleanValue lodModelsEnabled;
     /** 缩放观察时是否延后载具 LOD 切换。 */
     private final ForgeConfigSpec.BooleanValue lodZoomEnabled;
     /** 判定进入缩放观察状态的视场角比例。 */
@@ -137,6 +139,10 @@ public class RVP_ClientConfig {
         builder.pop();
 
         builder.push("lod");
+
+        lodModelsEnabled = builder
+                .comment("允许载具按距离切换低模。可用 /rvp lod on 或 /rvp lod off 修改。")
+                .define("lodModelsEnabled", true);
 
         lodZoomEnabled = builder
                 .comment(
@@ -318,6 +324,24 @@ public class RVP_ClientConfig {
     public static int getAcceleratedDenseMinVertices() {
         return INSTANCE != null && CLIENT_SPEC != null && CLIENT_SPEC.isLoaded()
                 ? INSTANCE.acceleratedDenseMinVertices.get() : 2048;
+    }
+
+    /** 配置加载前以及未指定该项的旧配置均保持原来的开启行为。 */
+    public static boolean isLodModelsEnabled() {
+        return INSTANCE == null || CLIENT_SPEC == null || !CLIENT_SPEC.isLoaded()
+                || INSTANCE.lodModelsEnabled.get();
+    }
+
+    /** 仅保存本地整车 LOD 偏好，不修改缩放阈值、粒子效果或服务器策略。 */
+    public static boolean setLodModelsEnabled(boolean enabled) {
+        if (INSTANCE == null || CLIENT_SPEC == null || !CLIENT_SPEC.isLoaded()) {
+            return false;
+        }
+        if (INSTANCE.lodModelsEnabled.get() != enabled) {
+            INSTANCE.lodModelsEnabled.set(enabled);
+            CLIENT_SPEC.save();
+        }
+        return true;
     }
 
     public static boolean isLodZoomEnabled() {

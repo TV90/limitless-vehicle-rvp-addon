@@ -1,6 +1,10 @@
 package org.ywzj.rvp.client.render;
 
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.client.resource.vehicle.RVP_LodModel;
 
@@ -8,6 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_LodModelManagerTest {
@@ -50,6 +55,38 @@ class RVP_LodModelManagerTest {
         assertFalse(RVP_LodModelManager.shouldEvaluate(7L, null, false));
         assertFalse(RVP_LodModelManager.shouldEvaluate(26L, 7L, true));
         assertTrue(RVP_LodModelManager.shouldEvaluate(27L, 7L, true));
+    }
+
+    @Test
+    void localLodCommandsDefaultToEnabledAndPreserveSiblingCommands() {
+        assertTrue(RVP_LodModelManager.isEnabled());
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        dispatcher.register(Commands.literal("rvp").then(Commands.literal("debug")));
+        // 在已有 /rvp 节点上追加客户端指令，不能挤掉其他子命令。
+        RVP_LodCommands.register(new RegisterClientCommandsEvent(dispatcher, null));
+        var root = dispatcher.getRoot().getChild("rvp");
+        assertNotNull(root.getChild("debug"));
+        var lod = root.getChild("lod");
+        assertNotNull(lod.getCommand());
+        assertNotNull(lod.getChild("on").getCommand());
+        assertNotNull(lod.getChild("off").getCommand());
+    }
+
+    @Test
+    void fixedWingUsesJ20DistancesInBothPosesAndRetreatsWithHysteresis() {
+        var rules = List.of(rule("rvp:lod", 100, 100, 10, 250, 250));
+        for (boolean air : List.of(false, true)) {
+            for (boolean zoom : List.of(false, true)) {
+                double threshold = zoom ? 250 : 100;
+                double factor = zoom ? 3 : 1;
+                assertEquals(-1, RVP_LodModelManager.selectLevel(rules, air, threshold, -1, zoom, factor));
+                assertEquals(0, RVP_LodModelManager.selectLevel(rules, air, threshold + .1, -1, zoom, factor));
+                assertEquals(0, RVP_LodModelManager.selectLevel(rules, air, threshold * .9, 0, zoom, factor));
+                assertEquals(-1, RVP_LodModelManager.selectLevel(rules, air, threshold * .85, 0, zoom, factor));
+            }
+        }
+        // 无可收放轮组的小型飞机可以省略 model_air，两种状态共用同一份几何。
+        assertEquals(rules.get(0).modelId(false), rules.get(0).modelId(true));
     }
 
     /** 创建测试 LOD 规则。 */
