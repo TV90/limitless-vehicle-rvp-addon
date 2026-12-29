@@ -2,7 +2,7 @@
   "vertex": "ywzj_rvp:pressure_wave_mist_gradient",
   "fragment": "ywzj_rvp:pressure_wave_mist_gradient",
   "attributes": ["Position"],
-  "samplers": [{"name": "SceneColor"}, {"name": "SceneDepth"}, {"name": "RasterUV"}],
+  "samplers": [{"name": "SceneColor"}, {"name": "SceneDepth"}, {"name": "RasterUV"}, {"name": "OpticalField"}],
   "uniforms": [
     {"name": "RasterOrigin", "type": "float", "count": 2, "values": [0, 0]},
     {"name": "CompositeMode", "type": "int", "count": 1, "values": [0]},

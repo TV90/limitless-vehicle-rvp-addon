@@ -9,6 +9,29 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 检查局部背景复用的像素边界，不需要创建 OpenGL 上下文。 */
 class RVP_PressureWavePassTest {
     @Test
+    void overlapResolutionRequiresBothLayerCountAndCoverage() {
+        long screen = 2560L * 1440;
+        // 波层少或实际覆盖小都沿用原分辨率，不能仅按同屏数量触发。
+        assertEquals(1, RVP_PressureWavePass.fieldDivisor(7, 7 * screen, 2560, 1440));
+        assertEquals(1, RVP_PressureWavePass.fieldDivisor(32, 6 * screen - 1, 2560, 1440));
+        assertEquals(2, RVP_PressureWavePass.fieldDivisor(8, 6 * screen, 2560, 1440));
+        assertEquals(2, RVP_PressureWavePass.fieldDivisor(15, 12 * screen, 2560, 1440));
+        assertEquals(2, RVP_PressureWavePass.fieldDivisor(16, 12 * screen - 1, 2560, 1440));
+        assertEquals(3, RVP_PressureWavePass.fieldDivisor(16, 12 * screen, 2560, 1440));
+    }
+
+    @Test
+    void reducedFieldKeepsAtLeast360PixelsOnTheShortAxis() {
+        // 横竖屏都以短边为准，窗口缩小时重新选择档位。
+        for (int side : new int[]{719, 720, 1079, 1080}) {
+            int expected = side < 720 ? 1 : side < 1080 ? 2 : 3;
+            long pixels = 32L * side * 1920;
+            assertEquals(expected, RVP_PressureWavePass.fieldDivisor(32, pixels, 1920, side));
+            assertEquals(expected, RVP_PressureWavePass.fieldDivisor(32, pixels, side, 1920));
+        }
+    }
+
+    @Test
     void sharedReadOnlyPixelsCanBatchButWritesMustStayOrdered() {
         // 左右波面可以读取同一条背景带，任一写入框进入对方取色范围就必须分批。
         Layers left = new Layers(null, null, new Rect(2, 2, 10, 10), new Rect(0, 0, 13, 12));

@@ -204,7 +204,7 @@ public final class ScreenEffectStateGpuRegression {
         Class<?> passType = Class.forName("org.ywzj.rvp.client.visual.shockwave.RVP_PressureWavePass");
         Constructor<?> passConstructor = passType.getDeclaredConstructor(); passConstructor.setAccessible(true);
         Object pass = passConstructor.newInstance();
-        int[] samplers = {GL33.glGenSamplers(), GL33.glGenSamplers(), GL33.glGenSamplers()};
+        int[] samplers = {GL33.glGenSamplers(), GL33.glGenSamplers(), GL33.glGenSamplers(), GL33.glGenSamplers()};
         try (ShaderInstance shader = new ShaderInstance(resources(root),
                 ResourceLocation.fromNamespaceAndPath("ywzj_rvp", "pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION)) {
             Field shaderField = passType.getDeclaredField("shader"); shaderField.setAccessible(true); shaderField.set(pass, shader);
@@ -324,6 +324,8 @@ public final class ScreenEffectStateGpuRegression {
             float[] worldDepth = new float[1];
             GL11.glReadPixels(8, 8, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, worldDepth);
             require(Math.abs(worldDepth[0] - 1F) < .00001F, "pressure wave overwrote world depth");
+            // 调用高重叠回归，检查切换积分分辨率后遮挡、透明度和原视口仍正确。
+            testAdaptivePressure(pass, color, depth, waveConstructor, samplers[3]);
             System.out.println("PASS complete production pressure wave preserves sky under stale blend cache and external mipmap samplers");
         } finally {
             // 调用生产释放入口，仅释放本测试 pass 自己分配的显存。
@@ -331,6 +333,56 @@ public final class ScreenEffectStateGpuRegression {
             for (int unit = 0; unit < samplers.length; unit++) { GL33.glBindSampler(unit, 0); GL33.glDeleteSamplers(samplers[unit]); }
             GL30.glDeleteFramebuffers(world); RenderSystem.deleteTexture(color); RenderSystem.deleteTexture(depth);
         }
+    }
+
+    /** 使用奇数边长和偏移视口，连续验证原始、半宽高、三分之一宽高及回切。 */
+    private static void testAdaptivePressure(Object pass, int color, int depth, Constructor<?> constructor,
+                                             int sampler) throws Exception {
+        int side = 1081;
+        RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+        for (int texture : new int[]{color, depth}) {
+            RVP_GlStateSync.bindTexture2D(texture);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, texture == color ? GL30.GL_RGBA16F : GL30.GL_DEPTH_COMPONENT32F,
+                    side + 2, side + 2, 0, texture == color ? GL11.GL_RGBA : GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, 0L);
+        }
+        Object wave = constructor.newInstance(new Vector3f(0, 0, -6), 2F, 5F, .2F, 1F, 1F, .06F, 10F,
+                new RVP_PressureWaveGeometry.Bounds(-1, -1, 1, 1), new Vector3f());
+        Field fields = pass.getClass().getDeclaredField("opticalFields");
+        fields.setAccessible(true);
+        GL11.glViewport(1, 1, side, side);
+        RVP_GlStateSync.depthMask(true);
+        GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{1});
+        RVP_GlStateSync.scissor(true);
+        GL11.glScissor(200, 400, 120, 300);
+        GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{.5F});
+        RVP_GlStateSync.scissor(false);
+        RVP_GlStateSync.depthMask(false);
+        for (int layers : new int[]{2, 8, 16, 8, 2}) {
+            GL30.glClearBufferfv(GL11.GL_COLOR, 0, SKY);
+            // 同一份前景深度用于各档，前景内部不应被背景拉入。
+            require(Boolean.TRUE.equals(invoke(pass, "captureDepth", new Class<?>[0])), "adaptive depth capture");
+            invoke(pass, "render", new Class<?>[] {Matrix4f.class, Matrix4f.class, List.class},
+                    new Matrix4f().perspective((float) Math.PI / 2, 1, .1F, 100), new Matrix4f(),
+                    java.util.Collections.nCopies(layers, wave));
+            if (layers >= 8) {
+                int texture = ((int[]) fields.get(pass))[layers == 8 ? 0 : 1];
+                require(texture != 0, "missing adaptive field");
+                RVP_GlStateSync.bindTexture2D(texture);
+                require(GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH)
+                        == (layers == 8 ? 541 : 361), "field size");
+            }
+            int[] viewport = new int[4];
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+            require(java.util.Arrays.equals(viewport, new int[]{1, 1, side, side}), "adaptive viewport");
+            require(GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, 3) == sampler, "adaptive sampler");
+            float[] pixel = new float[4];
+            GL11.glReadPixels(260, 540, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
+            require(java.util.Arrays.equals(pixel, SKY), "adaptive foreground changed");
+            GL11.glReadPixels(820, 540, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
+            require(pixel[0] > SKY[0] && pixel[3] == SKY[3], "adaptive mist or alpha");
+        }
+        GL11.glViewport(0, 0, SIZE, SIZE);
+        System.out.println("PASS adaptive pressure at odd resolution, depth edges, alpha and mode changes");
     }
 
     /** 为生产 Shader 加载器提供只读资源目录，不修改已有文件。 */

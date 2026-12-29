@@ -67,6 +67,10 @@ final class RVP_PressureWavePass {
     private int rasterY;
     /** 当前深度副本，使用最近点采样，避免物体边缘的深度被插值。 */
     private int sceneDepth;
+    /** 半宽高与三分之一宽高的积分场，按需分配，跨档切换时复用。 */
+    private final int[] opticalFields = new int[2];
+    /** 当前程序的积分场读写模式位置，和波层参数表一起刷新。 */
+    private int fieldModeLocation;
     /** 副本宽度（像素）。 */
     private int width;
     /** 副本高度（像素）。 */
@@ -181,6 +185,7 @@ final class RVP_PressureWavePass {
                         || !Arrays.equals(state.viewport, depthViewport)) { return; }
                 shader.setSampler("SceneColor", sceneColor);
                 shader.setSampler("SceneDepth", sceneDepth);
+                shader.setSampler("OpticalField", sceneDepth);
                 shader.setSampler("RasterUV", sceneDepth);
                 shader.safeGetUniform("InverseProjection").set(new Matrix4f(projection).invert());
                 shader.safeGetUniform("ViewToWorld").set(new Matrix3f(view).invert());
@@ -196,7 +201,7 @@ final class RVP_PressureWavePass {
                 RVP_GlStateSync.colorMask(true, true, true, true);
                 // 场景与深度使用各自纹理参数，不能沿用外部阴影比较或要求 mipmap 的采样器。
                 if (state.samplerSupported) {
-                    GL33.glBindSampler(0, 0); GL33.glBindSampler(1, 0); GL33.glBindSampler(2, 0);
+                    for (int unit = 0; unit < state.samplers.length; unit++) { GL33.glBindSampler(unit, 0); }
                 }
                 // 只写调用方正在显示的第一个颜色附件，不能污染光影的其它材质缓冲。
                 GL11.glDrawBuffer(state.drawBuffers[0]);
@@ -326,6 +331,28 @@ final class RVP_PressureWavePass {
         shader.safeGetUniform("RasterOrigin").set((float) x, (float) y);
     }
 
+    /** 只对连续大范围重叠的波面降低积分场宽高。每个双层波面按投影裁剪框计两次工作量。 */
+    static int fieldDivisor(int layers, long coveredPixels, int width, int height) {
+        long screen = (long) width * height;
+        // 至少 8 层且累计覆盖 6 屏才启用，积分场短边至少 360 像素。
+        if (layers >= 16 && coveredPixels >= 12 * screen && Math.min(width, height) >= 1080) { return 3; }
+        if (layers >= 8 && coveredPixels >= 6 * screen && Math.min(width, height) >= 720) { return 2; }
+        return 1;
+    }
+
+    /** 低分辨率只存每层的偏移与雾量。解绑旧输入后才能把同一张纹理挂为绘制目标。 */
+    private void integrateField(int field, int w, int h) {
+        RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE3);
+        RVP_GlStateSync.bindTexture2D(sceneDepth);
+        bindTarget(field);
+        GL11.glViewport(0, 0, w, h);
+        GL11.glScissor(0, 0, w, h);
+        GL20.glUniform1i(fieldModeLocation, 1);
+        RVP_RenderPerformance.draw((long) w * h, 8);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GL11.glViewport(0, 0, width, height);
+    }
+
     /** 首层复制一次外部背景，后续层只读上一层的结果，末层直接写回原目标。 */
     private void renderFullScreen(State state, Matrix4f projection, List<Wave> waves, int start, int end) {
         if (alternateColor == 0) {
@@ -336,7 +363,29 @@ final class RVP_PressureWavePass {
         RVP_RenderPerformance.copy(width, height, 8);
         int x = state.viewport[0], y = state.viewport[1];
         boolean offset = x != 0 || y != 0;
-        if (offset) { prepareRasterUV(x, y); }
+        // 复用精确球面裁剪，先累计实际绘制框，离屏波面和双缓冲透传区域不计入负载。
+        Rect[] areas = new Rect[end - start];
+        long coveredPixels = 0;
+        for (int i = start; i < end; i++) {
+            Rect box = state.project(waves.get(i), projection);
+            areas[i - start] = box;
+            coveredPixels += box.pixels();
+        }
+        int divisor = fieldDivisor(areas.length, coveredPixels, width, height);
+        int reducedWidth = (width + divisor - 1) / divisor;
+        int reducedHeight = (height + divisor - 1) / divisor;
+        int field = 0;
+        if (divisor > 1) {
+            int slot = divisor - 2;
+            if (opticalFields[slot] == 0) {
+                opticalFields[slot] = createTexture(GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_LINEAR,
+                        reducedWidth, reducedHeight);
+            }
+            field = opticalFields[slot];
+        } else if (offset) {
+            // 原分辨率路径沿用原始插值坐标。
+            prepareRasterUV(x, y);
+        }
         // 1/2 对应半精度原点/偏移，3/4 对应通过舍入检查的八位原点/偏移。
         shader.safeGetUniform("CompositeMode").set((offset ? 2 : 1) + (state.colorMode() == 2 ? 2 : 0));
         GL11.glViewport(0, 0, width, height);
@@ -356,18 +405,27 @@ final class RVP_PressureWavePass {
             for (int i = start; i < end; i++) {
                 int target = source == sceneColor ? alternateColor : sceneColor;
                 boolean last = i == end - 1;
-                if (last) { bindOutput(state); }
-                else { bindTarget(target); }
-                // SceneColor 固定为第零个采样器，只有该输入随波层交替。
+                // 交替目标仍按原顺序更新，背景颜色不降采样。
                 RVP_GlStateSync.bindTexture2D(source);
-                Rect current = state.project(waves.get(i), projection);
+                Rect current = areas[i - start];
                 total = total.union(current);
                 Rect area = last ? total : previous.union(current);
+                GL20.glUniform1i(firstWaveLocation, i - start);
+                // 先在当前档位计算八步积分，切回场景附件后再作为全尺寸合成的输入。
+                if (field != 0 && area != Rect.EMPTY) { integrateField(field, reducedWidth, reducedHeight); }
+                if (last) { bindOutput(state); }
+                else { bindTarget(target); }
                 if (area != Rect.EMPTY) {
-                    GL20.glUniform1i(firstWaveLocation, i - start);
+                    if (field != 0) {
+                        // 输出已切回全尺寸目标，第三号单元读取当前层积分场。
+                        RVP_GlStateSync.bindTexture2D(field);
+                        RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+                        GL20.glUniform1i(fieldModeLocation, 2);
+                    }
                     GL11.glScissor((last ? x : 0) + area.left, (last ? y : 0) + area.bottom,
                             area.right - area.left, area.top - area.bottom);
                     RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
+                    // 仍按全像素八步记上界，边界和被遮挡的可见区间可能需要原分辨率重算。
                     RVP_RenderPerformance.draw(area.pixels(), 8);
                     GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
                 }
@@ -375,6 +433,8 @@ final class RVP_PressureWavePass {
                 source = target;
             }
         } finally {
+            // 后续局部实例和辅助绘制不能继承上一个全屏批次的读取模式。
+            if (field != 0) { GL20.glUniform1i(fieldModeLocation, 0); }
             shader.clear();
         }
         // 之后可能还有局部波面，恢复原位绘制的采样与丢弃规则。
@@ -490,6 +550,7 @@ final class RVP_PressureWavePass {
         if (waveDataLocation < 0) {
             waveDataLocation = GL20.glGetUniformLocation(shader.getId(), "WaveData[0]");
             firstWaveLocation = GL20.glGetUniformLocation(shader.getId(), "FirstWave");
+            fieldModeLocation = GL20.glGetUniformLocation(shader.getId(), "FieldMode");
         }
         GL20.glUniform4fv(waveDataLocation, instances);
     }
@@ -541,6 +602,10 @@ final class RVP_PressureWavePass {
     void release() {
         depthReady = false;
         Arrays.fill(depthViewport, 0);
+        for (int field : opticalFields) {
+            if (field != 0) { RenderSystem.deleteTexture(field); }
+        }
+        Arrays.fill(opticalFields, 0);
         if (rasterUV != 0) { RenderSystem.deleteTexture(rasterUV); rasterUV = 0; }
         if (waveFramebuffer != 0) { GL30.glDeleteFramebuffers(waveFramebuffer); waveFramebuffer = 0; }
         if (alternateColor != 0) { RenderSystem.deleteTexture(alternateColor); alternateColor = 0; }
@@ -580,10 +645,10 @@ final class RVP_PressureWavePass {
         private final int arrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         /** 原活动纹理单元。 */
         private final int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        /** 本程序使用的三个纹理单元的原绑定。 */
-        private final int[] textures = new int[3];
-        /** 三个输入单元原有的独立采样器；没有独立采样器支持时不查询、不调用。 */
-        private final int[] samplers = new int[3];
+        /** 本程序使用的四个纹理单元的原绑定。 */
+        private final int[] textures = new int[4];
+        /** 四个输入单元原有的独立采样器；没有独立采样器支持时不查询、不调用。 */
+        private final int[] samplers = new int[4];
         /** 保持原版允许的 OpenGL 3.2 下限，不能无条件调用 GL 3.3 采样器入口。 */
         private final boolean samplerSupported = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects;
         /** 原模板测试开关，特效只在自己的作用域内关闭。 */
