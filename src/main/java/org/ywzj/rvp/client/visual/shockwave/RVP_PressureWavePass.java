@@ -172,32 +172,96 @@ final class RVP_PressureWavePass {
                 }
                 // 只写调用方正在显示的第一个颜色附件，不能污染光影的其它材质缓冲。
                 GL11.glDrawBuffer(state.drawBuffers[0]);
-                for (Wave wave : waves) {
-                    // 按原顺序逐层读取已合成的背景，只复制本层可能采样的区域。
-                    if (!state.scissorAndCopy(wave, projection.m11(), sceneColor)) { continue; }
-                    RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
-                    shader.safeGetUniform("CenterView").set(wave.center);
-                    shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
-                    shader.safeGetUniform("Brightness").set(wave.brightness);
-                    shader.safeGetUniform("LifeFade").set(wave.fade);
-                    shader.safeGetUniform("Refraction").set(wave.refraction);
-                    shader.safeGetUniform("Dispersion").set(wave.dispersion);
-                    shader.safeGetUniform("Age").set(wave.age);
-                    shader.safeGetUniform("NoiseOrigin").set(wave.noiseOrigin);
-                    shader.apply();
-                    try {
-                        // 输出的是已包含原背景的最终颜色，关闭混合，避免把背景重复叠亮。
-                        // 调用强制同步，确保完整背景不会在残留减法混合下被减成黑色。
-                        RVP_GlStateSync.blend(false);
-                        // 调用实际draw及波面屏幕矩形上界，当前空气程序固定8步正面积分。
-                        RVP_RenderPerformance.draw((long) Math.ceil((wave.bounds.right() - wave.bounds.left()) * 0.5 * width)
-                                * (long) Math.ceil((wave.bounds.top() - wave.bounds.bottom()) * 0.5 * height), 8);
-                        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
-                    } finally {
-                        shader.clear();
+                // 相交波面按原顺序合成，互不采样的波面共用同一轮背景快照。
+                Layers[] batch = new Layers[waves.size()];
+                int count = 0;
+                for (int i = 0; i < waves.size(); i++) {
+                    Wave body = waves.get(i);
+                    // appendLayers 的两层共用同一个投影范围；单层事件无需刷新第二次。
+                    Wave front = i + 1 < waves.size() && body.bounds.equals(waves.get(i + 1).bounds)
+                            ? waves.get(i + 1) : null;
+                    Layers next = state.layers(body, front, projection.m11());
+                    if (next == null) { continue; }
+                    if (next.front != null) { i++; }
+                    for (int j = 0; j < count; j++) {
+                        // 先比较含折射余量的范围，避免裁剪框不相交但彼此仍会取色。
+                        if (next.samples.intersects(batch[j].samples)) {
+                            renderBatch(state.viewport, batch, count);
+                            count = 0;
+                            break;
+                        }
                     }
+                    batch[count++] = next;
                 }
+                if (count > 0) { renderBatch(state.viewport, batch, count); }
             }
+        }
+    }
+
+    /** 两层的写入框相同，首次复制覆盖两层最远取色范围。坐标相对视口原点。 */
+    private record Layers(Wave body, Wave front, Rect draw, Rect samples) { }
+
+    /** 视口像素矩形，右边界和上边界不包含在内。 */
+    record Rect(int left, int bottom, int right, int top) {
+        /** 余量超过绘制框短边时，预先复制大块背景实测更慢，保留逐层复制。 */
+        boolean sharePadding(int pad) {
+            return pad <= Math.min(right - left, top - bottom);
+        }
+
+        /** 只接触边界的矩形没有公共像素，可同批处理。 */
+        boolean intersects(Rect other) {
+            return left < other.right && right > other.left && bottom < other.top && top > other.bottom;
+        }
+    }
+
+    /** 同批各波面互不覆盖，分两轮复制与绘制，避免每次绘制后立即读回。 */
+    private void renderBatch(int[] viewport, Layers[] batch, int count) {
+        for (int layer = 0; layer < 2; layer++) {
+            for (int i = 0; i < count; i++) {
+                Layers pair = batch[i];
+                if (layer == 1 && pair.front == null) { continue; }
+                // 雾层只能改写绘制框内的像素，外侧折射背景可以原样复用。
+                Rect area = layer == 0 ? pair.samples : pair.draw;
+                int w = area.right - area.left;
+                int h = area.top - area.bottom;
+                copyScene(sceneColor, viewport, area.left, area.bottom, w, h);
+                // 按实际复制区域累计 RGBA16F 字节数。
+                RVP_RenderPerformance.copy(w, h, 8);
+            }
+            for (int i = 0; i < count; i++) {
+                Layers pair = batch[i];
+                Wave wave = layer == 0 ? pair.body : pair.front;
+                if (wave == null) { continue; }
+                Rect box = pair.draw;
+                GL11.glScissor(viewport[0] + box.left, viewport[1] + box.bottom,
+                        box.right - box.left, box.top - box.bottom);
+                // 沿用相同的着色器与积分步数绘制当前层。
+                draw(wave);
+            }
+        }
+    }
+
+    private void draw(Wave wave) {
+        RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
+        shader.safeGetUniform("CenterView").set(wave.center);
+        shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
+        shader.safeGetUniform("Brightness").set(wave.brightness);
+        shader.safeGetUniform("LifeFade").set(wave.fade);
+        shader.safeGetUniform("Refraction").set(wave.refraction);
+        shader.safeGetUniform("Dispersion").set(wave.dispersion);
+        shader.safeGetUniform("Age").set(wave.age);
+        shader.safeGetUniform("NoiseOrigin").set(wave.noiseOrigin);
+        shader.apply();
+        try {
+            // 输出的是已包含原背景的最终颜色，关闭混合，避免把背景重复叠亮。
+            // 调用强制同步，确保完整背景不会在残留减法混合下被减成黑色。
+            RVP_GlStateSync.blend(false);
+            // 调用实际draw及波面屏幕矩形上界，当前空气程序固定8步正面积分。
+            RVP_RenderPerformance.draw((long) Math.ceil((wave.bounds.right() - wave.bounds.left()) * 0.5 * width)
+                    * (long) Math.ceil((wave.bounds.top() - wave.bounds.bottom()) * 0.5 * height), 8);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        } finally {
+            shader.clear();
         }
     }
 
@@ -348,7 +412,7 @@ final class RVP_PressureWavePass {
         }
 
         /** 把标准化范围转成窗口像素，并与原剪裁相交。 */
-        private boolean scissorAndCopy(Wave wave, float projectionY, int texture) {
+        private Layers layers(Wave wave, Wave front, float projectionY) {
             var bounds = wave.bounds;
             int left = viewport[0] + (int) Math.floor((bounds.left() * 0.5F + 0.5F) * viewport[2]);
             int bottom = viewport[1] + (int) Math.floor((bounds.bottom() * 0.5F + 0.5F) * viewport[3]);
@@ -360,20 +424,27 @@ final class RVP_PressureWavePass {
                 right = Math.min(right, scissorBox[0] + scissorBox[2]);
                 top = Math.min(top, scissorBox[1] + scissorBox[3]);
             }
-            if (right <= left || top <= bottom) { return false; }
-            GL11.glScissor(left, bottom, right - left, top - bottom);
-            // 调用折射边界计算。原裁剪只限制写入，折射仍能采样裁剪框外的背景。
-            int pad = RVP_PressureWaveGeometry.copyPadding(wave.outerRadius, wave.center.z,
+            if (right <= left || top <= bottom) { return null; }
+            // 将窗口裁剪框换回纹理坐标，复制时再加视口偏移。
+            Rect draw = new Rect(left - viewport[0], bottom - viewport[1],
+                    right - viewport[0], top - viewport[1]);
+            // 两层分别按真实折射参数计算，不能假定压力波前一定更强。
+            int pad = padding(wave, projectionY);
+            if (front != null) {
+                int shared = Math.max(pad, padding(front, projectionY));
+                // 只有共享时才消费下一层，否则下一轮独立按它自己的采样范围复制。
+                if (draw.sharePadding(shared)) { pad = shared; }
+                else { front = null; }
+            }
+            return new Layers(wave, front, draw, new Rect(Math.max(0, draw.left - pad),
+                    Math.max(0, draw.bottom - pad), Math.min(viewport[2], draw.right + pad),
+                    Math.min(viewport[3], draw.top + pad)));
+        }
+
+        private int padding(Wave wave, float projectionY) {
+            // 使用 P0 的折射、色散和双线性过滤余量。
+            return RVP_PressureWaveGeometry.copyPadding(wave.outerRadius, wave.center.z,
                     projectionY, viewport[3], wave.refraction, wave.fade, wave.dispersion);
-            // 目标纹理保留整张视口的 UV，只有帧缓冲源坐标包含窗口偏移。
-            int x = Math.max(0, left - viewport[0] - pad);
-            int y = Math.max(0, bottom - viewport[1] - pad);
-            int w = Math.min(viewport[2], right - viewport[0] + pad) - x;
-            int h = Math.min(viewport[3], top - viewport[1] + pad) - y;
-            copyScene(texture, viewport, x, y, w, h);
-            // 按本层实际复制区域累计 RGBA16F 字节数。
-            RVP_RenderPerformance.copy(w, h, 8);
-            return true;
         }
 
         @Override
