@@ -1,35 +1,26 @@
 package org.ywzj.rvp.client.visual;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import org.ywzj.vehicle.all.AllParticleTypes;
-import org.ywzj.vehicle.client.handler.FirstPersonHandler;
 import org.ywzj.vehicle.client.particle.ExplosionParticle;
 import org.ywzj.vehicle.client.shader.light.DynamicLightManager;
-import org.ywzj.vehicle.network.message.ServerVehicleExplosion;
-import org.ywzj.vehicle.util.VehicleExplosion;
 
 /** 复用本体 1.0.0 爆炸特效；RVP 武器暂时关闭 MCHR 视觉时走此入口，且 >32 格保持普通爆炸而非核爆。 */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_BaseExplosionEffect {
-    /** 本体 1.0.0 自动切换核爆粒子的半径阈值。 */
-    private static final float NUCLEAR_RADIUS_THRESHOLD = 32.0F;
     /** 与本体爆炸火球一致的缩放。 */
     private static final float FIREBALL_SCALE = 1.5F;
 
     private RVP_BaseExplosionEffect() {}
 
-    /** 按本体 1.0.0 普通爆炸分支播放闪光、震动、声音与粒子；不进入核爆分支。 */
+    /** 仅绘制本体普通爆炸闪光和粒子，声音与冲击波震动由 RVP 独立处理。 */
     public static void play(ClientLevel level, Vec3 position, float radius) {
         if (level == null || position == null || !Float.isFinite(radius) || radius <= 0.0F) {
             return;
@@ -37,19 +28,18 @@ public final class RVP_BaseExplosionEffect {
         double x = position.x;
         double y = position.y;
         double z = position.z;
-        if (radius <= NUCLEAR_RADIUS_THRESHOLD) {
-            // 阈值内直接调用本体 1.0.0 入口，保持新爆炸粒子、音效与灯光完全一致。
-            VehicleExplosion.effect(new ServerVehicleExplosion(-1, x, y, z, radius));
-            return;
-        }
-        // 本体入口对 >32 自动换核爆粒子；这里复制其普通分支，保留实际半径而不转核爆。
-        Player player = Minecraft.getInstance().player;
+        // 本体完整入口还会播放通用爆炸音并立即震动，这里只复用闪光与原有粒子分档。
         DynamicLightManager.explosionFlash(position, radius);
-        FirstPersonHandler.addExplosionShake(position, radius);
-        spawnFireball(level, x, y, z, radius);
-        largeExplosionEffect(level, player, x, y, z, radius);
-        spawnExplosionSmoke(level, x, y, z, radius);
-        if (level.getBlockState(BlockPos.containing(x, y, z)).is(Blocks.WATER)) {
+        if (radius > 1) {
+            spawnFireball(level, x, y, z, radius);
+        }
+        if (radius > 8) {
+            largeExplosionEffect(x, y, z, radius);
+        }
+        if (radius >= 3) {
+            spawnExplosionSmoke(level, x, y, z, radius);
+        }
+        if (radius > 2 && level.getBlockState(BlockPos.containing(x, y, z)).is(Blocks.WATER)) {
             spawnWaterSplash(level, x, y, z, radius);
         }
     }
@@ -64,8 +54,7 @@ public final class RVP_BaseExplosionEffect {
         }
     }
 
-    private static void largeExplosionEffect(Level level, Player player, double x, double y, double z, double radius) {
-        level.playSound(player, x, y, z, SoundEvents.GENERIC_EXPLODE, SoundSource.HOSTILE, 8.0f, 0.5f);
+    private static void largeExplosionEffect(double x, double y, double z, double radius) {
         int layers = Math.min(3, (int) (radius / 8));
         int segments = 24 + (int) (radius * 2);
         spawnExplosionRing(x, y, z, layers, segments, radius * 0.2, 0.5, 0.4,

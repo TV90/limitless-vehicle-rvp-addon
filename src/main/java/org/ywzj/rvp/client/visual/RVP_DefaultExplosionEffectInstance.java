@@ -5,7 +5,7 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
 
-/** 维护 MCHR 默认爆炸声音与附加短光；原有粒子仍由工厂独立生成。 */
+/** 维护普通爆炸声音与 MCHR 附加短光；原有粒子仍由工厂独立生成。 */
 final class RVP_DefaultExplosionEffectInstance implements RVP_ClientVisualEffect {
     /** 当前实例年龄，创建时已扣除网络传输经过的世界 tick。 */
     private int age;
@@ -15,9 +15,14 @@ final class RVP_DefaultExplosionEffectInstance implements RVP_ClientVisualEffect
     private final long lightHandle;
 
     RVP_DefaultExplosionEffectInstance(ClientLevel level, RVP_VisualEffectEvent event,
-            RVP_EnumWeaponKind weaponKind, int initialAge) {
+            RVP_EnumWeaponKind weaponKind, int initialAge, boolean addMchrLight) {
         age = initialAge;
+        // 两种视觉共用原有的武器音效、距离分档与传播延迟。
         soundController = new RVP_DefaultExplosionSoundController(level, event, weaponKind, initialAge);
+        if (!addMchrLight) {
+            lightHandle = 0;
+            return;
+        }
         // 调用代码中的爆炸光参数，仅从现有事件读取爆炸半径，不解析 JSON 光配置或新增闪光事件。
         org.ywzj.rvp.light.RVP_LightParameters parameters =
                 org.ywzj.rvp.light.RVP_LightParameters.explosion(event.baseExplosionRadius());
