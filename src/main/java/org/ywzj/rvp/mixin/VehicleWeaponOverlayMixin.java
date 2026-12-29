@@ -1,5 +1,11 @@
 package org.ywzj.rvp.mixin;
 
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.ywzj.rvp.client.gui.RVP_ReadyRackHud;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -27,7 +33,7 @@ import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
  * 两条判据任一命中即原样保留（大组间 F 切换是真实可用的）。</p>
  *
  * <p>合规：目标 {@code VehicleWeaponOverlay} 为本体纯客户端 GUI 类，本 Mixin 只注册于 client 数组；
- * 仅一处 {@code @Redirect}，无共享状态；回退方式＝从 client 数组移除本条目。</p>
+ * 沿用原有分组入口，弹架读数另由三个 HEAD 转交客户端 HUD，无共享状态；回退方式＝从 client 数组移除本条目。</p>
  */
 @Mixin(value = VehicleWeaponOverlay.class, remap = false)
 public class VehicleWeaponOverlayMixin {
@@ -41,5 +47,27 @@ public class VehicleWeaponOverlayMixin {
     private AbstractVehicleWeapon<?> ywzj_rvp$collapseModdingOnlyMulti(WeaponUnit self, AbstractVehicleWeapon<?> weapon) {
         AbstractVehicleWeapon<?> resolved = self.proxyWeapon(weapon);
         return org.ywzj.rvp.vehicle.RVP_ModdingWeaponPresentation.collapse(self, resolved);
+    }
+
+    /** 仅弹架武器使用三段主读数。 */
+    @Inject(method = "renderAmmoReadout", at = @At("HEAD"), cancellable = true, remap = false)
+    private void ywzj_rvp$drawRack(GuiGraphics graphics, Font font, AbstractVehicleWeapon<?> weapon,
+                                  float left, float top, float width, boolean compact, CallbackInfo ci) {
+        if (RVP_ReadyRackHud.draw(graphics, font, weapon, left, top, width, compact)) ci.cancel();
+    }
+
+    /** 给合并弹种旁的三段读数预留实际宽度。 */
+    @Inject(method = "ammoNumberWidth", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void ywzj_rvp$rackWidth(Font font, AbstractVehicleWeapon<?> weapon,
+                                          CallbackInfoReturnable<Integer> ci) {
+        String text = RVP_ReadyRackHud.readout(weapon);
+        if (text != null) ci.setReturnValue(font.width(text));
+    }
+
+    /** 武器列表与主读数共用相同的弹药数。 */
+    @Inject(method = "ammoText", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void ywzj_rvp$rackText(AbstractVehicleWeapon<?> weapon, CallbackInfoReturnable<String> ci) {
+        String text = RVP_ReadyRackHud.readout(weapon);
+        if (text != null) ci.setReturnValue(text);
     }
 }

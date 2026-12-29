@@ -82,15 +82,16 @@ public final class RVP_ExternalRadarSyncService {
         msg.launcherVehicleUuid = launcher.getUUID();
         msg.relayVehicleUuid = relayVehicle.getUUID();
         msg.relayRadarOn = hasAnyRadarOn(relayVehicle);
+        // 航迹共享不传递操作权，只有允许远控的直属雷达车才处理接收方的改锁和清锁。
+        boolean controlRelay = RVP_ExternalRadarLinkHelper.getLinkedChildRelay(launcher).orElse(null) == relayVehicle;
         if (!msg.relayRadarOn) {
-            clearExternalLockStateForRelayOff(player, launcher, relayVehicle, msg);
+            if (controlRelay) clearExternalLockStateForRelayOff(player, launcher, relayVehicle, msg);
             msg.entries = List.of();
             msg.sectors = List.of();
             return msg;
         }
-        refreshRelayRadarDetectedEntities(launcher, relayVehicle);
         msg.entries = collectEntries(player, launcher, relayVehicle);
-        syncExternalLockState(player, launcher, relayVehicle, msg);
+        if (controlRelay) syncExternalLockState(player, launcher, relayVehicle, msg);
         msg.sectors = collectSectors(relayVehicle);
         return msg;
     }
@@ -224,9 +225,12 @@ public final class RVP_ExternalRadarSyncService {
             if (!(partUnit instanceof RadarUnit radarUnit) || !radarUnit.isOn()) {
                 continue;
             }
+            // 扫描只发生在来源车本机，HUD 与远距实体同步复用同一轮真实探测结果。
             List<Entity> detectedEntities = scanTargets(radarUnit, relayVehicle);
+            detectedEntities.removeIf(entity -> !shouldIncludeTarget(launcher, relayVehicle, entity));
+            RVP_RadarScanHelper.publishScanContacts(radarUnit, detectedEntities);
             for (Entity entity : detectedEntities) {
-                if (!RVP_IffApi.allowsContact(match, entity) || !shouldIncludeTarget(launcher, relayVehicle, entity)) {
+                if (!RVP_IffApi.allowsContact(match, entity)) {
                     continue;
                 }
                 S2CExternalRadarSnapshot.Entry entry = toEntry(player, radarUnit, entity);
@@ -237,17 +241,6 @@ public final class RVP_ExternalRadarSyncService {
             }
         }
         return new ArrayList<>(byEntityId.values());
-    }
-
-    private static void refreshRelayRadarDetectedEntities(AbstractVehicle launcher, AbstractVehicle relayVehicle) {
-        for (PartUnit<?> partUnit : relayVehicle.getPartUnits()) {
-            if (!(partUnit instanceof RadarUnit radarUnit) || !radarUnit.isOn()) {
-                continue;
-            }
-            List<Entity> detectedEntities = scanTargets(radarUnit, relayVehicle);
-            detectedEntities.removeIf(entity -> !shouldIncludeTarget(launcher, relayVehicle, entity));
-            RVP_RadarScanHelper.publishScanContacts(radarUnit, detectedEntities);
-        }
     }
 
     private static List<S2CExternalRadarSnapshot.RadarSector> collectSectors(AbstractVehicle relayVehicle) {

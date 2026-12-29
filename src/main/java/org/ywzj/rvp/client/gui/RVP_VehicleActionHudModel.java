@@ -67,7 +67,8 @@ public final class RVP_VehicleActionHudModel {
         RADAR_FRIENDLY_FILTER,
         ATV_MODELS,
         /** APS 总开关（沿用本体雷达开关键）。 */
-        APS_TOGGLE
+        APS_TOGGLE,
+        COINCIDENCE_RANGEFINDER
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
     public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
@@ -168,7 +169,7 @@ public final class RVP_VehicleActionHudModel {
         for (Card card : cards) {
             boolean affected = switch (card.action()) {
                 case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF,
-                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS, LASER_RANGEFINDER -> true;
+                        FOCUS_LOCK, VISION_WHITE, VISION_NIGHT, VISION_THERMAL, VISION_EODAS, LASER_RANGEFINDER, COINCIDENCE_RANGEFINDER -> true;
                 case QUICK_LOCK -> eoQuickLockDamaged;
                 default -> false;
             };
@@ -181,7 +182,7 @@ public final class RVP_VehicleActionHudModel {
         return switch (action) {
             case HITL_REDESIGNATE, OPTICAL_LOCK -> 10;
             case HITL_EXIT, HITL_DETONATE, HITL_VIEW, OPTICAL_EXIT -> 20;
-            case SEEKER, LASER_RANGEFINDER, ATV_MODELS -> 10;
+            case SEEKER, LASER_RANGEFINDER, COINCIDENCE_RANGEFINDER, ATV_MODELS -> 10;
             case QUICK_LOCK -> 20;
             case FOCUS_LOCK -> 30;
             case DEPLOY -> 40;

@@ -32,9 +32,8 @@ import java.util.WeakHashMap;
  * <ul>
  *   <li>摄像机射弹俯角补偿：观瞄（SCOPE）期间把本站 {@code x_rot_max} 增加配置角度
  *       （正数 = 额外下压）；</li>
- *   <li>车尾分段无俯角：炮塔局部偏航落在车尾轴线 ±half_angle 内时把 {@code x_rot_max}
- *       压到 0（炮管最低只能水平），再往外 blend_deg 的余量段线性过渡回原俯角上限
- *       （避让高耸的发动机舱）。</li>
+ *   <li>按武器站局部方向限制俯角，默认仍为车尾最低水平。
+ *       偏置安装的武器站可单独指定扇区中心与最低仰角。</li>
  * </ul>
  *
  * <p>两个效果共用同一张原始 {@code x_rot_max} 基准表，避免互相把对方改过的值当基准；
@@ -43,9 +42,6 @@ import java.util.WeakHashMap;
  */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID)
 public final class RVP_DynamicPitchLimits {
-
-    /** 车尾轴线在炮塔局部偏航中的角度。 */
-    private static final float REAR_CENTER_YAW_DEG = 180.0f;
 
     private static final Map<WeaponUnit, Float> SERVER_BASE_MAX = new WeakHashMap<>();
     private static final Set<WeaponUnit> SERVER_APPLIED =
@@ -106,15 +102,8 @@ public final class RVP_DynamicPitchLimits {
         // 摄像机补偿正数 = 额外下压 = 放大俯角上限
         float limit = baseMax + cameraCompensation(unit, cameraActive);
         if (rear != null) {
-            float offAxis = Math.abs(Mth.wrapDegrees(unit.getYRot() - REAR_CENTER_YAW_DEG));
-            float half = rear.halfAngleDeg();
-            float blend = rear.blendDeg();
-            float outer = blend <= 0.0f
-                    ? (offAxis <= half ? 0.0f : 1.0f)
-                    : Mth.clamp((offAxis - half) / blend, 0.0f, 1.0f);
-            // 后弧核心内俯角上限压到 0（最低水平）；原版就不允许下压（baseMax<=0）时保持原值
-            float blocked = Math.min(baseMax, 0.0f);
-            limit = Mth.lerp(outer, blocked, limit);
+            // 按当前站局部偏航解算，抬升要求不得越过本站最高仰角。
+            limit = Math.max(unit.getXRotMin(), rear.pitchLimit(unit.getYRot(), baseMax, limit));
         }
         unit.setXRotMax(limit);
         if (clientSide && cameraActive) {
@@ -123,6 +112,43 @@ public final class RVP_DynamicPitchLimits {
             unit.setXAimRot(Mth.clamp(unit.getXAimRot(),
                     unit.getXRotMin() - unit.xSelfRot, limit - unit.xSelfRot));
         }
+    }
+
+    /**
+     * 正最低仰角的非稳定站，在父类转向后、结构刷新和开火前按实际新偏航复查。
+     * 若抬炮跟不上转向，沿过渡带限速进入。只收短本刻实际行程，保留目标偏航。
+     */
+    public static void afterTraverse(WeaponUnit unit) {
+        // 读取本站配置，旧式车尾 0° 限位保持原行为。
+        RVP_RearDepressionBlockConfig sector = rearConfig(unit);
+        if (sector == null || sector.minElevationDeg() <= 0.0f) return;
+        // 复用原始机械限位，防止上刻的负角被当作本刻的基准。
+        boolean client = unit.getVehicle().level().isClientSide();
+        float baseMax = maxBases(client).computeIfAbsent(unit, WeaponUnit::getXRotMax);
+        float yaw = unit.getYRot();
+        float limit = Math.max(unit.getXRotMin(), sector.pitchLimit(yaw, baseMax, baseMax));
+        float pitch = unit.getXRot() + unit.xSelfRot;
+        if (pitch > limit) {
+            float previous = unit.xRotO + unit.xSelfRot;
+            float fastest = previous - Math.max(0.0f, unit.getXRotSpeed());
+            // 读档或外部强制放入禁区时，只纠正俯仰，避免把炮塔推到其他方向。
+            if (fastest > limit && previous <= sector.pitchLimit(unit.yRotO, baseMax, baseMax) + 0.001f) {
+                // 本体已将 yRotO 对齐到同一圈。二分当前一步内可达的最远安全方位。
+                float start = unit.yRotO;
+                float end = yaw;
+                for (int i = 0; i < 16; ++i) {
+                    float mid = (start + end) * 0.5f;
+                    if (sector.pitchLimit(mid, baseMax, baseMax) >= fastest) start = mid;
+                    else end = mid;
+                }
+                // 写回本刻机械角，随后由本体统一刷新炮口、相机和碰撞体。
+                unit.setYRot(Mth.wrapDegrees(start));
+                limit = Math.max(unit.getXRotMin(), sector.pitchLimit(start, baseMax, baseMax));
+                pitch = fastest;
+            }
+            unit.setXRot(Math.min(pitch, limit) - unit.xSelfRot);
+        }
+        unit.setXRotMax(limit);
     }
 
     private static float cameraCompensation(WeaponUnit unit, boolean cameraActive) {

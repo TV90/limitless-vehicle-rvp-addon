@@ -36,6 +36,7 @@ public record C2SSelectDeployableUavOption(int parentEntityId, UUID parentUuid, 
                     || !(level.getEntity(msg.parentEntityId()) instanceof AbstractVehicle parent)
                     || !parent.getUUID().equals(msg.parentUuid())) return;
             String rejection = null;
+            var option = RVP_DeployableUavCatalog.getOption(parent.getVehicleId(), msg.optionId());
             boolean hasTool = player.getItemInHand(InteractionHand.MAIN_HAND).is(AllItems.MODDING_TOOL.get())
                     || player.getItemInHand(InteractionHand.OFF_HAND).is(AllItems.MODDING_TOOL.get());
             boolean linkedChild = RVP_DeployableUavStateSavedData.hasActiveDeployment(level, parent.getUUID())
@@ -43,10 +44,11 @@ public record C2SSelectDeployableUavOption(int parentEntityId, UUID parentUuid, 
             if (parent.isRemoved() || !parent.isAlive() || parent.isDestroyed()) rejection = "parent_unavailable";
             else if (player.distanceToSqr(parent) > 256.0) rejection = "too_far";
             else if (!hasTool) rejection = "tool_required";
-            else if (RVP_DeployableUavCatalog.getOption(parent.getVehicleId(), msg.optionId()) == null)
+            else if (option == null)
                 rejection = "option_invalid";
-            else if (CommonAssetsManager.vehicleDataManager().getVehicleData(
-                    RVP_DeployableUavCatalog.getOption(parent.getVehicleId(), msg.optionId()).vehicleId()).isEmpty())
+            // 空载只跳过子车型号查询，仍须校验工具、距离、活动租约、冷却、权限和版本。
+            else if (option.effectiveConfig().isConfigured()
+                    && CommonAssetsManager.vehicleDataManager().getVehicleData(option.vehicleId()).isEmpty())
                 rejection = "option_unavailable";
             else if (linkedChild) {
                 String currentReason = RVP_DeployableUavStateSavedData.snapshot(level, parent.getUUID(),

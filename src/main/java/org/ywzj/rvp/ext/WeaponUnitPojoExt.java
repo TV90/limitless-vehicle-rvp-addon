@@ -13,6 +13,14 @@ public interface WeaponUnitPojoExt {
 
     boolean ywzj_rvp$usesLaserRangefinder();
 
+    default boolean ywzj_rvp$operatorViewFollowPitch() {
+        return false;
+    }
+
+    default boolean ywzj_rvp$usesCoincidenceRangefinder() {
+        return false;
+    }
+
     /** 读取武器站的 CRT 准星样式。 */
     String ywzj_rvp$getScopeReticle();
 

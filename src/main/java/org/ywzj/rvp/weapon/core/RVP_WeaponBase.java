@@ -49,6 +49,18 @@ import java.util.Set;
  */
 public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponData> {
 
+    /** 弹架状态只在服务端推进，切换同槽弹种时随弹膛整体交接。 */
+    private RVP_ReadyRack rack;
+    /** 本体注册同步字段可能重复进入，单个同步表只登记一次。 */
+    private PartUnitSyncData rackSync;
+    /** 客户端只使用服务器发布的读数；-1 表示本枪不用弹架。 */
+    private int rackDisplay = -1;
+    /** 当前库存读数；-1 为无限。 */
+    private int rackReserve;
+
+    public int rackDisplay() { return rackDisplay; }
+    public int rackReserve() { return rackReserve; }
+
     protected int chargeTick;
     private final RVP_WeaponFireController fireController = new RVP_WeaponFireController(this);
     /** 本体可能先注册子弹种，再经多弹种槽递归注册一次。每个同步表只追加一次计数。 */
@@ -64,6 +76,12 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
     public void defineSyncData(PartUnitSyncData syncData) {
         // 保留本体的弹药、装填字段，计数随同一批变更和首次追踪快照同步。
         super.defineSyncData(syncData);
+        // 由本体跟踪快照传递，双端固定顺序，不依赖配置包与实体生成包的先后。
+        if (rackSync != syncData) {
+            rackSync = syncData;
+            syncData.define(SyncDataSerializers.INT, value -> rackDisplay = value, this::rackDisplay, -1);
+            syncData.define(SyncDataSerializers.INT, value -> rackReserve = value, this::rackReserve, 0);
+        }
         if (syncData == datalinkSync || getData().getGuidanceData().getDatalinkLimit() <= 0) return;
         datalinkSync = syncData;
         syncedRemainingDatalinks = -1;
@@ -619,8 +637,131 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
         return data.hasLaunchSeeker();
     }
 
+    /** 只有单发弹膛使用快速弹架，武器独立配置可被挂载槽覆盖。 */
+    public org.ywzj.rvp.config.RVP_ReadyRackConfig rackSpec() {
+        if (getData() == null || getWeaponUnit() == null || getMaxCapacity() != 1) return null;
+        var spec = org.ywzj.rvp.config.RVP_VehicleWeaponHeatConfigCache.readyRack(this);
+        return spec != null && spec.capacity() > 0 ? spec : null;
+    }
+
+    private RVP_ReadyRack ensureRack(org.ywzj.rvp.config.RVP_ReadyRackConfig spec) {
+        // 本体整车满弹生成时同时配满弹架；空车不会凭空生成储备。
+        if (rack == null) rack = new RVP_ReadyRack(remainAmmo > 0 ? spec.capacity() : 0);
+        return rack;
+    }
+
+    /** 显式整车补满入口，日常装填不调用。 */
+    public void fillReadyRack() {
+        var spec = rackSpec();
+        if (spec != null && !vehicle.level().isClientSide()) {
+            rack = new RVP_ReadyRack(spec.capacity());
+            rackReserve = countReserve();
+            updateRackDisplay(spec);
+        }
+    }
+
+    private int countReserve() {
+        // 辅助载具沿用已有的无限备弹。普通车按本体库存中兼容的实际弹药计数。
+        if (org.ywzj.rvp.uav.RVP_LinkedUavStateTable.isDeployableUavInstance(vehicle)) return -1;
+        int count = 0;
+        for (var stack : vehicle.getItemStacks()) {
+            if (stack.isEmpty()) continue;
+            if (stack.is(org.ywzj.vehicle.all.AllItems.AMMO_CREATIVE.get())) return -1;
+            if (isAmmoForWeapon(stack)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private boolean takeReserve() {
+        if (rackReserve == RVP_ReadyRack.UNLIMITED) return true;
+        for (var stack : vehicle.getItemStacks()) {
+            if (!stack.isEmpty() && isAmmoForWeapon(stack)) {
+                stack.shrink(1);
+                rackReserve--;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean tickRack() {
+        if (vehicle.level().isClientSide()) return false;
+        var spec = rackSpec();
+        if (spec == null) {
+            rackDisplay = -1;
+            return false;
+        }
+        var state = ensureRack(spec);
+        rackReserve = countReserve();
+        if (state.step(spec, vehicle.level().getGameTime(), remainAmmo > 0, rackReserve != 0, this::takeReserve)) {
+            remainAmmo = 1;
+        }
+        updateRackDisplay(spec);
+        return true;
+    }
+
+    private void updateRackDisplay(org.ywzj.rvp.config.RVP_ReadyRackConfig spec) {
+        reloadTime = rack.remaining(spec, remainAmmo > 0, rackReserve != 0);
+        rackDisplay = rack.display(spec, remainAmmo > 0);
+    }
+
+    @Override
+    public boolean consumeAmmo(List<AimContext> shots) {
+        // 仅在已绑定服务端世界时更新弹架。未挂载的武器仍由本体处理扣弹与失败回滚。
+        var spec = !shots.isEmpty() && vehicle != null && vehicle.level() instanceof ServerLevel ? rackSpec() : null;
+        if (spec != null) ensureRack(spec);
+        if (!super.consumeAmmo(shots)) return false;
+        if (spec != null) {
+            rack.fired(vehicle.level().getGameTime());
+            rackReserve = countReserve();
+            updateRackDisplay(spec);
+        }
+        return true;
+    }
+
+    /** 同槽切弹只改变所选弹种。不能通过切弹重置快速架、膛室或装填倒计时。 */
+    public boolean handOffRack(RVP_WeaponBase next) {
+        if (vehicle.level().isClientSide()) return rackDisplay >= 0;
+        var spec = rackSpec();
+        if (spec == null || next == this || next.getMaxCapacity() != 1) return false;
+        next.rack = ensureRack(spec);
+        next.remainAmmo = remainAmmo;
+        next.reloadTime = reloadTime;
+        next.rackDisplay = rackDisplay;
+        next.rackReserve = rackReserve;
+        rack = null;
+        remainAmmo = reloadTime = 0;
+        rackDisplay = -1;
+        return true;
+    }
+
+    @Override
+    public net.minecraft.nbt.CompoundTag serializeNBT() {
+        var tag = super.serializeNBT();
+        if (rack != null) tag.put("RvpReadyRack", rack.save());
+        return tag;
+    }
+
+    @Override
+    public void deserializeNBT(net.minecraft.nbt.CompoundTag tag) {
+        super.deserializeNBT(tag);
+        rack = tag.contains("RvpReadyRack") ? RVP_ReadyRack.load(tag.getCompound("RvpReadyRack")) : null;
+    }
+
+    @Override
+    public void startReload() {
+        if (rackSpec() == null) super.startReload();
+    }
+
+    @Override
+    public void reload() {
+        if (rackSpec() == null) super.reload();
+    }
+
     @Override
     public boolean canReload() {
+        if (rackSpec() != null) return !isReloading() && remainAmmo == 0
+                && ((rack != null && rack.rounds() > 0) || hasStorageAmmo());
         // 先保留本体的乘员和自动站判定，仅为空座的遥控母车补足操作者资格。
         if (super.canReload()) return true;
         var parent = getVehicle();
@@ -641,7 +782,8 @@ public abstract class RVP_WeaponBase extends AbstractVehicleWeapon<RVP_WeaponDat
         // WeaponUnitFollowParentRotationMixin：武器 tick 在本体 super.tick()（含 updateRot）之后执行
         WeaponUnit unit = getWeaponUnit();
         org.ywzj.rvp.event.RVP_TurretTraverseHandler.constrain(unit);
-        super.tick();
+        // 弹架负责全部入膛，避免本体并行扣第二次库存。
+        if (!tickRack()) super.tick();
         // 弹舱映射建立在父武器站（sighting_system）的 weaponBayUnits 上；
         // 若武器挂在子武器部件（如 SU-57 的 kh_38/kh_58），直接传子部件会因
         // weaponBayUnits 为空而跳过弹舱自动开关，故统一传根父武器站。

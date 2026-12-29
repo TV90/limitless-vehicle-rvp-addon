@@ -37,7 +37,9 @@ public final class RVP_AuxiliaryHudSyncService {
         boolean changed = !vehicle.getUUID().equals(LAST_VEHICLES.put(player.getUUID(), vehicle.getUUID()));
         if (!changed && player.tickCount % 10 != 0) return;
         var role = RVP_AuxiliaryHudSnapshot.classify(RVP_LinkedUavStateTable.isDeployableUavInstance(vehicle),
-                RVP_DeployableUavConfigCache.get(vehicle.getVehicleId()).isConfigured());
+                !RVP_DeployableUavConfigCache.getOptions(vehicle.getVehicleId()).isEmpty()
+                        && (RVP_DeployableUavCatalog.getEffectiveConfig(vehicle).isConfigured()
+                        || RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(vehicle) != null));
         if (!changed && role == RVP_AuxiliaryHudSnapshot.Role.ORDINARY
                 && role == LAST_ROLES.get(player.getUUID())) return;
         LAST_ROLES.put(player.getUUID(), role);

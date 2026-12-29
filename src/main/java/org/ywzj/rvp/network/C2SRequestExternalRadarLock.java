@@ -38,6 +38,9 @@ public class C2SRequestExternalRadarLock {
             if (player == null || weaponUnit == null || msg.entityId == Integer.MIN_VALUE) {
                 return;
             }
+            // 硬锁请求必须发给有权限的直属雷达车，读母车航迹不等于对母车有控制权。
+            if (org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper
+                    .getLinkedChildRelay(weaponUnit.getVehicle()).isEmpty()) return;
             // 调用统一目标查询，中继雷达可把虚拟来袭弹交给发射车锁定。
             Entity target = org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.resolve(player.serverLevel(), msg.entityId);
             if (target == null || !target.isAlive()) {

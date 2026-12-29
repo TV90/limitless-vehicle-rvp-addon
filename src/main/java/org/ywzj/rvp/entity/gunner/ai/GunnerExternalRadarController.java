@@ -46,11 +46,12 @@ public final class GunnerExternalRadarController {
             return;
         }
 
-        AbstractVehicle relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle(launcher).orElse(null);
+        // AI 可开机和改锁的设备仅限直属雷达车，母车共享的航迹不转交控制权。
+        AbstractVehicle relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedChildRelay(launcher).orElse(null);
         if ((relayVehicle == null || relayVehicle.isRemoved() || !relayVehicle.isAlive() || relayVehicle.isDestroyed())
                 && gunner.tickCount % 20 == 0) {
             RVP_DeployableUavService.deployLinkedUav(launcher, gunner);
-            relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle(launcher).orElse(null);
+            relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedChildRelay(launcher).orElse(null);
         }
         if (relayVehicle == null || relayVehicle.isRemoved() || !relayVehicle.isAlive() || relayVehicle.isDestroyed()) {
             if (FMLEnvironment.dist == Dist.CLIENT) {
@@ -184,7 +185,7 @@ public final class GunnerExternalRadarController {
     /** 行为计划退出时清除发射架关联的外置锁定与搜索中继接触。 */
     public static void clearForExit(AbstractVehicle launcher, WeaponUnit weaponUnit) {
         WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
-        AbstractVehicle relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle(launcher).orElse(null);
+        AbstractVehicle relayVehicle = RVP_ExternalRadarLinkHelper.getLinkedChildRelay(launcher).orElse(null);
         clearExternalLock(root, relayVehicle);
         recordRelaySearchContact(launcher, null);
     }

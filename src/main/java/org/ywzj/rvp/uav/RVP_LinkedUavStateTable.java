@@ -90,6 +90,9 @@ public final class RVP_LinkedUavStateTable {
             tag.putBoolean("deploymentSingle", c.singleInstance());
             tag.putBoolean("deploymentSwitch", c.allowControlSwitch());
             tag.putBoolean("deploymentLink", c.autoLinkDatalink());
+            // 方向属于已放出的这一对车，重载不会改用下一次部署的候选。
+            tag.putString("deploymentRadarShareDirection", c.radarShareDirection().id());
+            if (c.autoCiws() != null) tag.put("deploymentAutoCiws", c.autoCiws().save());
             tag.putInt("deploymentCooldown", c.redeployCooldownTick());
             tag.putInt("deploymentLimit", c.maxDeployments());
             tag.putBoolean("destroyParentOnLastLoss", c.destroyParentOnLastLoss());
@@ -134,7 +137,9 @@ public final class RVP_LinkedUavStateTable {
                     tag.getInt("deploymentCooldown"), tag.getBoolean("deploymentLoiter"),
                     tag.getFloat("deploymentSpeed"), tag.getDouble("deploymentSignalRange"),
                     java.util.Arrays.stream(seats).boxed().toList(), tag.getInt("deploymentLimit"),
-                    tag.getBoolean("destroyParentOnLastLoss"));
+                    tag.getBoolean("destroyParentOnLastLoss"),
+                    RVP_DeployableUavConfig.RadarShareDirection.parse(tag.getString("deploymentRadarShareDirection")),
+                    org.ywzj.rvp.config.RVP_DeployableCiwsConfig.load(tag.getCompound("deploymentAutoCiws")));
         }
     }
 

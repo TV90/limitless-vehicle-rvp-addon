@@ -33,7 +33,7 @@ import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 
 @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class RVP_LaserRangefinderClient {
-    public record Readout(String range, String elevation) {}
+    public record Readout(String range, @Nullable String elevation) {}
 
     private static final Readout EMPTY_READOUT = new Readout(RVP_LaserRangeTable.NO_RANGE, "0.0°");
     @Nullable private static Session session;
@@ -79,13 +79,23 @@ public final class RVP_LaserRangefinderClient {
 
     public static Readout readout(WeaponUnit station) {
         Session active = currentSession(station);
+        if (RVP_LaserRangefinder.isCoincidence(station)) {
+            if (active == null || RVP_FcsState.isDestroyed(station)) {
+                return new Readout(RVP_LaserRangeTable.NO_RANGE, null);
+            }
+            int ticks = active.table.remainingTicks(station.getVehicle().level().getGameTime());
+            if (ticks > 0) return new Readout(((ticks + 19) / 20) + " s", null);
+            // 合像测距成功后显示限位裁剪后的实际抬表角。
+            return new Readout(active.table.rangeText(), active.table.hasMeasurement()
+                    ? RVP_LaserRangeTable.elevationText(active.appliedElevation) : null);
+        }
         return active == null ? EMPTY_READOUT : new Readout(active.table.rangeText(),
                 RVP_LaserRangeTable.elevationText(active.appliedElevation));
     }
 
     public static boolean hasMeasurement(WeaponUnit station) {
         Session active = currentSession(station);
-        return active != null && active.table.hasMeasurement();
+        return active != null && active.table.hasMeasurement() && !RVP_FcsState.isDestroyed(station);
     }
 
     @Nullable
@@ -141,8 +151,15 @@ public final class RVP_LaserRangefinderClient {
             session = null;
             return;
         }
-        boolean resultArrived = active.table.advance(station.getVehicle().level().getGameTime(),
-                !RVP_FcsState.isDestroyed(station));
+        boolean fcsAvailable = !RVP_FcsState.isDestroyed(station);
+        if (!fcsAvailable && RVP_LaserRangefinder.isCoincidence(station)) {
+            // 合像仪损坏时撤销上次装表，同时取消尚未完成的测距。
+            clear(active);
+            session = null;
+            return;
+        }
+        // 测距类型只决定等待时间和告警，结果到达后共用视线分离、俯仰限位及炮管随动。
+        boolean resultArrived = active.table.advance(station.getVehicle().level().getGameTime(), fcsAvailable);
         if (resultArrived && active.table.hasMeasurement()) {
             station.setFocusLockPos(null);
         }
@@ -192,17 +209,25 @@ public final class RVP_LaserRangefinderClient {
         Vec3 sightOrigin = podRay != null ? podRay.origin() : RVP_ScopeOrigin.position(station, 1);
         var hit = RVP_LaserRangefinder.measure(mc.level, station.getVehicle(), mc.player, sightOrigin,
                 sightDirection, mc.options.getEffectiveRenderDistance() * 16.0);
-        if (hit == null) {
-            active.table.request(RVP_LaserRangeTable.Result.MISS, mc.level.getGameTime());
-            return;
+        boolean passive = RVP_LaserRangefinder.isCoincidence(station);
+        long now = mc.level.getGameTime();
+        var result = RVP_LaserRangeTable.Result.MISS;
+        if (hit != null) {
+            // 仅激光测距向服务端报告照射。合像测距直接使用本地命中点。
+            if (!passive && hit.targetVehicle() != null) {
+                RVP_Network.CHANNEL.sendToServer(new C2SLaserRangefinder(hit.targetVehicle().getId(),
+                        sightDirection, mc.options.getEffectiveRenderDistance()));
+            }
+            double distance = sightOrigin.distanceTo(hit.point());
+            // 按键时锁存当前弹种的单次补偿，等待期间不跟踪目标或改写瞄准角。
+            result = new RVP_LaserRangeTable.Result(distance,
+                    calculateElevation(station, weapon, sightOrigin, sightDirection, distance));
         }
-        if (hit.targetVehicle() != null) {
-            RVP_Network.CHANNEL.sendToServer(new C2SLaserRangefinder(hit.targetVehicle().getId(),
-                    sightDirection, mc.options.getEffectiveRenderDistance()));
+        if (passive) {
+            active.table.requestCoincidence(result, now);
+        } else {
+            active.table.request(result, now);
         }
-        double distance = sightOrigin.distanceTo(hit.point());
-        active.table.request(new RVP_LaserRangeTable.Result(distance,
-                calculateElevation(station, weapon, sightOrigin, sightDirection, distance)), mc.level.getGameTime());
     }
 
     private static float calculateElevation(WeaponUnit station, AbstractVehicleWeapon<?> weapon, Vec3 sightOrigin,

@@ -119,6 +119,8 @@ import org.ywzj.rvp.weapon.physics.RVP_UnguidedBallisticMath;
 import org.ywzj.rvp.weapon.physics.RVP_WindDirectionUtil;
 import org.ywzj.rvp.weapon.physics.RVP_DeploymentMotionUtil;
 import org.ywzj.rvp.util.RVP_RadarContactHelper;
+import org.ywzj.rvp.compat.RVP_BaseAmmoCompat;
+import org.ywzj.rvp.uav.RVP_DeployableCiws;
 import org.ywzj.rvp.util.RVP_ChunkPathLoader;
 import org.ywzj.rvp.util.RVP_ChunkPathLoadManager;
 import org.ywzj.rvp.guidance.trajectorymath.virtualguidance.RVP_VirtualTrajectoryState;
@@ -4962,8 +4964,14 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         // 弹间直击拦截（2026-10-08，collision_box_size 配套结算）：命中敌对弹药即以其自身
         // 引信语义（detonateFuseAt，继承 ON_FUSE 子母弹等配置；无爆炸配置退化为消失）就地引爆，
         // 拦截弹同 tick 消耗（一发拦一枚）；跳过常规伤害/穿透/跳弹——弹药无血量，hurt 无意义。
-        if (entity instanceof RVP_BaseBullet targetBullet && isInterceptableEnemyAmmo(targetBullet)) {
-            targetBullet.detonateFuseAt(targetBullet.position(), FuseDetonation.NORMAL);
+        if ((entity instanceof RVP_BaseBullet || RVP_BaseAmmoCompat.isOrdnance(entity)
+                && RVP_DeployableCiws.isCiwsRound(this)) && isInterceptableEnemyAmmo(entity)) {
+            if (entity instanceof RVP_BaseBullet targetBullet) {
+                targetBullet.detonateFuseAt(targetBullet.position(), FuseDetonation.NORMAL);
+            } else {
+                // 本体导弹、火箭和航弹没有 RVP 引信，沿用本项目近炸拦截的本体弹药处理。
+                entity.discard();
+            }
             this.discard();
             // 调用饰品烟花管理器：防空弹直击成功拦截敌方弹药，为发射载具广播一枚小烟花。
             RVP_OrnamentFireworkManager.trigger(getShooterVehicle());
@@ -5534,8 +5542,16 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         }
         // 当前载具可能已被接管，局内只比较两个历史事件的原始阵营。
         var relation = org.ywzj.rvp.iff.api.RVP_IffApi.managedRelation(this, ammo);
-        return relation != null ? relation == org.ywzj.rvp.iff.api.RVP_EnumIffRelation.HOSTILE
-                : !RVP_EcmIff.areVehiclesFriendly(this.vehicle, ammo.vehicle);
+        if (relation != null) return relation == org.ywzj.rvp.iff.api.RVP_EnumIffRelation.HOSTILE;
+        // 子车无人时也要按母车识别同队和自身发射的弹药，避免弹道途中的友弹被误拦。
+        if (RVP_DeployableCiws.isCiwsRound(this)) {
+            var parent = org.ywzj.rvp.uav.RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(vehicle);
+            if (parent != null && level() instanceof ServerLevel server
+                    && server.getEntity(parent) instanceof AbstractVehicle source
+                    && RVP_EcmIff.isFriendlyProjectile(source, ammo)) return false;
+            if (RVP_EcmIff.isFriendlyProjectile(vehicle, ammo)) return false;
+        }
+        return !RVP_EcmIff.areVehiclesFriendly(this.vehicle, ammo.vehicle);
     }
 
     protected boolean canDamageEntity(Entity entity) {

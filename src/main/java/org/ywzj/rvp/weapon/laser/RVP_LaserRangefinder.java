@@ -21,10 +21,16 @@ public final class RVP_LaserRangefinder {
 
     private RVP_LaserRangefinder() {}
 
+    /** 两个开关同时存在时优先使用无源测距。服务端也按武器站判定。 */
+    public static boolean isCoincidence(@Nullable WeaponUnit station) {
+        return station != null && station.getData() instanceof WeaponUnitDataExt ext
+                && ext.ywzj_rvp$usesCoincidenceRangefinder();
+    }
+
     @Nullable
     public static AbstractVehicleWeapon<?> selectedWeapon(@Nullable WeaponUnit station) {
         if (station == null || !(station.getData() instanceof WeaponUnitDataExt ext)
-                || !ext.ywzj_rvp$usesLaserRangefinder()) {
+                || !(ext.ywzj_rvp$usesLaserRangefinder() || ext.ywzj_rvp$usesCoincidenceRangefinder())) {
             return null;
         }
         AbstractVehicleWeapon<?> weapon = RVP_WeaponResolveHelper.currentPrimary(station);

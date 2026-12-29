@@ -45,6 +45,19 @@ public class WeaponUnitOpticalSightFollowPitchMixin {
     @Shadow
     private VehicleCubeGroup xTurnGroup;
 
+    @Shadow @Final private Vec3 operatorViewOffset;
+
+    /** 摇摆炮塔的常规观察位和开镜位可分别绑定到俯仰骨。 */
+    @Inject(method = "worldOwnerViewPosition", at = @At("HEAD"), cancellable = true, remap = false)
+    private void ywzj_rvp$applyOperatorPitch(float partialTick, CallbackInfoReturnable<Vec3> cir) {
+        WeaponUnit unit = (WeaponUnit) (Object) this;
+        if (!cir.isCancelled() && operatorViewOffset != null && xTurnGroup != null
+                && unit.getData() instanceof WeaponUnitDataExt ext && ext.ywzj_rvp$operatorViewFollowPitch()) {
+            cir.setReturnValue(unit.worldPositionWithGroupRot(unit.getPivotOffset().add(operatorViewOffset),
+                    xTurnGroup, partialTick));
+        }
+    }
+
     @Inject(method = "worldOpticalSightPosition", at = @At("HEAD"), cancellable = true, remap = false)
     private void ywzj_rvp$applyFollowPitch(float partialTick, CallbackInfoReturnable<Vec3> cir) {
         // 与 rvp_optical_sight_pivot 撞同一个注入点：已被取消（先到先得）则直接返回

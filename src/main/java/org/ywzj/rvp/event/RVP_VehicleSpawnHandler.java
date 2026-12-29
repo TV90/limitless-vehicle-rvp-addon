@@ -179,6 +179,7 @@ public class RVP_VehicleSpawnHandler {
         if (weapon instanceof RVP_WeaponBase rvpWeapon) {
             // 防御性清零装填倒计时（生成瞬间本应为 0，避免任何残留装填状态）
             rvpWeapon.ywzj_rvp$clearReloadState();
+            rvpWeapon.fillReadyRack();
         }
         if (weapon.getVehicle() != null) {
             // 上车补弹 refill 日志（开关：/rvpdebug flags spawn）

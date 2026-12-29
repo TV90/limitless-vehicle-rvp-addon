@@ -2709,7 +2709,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 2.15 观瞄 CRT 语法糖与射弹原点分离
 
-`rvp_scope_reticle` CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。
+`rvp_scope_reticle` CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`usa_1957_scope`（美式黑色刻线、黑色读数）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。
 
 **`optical_sight_type` CRT 语法糖（2026-10-14/20，解析期归一）**：武器条目 `optical_sight_type` 支持两个非枚举糖值——
 `crt_ui`：关闭 CRT 屏幕后处理、保留 CRT 观瞄 HUD（不改写会因本体枚举无此值静默退化为 1x1 小点）；
@@ -2918,11 +2918,11 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 | 字段 | 默认值 | 生效条件 |
 | --- | --- | --- |
-| `rvp_scope_reticle` | 省略 | CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。 |
+| `rvp_scope_reticle` | 省略 | CRT 观瞄中央线框。可选 `china_scope`（中国）、`russia_scope`（俄罗斯）、`soviet_scope`（苏联）、`usa_scope`（美国）、`usa_1957_scope`（美式黑色刻线、黑色读数）、`germany_scope`（德国）、`france_scope`（法国）。省略或未识别时使用当前观瞄的默认准星。 |
 | `with_night_vision` | `false` | 提供夜视模式，与同层的 `with_thermal_imager` 分别配置。 |
 | `thermal_imager_type` | `["high", "white_hot"]` | 已启用热像时生效。数组写法 `[清晰度x, 热成像颜色a, 热成像颜色b...]`：首项清晰度为 `low`（低清）、`medium`（中清）、`high`（高清）；后续颜色可选 `white_hot`（白热）、`black_hot`（黑热）、`green_low_light`（绿色微光）、`blue_low_light`（青蓝微光）、`yellow_purple`（紫黄铁红）、`red_hot`（酒红）。载具默认使用清晰度 x 下首先声明的颜色 a；`[清晰度x, 颜色a, "all"]` 可用该清晰度全部颜色且默认 a；`[清晰度x, "all"]` 可用全部颜色且默认白热。省略或格式非法回退 `["high", "white_hot"]`；已移除极低清与旧字符串写法。热像颜色只在改装界面切换，未在改装界面改过时使用默认色 a（本体热成像键只开关热像，不再循环切换颜色）。 |
 | `rvp_focus_lock_snap_radius` | `0` | 焦点锁定时吸附到附近载具的半径，单位格。0 关闭吸附。 |
-| `rvp_rear_depression_block` | 省略 | 炮塔对准车尾时限制俯角。对象内的 `half_angle_deg` 默认 28°，核心区的下压上限为 0°。`blend_deg` 默认 8°，在核心区外逐步恢复原限位，0 表示直接切换。 |
+| `rvp_rear_depression_block` | 省略 | 按武器站局部偏航限制俯角。`center_yaw_deg` 为受限扇区中心，默认 180°。`half_angle_deg` 为核心半角，默认 28°。`min_elevation_deg` 为核心区最低仰角，默认 0°（水平），范围 0–90°，受本站机械上限约束。`blend_deg` 是核心区两侧向外恢复正常俯角的宽度，默认 8°，0 表示直接切换。正最低仰角的普通非稳定站还在转向的同一刻校验过渡，按高低机速度抬炮。陆盾 3000 炮位默认朝后，中心 171°、核心半角 42°、过渡 4°、最低仰角 20°，−143° 至 +125° 保留完整行程。 |
 
 **可越过竖直方向的飞机观瞄站**：部件 `type` 使用 `ywzj_rvp:optical_weapon`。
 它继承本体武器站，使用统一光学运动、实际视线和独立 C2S/S2C 快照；鼠标灵敏度与机械加速度有专用配置。机械仍受本车转速和范围约束。当前根权威包没有该部件类型实例，不能据代码已注册认定现有飞机已经切换。
@@ -2933,6 +2933,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
 | `rvp_fire_control_mode` | 火控模式标记：空（默认，不覆盖本体默认）；`rvp_rf` 要求当前传感器为RF，为RVP机炮启用弹道预瞄，为RVP导弹启用雷达硬锁目标三态跟踪，其他武器保留原软火控；`rvp_ballistic_lead` 为RVP机炮启用与传感器解耦的通用弹道提前量火控，可复用本体IR/EO/RF实体锁定链。 | `""` |
+| `rvp_coincidence_rangefinder` | 开启后在第一人称炮镜内按测距键，80 个游戏刻后显示距离，按测距时选定的弹药自动抬表。读数和抬表角保持到下一次测距，不持续追踪目标。未命中、切弹或火控损坏时归零。与激光测距同时配置时优先合像测距，不发送激光告警。 | `false` |
 | `rvp_laser_rangefinder` | 开启时，选择 `MACHINEGUN` 弹种，在第一人称观瞄内可用本体导引头键测距。第三人称和座舱视角使用常规自动火控。观瞄准星居中，意图圈按武器站的目标角投影。射线仅在视距及已加载地形内判定。载具取命中的 OBB 中心，敌对载具收到激光告警。结果延迟 10 个游戏刻显示，距离固定为按键时的读数，空白距离显示 `---`，抬炮角显示为正角。炮管随准星保留本次装表，遇到机械限位时限制实际补偿。切换弹种或测距落空时归零，离开观瞄清除本次测距。FCS 损坏期间测距卡显示受损，再按测距键可手动归零。 | `false` |
 | `rvp_fire_control_modes` | 预瞄圈火控三态**开放子集**（字符串数组，6 键循环只在此子集内轮转）：合法值仅 `auto`（自动锁预瞄圈）、`semi`（半自动叠加鼠标偏置）、`manual`（手动）三个，大小写不敏感、重复项自动去重，其余值一律视为非法。未配置或全非法值 = 三种全有（存量载具零变化）；子集不含半自动时，初始模式取数组首个合法项。写法对齐 `guidance_data.hitl_video_modes`。 | 未配置（三种全有） |
 | `rvp_rf_off_axis_deg` | `rvp_rf` 火控离轴限制（度）。机炮获得有效提前量解时按历史规则使用该值的 `0.1` 倍；RVP导弹的 `SEMI_AUTO` 双轴锁存及其他非机炮软修正使用原值。 | `10.0` |
@@ -3242,6 +3243,8 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | 武器 `fire_data` | `self_destruct_vehicle` | false | 仅 `rvp:bomb` 使用；在载具位置引爆配置战斗部并终结载具。部署辅助载具先回传真人，普通载具不保护乘员。 |
 | 武器 `fire_data` | `self_destruct_on_vehicle_destroy` | false | 仅 `rvp:bomb` 使用；被击毁时可用仍有弹药的对应战斗部补爆。 |
 | 母车顶层 | `deployable_uav_options` | [] | 当前候选列表。单实例部署，从多项中选择一种。旧单机平铺字段需用脚本一次性转换。 |
+| 母车顶层 | `deployable_uav_radar_share_direction` | `child_to_parent` | 自动数据链开启时的雷达共享方向，无单位。只设置本对母车与子车之间的航迹来源，候选可覆盖。 |
+| 候选对象 | `radar_share_direction` | 继承母车 | `child_to_parent` 表示母车看子车雷达。`parent_to_child` 表示子车看母车雷达。`bidirectional` 表示双方互看。省略或未知值不自动开启反向共享。方向随部署实例存档，旧实例保持原方向。 |
 | 母车顶层 | `deployable_uav_default_option` | 首个合法项的 id | 无已保存选择时使用的候选；实体选择按母车 UUID 持久化。 |
 | 候选对象 | `id` / `vehicle_id` | 必填 | 稳定选项 id 与实际载具资源 id。更改 id 会改变保存选择的寻址。 |
 | 候选对象 | `name` / `role` | id / uav | 界面名称与辅助载具用途；雷达中继同样使用该目录。 |
@@ -3250,6 +3253,10 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 | 候选对象 | `initial_speed` | 0，格/tick | 沿生成朝向的水平初速；1=20 格/秒；0 不施加初速。 |
 | 候选对象 | `allow_control_switch` / `auto_link_datalink` / `auto_loiter_on_switch_back` | 继承母车同名 `deployable_uav_*` 字段 | 各候选可以覆盖对应控制策略。 |
 | 候选对象 | `redeploy_cooldown_tick` / `signal_range` / `allowed_seat_indexes` | 继承母车同名 `deployable_uav_*` 字段 | 冷却为 tick，信号距离为格，座位列表为空仅驾驶位。 |
+
+接收方保留自身雷达和观瞄。外置航迹来自对方开启的雷达，按来源设备的扫描条件和本局权限过滤。双向模式各自提供本车扫描结果，不转发接收到的外置航迹。接收母车航迹不会授权子车操作母车的雷达开关、锁定或武器。原有雷达车的遥控功能另按 `radar_relay` 的角色与座位条件判定。关闭 `auto_link_datalink` 时两个方向均不共享。
+
+红旗 11 的 `ld3000` 候选设为 `parent_to_child`。陆盾 3000 接收红旗 11 的搜索信息，自己的光电与跟踪雷达仍独立工作。
 
 选择只在没有部署实例、没有回传/终结事务且冷却结束时应用；冷却持久化，子机卸载不等于终结。已部署实例保存放飞时的有效配置，配置重载不改变其策略。
 
@@ -3288,3 +3295,62 @@ Gunner（炮手 AI）配置文件，**v2 行为式 schema**（字段以源码 `R
 仅需要热流、无需明焰时，使用下列配置。
 
 在固定翼载具外观文件 `assets/<命名空间>/display/vehicle/*.json` 中设置 `rvp_exhaust_heat_haze`。布尔值，无单位，默认为 `false`。设为 `true` 时优先于 `rvp_procedural_afterburner` 和模型尾焰，沿用 `attributes.afterburner_offsets` 的喷口位置和尺寸。仅加力点火与熄火过渡时在世界视图产生透明背景折射，不改变动力。当前载具观瞄、非主绘制目标、96 格以外和投影半径小于 2 像素时跳过。每帧最多 12 个喷口，颜色复制总量不超过 768 × 768 像素。
+
+## 快速弹架与弹膛
+
+单发武器可在武器文件的 `fire_data.ready_rack` 中设置弹架，也可在载具文件的 `parts[].weapons[]` 对象中设置 `vehicle_ready_rack`。副武器沿用过热配置的槽位规则。载具槽位整体覆盖武器默认值，合并弹种写在第一项。未配置时使用原有装填。弹架与过热相互独立，T58 主炮只使用弹架。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `capacity` | 0 | 架内发数上限，0 禁用，最多 255 发，不含膛内弹 |
+| `chamber_ticks` | 52 | 从弹架入膛的用时，至少 1 刻 |
+| `transfer_ticks` | 150 | 从库存直接装膛或补架的单发用时，至少 1 刻 |
+| `idle_ticks` | 60 | 开火后允许补架前的停火时间，最少 0 刻 |
+
+T58 两种弹药共用一副弹架和同一库存，在合并槽第一项加入以下字段。
+
+```json
+{
+  "vehicle_ready_rack": {
+    "capacity": 6,
+    "chamber_ticks": 52,
+    "transfer_ticks": 150,
+    "idle_ticks": 60
+  }
+}
+```
+
+主读数与列表均显示「膛内 / 架内 / 可用库存」。创造弹药显示 `∞`。快速装填每次耗用一发架弹。停火从最后一次实际开火算起，膛内有弹时第 60 刻后开始补架，首发于第 210 刻补入。空膛空架时立即从库存送膛，第 150 刻装好，持续停火到第 300 刻补入第一发架弹。补架期间可射击，中断时不扣库存。按 F 切换同槽弹种继承弹架与计时。
+
+## 可选空载与自动近防
+
+母车顶层的 `deployable_uav_allow_none` 默认为 `false`。开启并具有至少一个有效候选时，改装工具的辅助载具页增加「不携带辅助载具」，请为此选项保留 ID `none`。设置 `deployable_uav_default_option` 为 `none` 可默认空载。已有实体的显式选装记录优先。空载不能部署，换装沿用母车的剩余次数、活动租约和冷却。部署的子车只接受母车合法控制席切换，独立生成的同型号载具照常登车。
+
+在 `deployable_uav_options[]` 的单个候选内配置 `auto_ciws`。若未配置，或 `enabled` 不为 `true`，该候选不启用自动近防。红旗 11 的陆盾选项采用以下设置。
+
+```json
+{
+  "radar_share_direction": "parent_to_child",
+  "auto_ciws": {
+    "enabled": true,
+    "weapon_unit_id": "turret",
+    "radius": 384,
+    "burst_ticks": 20,
+    "cooldown_ticks": 40,
+    "aim_tolerance_deg": 2
+  }
+}
+```
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `enabled` | false | 启用该部署候选的自动近防 |
+| `weapon_unit_id` | turret | 子车机炮武器站 ID |
+| `radius` | 384 | 以子车为中心的水平开火半径，单位格，大于 0，含边界，不额外限制高度 |
+| `burst_ticks` | 20 | 一轮点射持续的游戏刻数，至少 1 刻 |
+| `cooldown_ticks` | 40 | 两轮点射间的冷却刻数，最少 0 刻 |
+| `aim_tolerance_deg` | 2 | 炮口与预瞄点的最大夹角，单位度，大于 0 且不超过 90 |
+
+需要开启自动数据链，并设置母车向子车或双向雷达共享。母车驾驶员雷达硬锁敌方固定翼、旋翼机或可探测的敌方弹药后，空置子车使用机炮预瞄解算跟踪，进入范围且炮口对准、无遮挡时点射。目标出圈、丢锁、失联或玩家切入子车时停火。沿用机炮原有射速、俯仰限制与装填。部署时保存候选快照，旧存档中已部署的子车不会自动开启新功能。
+
+近防可拦截 RVP 和本体的导弹、火箭弹、航空炸弹，以及雷达可锁定的 RVP 鱼雷。沿用同一个点射窗口。仅跟踪当前硬锁目标，不自行搜索或换锁。排除机枪弹、诱饵和已部署的遥控炸弹。对局按发射时的阵营判定，独立游戏检查发射者和母子车的友方关系。机炮实际命中后才处理拦截，雷达锁定本身不会销毁弹药。

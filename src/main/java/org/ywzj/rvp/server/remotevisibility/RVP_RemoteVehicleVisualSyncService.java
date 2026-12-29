@@ -32,8 +32,6 @@ import org.ywzj.rvp.server.remotevisibility.RVP_RemoteVehicleChunkLeaseService.A
 import org.ywzj.rvp.server.remotevisibility.RVP_RemoteVehicleVisibilityPolicy.Candidate;
 import org.ywzj.rvp.server.remotevisibility.RVP_RemoteVehicleVisibilityPolicy.VehicleCategory;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
-import org.ywzj.rvp.uav.RVP_DeployableUavLinkRegistry;
-import org.ywzj.rvp.uav.RVP_LinkedUavStateTable;
 import org.ywzj.rvp.util.RVP_RemoteVehicleViewPolicy;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.DoorUnit;
@@ -222,7 +220,7 @@ public final class RVP_RemoteVehicleVisualSyncService {
                     && horizontalDistanceSq
                     > RVP_RemoteVehicleVisibilityPolicy.RADAR_DIRECT_VISIBILITY_DISTANCE
                     * RVP_RemoteVehicleVisibilityPolicy.RADAR_DIRECT_VISIBILITY_DISTANCE
-                    && isDetectedByObserverOrLinkedRadar(level, observerVehicle, target);
+                    && isDetectedByObserverOrLinkedRadar(observerVehicle, target);
             // 调用每玩家交接范围解析，让备用快照与远距优先预算同时跟随服务端范围和客户端视距。
             double handoverDistance = RVP_EntityTrackingRange.resolve(player, target);
             candidates.add(new Candidate(target.getId(), category, horizontalDistanceSq, radarDetected,
@@ -276,27 +274,12 @@ public final class RVP_RemoteVehicleVisualSyncService {
 
     /** 只读取本机和已授权链接 UAV 雷达的当前服务端探测表，不触发新扫描。 */
     private static boolean isDetectedByObserverOrLinkedRadar(
-            ServerLevel level,
             AbstractVehicle observerVehicle,
             AbstractVehicle target) {
         if (vehicleRadarDetects(observerVehicle, target)) {
             return true;
         }
-        UUID relayUuid = RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(observerVehicle);
-        if (relayUuid == null) {
-            relayUuid = RVP_DeployableUavLinkRegistry.getChildUuid(observerVehicle.getUUID());
-        }
-        Entity relayEntity = relayUuid == null ? null : level.getEntity(relayUuid);
-        if (relayEntity instanceof AbstractVehicle relayVehicle
-                && !relayVehicle.isRemoved()
-                && relayVehicle.isAlive()
-                && !relayVehicle.isDestroyed()
-                && vehicleRadarDetects(relayVehicle, target)) {
-            return true;
-        }
-        // 外置雷达链路中继车（如 BUKM3 挂接的 96L6 搜索雷达车）：其服务端探测表
-        // 同样应计入远程可见性，否则仅被外置搜索雷达发现的超距目标不会被同步，
-        // 客户端无实体 → 本车雷达也无法扫到 → 雷达框永远不显示。
+        // 远距实体与战术地图共用同一个有方向的来源，禁止旧的直接子车查询绕过共享策略。
         AbstractVehicle externalRelay = RVP_ExternalRadarLinkHelper
                 .getLinkedRelayVehicle(observerVehicle).orElse(null);
         return externalRelay != null

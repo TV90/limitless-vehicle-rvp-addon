@@ -8,6 +8,7 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
+import org.ywzj.rvp.sight.RVP_DynamicPitchLimits;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -72,7 +73,11 @@ public final class RVP_OrdinaryOpticalSight {
     public static boolean useBaseStabilizer(WeaponUnit unit, Vec3 worldAim, Vec3 previousWorld) {
         // 调用共用稳定器判定；不满足过极点条件时让本体继续处理稳定器。
         boolean stabilized = stabilized(unit);
-        if (!supports(unit)) return stabilized;
+        if (!supports(unit)) {
+            // 此处父类已完成本刻转向。非稳定站不会再更新角度，在刷新世界方向前检查抬炮限位。
+            if (!stabilized) RVP_DynamicPitchLimits.afterTraverse(unit);
+            return stabilized;
+        }
         // 调用原修正规则，地面或旋翼等非接管站不改变机械路径。
         advance(unit, worldAim, previousWorld, stabilized);
         return false;

@@ -44,6 +44,7 @@ public record C2SLaserRangefinder(int targetId, Vec3 direction, int viewDistance
                 || !(player.getVehicle() instanceof AbstractVehicle vehicle)
                 || !(vehicle.getOwnOperatorUnit(player) instanceof WeaponUnit station)
                 || !station.rotByAim || station.getOpticalSightType() == WeaponUnitData.OpticalSightType.NONE
+                || RVP_LaserRangefinder.isCoincidence(station)
                 || RVP_LaserRangefinder.selectedWeapon(station) == null || RVP_FcsState.isDestroyed(station)) {
             return;
         }

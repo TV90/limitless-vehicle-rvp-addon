@@ -677,7 +677,8 @@ public class RVP_ClientEvents {
             // （actionbar 只有一条，会覆盖 SBW 等其它 mod 的按键反馈）。
             // 配置缓存由 VehicleDataManagerMixin 在 VehicleDataManager.apply 时双端各自填充，客户端可读。
             if (lvp != null && lvp.onVehicle()
-                    && RVP_DeployableUavConfigCache.get(lvp.vehicle.getVehicleId()).isConfigured()) {
+                    // 默认空载的车型可经改装装车，服务端按本车 UUID 校验实际选择。
+                    && !RVP_DeployableUavConfigCache.getOptions(lvp.vehicle.getVehicleId()).isEmpty()) {
                 RVP_Network.CHANNEL.sendToServer(new C2SDeployDeployableUav());
             }
         }

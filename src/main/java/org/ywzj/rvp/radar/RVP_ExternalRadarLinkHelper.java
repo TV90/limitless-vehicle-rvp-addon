@@ -13,6 +13,7 @@ import org.ywzj.rvp.network.C2SClearExternalRadarLock;
 import org.ywzj.rvp.network.C2SRequestExternalRadarLock;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CExternalRadarSnapshot;
+import org.ywzj.rvp.ecm.RVP_UavJamManager;
 import org.ywzj.rvp.uav.RVP_DeployableUavLinkRegistry;
 import org.ywzj.rvp.uav.RVP_LinkedUavStateTable;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
@@ -46,19 +47,66 @@ public final class RVP_ExternalRadarLinkHelper {
         return true;
     }
 
-    public static Optional<AbstractVehicle> getLinkedRelayVehicle(AbstractVehicle launcher) {
-        UUID childUuid = RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(launcher);
-        if (childUuid == null) {
-            childUuid = RVP_DeployableUavLinkRegistry.getChildUuid(launcher.getUUID());
+    /** 返回接收方授权的雷达来源。只沿实际部署关系查一跳，双向共享也不转发外置航迹。 */
+    public static Optional<AbstractVehicle> getLinkedRelayVehicle(AbstractVehicle receiver) {
+        if (!available(receiver)) return Optional.empty();
+        // 子车接收母车必须有明确的部署快照。没有快照的旧实例仍然只能提供雷达。
+        var config = RVP_LinkedUavStateTable.getDeploymentConfig(receiver);
+        if (config != null && config.sharesRadarToChild()) {
+            UUID parentId = RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(receiver);
+            if (parentId != null && receiver.level() instanceof net.minecraft.server.level.ServerLevel level
+                    && level.getEntity(parentId) instanceof AbstractVehicle parent && available(parent)
+                    && receiver.getUUID().equals(childId(parent)) && linked(parent, receiver)) {
+                return Optional.of(parent);
+            }
         }
-        if (childUuid == null || !(launcher.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
+        return childRadarSource(receiver);
+    }
+
+    /** 旧式发射车对直属雷达车的控制入口。读取上级雷达不授予反向开关机和改锁权限。 */
+    public static Optional<AbstractVehicle> getLinkedChildRelay(AbstractVehicle parent) {
+        // 双向共享的独立战车各自控制火控，只有专用雷达车保留原来的远控操作。
+        return childRadarSource(parent).filter(child -> {
+            var config = RVP_LinkedUavStateTable.getDeploymentConfig(child);
+            return config == null || !config.sharesRadarToChild() || "radar_relay".equals(config.role());
+        });
+    }
+
+    /** 按部署时的数据链方向解析提供信息的直属子车。 */
+    private static Optional<AbstractVehicle> childRadarSource(AbstractVehicle parent) {
+        if (!available(parent) || !(parent.level() instanceof net.minecraft.server.level.ServerLevel level)) {
             return Optional.empty();
         }
-        Entity entity = serverLevel.getEntity(childUuid);
-        if (entity instanceof AbstractVehicle vehicle && !vehicle.isDestroyed()) {
-            return Optional.of(vehicle);
+        UUID id = childId(parent);
+        if (id == null || !(level.getEntity(id) instanceof AbstractVehicle child) || !available(child)) {
+            return Optional.empty();
         }
-        return Optional.empty();
+        // 兼容旧版本只记录了子车 UUID 的存档。新实例还要验证反向引用与本次部署的方向。
+        var config = RVP_LinkedUavStateTable.getDeploymentConfig(child);
+        if (config != null && (!config.sharesRadarToParent() || !linked(parent, child))) {
+            return Optional.empty();
+        }
+        return Optional.of(child);
+    }
+
+    /** 同维度的实体引用由 ServerLevel 按 UUID 解析，不跨维装载。 */
+    private static boolean available(@Nullable AbstractVehicle vehicle) {
+        return vehicle != null && vehicle.isAlive() && !vehicle.isRemoved() && !vehicle.isDestroyed();
+    }
+
+    /** 优先检查持久化子车编号，老存档和加载期间沿用现有运行表。 */
+    private static @Nullable UUID childId(AbstractVehicle parent) {
+        UUID id = RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(parent);
+        return id != null ? id : RVP_DeployableUavLinkRegistry.getChildUuid(parent.getUUID());
+    }
+
+    /** 数据链和操控共用断联、干扰规则，不允许切换或回收后残留的单边引用继续提供航迹。 */
+    private static boolean linked(AbstractVehicle parent, AbstractVehicle child) {
+        return parent != child && RVP_LinkedUavStateTable.isDeployableUavInstance(child)
+                && parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child))
+                && parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedLauncherVehicleUuid(child))
+                && !RVP_UavJamManager.isJammed(child)
+                && !org.ywzj.rvp.uav.RVP_DeployableUavService.isUavOutOfSignalRange(child);
     }
 
     @Nullable
@@ -234,7 +282,11 @@ public final class RVP_ExternalRadarLinkHelper {
         }
         // 带本车跟踪站的地面载具（如山毛榉）从外置搜索标记进入本车的手选流程。
         // 两个入口共用此分支，地图连续重发时也不会逐帧清掉刚建立的本车等待状态。
-        if (RVP_RadarRoleHelper.isGroundRfStation(root) && RVP_RadarRoleHelper.getPreferredLockRadar(root) != null) {
+        // 陆盾等光电站可用外置航迹指示本车跟踪雷达，按原捕获条件落锁，不改写供数车的雷达。
+        boolean opticalCue = root.getFireControlSensorType() == WeaponUnitData.FireControlSensorType.EO
+                && getClientEntry(root.getVehicle(), root.getVehicle().level().dimension().location(), targetEntityId) != null;
+        if ((RVP_RadarRoleHelper.isGroundRfStation(root) || opticalCue)
+                && RVP_RadarRoleHelper.getPreferredLockRadar(root) != null) {
             if (RVP_WeaponLockStateTable.getExternalRadarRequestedEntityId(root) != Integer.MIN_VALUE) {
                 clearClientLockRequest(root);
             }

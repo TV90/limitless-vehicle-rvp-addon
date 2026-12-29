@@ -10,6 +10,7 @@ import java.util.Locale;
 final class RVP_LaserRangeTable {
     static final String NO_RANGE = "---";
     private static final int RESULT_DELAY_TICKS = 10;
+    private static final int COINCIDENCE_TICKS = 4 * 20;
 
     record Result(double distance, float elevation) {
         static final Result MISS = new Result(Double.NaN, 0);
@@ -31,6 +32,16 @@ final class RVP_LaserRangeTable {
     void request(Result measured, long gameTime) {
         pending = measured;
         readyAt = gameTime + RESULT_DELAY_TICKS;
+    }
+
+    /** 合像读数和装表量在同一刻生效，未命中也要等满四秒。 */
+    void requestCoincidence(Result measured, long gameTime) {
+        pending = measured;
+        readyAt = gameTime + COINCIDENCE_TICKS;
+    }
+
+    int remainingTicks(long gameTime) {
+        return pending == null ? 0 : (int) Math.max(0, readyAt - gameTime);
     }
 
     boolean advance(long gameTime, boolean fcsAvailable) {

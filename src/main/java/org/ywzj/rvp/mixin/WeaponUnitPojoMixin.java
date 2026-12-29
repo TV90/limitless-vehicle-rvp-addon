@@ -24,6 +24,14 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Unique
     private boolean ywzj_rvp$laserRangefinder;
 
+    @SerializedName("rvp_coincidence_rangefinder")
+    @Unique
+    private boolean ywzj_rvp$coincidenceRangefinder;
+
+    @SerializedName("rvp_operator_view_follow_pitch")
+    @Unique
+    private boolean ywzj_rvp$operatorViewFollowPitch;
+
     /** CRT 准星的线框样式，省略时使用现有准星。 */
     @SerializedName("rvp_scope_reticle")
     @Unique
@@ -112,6 +120,16 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Override
     public boolean ywzj_rvp$usesLaserRangefinder() {
         return ywzj_rvp$laserRangefinder;
+    }
+
+    @Override
+    public boolean ywzj_rvp$operatorViewFollowPitch() {
+        return ywzj_rvp$operatorViewFollowPitch;
+    }
+
+    @Override
+    public boolean ywzj_rvp$usesCoincidenceRangefinder() {
+        return ywzj_rvp$coincidenceRangefinder;
     }
 
     @Override

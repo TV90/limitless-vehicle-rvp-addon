@@ -56,6 +56,9 @@ public final class RVP_DeployableSupplyService {
         vehicle.setEnergy(vehicle.energyInfo.energyCapacity);
         long now = System.currentTimeMillis();
         forEachValidWeapon(vehicle, weapon -> {
+            // 已启用弹架的武器自行处理无限库存，禁止辅助车补给计时并行入膛。
+            if (org.ywzj.rvp.util.RVP_WeaponResolveHelper.unwrap(weapon) instanceof RVP_WeaponBase leaf
+                    && leaf.rackSpec() != null) return;
             if (weapon.getRemainAmmo() > 0) {
                 AMMO_READY_TIME.remove(weapon);
                 return;

@@ -38,10 +38,12 @@ public class VehicleWeaponOverlayMetricsMixin {
     }
 
     /** 读出区高度随副武器条数变化，抓 {@code renderReloadArea} 的 {@code top} 取最小值＝整块读出区顶。 */
-    @Inject(method = "renderReloadArea", at = @At("HEAD"), require = 0, remap = false)
+    @Inject(method = "renderReloadArea", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private void ywzj_rvp$captureReadoutTop(GuiGraphics graphics, AbstractVehicleWeapon<?> weapon,
                                             float left, float top, float right, float bottom,
                                             float partialTick, CallbackInfo ci) {
         RVP_WeaponPanelMetrics.captureReadoutTop(top);
+        // 复用已有入口，弹架自己的计时取代固定时长灰条。
+        if (org.ywzj.rvp.client.gui.RVP_ReadyRackHud.progress(graphics, weapon, left, top, right, bottom)) ci.cancel();
     }
 }

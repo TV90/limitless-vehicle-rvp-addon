@@ -140,6 +140,7 @@ public class RVP_LinkedUavEventHandler {
                 RVP_DeployableUavHoverService.tick(vehicle);
                 // 部署子载具自动回满燃油并维持无限弹药（保留原装填节奏）
                 RVP_DeployableSupplyService.tick(vehicle);
+                org.ywzj.rvp.uav.RVP_DeployableCiws.tick(vehicle);
             }
         }
     }
@@ -372,7 +373,9 @@ public class RVP_LinkedUavEventHandler {
                 event.setCanceled(true);
                 if (passenger instanceof ServerPlayer serverPlayer) {
                     serverPlayer.displayClientMessage(
-                            Component.translatable("message.ywzj_rvp.uav.parent_locked"), true);
+                            Component.translatable(RVP_LinkedUavStateTable.isDeployableUavInstance(vehicle)
+                                    ? "message.ywzj_rvp.uav.child_locked"
+                                    : "message.ywzj_rvp.uav.parent_locked"), true);
                 }
                 return;
             }

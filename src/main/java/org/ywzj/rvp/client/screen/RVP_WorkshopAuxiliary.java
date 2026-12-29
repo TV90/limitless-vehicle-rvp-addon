@@ -82,6 +82,7 @@ final class RVP_WorkshopAuxiliary {
 
     String deploymentDescription() {
         var option = options.get(focusedIndex);
+        if (!option.effectiveConfig().isConfigured()) return resolveOptionName(option);
         String hint = I18n.get("parent".equalsIgnoreCase(option.spawnYawMode())
                 ? "gui.ywzj_rvp.auxiliary.deploy_follow" : "gui.ywzj_rvp.auxiliary.deploy_fixed");
         return option.initialSpeed() <= 0 ? hint : I18n.get("gui.ywzj_rvp.auxiliary.deploy_speed", hint,
@@ -94,6 +95,7 @@ final class RVP_WorkshopAuxiliary {
         previewVehicle = null;
         var level = Minecraft.getInstance().level;
         if (level == null) return;
+        if (!options.get(index).effectiveConfig().isConfigured()) return;
         var data = CommonAssetsManager.vehicleDataManager().getVehicleData(options.get(index).vehicleId()).orElse(null);
         if (data == null) return;
         try {

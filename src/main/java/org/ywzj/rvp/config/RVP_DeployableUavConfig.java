@@ -24,6 +24,8 @@ import java.util.List;
  * @param singleInstance 是否限制为单个活动子机（当前候选系统强制 true）
  * @param allowControlSwitch 是否允许切换控制到子机
  * @param autoLinkDatalink 是否自动连接母子数据链
+ * @param radarShareDirection 雷达航迹传输方向，默认子车向母车提供探测信息，按每次实际部署保存
+ * @param autoCiws 可选的子车自动近防设置，空值不启用
  * @param redeployCooldownTick 终结开始时启动的冷却长度（tick）
  * @param autoLoiterOnSwitchBack 固定翼切回母车时是否触发盘旋；旋翼/地面载具不使用
  * @param initialSpeed 释放初速度（blocks/tick，≤0不赋予）
@@ -47,8 +49,61 @@ public record RVP_DeployableUavConfig(
         double signalRange,
         List<Integer> allowedSeatIndexes,
         int maxDeployments,
-        boolean destroyParentOnLastLoss
+        boolean destroyParentOnLastLoss,
+        RadarShareDirection radarShareDirection,
+        RVP_DeployableCiwsConfig autoCiws
 ) {
+    /** 兼容只指定雷达方向的候选。 */
+    public RVP_DeployableUavConfig(boolean enabled, ResourceLocation vehicleId, String role, Vec3 spawnOffset,
+                                   String spawnYawMode, boolean singleInstance, boolean allowControlSwitch,
+                                   boolean autoLinkDatalink, int redeployCooldownTick, boolean autoLoiterOnSwitchBack,
+                                   float initialSpeed, double signalRange, List<Integer> allowedSeatIndexes,
+                                   int maxDeployments, boolean destroyParentOnLastLoss,
+                                   RadarShareDirection radarShareDirection) {
+        this(enabled, vehicleId, role, spawnOffset, spawnYawMode, singleInstance, allowControlSwitch,
+                autoLinkDatalink, redeployCooldownTick, autoLoiterOnSwitchBack, initialSpeed, signalRange,
+                allowedSeatIndexes, maxDeployments, destroyParentOnLastLoss, radarShareDirection, null);
+    }
+
+    /** 箭头含义为雷达来源到接收者。只控制本对母子车的雷达，不改变座位与火控归属。 */
+    public enum RadarShareDirection {
+        CHILD_TO_PARENT, PARENT_TO_CHILD, BIDIRECTIONAL;
+
+        /** 旧配置、旧存档和未知值都不能隐式开放母车航迹。 */
+        public static RadarShareDirection parse(String id) {
+            return switch (id.trim().toLowerCase(java.util.Locale.ROOT)) {
+                case "parent_to_child" -> PARENT_TO_CHILD;
+                case "bidirectional" -> BIDIRECTIONAL;
+                default -> CHILD_TO_PARENT;
+            };
+        }
+
+        /** 序列化使用与载具 JSON 相同的稳定名称。 */
+        public String id() { return name().toLowerCase(java.util.Locale.ROOT); }
+    }
+
+    /** 旧调用方沿用雷达车给发射车提供航迹的方向。 */
+    public RVP_DeployableUavConfig(boolean enabled, ResourceLocation vehicleId, String role, Vec3 spawnOffset,
+                                   String spawnYawMode, boolean singleInstance, boolean allowControlSwitch,
+                                   boolean autoLinkDatalink, int redeployCooldownTick, boolean autoLoiterOnSwitchBack,
+                                   float initialSpeed, double signalRange, List<Integer> allowedSeatIndexes,
+                                   int maxDeployments, boolean destroyParentOnLastLoss) {
+        this(enabled, vehicleId, role, spawnOffset, spawnYawMode, singleInstance, allowControlSwitch,
+                autoLinkDatalink, redeployCooldownTick, autoLoiterOnSwitchBack, initialSpeed, signalRange,
+                allowedSeatIndexes, maxDeployments, destroyParentOnLastLoss, RadarShareDirection.CHILD_TO_PARENT);
+    }
+
+    /** 只有数据链开启且方向允许时才提供本车雷达航迹。 */
+    public boolean sharesRadarToParent() {
+        return autoLinkDatalink && radarShareDirection != RadarShareDirection.PARENT_TO_CHILD;
+    }
+
+    /** 母车的雷达数据需要显式授权，旧配置不自动提供。 */
+    public boolean sharesRadarToChild() {
+        return autoLinkDatalink && (radarShareDirection == RadarShareDirection.PARENT_TO_CHILD
+                || radarShareDirection == RadarShareDirection.BIDIRECTIONAL);
+    }
+
     /** 未指定库存策略的调用方沿用无限次、无连带判毁的语义。 */
     public RVP_DeployableUavConfig(boolean enabled, ResourceLocation vehicleId, String role, Vec3 spawnOffset,
                                    String spawnYawMode, boolean singleInstance, boolean allowControlSwitch,

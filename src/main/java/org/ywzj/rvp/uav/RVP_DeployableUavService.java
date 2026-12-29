@@ -87,6 +87,11 @@ public final class RVP_DeployableUavService {
     /** 母车座位锁注册表（key = 母车实体 UUID）。 */
     private static final Map<UUID, SeatLockInfo> PARENT_SEAT_LOCKS = new HashMap<>();
 
+    /** 只放行切换函数内同步触发的这一次登车事件，不给操作员留下持久通行权。 */
+    private record Transfer(ServerPlayer player, AbstractVehicle child) {}
+    /** 当前线程一次切车的授权，离开同步登车调用后清除。 */
+    private static final ThreadLocal<Transfer> TRANSFER = new ThreadLocal<>();
+
     /** 母车（父车）最近一次同步到的位置快照（key = 无人机实体 UUID）：母车区块卸载后被击毁仍能据此回传。 */
     private static final Map<UUID, Vec3> PARENT_LAST_POSITIONS = new HashMap<>();
 
@@ -203,7 +208,18 @@ public final class RVP_DeployableUavService {
                     parent.getMainCubeOBB().obb().extents().x + 1.0, 1.0, 0.0), false);
             RVP_LinkedUavStateTable.setReturnAnchor(child, parent.level().dimension().location(), anchor);
         }
-        boolean riding = player.startRiding(child);
+        if (TRANSFER.get() != null || !child.getPassengers().isEmpty()
+                || !RVP_LinkedUavStateTable.isDeployableUavInstance(child)
+                || !parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child))) {
+            return false;
+        }
+        boolean riding;
+        TRANSFER.set(new Transfer(player, child));
+        try {
+            riding = player.startRiding(child);
+        } finally {
+            TRANSFER.remove();
+        }
         if (!riding) {
             return false;
         }
@@ -771,12 +787,19 @@ public final class RVP_DeployableUavService {
     }
 
     /**
-     * 母车座位锁是否应拒绝该乘客上车。
+     * 检查母车留座与部署子车的切换许可。
      * <p>无人机在飞、锁未解除期间，非锁持有者一律禁止登上母车任意座位（防止他人占用驾驶位把母车开走）。</p>
      */
     public static boolean shouldRejectMount(AbstractVehicle vehicle, @Nullable LivingEntity passenger) {
         if (vehicle == null) {
             return false;
+        }
+        // 读档恢复侧表前也保护已部署实体，独立放置的同型号载具不受影响。
+        if (passenger instanceof net.minecraft.world.entity.player.Player
+                && (RVP_LinkedUavStateTable.isDeployableUavInstance(vehicle)
+                || vehicle.getPersistentData().getCompound("rvpLinkedUav").getBoolean("deployable"))) {
+            Transfer permit = TRANSFER.get();
+            return permit == null || permit.player() != passenger || permit.child() != vehicle;
         }
         SeatLockInfo lock = PARENT_SEAT_LOCKS.get(vehicle.getUUID());
         if (lock == null) {

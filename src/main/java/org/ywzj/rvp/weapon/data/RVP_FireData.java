@@ -8,6 +8,12 @@ import com.google.gson.annotations.SerializedName;
  */
 public class RVP_FireData {
 
+    /** 单发武器的快速弹架，默认不启用，容量单位发，时间单位 tick；载具槽位可覆盖。 */
+    @SerializedName("ready_rack")
+    private org.ywzj.rvp.config.RVP_ReadyRackConfig readyRack;
+
+    public org.ywzj.rvp.config.RVP_ReadyRackConfig getReadyRack() { return readyRack; }
+
     /** 发射锁定门开关，无单位，默认 true；仅需要导引头锁定的发射段检查有效目标，不替代各制导类型自身的目标或照射条件。 */
     @SerializedName("require_lock")
     private boolean requireLock = true;

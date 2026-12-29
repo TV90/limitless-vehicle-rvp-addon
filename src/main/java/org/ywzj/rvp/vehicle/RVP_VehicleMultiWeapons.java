@@ -113,6 +113,15 @@ public class RVP_VehicleMultiWeapons extends VehicleMultiWeapons {
 
     @Override
     public void cycleSubWeapon(boolean next) {
+        // 在本体清空、退弹之前，交接同一物理弹架的弹膛和计时。
+        int count = getSubWeapons().size();
+        int target = count == 0 ? 0 : Math.floorMod(getSelectedIndex() + (next ? 1 : -1), count);
+        if (count > 1 && getSelectedWeapon() instanceof org.ywzj.rvp.weapon.core.RVP_WeaponBase old
+                && getSubWeapons().get(target) instanceof org.ywzj.rvp.weapon.core.RVP_WeaponBase selected
+                && old.handOffRack(selected)) {
+            setSelectedIndex(target);
+            return;
+        }
         super.cycleSubWeapon(next);
         for (AbstractVehicleWeapon<?> sub : getSubWeapons()) {
             resetLeaves(sub);

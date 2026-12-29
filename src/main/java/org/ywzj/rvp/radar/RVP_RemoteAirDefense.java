@@ -37,6 +37,8 @@ public final class RVP_RemoteAirDefense {
         if (root == null) return null;
         var parent = root.getVehicle();
         if (!parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedLauncherVehicleUuid(relay))) return null;
+        // 父车未获子车雷达时，不通过旧式防空遥控入口建立反向中继。
+        if (RVP_ExternalRadarLinkHelper.getLinkedChildRelay(parent).orElse(null) != relay) return null;
         // 与外置雷达快照采用相同的阵营访问条件。
         var identity = RVP_IffApi.identityOf(player);
         if (identity != null && (!identity.canShareMarks() || !RVP_IffApi.relation(player, parent).friendly()

@@ -12,6 +12,55 @@ class RVP_LaserRangeTableTest {
             new RVP_LaserRangeTable.Limits(-12, 8, -180, 180);
 
     @Test
+    void coincidenceLatchesDistanceAndElevationTogetherAtTickEighty() {
+        var table = new RVP_LaserRangeTable();
+        var sight = new Vec2(-6, 75);
+        table.requestCoincidence(new RVP_LaserRangeTable.Result(175.7, -.4f), 50);
+        assertEquals(80, table.remainingTicks(50));
+        assertFalse(table.advance(129, true));
+        assertEquals("---", table.rangeText());
+        assertAngles(-6, 75, table.order(sight, LIMITS).aim());
+        assertTrue(table.advance(130, true));
+        assertEquals("176 m", table.rangeText());
+        assertEquals(0, table.remainingTicks(130));
+        var first = table.order(sight, LIMITS);
+        assertAngles(-6.4f, 75, first.aim());
+        assertEquals("+0.4°", RVP_LaserRangeTable.elevationText(first.appliedElevation()));
+        var line = RVP_LaserRangeTable.sightFrom(first.aim(), first.appliedElevation());
+        assertAngles(-6, 75, line);
+        assertAngles(-6.4f, 75, table.order(line, LIMITS).aim());
+        table.requestCoincidence(RVP_LaserRangeTable.Result.MISS, 150);
+        assertFalse(table.advance(229, true));
+        assertAngles(-6.4f, 75, table.order(line, LIMITS).aim());
+        assertTrue(table.advance(230, true));
+        assertFalse(table.hasMeasurement());
+        assertAngles(-6, 75, table.order(line, LIMITS).aim());
+    }
+
+    @Test
+    void coincidenceCancelsOnDamageOrAmmunitionChangeAndRespectsPitchStops() {
+        var table = new RVP_LaserRangeTable();
+        var sample = new RVP_LaserRangeTable.Result(242, -1.2f);
+        table.requestCoincidence(sample, 20);
+        assertFalse(table.advance(99, false));
+        assertFalse(table.advance(100, true));
+        table.requestCoincidence(sample, 120);
+        table.clear();
+        assertFalse(table.advance(200, true));
+        assertFalse(table.hasMeasurement());
+        table.requestCoincidence(sample, 300);
+        table.requestCoincidence(new RVP_LaserRangeTable.Result(184, -.5f), 340);
+        assertFalse(table.advance(380, true));
+        assertTrue(table.advance(420, true));
+        assertEquals("184 m", table.rangeText());
+        var order = table.order(new Vec2(-11.9f, 13), LIMITS);
+        assertAngles(-12, 13, order.aim());
+        assertEquals(-.1f, order.appliedElevation(), .001f);
+        table.clear();
+        assertAngles(4, 13, table.order(new Vec2(4, 13), LIMITS).aim());
+    }
+
+    @Test
     void appliesLatchedRangeAndAngleAfterTenTicksToTheCurrentSight() {
         var table = new RVP_LaserRangeTable();
         table.request(new RVP_LaserRangeTable.Result(241.6, -2), 100);

@@ -24,6 +24,15 @@ enum RVP_ScopeReticle {
             new float[]{0, 4.7f, 0, 35},
             ladder(-25.2f, 5.6f)
     ), sovietHorizon()),
+    // FM 17-12 (1957), Fig. 26. 按每密位 2.3 个绘制单位重建中心十字及两翼刻线。
+    USA_1957("usa_1957_scope", join(
+            new float[]{-2.3f, 0, 2.3f, 0, 0, -2.3f, 0, 2.3f,
+                    0, -9.2f, 0, -4.6f, 0, 4.6f, 0, 9.2f,
+                    0, -18.4f, 0, -13.8f, 0, 13.8f, 0, 18.4f,
+                    0, -27.6f, 0, -23, 0, 23, 0, 27.6f},
+            mirrorX(5.75f, -5f, 17.25f, -5f, 5.75f, 5f, 17.25f, 5f,
+                    11.5f, 0, 23, 0, 34.5f, 0, 46, 0)
+    )),
     USA("usa_scope", join(
             new float[]{0, -15.1f, 0, -11.5f, 0, 11.5f, 0, 15.1f},
             mirrorX(3.9f, 0, 11.6f, 0, 11.8f, -4.6f, 23.2f, -4.6f,
@@ -46,6 +55,18 @@ enum RVP_ScopeReticle {
                     51, -.78f, 55, 0, 55, 0, 51, .78f),
             ladder(-18.75f, 5.6f)
     ), franceDots());
+
+    /** 机械刻线与读数共用不透明黑色，其他炮镜沿用原界面颜色。 */
+    static final int ENGRAVED_INK = 0xFF000000;
+
+    static int readoutColor(RVP_ScopeReticle reticle, int hudColor) {
+        return reticle == USA_1957 ? ENGRAVED_INK : hudColor;
+    }
+
+    /** 物理像素取整，不随 GUI 倍率改变。窗口模式下也保留两像素刻线。 */
+    static int engravedWidth(int framebufferHeight) {
+        return Math.max(2, Math.round(framebufferHeight / 540f));
+    }
 
     /** 载具包字段 rvp_scope_reticle 使用的标识。 */
     final String id;

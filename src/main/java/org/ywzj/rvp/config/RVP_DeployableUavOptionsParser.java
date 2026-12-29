@@ -31,6 +31,17 @@ public final class RVP_DeployableUavOptionsParser {
                 ids.add(option.id());
             }
         }
+        // 空载也使用稳定 ID 和原有改装版本号。保留母车共享部署次数，避免换装绕过次数限制。
+        if (!options.isEmpty() && !ids.contains("none")
+                && GsonHelper.getAsBoolean(parent, "deployable_uav_allow_none", false)) {
+            var empty = new RVP_DeployableUavConfig(false, null, "none", Vec3.ZERO, "parent",
+                    true, false, false, 0, false, 0, 0, List.of(),
+                    options.get(0).effectiveConfig().maxDeployments(), false);
+            options.add(new RVP_DeployableUavCatalog.Option("none", "gui.ywzj_rvp.auxiliary.carry_none",
+                    ResourceLocation.fromNamespaceAndPath("ywzj_rvp", "no_auxiliary"),
+                    "none", Vec3.ZERO, "parent", 0, empty));
+            ids.add("none");
+        }
         String requested = GsonHelper.getAsString(parent, "deployable_uav_default_option", "");
         String chosen = ids.contains(requested) ? requested : options.isEmpty() ? "" : options.get(0).id();
         return new Parsed(List.copyOf(options), chosen);
@@ -65,6 +76,10 @@ public final class RVP_DeployableUavOptionsParser {
                     GsonHelper.getAsBoolean(parent, "deployable_uav_allow_control_switch", true));
             boolean autoLink = GsonHelper.getAsBoolean(option, "auto_link_datalink",
                     GsonHelper.getAsBoolean(parent, "deployable_uav_auto_link_datalink", true));
+            // 候选覆盖母车默认方向，旧配置始终是子车向母车共享。
+            var direction = RVP_DeployableUavConfig.RadarShareDirection.parse(
+                    GsonHelper.getAsString(option, "radar_share_direction",
+                            GsonHelper.getAsString(parent, "deployable_uav_radar_share_direction", "child_to_parent")));
             int cooldown = Math.max(0, GsonHelper.getAsInt(option, "redeploy_cooldown_tick",
                     GsonHelper.getAsInt(parent, "deployable_uav_redeploy_cooldown_tick", 0)));
             boolean autoLoiter = GsonHelper.getAsBoolean(option, "auto_loiter_on_switch_back",
@@ -77,7 +92,8 @@ public final class RVP_DeployableUavOptionsParser {
             boolean linkedLoss = limit > 0 && GsonHelper.getAsBoolean(parent,
                     "deployable_uav_destroy_parent_on_last_loss", false);
             RVP_DeployableUavConfig config = new RVP_DeployableUavConfig(true, vehicleId, role, offset, yaw,
-                    true, allowSwitch, autoLink, cooldown, autoLoiter, (float) speed, signalRange, seats, limit, linkedLoss);
+                    true, allowSwitch, autoLink, cooldown, autoLoiter, (float) speed, signalRange, seats, limit, linkedLoss, direction,
+                    RVP_DeployableCiwsConfig.parse(option));
             String name = nonBlank(GsonHelper.getAsString(option, "name", id), id);
             return new RVP_DeployableUavCatalog.Option(id, name, vehicleId, role, offset, yaw,
                     (float) speed, config);

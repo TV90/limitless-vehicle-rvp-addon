@@ -44,6 +44,12 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private boolean ywzj_rvp$laserRangefinder;
 
+    @Unique
+    private boolean ywzj_rvp$coincidenceRangefinder;
+
+    @Unique
+    private boolean ywzj_rvp$operatorViewFollowPitch;
+
     /** 供客户端 CRT 绘制使用的线框样式。 */
     @Unique
     private String ywzj_rvp$scopeReticle;
@@ -109,6 +115,8 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
         if (pojo instanceof WeaponUnitPojoExt ext) {
             this.ywzj_rvp$fireControlMode = ext.ywzj_rvp$getFireControlMode();
             this.ywzj_rvp$laserRangefinder = ext.ywzj_rvp$usesLaserRangefinder();
+            this.ywzj_rvp$coincidenceRangefinder = ext.ywzj_rvp$usesCoincidenceRangefinder();
+            this.ywzj_rvp$operatorViewFollowPitch = ext.ywzj_rvp$operatorViewFollowPitch();
             this.ywzj_rvp$scopeReticle = ext.ywzj_rvp$getScopeReticle();
             this.ywzj_rvp$fireControlModes = ywzj_rvp$safeCopy(ext.ywzj_rvp$getFireControlModes());
             this.ywzj_rvp$rfOffAxisDeg = ext.ywzj_rvp$getRfOffAxisDeg();
@@ -209,6 +217,16 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Override
     public boolean ywzj_rvp$usesLaserRangefinder() {
         return ywzj_rvp$laserRangefinder;
+    }
+
+    @Override
+    public boolean ywzj_rvp$operatorViewFollowPitch() {
+        return ywzj_rvp$operatorViewFollowPitch;
+    }
+
+    @Override
+    public boolean ywzj_rvp$usesCoincidenceRangefinder() {
+        return ywzj_rvp$coincidenceRangefinder;
     }
 
     @Override

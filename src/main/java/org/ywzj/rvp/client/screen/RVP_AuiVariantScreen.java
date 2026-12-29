@@ -692,7 +692,7 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             focusAuxiliary(index >= 0 ? index : Math.max(0, auxiliary.focusedIndex));
             var option = auxiliary.options.get(auxiliary.focusedIndex);
             vehicleDetails(RVP_WorkshopAuxiliary.resolveOptionName(option), auxiliary.previewVehicle);
-            show("aux-unavailable", auxiliary.previewVehicle == null);
+            show("aux-unavailable", option.effectiveConfig().isConfigured() && auxiliary.previewVehicle == null);
             updateAuxiliaryStatus();
         } else if (panel == Panel.PAINT) {
             var id = index >= 0 && index < visiblePaints.size() ? visiblePaints.get(index) : paint();

@@ -227,6 +227,7 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             RVP_ScopeReticle reticle = configuredReticle(weaponUnit);
             float reticleScale = configuredScopeScale(guiGraphics, reticle, vehicle);
             int rangeY = Mth.ceil(rangeReadoutY(40, reticleScale, reticle));
+            int readoutColor = RVP_ScopeReticle.readoutColor(reticle, color);
             // 调用统一准星投影：先在世界坐标补出本帧落点，再由本帧相机投影，避免透视深度变化抖动。
             Vec3 screenPosition = crosshairScreenPosition(weaponUnit, partialTick);
             PoseStack poseStack = guiGraphics.pose();
@@ -266,9 +267,9 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                                 RVP_ClientFcsState.isDestroyed(weaponUnit) ? "-- m"
                                         : (LocalVehiclePlayer.instance.outOfRangeFinding ? ">" : "")
                                             + (int) LocalVehiclePlayer.instance.aimLocationDistance + " m",
-                                0, rangeY, color);
+                                0, rangeY, readoutColor);
                     }
-                    guiGraphics.drawString(Minecraft.getInstance().font, "x" + String.format("%.1f", weaponUnit.getZoom()), 25, 16, color);
+                    guiGraphics.drawString(Minecraft.getInstance().font, "x" + String.format("%.1f", weaponUnit.getZoom()), 25, 16, readoutColor);
                     guiGraphics.drawString(Minecraft.getInstance().font,
                             weaponUnit.withStabilizer()
                                     && !org.ywzj.rvp.client.state.RVP_ClientFcsState.isDestroyed(weaponUnit)
@@ -298,8 +299,10 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                 }
                 if (laser != null) {
                     var font = Minecraft.getInstance().font;
-                    guiGraphics.drawCenteredString(font, laser.range(), 0, rangeY, color);
-                    guiGraphics.drawCenteredString(font, laser.elevation(), 0, rangeY + 11, color);
+                    guiGraphics.drawCenteredString(font, laser.range(), 0, rangeY, readoutColor);
+                    if (laser.elevation() != null) {
+                        guiGraphics.drawCenteredString(font, laser.elevation(), 0, rangeY + 11, readoutColor);
+                    }
                 }
                 // 装填进度
                 weaponUnit.getCurrentWeapon().ifPresent(weapon -> VehicleAimAtOverlay.renderReloadProgress(guiGraphics, weapon, 7f, 1.2f, partialTick));
@@ -467,16 +470,16 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             drawCrtReticle(graphics, reticle, reticleScale, focusLocked);
             drawBaseRangeReadout(graphics, range, elevation, reticle, reticleScale);
             drawBaseSightText(graphics, "x" + String.format("%.1f", weaponUnit.getZoom()),
-                    44 * sightScale, 14 * sightScale, false);
+                    44 * sightScale, 14 * sightScale, false, reticle);
             if (reticle != null && elevation == null && weaponUnit.withStabilizer() && !weaponUnit.isDestroyed()
                     && (!weaponUnit.needPower || weaponUnit.getVehicle().hasPower())
                     && !RVP_ClientFcsState.isDestroyed(weaponUnit)) {
                 drawBaseSightText(graphics, Component.translatable("ui.stabilizer_on").getString(),
-                        44 * sightScale, 28 * sightScale, false);
+                        44 * sightScale, 28 * sightScale, false, reticle);
             }
             if (focusLocked) {
                 drawBaseSightText(graphics, Component.translatable("ui.focus_lock").getString(),
-                        44 * sightScale, 42 * sightScale, false);
+                        44 * sightScale, 42 * sightScale, false, reticle);
             }
         } finally {
             poseStack.popPose();
@@ -494,6 +497,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             poseStack.scale(scale, scale, 1);
             if (reticle == null) {
                 drawBaseCrtSegments(graphics, BASE_CRT_RETICLE_SEGMENTS, originalHalfWidth);
+            } else if (reticle == RVP_ScopeReticle.USA_1957) {
+                drawEngravedSegments(graphics, reticle.segments);
             } else {
                 float halfWidth = switch (reticle) {
                     case CHINA -> originalHalfWidth;
@@ -532,9 +537,30 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
                                             @Nullable RVP_ScopeReticle reticle, float reticleScale) {
         float sightScale = graphics.guiHeight() / VehicleHudLayout.HEIGHT;
         float rangeY = rangeReadoutY(33 * sightScale, reticleScale, reticle);
-        drawBaseSightText(graphics, range, 0, rangeY, true);
+        drawBaseSightText(graphics, range, 0, rangeY, true, reticle);
         if (elevation != null) {
-            drawBaseSightText(graphics, elevation, 0, rangeY + 10 * sightScale, true);
+            drawBaseSightText(graphics, elevation, 0, rangeY + 10 * sightScale, true, reticle);
+        }
+    }
+
+    /** 图 26 全是水平或竖直刻线。按物理像素对齐边缘，避免细线旋转填充时一侧缺像素。 */
+    private static void drawEngravedSegments(GuiGraphics graphics, float[] lines) {
+        var matrix = graphics.pose().last().pose();
+        var window = Minecraft.getInstance().getWindow();
+        float gx = window.getWidth() / (float) graphics.guiWidth();
+        float gy = window.getHeight() / (float) graphics.guiHeight();
+        float sx = matrix.m00() * gx, sy = matrix.m11() * gy;
+        if (sx <= 0 || sy <= 0) return;
+        float ox = matrix.m30() * gx, oy = matrix.m31() * gy;
+        int width = RVP_ScopeReticle.engravedWidth(window.getHeight());
+        for (int i = 0; i < lines.length; i += 4) {
+            boolean vertical = lines[i] == lines[i + 2];
+            int x = Math.round(ox + lines[i] * sx - (vertical ? width * .5f : 0));
+            int y = Math.round(oy + lines[i + 1] * sy - (vertical ? 0 : width * .5f));
+            int endX = vertical ? x + width : Math.round(ox + lines[i + 2] * sx);
+            int endY = vertical ? Math.round(oy + lines[i + 3] * sy) : y + width;
+            RenderHelper.fill(graphics, RenderType.guiOverlay(), (x - ox) / sx, (y - oy) / sy,
+                    (endX - ox) / sx, (endY - oy) / sy, 0, RVP_ScopeReticle.ENGRAVED_INK);
         }
     }
 
@@ -561,7 +587,8 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
     }
 
     /** 与本体 {@code renderSightText} 相同的缩放/对齐，避免损坏前后文字位置跳变。 */
-    private static void drawBaseSightText(GuiGraphics graphics, String text, float x, float y, boolean centered) {
+    private static void drawBaseSightText(GuiGraphics graphics, String text, float x, float y, boolean centered,
+                                          @Nullable RVP_ScopeReticle reticle) {
         if (text == null || text.isEmpty()) {
             return;
         }
@@ -571,12 +598,10 @@ public class RVP_ScopeOverlay implements IGuiOverlay {
             poseStack.translate(x, y, 0);
             float scale = graphics.guiHeight() / VehicleHudLayout.HEIGHT * 0.9f;
             poseStack.scale(scale, scale, 1);
-            if (centered) {
-                // 调用本体 HUD 文本工具，保留原字体阴影与对齐。
-                VehicleHudText.drawCenteredString(graphics, text, 0, 0, color);
-            } else {
-                VehicleHudText.drawString(graphics, text, 0, 0, color);
-            }
+            // 用本体字体宽度对齐读数，刻线式炮镜去掉黑字的重复阴影。
+            float offset = centered ? -VehicleHudText.width(text) / 2f : 0;
+            VehicleHudText.drawString(graphics, text, offset, 0,
+                    RVP_ScopeReticle.readoutColor(reticle, color), reticle != RVP_ScopeReticle.USA_1957);
         } finally {
             poseStack.popPose();
         }

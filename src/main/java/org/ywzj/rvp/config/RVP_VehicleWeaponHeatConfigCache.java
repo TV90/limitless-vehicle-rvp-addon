@@ -55,7 +55,7 @@ public final class RVP_VehicleWeaponHeatConfigCache {
                 if (weaponElement != null && weaponElement.isJsonObject()) {
                     JsonObject weaponObj = weaponElement.getAsJsonObject();
                     RVP_VehicleWeaponHeatConfig config = parseWeaponSlot(weaponObj);
-                    if (config.enabled() && !independent && !mergeIntoPrevious) {
+                    if ((config.enabled() || config.readyRack() != null) && !independent && !mergeIntoPrevious) {
                         int slotIndex = secondary ? secondaryIndex : primaryIndex;
                         out.put(new SlotKey(partId, secondary ? Channel.SECONDARY : Channel.PRIMARY, slotIndex), config);
                     }
@@ -115,9 +115,37 @@ public final class RVP_VehicleWeaponHeatConfigCache {
         return RVP_WeaponResolveHelper.unwrap(weapon);
     }
 
+    /** 只解析槽位中显式配置的弹架。 */
+    private static final com.google.gson.Gson RACK_GSON = new com.google.gson.Gson();
+
+    /** 按实际挂载位置解析，切到其它武器时仍保留本槽计时。 */
+    public static RVP_ReadyRackConfig readyRack(RVP_WeaponBase weapon) {
+        var slots = CONFIGS.get(weapon.getVehicle().getVehicleId());
+        if (slots != null) {
+            // 走本体根武器站和代理映射，未选中的主副槽也能按自己的计时补弹。
+            WeaponUnit root = weapon.getWeaponUnit().getRootParentWeaponUnit();
+            if (root == null) root = weapon.getWeaponUnit();
+            for (var entry : slots.entrySet()) {
+                var key = entry.getKey();
+                var override = entry.getValue().readyRack();
+                if (override == null || !key.partUnitId().equals(root.getId())) continue;
+                var list = key.channel() == Channel.PRIMARY ? root.weapons : root.secondaryWeapons;
+                if (key.slotIndex() < list.size() && unwrap(root.proxyWeapon(list.get(key.slotIndex()))) == weapon) {
+                    return override;
+                }
+            }
+        }
+        return weapon.getData().getFireData().getReadyRack();
+    }
+
     private static RVP_VehicleWeaponHeatConfig parseWeaponSlot(JsonObject obj) {
         int maxHeat = Math.max(0, GsonHelper.getAsInt(obj, "vehicle_max_heat_count", 0));
-        if (maxHeat <= 0) {
+        // 共用合并槽索引与双端配置同步，单独配置弹架时不用打开过热。
+        RVP_ReadyRackConfig rack = null;
+        if (obj.has("vehicle_ready_rack") && obj.get("vehicle_ready_rack").isJsonObject()) {
+            rack = RACK_GSON.fromJson(obj.get("vehicle_ready_rack"), RVP_ReadyRackConfig.class);
+        }
+        if (maxHeat <= 0 && rack == null) {
             return RVP_VehicleWeaponHeatConfig.DISABLED;
         }
         return new RVP_VehicleWeaponHeatConfig(
@@ -126,7 +154,7 @@ public final class RVP_VehicleWeaponHeatConfigCache {
                 Math.max(0, GsonHelper.getAsInt(obj, "vehicle_overheat_extra_heat", 30)),
                 GsonHelper.getAsString(obj, "vehicle_heat_label", "").trim(),
                 GsonHelper.getAsString(obj, "vehicle_heat_label_CN", "").trim(),
-                Math.max(0.0, GsonHelper.getAsDouble(obj, "vehicle_heat_decay_accel", 0.0))
+                Math.max(0.0, GsonHelper.getAsDouble(obj, "vehicle_heat_decay_accel", 0.0)), rack
         );
     }
 

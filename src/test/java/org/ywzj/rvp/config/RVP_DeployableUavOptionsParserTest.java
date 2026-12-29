@@ -146,4 +146,40 @@ class RVP_DeployableUavOptionsParserTest {
                 "{\"deployable_uav_enabled\":false,\"deployable_uav_options\":[]}").getAsJsonObject())
                 .options().size() > 0);
     }
+
+    @Test
+    void radarDirectionIsExplicitAndScopedToTheDeployedOption() {
+        var vehicle = JsonParser.parseString("""
+                {"deployable_uav_enabled":true,"deployable_uav_options":[
+                    {"id":"relay","vehicle_id":"rvp:9s18m3"},
+                    {"id":"guard","vehicle_id":"rvp_sponsor:ld3000","radar_share_direction":"parent_to_child"},
+                    {"id":"pair","vehicle_id":"rvp:other","radar_share_direction":"bidirectional"},
+                    {"id":"bad","vehicle_id":"rvp:other","radar_share_direction":"typo"},
+                    {"id":"offline","vehicle_id":"rvp:other","auto_link_datalink":false,
+                      "radar_share_direction":"bidirectional"}
+                ]}
+                """).getAsJsonObject();
+        // 默认值、显式反向、双向、非法值和断开数据链。
+        var options = RVP_DeployableUavOptionsParser.parse(vehicle).options();
+        assertEquals(5, options.size());
+        assertTrue(options.get(0).effectiveConfig().sharesRadarToParent());
+        assertFalse(options.get(0).effectiveConfig().sharesRadarToChild());
+        assertFalse(options.get(1).effectiveConfig().sharesRadarToParent());
+        assertTrue(options.get(1).effectiveConfig().sharesRadarToChild());
+        assertTrue(options.get(2).effectiveConfig().sharesRadarToParent());
+        assertTrue(options.get(2).effectiveConfig().sharesRadarToChild());
+        assertFalse(options.get(3).effectiveConfig().sharesRadarToChild());
+        assertFalse(options.get(4).effectiveConfig().sharesRadarToChild());
+        assertFalse(options.get(4).effectiveConfig().sharesRadarToParent());
+        // 母车级默认值只作用于未显式指定的候选。
+        vehicle.addProperty("deployable_uav_radar_share_direction", "bidirectional");
+        options = RVP_DeployableUavOptionsParser.parse(vehicle).options();
+        assertTrue(options.get(0).effectiveConfig().sharesRadarToChild());
+        assertFalse(options.get(1).effectiveConfig().sharesRadarToParent());
+        for (var mode : RVP_DeployableUavConfig.RadarShareDirection.values()) {
+            assertEquals(mode, RVP_DeployableUavConfig.RadarShareDirection.parse(mode.id()));
+        }
+        assertEquals(RVP_DeployableUavConfig.RadarShareDirection.CHILD_TO_PARENT,
+                RVP_DeployableUavConfig.RadarShareDirection.parse(""));
+    }
 }
