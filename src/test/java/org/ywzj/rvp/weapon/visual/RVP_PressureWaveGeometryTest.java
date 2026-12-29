@@ -9,6 +9,17 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 验证屏幕裁剪不会漏掉透视球面，尤其覆盖近处、偏轴和超宽视角。 */
 class RVP_PressureWaveGeometryTest {
     @Test
+    void copyPaddingIncludesDispersionFadeAndLinearFiltering() {
+        // 关闭折射仍给线性过滤留一像素，远景按最小位移 1.2 像素估算。
+        assertEquals(1, RVP_PressureWaveGeometry.copyPadding(1, -1000, 1, 1000, 0, 1, 0));
+        assertEquals(5, RVP_PressureWaveGeometry.copyPadding(1, -1000, 1, 1000, 1, 1, 0));
+        // 投影半径 100 像素、位移 4 像素，叠加三倍推力、半透明淡出和 20% 色散。
+        assertEquals(22, RVP_PressureWaveGeometry.copyPadding(2, -10, 1, 1000, 3, .5F, .2F));
+        // 镜头进入波面时按 16 像素封顶，极端推力下仍覆盖最远颜色通道。
+        assertEquals(989, RVP_PressureWaveGeometry.copyPadding(8, 0, 2, 1440, 18, 1, .2F));
+    }
+
+    @Test
     void boundsContainTheWholeProjectedSphereAcrossAspectRatiosAndOffAxisViews() {
         for (float aspect : new float[] {0.7F, 1, 16F / 9, 32F / 9}) {
             Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(100), aspect, 0.05F, 4096);

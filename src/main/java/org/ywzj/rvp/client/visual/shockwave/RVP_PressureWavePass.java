@@ -111,7 +111,7 @@ final class RVP_PressureWavePass {
                         || !state.hasDepth()) { return false; }
                 // 调用副本分配和深度复制，每帧只在后处理之前读取一次世界遮挡。
                 ensureSize(state.viewport[2], state.viewport[3]);
-                copyScene(sceneDepth, state.viewport);
+                copyScene(sceneDepth, state.viewport, 0, 0, width, height);
                 // 调用深度复制字节估算，32位目标不冒充实际显存带宽。
                 RVP_RenderPerformance.copy(state.viewport[2], state.viewport[3], 4);
                 System.arraycopy(state.viewport, 0, depthViewport, 0, depthViewport.length);
@@ -173,12 +173,8 @@ final class RVP_PressureWavePass {
                 // 只写调用方正在显示的第一个颜色附件，不能污染光影的其它材质缓冲。
                 GL11.glDrawBuffer(state.drawBuffers[0]);
                 for (Wave wave : waves) {
-                    // 调用范围裁剪，只在球体覆盖的屏幕部分积分；尊重调用方原有剪裁区域。
-                    if (!state.scissor(wave.bounds)) { continue; }
-                    // 每层都读取前一层合成后的颜色，重叠爆炸不会互相擦掉，深度仍共享同一份副本。
-                    copyScene(sceneColor, state.viewport);
-                    // 每个空气层都刷新RGBA16F背景，单独累计复制量。
-                    RVP_RenderPerformance.copy(width, height, 8);
+                    // 按原顺序逐层读取已合成的背景，只复制本层可能采样的区域。
+                    if (!state.scissorAndCopy(wave, projection.m11(), sceneColor)) { continue; }
                     RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
                     shader.safeGetUniform("CenterView").set(wave.center);
                     shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
@@ -239,11 +235,11 @@ final class RVP_PressureWavePass {
     }
 
     /** 从实际绘制缓冲的当前视口复制；深度复制允许原场景使用不同精度的深度格式。 */
-    private static void copyScene(int texture, int[] viewport) {
+    private static void copyScene(int texture, int[] viewport, int x, int y, int w, int h) {
         // 调用双向纹理同步，颜色和深度副本始终写入指定的自有对象。
         RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
         RVP_GlStateSync.bindTexture2D(texture);
-        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], viewport[2], viewport[3]);
+        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, viewport[0] + x, viewport[1] + y, w, h);
     }
 
     /** 退出世界或缩放窗口时释放临时显存，注册的着色器由 Minecraft 资源重载管理。 */
@@ -352,7 +348,8 @@ final class RVP_PressureWavePass {
         }
 
         /** 把标准化范围转成窗口像素，并与原剪裁相交。 */
-        private boolean scissor(RVP_PressureWaveGeometry.Bounds bounds) {
+        private boolean scissorAndCopy(Wave wave, float projectionY, int texture) {
+            var bounds = wave.bounds;
             int left = viewport[0] + (int) Math.floor((bounds.left() * 0.5F + 0.5F) * viewport[2]);
             int bottom = viewport[1] + (int) Math.floor((bounds.bottom() * 0.5F + 0.5F) * viewport[3]);
             int right = viewport[0] + (int) Math.ceil((bounds.right() * 0.5F + 0.5F) * viewport[2]);
@@ -365,6 +362,17 @@ final class RVP_PressureWavePass {
             }
             if (right <= left || top <= bottom) { return false; }
             GL11.glScissor(left, bottom, right - left, top - bottom);
+            // 调用折射边界计算。原裁剪只限制写入，折射仍能采样裁剪框外的背景。
+            int pad = RVP_PressureWaveGeometry.copyPadding(wave.outerRadius, wave.center.z,
+                    projectionY, viewport[3], wave.refraction, wave.fade, wave.dispersion);
+            // 目标纹理保留整张视口的 UV，只有帧缓冲源坐标包含窗口偏移。
+            int x = Math.max(0, left - viewport[0] - pad);
+            int y = Math.max(0, bottom - viewport[1] - pad);
+            int w = Math.min(viewport[2], right - viewport[0] + pad) - x;
+            int h = Math.min(viewport[3], top - viewport[1] + pad) - y;
+            copyScene(texture, viewport, x, y, w, h);
+            // 按本层实际复制区域累计 RGBA16F 字节数。
+            RVP_RenderPerformance.copy(w, h, 8);
             return true;
         }
 

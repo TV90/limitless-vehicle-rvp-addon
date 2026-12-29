@@ -16,6 +16,15 @@ public final class RVP_PressureWaveGeometry {
      */
     public record Bounds(float left, float bottom, float right, float top) { }
 
+    /** 与 pressure_wave_mist_gradient.fsh 同步，返回折射采样在裁剪框外所需的像素余量。 */
+    public static int copyPadding(float radius, float centerZ, float projectionY, int height,
+            float refraction, float fade, float dispersion) {
+        float projectedRadius = radius * projectionY * height * 0.5F / Math.max(-centerZ, radius * 0.4F);
+        float displacement = Math.max(1.2F, Math.min(16F, 1F + projectedRadius * 0.03F));
+        // 着色器把弯折向量长度压到 1/0.35 以内，取色散最远通道，再留一像素给双线性过滤。
+        return 1 + (int) Math.ceil(displacement * Math.abs(refraction * fade) * (1 + Math.abs(dispersion)) / 0.35);
+    }
+
     /** 用包住球体的八个立方体角点求范围；穿过近裁剪面时保守覆盖全屏。 */
     public static Bounds screenBounds(Matrix4fc projection, float x, float y, float z, float radius) {
         if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)
