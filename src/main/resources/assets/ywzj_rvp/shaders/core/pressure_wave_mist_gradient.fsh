@@ -6,7 +6,7 @@ uniform sampler2D SceneColor;
 uniform sampler2D RasterUV;
 // 插值表内的视口左下角，单位像素。
 uniform vec2 RasterOrigin;
-// -2 检查量化，-1 记录插值，0 局部绘制，1/2 半精度原点/偏移，3/4 八位原点/偏移。
+// -3 独立波面实例，-2 检查量化，-1 记录插值，0 局部绘制，1/2 半精度原点/偏移，3/4 八位原点/偏移。
 uniform int CompositeMode;
 // 当前画面的只读深度副本，用于裁掉被前景挡住的波面。
 uniform sampler2D SceneDepth;
@@ -19,21 +19,21 @@ uniform vec2 ProjectionScale;
 // 复制视口的实际像素尺寸。
 uniform vec2 ScreenSize;
 // 爆心的观察空间坐标，摄像机位于原点。
-uniform vec3 CenterView;
+flat in vec3 CenterView;
 // 空气层的内、外半径，单位格。
-uniform vec2 Radii;
+flat in vec2 Radii;
 // 凝结雾亮度；透明压力层传入 0，只扭曲背景。
-uniform float Brightness;
+flat in float Brightness;
 // 同时作用于凝结雾和折射的生命周期淡出。
-uniform float LifeFade;
+flat in float LifeFade;
 // 背景推挤与回弹的强度。
-uniform float Refraction;
+flat in float Refraction;
 // 折射边缘的轻微颜色分离强度。
-uniform float Dispersion;
+flat in float Dispersion;
 // 按统一时钟换算的动画年龄，用于缓慢改变空气纹理。
-uniform float Age;
+flat in float Age;
 // 按爆心区分的纹理偏移，避免不同爆炸使用完全相同的雾形。
-uniform vec3 NoiseOrigin;
+flat in vec3 NoiseOrigin;
 
 // 顶点程序提供的屏幕采样坐标。
 in vec2 screenUV;
@@ -109,7 +109,7 @@ vec2 safeRefractedUV(vec2 uv, vec2 offset, float entryDistance) {
 
 // 局部绘制保留原目标；交替绘制必须逐像素传递上一层的颜色和透明度。
 void preserveBackground() {
-    if (CompositeMode == 0) discard;
+    if (CompositeMode <= 0) discard;
     fragColor = texelFetch(SceneColor, ivec2(screenUV * ScreenSize), 0);
 }
 
@@ -124,7 +124,11 @@ void main() {
         return;
     }
     if (CompositeMode == -1) { fragColor = vec4(screenUV, 0.0, 1.0); return; }
-    vec2 uv = (CompositeMode == 2 || CompositeMode == 4) ? texelFetch(RasterUV, ivec2(screenUV * ScreenSize + RasterOrigin), 0).xy : screenUV;
+    // 实例矩形直接按窗口像素查表，避免重新插值造成颜色采样偏移。
+    vec2 uv = screenUV;
+    if (CompositeMode == -3) uv = texelFetch(RasterUV, ivec2(gl_FragCoord.xy), 0).xy;
+    else if (CompositeMode == 2 || CompositeMode == 4)
+        uv = texelFetch(RasterUV, ivec2(screenUV * ScreenSize + RasterOrigin), 0).xy;
     if (LifeFade <= 0.0001 || Radii.y <= Radii.x) { preserveBackground(); return; }
     vec3 rayOrigin;
     vec3 ray;

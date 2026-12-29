@@ -294,6 +294,32 @@ public final class ScreenEffectStateGpuRegression {
             alternate.setAccessible(true);
             require(alternate.getInt(pass) != 0, "pressure ping-pong path inactive");
             GL11.glViewport(0, 0, SIZE, SIZE);
+            // 左侧双层、右侧单层，按独立调用生成参照，验证合批后第二轮不会选错实例。
+            var leftBox = new RVP_PressureWaveGeometry.Bounds(-1, -.5F, -.25F, .5F);
+            var rightBox = new RVP_PressureWaveGeometry.Bounds(.25F, -.5F, 1, .5F);
+            Object left = waveConstructor.newInstance(new Vector3f(-4, 0, -6), 1F, 2F, .3F, 1F, 0F, 0F, 5F,
+                    leftBox, new Vector3f(2));
+            Object front = waveConstructor.newInstance(new Vector3f(-4, 0, -6), 1.4F, 2F, 0F, 1F, .1F, .1F, 5F,
+                    leftBox, new Vector3f(2));
+            Object right = waveConstructor.newInstance(new Vector3f(4, 0, -6), 1F, 2F, .5F, 1F, 0F, 0F, 9F,
+                    rightBox, new Vector3f(8));
+            float[] separate = new float[pixels.length];
+            for (boolean batched : new boolean[]{false, true}) {
+                RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+                RVP_GlStateSync.bindTexture2D(color);
+                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, sky);
+                var groups = batched ? List.of(List.of(left, front, right)) : List.of(List.of(left), List.of(front), List.of(right));
+                for (var group : groups) {
+                    // 复用正式深度捕获与合成入口，覆盖从偏移视口切换回零原点的坐标表重建。
+                    require(Boolean.TRUE.equals(invoke(pass, "captureDepth", new Class<?>[0])), "batch depth capture");
+                    invoke(pass, "render", new Class<?>[] {Matrix4f.class, Matrix4f.class, List.class},
+                            new Matrix4f().perspective((float) Math.PI / 2, 1, .1F, 100), new Matrix4f(), group);
+                }
+                GL11.glReadPixels(0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, batched ? pixels : separate);
+            }
+            require(java.util.Arrays.equals(separate, pixels), "independent pressure batch changed pixels");
+            require(pixels[centerPixel - 4 * 4] > SKY[0] && pixels[centerPixel + 4 * 4] > SKY[0], "missing pressure instance");
+            System.out.println("PASS independent pressure instances match sequential layers");
             System.out.println("PASS pressure ping-pong odd/even layers, mixed regions and offset viewport");
             float[] worldDepth = new float[1];
             GL11.glReadPixels(8, 8, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, worldDepth);

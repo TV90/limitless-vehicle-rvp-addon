@@ -1,12 +1,25 @@
 package org.ywzj.rvp.client.visual.shockwave;
 
 import org.junit.jupiter.api.Test;
+import org.ywzj.rvp.client.visual.shockwave.RVP_PressureWavePass.Layers;
 import org.ywzj.rvp.client.visual.shockwave.RVP_PressureWavePass.Rect;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 检查局部背景复用的像素边界，不需要创建 OpenGL 上下文。 */
 class RVP_PressureWavePassTest {
+    @Test
+    void sharedReadOnlyPixelsCanBatchButWritesMustStayOrdered() {
+        // 左右波面可以读取同一条背景带，任一写入框进入对方取色范围就必须分批。
+        Layers left = new Layers(null, null, new Rect(2, 2, 10, 10), new Rect(0, 0, 13, 12));
+        Layers right = new Layers(null, null, new Rect(13, 2, 20, 10), new Rect(10, 0, 22, 12));
+        assertFalse(left.dependsOn(right));
+        assertFalse(right.dependsOn(left));
+        Layers shifted = new Layers(null, null, new Rect(12, 2, 20, 10), right.samples());
+        assertTrue(left.dependsOn(shifted));
+        assertTrue(shifted.dependsOn(left));
+    }
+
     @Test
     void alternatingTargetsKeepPreviousChangesAndIgnoreEmptyRegions() {
         Rect first = new Rect(12, 24, 50, 75);

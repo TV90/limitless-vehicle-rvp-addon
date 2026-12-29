@@ -19,6 +19,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
 import org.slf4j.Logger;
 import org.ywzj.rvp.RVP_MOD;
@@ -28,6 +29,7 @@ import org.ywzj.rvp.weapon.visual.RVP_PressureWaveGeometry;
 import org.ywzj.rvp.weapon.visual.RVP_ShockwaveRuntimeTuning;
 
 import java.io.IOException;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.List;
 
@@ -38,8 +40,17 @@ import java.util.List;
 final class RVP_PressureWavePass {
     /** 只读首帧状态日志，供实际客户端区分程序、附件和外部采样状态故障。 */
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** 新增、经用户确认的独立绘制程序。 */
+    /** 普通冲击波独立程序，核爆沿用其原有入口。 */
     private ShaderInstance shader;
+    /** 每层五组 vec4，依次为爆心与内径、外径与强度、雾形与年龄、裁剪框、色散。 */
+    private static final int LAYER_FLOATS = 20;
+    /** 同一批最多 16 个波面，每个波面两层，共用一块参数上传区。 */
+    private final FloatBuffer instances = org.lwjgl.BufferUtils.createFloatBuffer(
+            LAYER_FLOATS * 2 * RVP_ShockwaveRenderer.MAX_WAVES);
+    /** 当前程序中连续波层参数表的首地址，资源重载后重新查询。 */
+    private int waveDataLocation = -1;
+    /** 当前轮次在参数表中的起始层索引位置。 */
+    private int firstWaveLocation;
     /** 当前背景副本；半精度浮点避免光影画面中超过 1 的颜色被截断。 */
     private int sceneColor;
     /** 全屏波面交替写入的第二张颜色纹理，首次需要时才分配。 */
@@ -48,7 +59,7 @@ final class RVP_PressureWavePass {
     private int waveFramebuffer;
     /** 当前着色器是否能复现显卡的八位颜色舍入，首次遇到线性 RGBA8 时检查。 */
     private Boolean byteRounding;
-    /** 偏移视口在原窗口位置生成的插值坐标，仅视口原点非零时需要。 */
+    /** 实例矩形和偏移视口共用的全屏三角形原始插值坐标。 */
     private int rasterUV;
     /** 已缓存插值表的窗口横向偏移。 */
     private int rasterX;
@@ -64,7 +75,7 @@ final class RVP_PressureWavePass {
     private boolean depthReady;
     /** 保存深度时的视口（左、下、宽、高）；合成时须完全一致，避免窗口变化导致错位。 */
     private final int[] depthViewport = new int[4];
-    /** 只属于本合成器的全屏三角形顶点数组，不触碰原版 BufferUploader 的绑定缓存。 */
+    /** 全屏三角形和实例矩形共用的顶点数组，不触碰原版 BufferUploader 的绑定缓存。 */
     private int vertexArray;
     /** 全屏三角形顶点缓冲。 */
     private int vertexBuffer;
@@ -103,7 +114,11 @@ final class RVP_PressureWavePass {
     void registerShader(RegisterShadersEvent event) throws IOException {
         // 调用 RVP 资源命名入口，注册获准新增的内浓外淡程序；正面中心仍保持通透。
         event.registerShader(new ShaderInstance(event.getResourceProvider(),
-                RVP_MOD.modLocation("pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION), loaded -> { shader = loaded; byteRounding = null; });
+                RVP_MOD.modLocation("pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION), loaded -> {
+                    shader = loaded;
+                    byteRounding = null;
+                    waveDataLocation = -1;
+                });
     }
 
     /**
@@ -196,7 +211,7 @@ final class RVP_PressureWavePass {
                         int end = i + 1;
                         while (end < waves.size() && fullScreen(waves.get(end))) { end++; }
                         if (end - i >= 2 && canAlternate(state)) {
-                            if (count > 0) { renderBatch(state.viewport, batch, count); count = 0; }
+                            if (count > 0) { renderBatch(state, batch, count); count = 0; }
                             renderFullScreen(state, projection, waves, i, end);
                             i = end - 1;
                             continue;
@@ -210,16 +225,16 @@ final class RVP_PressureWavePass {
                     if (next == null) { continue; }
                     if (next.front != null) { i++; }
                     for (int j = 0; j < count; j++) {
-                        // 先比较含折射余量的范围，避免裁剪框不相交但彼此仍会取色。
-                        if (next.samples.intersects(batch[j].samples)) {
-                            renderBatch(state.viewport, batch, count);
+                        // 只读余量可以重合；任一方会读取另一方的写入时必须先提交之前的波面。
+                        if (next.dependsOn(batch[j]) || state.colorMode() == 0) {
+                            renderBatch(state, batch, count);
                             count = 0;
                             break;
                         }
                     }
                     batch[count++] = next;
                 }
-                if (count > 0) { renderBatch(state.viewport, batch, count); }
+                if (count > 0) { renderBatch(state, batch, count); }
             }
         }
     }
@@ -303,7 +318,7 @@ final class RVP_PressureWavePass {
             if (rasterUV != 0) { RenderSystem.deleteTexture(rasterUV); }
             rasterX = x;
             rasterY = y;
-            // 仅非零原点的视口需要这张表，尺寸和原点不变时跨帧复用。
+            // 尺寸和原点不变时，实例矩形与双缓冲跨帧复用同一张表。
             rasterUV = createTexture(GL30.GL_RG32F, GL30.GL_RG, GL11.GL_NEAREST, width + x, height + y);
             drawAuxiliary(rasterUV, x, y, width, height, -1);
         }
@@ -329,19 +344,38 @@ final class RVP_PressureWavePass {
         // 第一层铺满未初始化的临时纹理；原输出保持初始背景，末层写回所有波面的并集。
         Rect previous = new Rect(0, 0, width, height);
         Rect total = Rect.EMPTY;
-        int source = sceneColor;
-        for (int i = start; i < end; i++) {
-            int target = source == sceneColor ? alternateColor : sceneColor;
-            if (i == end - 1) { bindOutput(state); }
-            else { bindTarget(target); }
-            shader.setSampler("SceneColor", source);
-            // 交替目标比源纹理落后一层，除当前波面外还要透传上一层改动的区域。
-            Rect current = state.project(waves.get(i), projection);
-            total = total.union(current);
-            Rect area = i == end - 1 ? total : previous.union(current);
-            draw(waves.get(i), area, i == end - 1 ? x : 0, i == end - 1 ? y : 0);
-            previous = current;
-            source = target;
+        // 一次上传连续全屏波面，仍按顺序切换读写纹理，逐层保留折射和颜色舍入。
+        instances.clear();
+        for (int i = start; i < end; i++) { pack(waves.get(i), Rect.EMPTY); }
+        shader.apply();
+        try {
+            // 同一组内仅切换参数起点，避免逐层重新绑定程序和上传参数。
+            uploadLayers();
+            int source = sceneColor;
+            RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+            for (int i = start; i < end; i++) {
+                int target = source == sceneColor ? alternateColor : sceneColor;
+                boolean last = i == end - 1;
+                if (last) { bindOutput(state); }
+                else { bindTarget(target); }
+                // SceneColor 固定为第零个采样器，只有该输入随波层交替。
+                RVP_GlStateSync.bindTexture2D(source);
+                Rect current = state.project(waves.get(i), projection);
+                total = total.union(current);
+                Rect area = last ? total : previous.union(current);
+                if (area != Rect.EMPTY) {
+                    GL20.glUniform1i(firstWaveLocation, i - start);
+                    GL11.glScissor((last ? x : 0) + area.left, (last ? y : 0) + area.bottom,
+                            area.right - area.left, area.top - area.bottom);
+                    RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
+                    RVP_RenderPerformance.draw(area.pixels(), 8);
+                    GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                }
+                previous = current;
+                source = target;
+            }
+        } finally {
+            shader.clear();
         }
         // 之后可能还有局部波面，恢复原位绘制的采样与丢弃规则。
         shader.setSampler("SceneColor", sceneColor);
@@ -350,7 +384,12 @@ final class RVP_PressureWavePass {
     }
 
     /** 两层的写入框相同，首次复制覆盖两层最远取色范围。坐标相对视口原点。 */
-    private record Layers(Wave body, Wave front, Rect draw, Rect samples) { }
+    record Layers(Wave body, Wave front, Rect draw, Rect samples) {
+        /** 读写范围须双向检查，波前和雾层的折射强度可以不同。 */
+        boolean dependsOn(Layers other) {
+            return samples.intersects(other.draw) || other.samples.intersects(draw);
+        }
+    }
 
     /** 视口像素矩形，右边界和上边界不包含在内。 */
     record Rect(int left, int bottom, int right, int top) {
@@ -370,6 +409,9 @@ final class RVP_PressureWavePass {
             return pad <= Math.min(right - left, top - bottom);
         }
 
+        /** 裁剪框覆盖的像素数量，用于合并提交后的实际工作量统计。 */
+        long pixels() { return (long) (right - left) * (top - bottom); }
+
         /** 只接触边界的矩形没有公共像素，可同批处理。 */
         boolean intersects(Rect other) {
             return left < other.right && right > other.left && bottom < other.top && top > other.bottom;
@@ -377,55 +419,79 @@ final class RVP_PressureWavePass {
     }
 
     /** 同批各波面互不覆盖，分两轮复制与绘制，避免每次绘制后立即读回。 */
-    private void renderBatch(int[] viewport, Layers[] batch, int count) {
-        for (int layer = 0; layer < 2; layer++) {
-            for (int i = 0; i < count; i++) {
-                Layers pair = batch[i];
-                if (layer == 1 && pair.front == null) { continue; }
-                // 雾层只能改写绘制框内的像素，外侧折射背景可以原样复用。
-                Rect area = layer == 0 ? pair.samples : pair.draw;
-                int w = area.right - area.left;
-                int h = area.top - area.bottom;
-                copyScene(sceneColor, viewport, area.left, area.bottom, w, h);
-                // 按实际复制区域累计 RGBA16F 字节数。
-                RVP_RenderPerformance.copy(w, h, 8);
-            }
-            for (int i = 0; i < count; i++) {
-                Layers pair = batch[i];
-                Wave wave = layer == 0 ? pair.body : pair.front;
-                if (wave == null) { continue; }
-                // 沿用相同的着色器与积分步数绘制当前层。
-                draw(wave, pair.draw, viewport[0], viewport[1]);
-            }
+    private void renderBatch(State state, Layers[] batch, int count) {
+        int[] viewport = state.viewport;
+        if (count > 1) {
+            // 实例矩形不能重新插值屏幕 UV，沿用原全屏三角形在当前视口的精确结果。
+            prepareRasterUV(viewport[0], viewport[1]);
+            bindOutput(state);
         }
-    }
-
-    private void draw(Wave wave, Rect box, int x, int y) {
-        if (box == Rect.EMPTY) { return; }
-        int w = box.right - box.left;
-        int h = box.top - box.bottom;
-        GL11.glScissor(x + box.left, y + box.bottom, w, h);
-        RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
-        shader.safeGetUniform("CenterView").set(wave.center);
-        shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
-        shader.safeGetUniform("Brightness").set(wave.brightness);
-        // 整层无雾也无折射时复用零淡入值的背景透传路径，不在每个像素上重复判断。
-        shader.safeGetUniform("LifeFade").set(wave.brightness == 0 && wave.refraction == 0 ? 0F : wave.fade);
-        shader.safeGetUniform("Refraction").set(wave.refraction);
-        shader.safeGetUniform("Dispersion").set(wave.dispersion);
-        shader.safeGetUniform("Age").set(wave.age);
-        shader.safeGetUniform("NoiseOrigin").set(wave.noiseOrigin);
+        // 先按雾层、压力前沿顺序紧凑排列，单层事件不占用第二轮的实例。
+        instances.clear();
+        Rect bounds = Rect.EMPTY;
+        for (int i = 0; i < count; i++) {
+            pack(batch[i].body, batch[i].draw);
+            bounds = bounds.union(batch[i].draw);
+        }
+        for (int i = 0; i < count; i++) {
+            if (batch[i].front != null) { pack(batch[i].front, batch[i].draw); }
+        }
+        int fronts = instances.position() / LAYER_FLOATS - count;
+        shader.safeGetUniform("CompositeMode").set(count > 1 ? -3 : 0);
         shader.apply();
         try {
-            // 输出的是已包含原背景的最终颜色，关闭混合，避免把背景重复叠亮。
-            // 调用强制同步，确保完整背景不会在残留减法混合下被减成黑色。
-            RVP_GlStateSync.blend(false);
-            // 按实际裁剪矩形统计覆盖上界，包含双缓冲透传部分，正面积分仍为八步。
-            RVP_RenderPerformance.draw((long) w * h, 8);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            // 同一组内仅切换参数起点，避免逐层重新绑定程序和上传参数。
+            uploadLayers();
+            GL11.glScissor(viewport[0] + bounds.left, viewport[1] + bounds.bottom,
+                    bounds.right - bounds.left, bounds.top - bounds.bottom);
+            for (int layer = 0; layer < (fronts == 0 ? 1 : 2); layer++) {
+                long pixels = 0;
+                for (int i = 0; i < count; i++) {
+                    Layers pair = batch[i];
+                    if (layer == 1 && pair.front == null) { continue; }
+                    // 第二轮只刷新雾层写过的区域，外围仍复用第一轮的折射余量。
+                    Rect area = layer == 0 ? pair.samples : pair.draw;
+                    int w = area.right - area.left;
+                    int h = area.top - area.bottom;
+                    copyScene(sceneColor, viewport, area.left, area.bottom, w, h);
+                    RVP_RenderPerformance.copy(w, h, 8);
+                    pixels += pair.draw.pixels();
+                }
+                int items = layer == 0 ? count : fronts;
+                GL20.glUniform1i(firstWaveLocation, layer == 0 ? 0 : count);
+                RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, items);
+                RVP_RenderPerformance.draw(pixels, 8);
+                if (count == 1) { GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3); }
+                else { GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, items); }
+            }
         } finally {
             shader.clear();
         }
+        if (count > 1) {
+            shader.setSampler("RasterUV", sceneDepth);
+            shader.safeGetUniform("CompositeMode").set(0);
+        }
+    }
+
+    /** 与普通波面顶点程序的五组参数一一对应，裁剪框坐标相对于视口原点。 */
+    private void pack(Wave wave, Rect box) {
+        instances.put(wave.center.x).put(wave.center.y).put(wave.center.z).put(wave.innerRadius);
+        instances.put(wave.outerRadius).put(wave.brightness)
+                .put(wave.brightness == 0 && wave.refraction == 0 ? 0F : wave.fade).put(wave.refraction);
+        instances.put(wave.noiseOrigin.x).put(wave.noiseOrigin.y).put(wave.noiseOrigin.z).put(wave.age);
+        instances.put(box.left).put(box.bottom).put(box.right).put(box.top);
+        instances.put(wave.dispersion).put(0F).put(0F).put(0F);
+    }
+
+    /** 程序已绑定，一次上传本批所有波层。 */
+    private void uploadLayers() {
+        RVP_GlStateSync.blend(false);
+        instances.flip();
+        if (waveDataLocation < 0) {
+            waveDataLocation = GL20.glGetUniformLocation(shader.getId(), "WaveData[0]");
+            firstWaveLocation = GL20.glGetUniformLocation(shader.getId(), "FirstWave");
+        }
+        GL20.glUniform4fv(waveDataLocation, instances);
     }
 
     /** 只在首次使用或窗口尺寸改变时创建显存资源；不生成或修改任何磁盘贴图。 */
@@ -442,7 +508,9 @@ final class RVP_PressureWavePass {
         vertexBuffer = GL15.glGenBuffers();
         GL30.glBindVertexArray(vertexArray);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, new float[] {-1, -1, 0, 3, -1, 0, -1, 3, 0}, GL15.GL_STATIC_DRAW);
+        // 前三点仍是原全屏三角形；实例矩形用顶点编号生成四角，第四点仅补齐输入范围。
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER,
+                new float[] {-1, -1, 0, 3, -1, 0, -1, 3, 0, 0, 0, 0}, GL15.GL_STATIC_DRAW);
         GL20.glEnableVertexAttribArray(0);
         GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, 3 * Float.BYTES, 0L);
     }
