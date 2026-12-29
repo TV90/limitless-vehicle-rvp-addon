@@ -1,5 +1,6 @@
 package org.ywzj.rvp.vehicle;
 
+import com.google.gson.JsonElement;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -42,34 +43,45 @@ public final class RVP_AimSync extends PartUnitSyncData {
         this.car = unit.getVehicle();
     }
 
-    public static void install(Iterable<ResourceLocation> ids) {
+    public static void install(Map<ResourceLocation, JsonElement> resources) {
         // 保留原 ID 和数据解析器，自动武器站及其他自定义工厂不变。
         var base = PartUnitTypes.WEAPON;
         var factory = new PartUnitType<>(base.id(), base.dataSerializer(),
                 (int index, AbstractVehicle car, WeaponUnitData data) -> car.level().isClientSide()
-                        ? base.factory().create(index, car, data) : new ServerWeapon(index, car, data));
-        for (var id : ids) {
+                        ? base.factory().create(index, car, data) : new SyncedWeapon(index, car, data));
+        for (var id : resources.keySet()) {
             // 复用重载已发布的模板，按实际装配创建独立状态。
             var vehicle = CommonAssetsManager.vehicleDataManager().getVehicleData(id).orElse(null);
             if (vehicle == null) continue;
+            // 按子站 ID 读取接管席位，原所属席位由本体装配关系确定。
+            var fallback = RVP_FallbackWeaponUnit.bindings(resources.get(id));
             var parts = ((BaseVehicleDataAccessor) (Object) vehicle).ywzj_rvp$getParts();
             for (int i = 0; i < parts.size(); i++) {
                 var part = parts.get(i);
-                if (part.type() == base && part.data() instanceof WeaponUnitData data)
+                if (part.type() != base || !(part.data() instanceof WeaponUnitData data)) continue;
+                String seat = fallback.get(data.getId());
+                if (seat != null && !data.isSeat()) {
+                    // 只为显式配置的非座位部件创建接管站。
+                    var type = new PartUnitType<>(base.id(), base.dataSerializer(),
+                            (int index, AbstractVehicle car, WeaponUnitData unit) ->
+                                    new RVP_FallbackWeaponUnit(index, car, unit, seat));
+                    parts.set(i, new PartUnitEntry<>(type, data));
+                } else {
                     parts.set(i, new PartUnitEntry<>(factory, data));
+                }
             }
         }
     }
 
-    private static final class ServerWeapon extends WeaponUnit {
-        ServerWeapon(int index, AbstractVehicle vehicle, WeaponUnitData data) {
+    static class SyncedWeapon extends WeaponUnit {
+        SyncedWeapon(int index, AbstractVehicle vehicle, WeaponUnitData data) {
             super(index, vehicle, data);
         }
 
         @Override public void combineAndInit(Map<String, PartUnit<?>> parts, AbstractVehicle vehicle) {
             // 必须等本体及 RVP 分组武器注册完字段再包装。
             super.combineAndInit(parts, vehicle);
-            syncData = new RVP_AimSync(this, syncData);
+            if (!vehicle.level().isClientSide()) syncData = new RVP_AimSync(this, syncData);
         }
 
         @Override public void setOwner(LivingEntity owner) {

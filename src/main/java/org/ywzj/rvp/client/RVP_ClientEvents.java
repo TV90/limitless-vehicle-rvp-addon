@@ -84,6 +84,7 @@ import org.ywzj.rvp.config.RVP_DeployableUavConfigCache;
 import org.ywzj.rvp.config.RVP_LoiterConfigCache;
 import org.ywzj.rvp.util.RVP_CcipUtil;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
+import org.ywzj.rvp.vehicle.RVP_FallbackWeaponUnit;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.rvp.weapon.core.RVP_AimContexts;
 import org.ywzj.rvp.weapon.core.RVP_WeaponSensorHelper;
@@ -113,6 +114,29 @@ import java.util.Map;
 
 @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = RVP_MOD.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class RVP_ClientEvents {
+
+    /** 按住主开火键时正在借用的机炮，仅保留到松键或交还。 */
+    private static RVP_FallbackWeaponUnit heldCannon;
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void releaseFireOnHandoff(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        var player = Minecraft.getInstance().player;
+        var previous = heldCannon;
+        heldCannon = null;
+        if (player == null || !AllKeys.MAIN_WEAPON_SHOOT.isDown()
+                || !(player.getVehicle() instanceof AbstractVehicle vehicle)) return;
+        // 本体在 START 读取持续按键，交还机炮时先松开，避免自动发射刚恢复的火箭或导弹。
+        if (previous != null && previous.getVehicle() == vehicle && previous.getOwner() != player) {
+            AllKeys.MAIN_WEAPON_SHOOT.setDown(false);
+            return;
+        }
+        // 只记录临时接管，副驾正常使用自己的机炮不受影响。
+        if (vehicle.getOwnOperatorUnit(player) instanceof WeaponUnit seat
+                && seat.getCurrentWeapon().orElse(null) instanceof RVP_WeaponBase weapon
+                && weapon.getWeaponUnit() instanceof RVP_FallbackWeaponUnit cannon
+                && cannon.getParentWeaponUnit() != seat) heldCannon = cannon;
+    }
 
     /** 车辆标记采样周期计数。 */
     private static int ywzj_rvp$markerRefreshTick;
