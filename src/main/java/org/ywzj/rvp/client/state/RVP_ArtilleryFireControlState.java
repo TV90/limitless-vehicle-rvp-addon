@@ -227,7 +227,9 @@ public final class RVP_ArtilleryFireControlState {
     private static void refreshSolution(Context context) {
         // 逐槽发射后，原点会在车辆静止时改变。仅独立转台重新取槽，避免沿用上一槽的缓存。
         Bolt bolt = context.yawUnit() == context.operatorUnit() ? null : context.launchUnit().getCurrentBolt();
-        boolean contextChanged = context.vehicle().getId() != designatedVehicleId
+        // 重新进入跟踪范围后，同一实体 ID 的客户端计时会从头开始，旧解不能再参与节流。
+        boolean contextChanged = context.vehicle().tickCount < lastResolveTick
+                || context.vehicle().getId() != designatedVehicleId
                 || !context.weaponId().equals(designatedWeaponId) || bolt != lastSolveBolt;
         boolean sourceMoved = lastSolveVehiclePos == null
                 || lastSolveVehiclePos.distanceToSqr(context.vehicle().position()) > 0.0625D
@@ -410,7 +412,8 @@ public final class RVP_ArtilleryFireControlState {
         // 本地额外提供地图缓存，服务端解算不引用客户端类。
         var level = player.vehicle.level();
         return RVP_ArtillerySolver.resolveContext(player.vehicle, operatorUnit, (x, z) -> {
-            if (level.hasChunk(x >> 4, z >> 4)) return null;
+            // ClientLevel.hasChunk 恒为真，改从实际区块缓存判断是否需要地图高度。
+            if (level.getChunkSource().hasChunk(x >> 4, z >> 4)) return null;
             Integer top = RVP_TacticalMapCache.getCachedHeight(x, z);
             return top == null ? null : top + 1;
         });
