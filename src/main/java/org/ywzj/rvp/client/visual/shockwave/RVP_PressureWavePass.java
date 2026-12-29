@@ -197,15 +197,16 @@ final class RVP_PressureWavePass {
                         while (end < waves.size() && fullScreen(waves.get(end))) { end++; }
                         if (end - i >= 2 && canAlternate(state)) {
                             if (count > 0) { renderBatch(state.viewport, batch, count); count = 0; }
-                            renderFullScreen(state, waves, i, end);
+                            renderFullScreen(state, projection, waves, i, end);
                             i = end - 1;
                             continue;
                         }
                     }
                     // appendLayers 的两层共用同一个投影范围；单层事件无需刷新第二次。
                     Wave front = i + 1 < waves.size() && body.bounds.equals(waves.get(i + 1).bounds)
+                            && body.outerRadius == waves.get(i + 1).outerRadius && body.center.equals(waves.get(i + 1).center)
                             ? waves.get(i + 1) : null;
-                    Layers next = state.layers(body, front, projection.m11());
+                    Layers next = state.layers(body, front, projection);
                     if (next == null) { continue; }
                     if (next.front != null) { i++; }
                     for (int j = 0; j < count; j++) {
@@ -311,7 +312,7 @@ final class RVP_PressureWavePass {
     }
 
     /** 首层复制一次外部背景，后续层只读上一层的结果，末层直接写回原目标。 */
-    private void renderFullScreen(State state, List<Wave> waves, int start, int end) {
+    private void renderFullScreen(State state, Matrix4f projection, List<Wave> waves, int start, int end) {
         if (alternateColor == 0) {
             // 与原背景副本保持相同的浮点精度和滤波。
             alternateColor = createTexture(GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_LINEAR, width, height);
@@ -325,14 +326,21 @@ final class RVP_PressureWavePass {
         shader.safeGetUniform("CompositeMode").set((offset ? 2 : 1) + (state.colorMode() == 2 ? 2 : 0));
         GL11.glViewport(0, 0, width, height);
         GL11.glScissor(0, 0, width, height);
+        // 第一层铺满未初始化的临时纹理；原输出保持初始背景，末层写回所有波面的并集。
+        Rect previous = new Rect(0, 0, width, height);
+        Rect total = Rect.EMPTY;
         int source = sceneColor;
         for (int i = start; i < end; i++) {
             int target = source == sceneColor ? alternateColor : sceneColor;
             if (i == end - 1) { bindOutput(state); }
             else { bindTarget(target); }
             shader.setSampler("SceneColor", source);
-            // 复用原有八步积分、色散和逐层性能统计。
-            draw(waves.get(i));
+            // 交替目标比源纹理落后一层，除当前波面外还要透传上一层改动的区域。
+            Rect current = state.project(waves.get(i), projection);
+            total = total.union(current);
+            Rect area = i == end - 1 ? total : previous.union(current);
+            draw(waves.get(i), area, i == end - 1 ? x : 0, i == end - 1 ? y : 0);
+            previous = current;
             source = target;
         }
         // 之后可能还有局部波面，恢复原位绘制的采样与丢弃规则。
@@ -346,6 +354,17 @@ final class RVP_PressureWavePass {
 
     /** 视口像素矩形，右边界和上边界不包含在内。 */
     record Rect(int left, int bottom, int right, int top) {
+        /** 球面在视口外时没有需要更新的像素。 */
+        static final Rect EMPTY = new Rect(0, 0, 0, 0);
+
+        /** 双缓冲需要透传此前改动，空框不应把范围扩展到原点。 */
+        Rect union(Rect other) {
+            if (this == EMPTY) { return other; }
+            if (other == EMPTY || equals(other)) { return this; }
+            return new Rect(Math.min(left, other.left), Math.min(bottom, other.bottom),
+                    Math.max(right, other.right), Math.max(top, other.top));
+        }
+
         /** 余量超过绘制框短边时，预先复制大块背景实测更慢，保留逐层复制。 */
         boolean sharePadding(int pad) {
             return pad <= Math.min(right - left, top - bottom);
@@ -375,16 +394,17 @@ final class RVP_PressureWavePass {
                 Layers pair = batch[i];
                 Wave wave = layer == 0 ? pair.body : pair.front;
                 if (wave == null) { continue; }
-                Rect box = pair.draw;
-                GL11.glScissor(viewport[0] + box.left, viewport[1] + box.bottom,
-                        box.right - box.left, box.top - box.bottom);
                 // 沿用相同的着色器与积分步数绘制当前层。
-                draw(wave);
+                draw(wave, pair.draw, viewport[0], viewport[1]);
             }
         }
     }
 
-    private void draw(Wave wave) {
+    private void draw(Wave wave, Rect box, int x, int y) {
+        if (box == Rect.EMPTY) { return; }
+        int w = box.right - box.left;
+        int h = box.top - box.bottom;
+        GL11.glScissor(x + box.left, y + box.bottom, w, h);
         RVP_RenderPerformance.add(RVP_RenderMetric.ITEMS, 1);
         shader.safeGetUniform("CenterView").set(wave.center);
         shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
@@ -399,9 +419,8 @@ final class RVP_PressureWavePass {
             // 输出的是已包含原背景的最终颜色，关闭混合，避免把背景重复叠亮。
             // 调用强制同步，确保完整背景不会在残留减法混合下被减成黑色。
             RVP_GlStateSync.blend(false);
-            // 调用实际draw及波面屏幕矩形上界，当前空气程序固定8步正面积分。
-            RVP_RenderPerformance.draw((long) Math.ceil((wave.bounds.right() - wave.bounds.left()) * 0.5 * width)
-                    * (long) Math.ceil((wave.bounds.top() - wave.bounds.bottom()) * 0.5 * height), 8);
+            // 按实际裁剪矩形统计覆盖上界，包含双缓冲透传部分，正面积分仍为八步。
+            RVP_RenderPerformance.draw((long) w * h, 8);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         } finally {
             shader.clear();
@@ -583,8 +602,11 @@ final class RVP_PressureWavePass {
         }
 
         /** 把标准化范围转成窗口像素，并与原剪裁相交。 */
-        private Layers layers(Wave wave, Wave front, float projectionY) {
-            var bounds = wave.bounds;
+        private Rect project(Wave wave, Matrix4f projection) {
+            // 仅收紧普通冲击波，不改变共用八角点算法的载具爆炸、光源和尾焰。
+            var bounds = RVP_PressureWaveGeometry.sphereBounds(projection, wave.center.x, wave.center.y,
+                    wave.center.z, wave.outerRadius, wave.bounds);
+            if (bounds == null) { return Rect.EMPTY; }
             int left = viewport[0] + (int) Math.floor((bounds.left() * 0.5F + 0.5F) * viewport[2]);
             int bottom = viewport[1] + (int) Math.floor((bounds.bottom() * 0.5F + 0.5F) * viewport[3]);
             int right = viewport[0] + (int) Math.ceil((bounds.right() * 0.5F + 0.5F) * viewport[2]);
@@ -595,10 +617,17 @@ final class RVP_PressureWavePass {
                 right = Math.min(right, scissorBox[0] + scissorBox[2]);
                 top = Math.min(top, scissorBox[1] + scissorBox[3]);
             }
-            if (right <= left || top <= bottom) { return null; }
+            if (right <= left || top <= bottom) { return Rect.EMPTY; }
             // 将窗口裁剪框换回纹理坐标，复制时再加视口偏移。
-            Rect draw = new Rect(left - viewport[0], bottom - viewport[1],
+            return new Rect(left - viewport[0], bottom - viewport[1],
                     right - viewport[0], top - viewport[1]);
+        }
+
+        private Layers layers(Wave wave, Wave front, Matrix4f projection) {
+            // 精确写入范围外仍保留折射和双线性采样余量。
+            Rect draw = project(wave, projection);
+            if (draw == Rect.EMPTY) { return null; }
+            float projectionY = projection.m11();
             // 两层分别按真实折射参数计算，不能假定压力波前一定更强。
             int pad = padding(wave, projectionY);
             if (front != null) {

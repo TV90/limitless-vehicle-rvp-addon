@@ -9,6 +9,46 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 验证屏幕裁剪不会漏掉透视球面，尤其覆盖近处、偏轴和超宽视角。 */
 class RVP_PressureWaveGeometryTest {
     @Test
+    void projectedContourUsesSphereTangentsAndRejectsOffscreenBoxCorner() {
+        Matrix4f projection = new Matrix4f().perspective((float) Math.PI / 2, 1, .05F, 4096);
+        // 半径 3、距离 5 的切线形成 3-4-5 直角三角形，投影半径为 3/4。
+        var coarse = RVP_PressureWaveGeometry.screenBounds(projection, 0, 0, -5, 3);
+        var exact = RVP_PressureWaveGeometry.sphereBounds(projection, 0, 0, -5, 3, coarse);
+        assertEquals(-.75F, exact.left(), .00001F);
+        assertEquals(.75F, exact.top(), .00001F);
+        // 立方体左下角仍在视口内，但球体已经完全移出右边界。
+        coarse = RVP_PressureWaveGeometry.screenBounds(projection, 15, 0, -10, 3);
+        assertNotNull(coarse);
+        assertNull(RVP_PressureWaveGeometry.sphereBounds(projection, 15, 0, -10, 3, coarse));
+    }
+
+    @Test
+    void shiftedProjectionAndCameraInsideKeepVisibleSpherePoints() {
+        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(70), 16F / 9, .05F, 4096)
+                .m20(.16F).m21(-.11F).m10(.07F);
+        var full = new RVP_PressureWaveGeometry.Bounds(-1, -1, 1, 1);
+        // 跨越视点时不收紧原来的全屏范围。
+        assertEquals(full, RVP_PressureWaveGeometry.sphereBounds(projection, 0, 0, -2, 3, full));
+        for (float distance : new float[]{4, 10, 100, 3000}) {
+            float x = distance * .6F;
+            var bounds = RVP_PressureWaveGeometry.sphereBounds(projection, x, 0, -distance, 3, full);
+            assertNotNull(bounds);
+            // 独立投影球面采样点，验证带偏移和剪切的矩阵不会裁掉可见轮廓。
+            for (int i = 0; i < 2048; i++) {
+                double y = 2.0 * i / 2048 - 1;
+                double r = 3 * Math.sqrt(1 - y * y);
+                Vector4f v = new Vector4f(x + (float) (r * Math.cos(i * 2.4)), (float) (3 * y),
+                        (float) (r * Math.sin(i * 2.4) - distance), 1).mul(projection);
+                float u = v.x / v.w, t = v.y / v.w;
+                if (Math.abs(u) <= 1 && Math.abs(t) <= 1) {
+                    assertTrue(u >= bounds.left() && u <= bounds.right());
+                    assertTrue(t >= bounds.bottom() && t <= bounds.top());
+                }
+            }
+        }
+    }
+
+    @Test
     void copyPaddingIncludesDispersionFadeAndLinearFiltering() {
         // 关闭折射仍给线性过滤留一像素，远景按最小位移 1.2 像素估算。
         assertEquals(1, RVP_PressureWaveGeometry.copyPadding(1, -1000, 1, 1000, 0, 1, 0));
