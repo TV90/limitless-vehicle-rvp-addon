@@ -244,6 +244,24 @@ public final class ScreenEffectStateGpuRegression {
             float brightest = 0;
             for (int i = 0; i < pixels.length; i += 4) { brightest = Math.max(brightest, pixels[i]); }
             require(brightest > SKY[0] + .01F, "pressure wave control did not draw visible mist");
+            // 把波心对准中央像素，前后各加一个零强度层。中心必须透传，外围白雾不能被末层擦掉。
+            Object centered = waveConstructor.newInstance(new Vector3f(6F / SIZE, 6F / SIZE, -6), 2F, 4F,
+                    .2F, 1F, 2F, .06F, 8F, new RVP_PressureWaveGeometry.Bounds(-1, -1, 1, 1), new Vector3f());
+            float[] sky = new float[pixels.length];
+            for (int i = 0; i < sky.length; i++) { sky[i] = SKY[i % 4]; }
+            RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+            RVP_GlStateSync.bindTexture2D(color);
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, sky);
+            require(Boolean.TRUE.equals(invoke(pass, "captureDepth", new Class<?>[0])), "transparent center depth");
+            invoke(pass, "render", new Class<?>[] {Matrix4f.class, Matrix4f.class, List.class},
+                    new Matrix4f().perspective((float) Math.PI / 2, 1, .1F, 100), new Matrix4f(), List.of(wave, centered, wave));
+            GL11.glReadPixels(0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+            int centerPixel = (SIZE / 2 * SIZE + SIZE / 2) * 4;
+            for (int channel = 0; channel < 4; channel++) {
+                require(pixels[centerPixel + channel] == SKY[channel], "pressure transparent center changed");
+            }
+            require(pixels[centerPixel + 4 * 4] > SKY[0] + .01F, "pressure visible band lost");
+            System.out.println("PASS pressure transparent center and zero-strength layers preserve previous color");
             // 用相同画面比较逐层回写与双缓冲，覆盖奇偶层、偏移视口、未命中像素透传及局部路径切换。
             Object bent = waveConstructor.newInstance(new Vector3f(1, 0, -6), 2F, 4F, .12F, 1F, 2F, .06F, 8F,
                     new RVP_PressureWaveGeometry.Bounds(-1, -1, 1, 1), new Vector3f());

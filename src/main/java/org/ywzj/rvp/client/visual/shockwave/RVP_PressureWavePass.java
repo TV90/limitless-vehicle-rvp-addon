@@ -409,7 +409,8 @@ final class RVP_PressureWavePass {
         shader.safeGetUniform("CenterView").set(wave.center);
         shader.safeGetUniform("Radii").set(wave.innerRadius, wave.outerRadius);
         shader.safeGetUniform("Brightness").set(wave.brightness);
-        shader.safeGetUniform("LifeFade").set(wave.fade);
+        // 整层无雾也无折射时复用零淡入值的背景透传路径，不在每个像素上重复判断。
+        shader.safeGetUniform("LifeFade").set(wave.brightness == 0 && wave.refraction == 0 ? 0F : wave.fade);
         shader.safeGetUniform("Refraction").set(wave.refraction);
         shader.safeGetUniform("Dispersion").set(wave.dispersion);
         shader.safeGetUniform("Age").set(wave.age);

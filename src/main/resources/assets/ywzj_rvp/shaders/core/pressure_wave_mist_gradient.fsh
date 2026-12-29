@@ -113,6 +113,9 @@ void preserveBackground() {
     fragColor = texelFetch(SceneColor, ivec2(screenUV * ScreenSize), 0);
 }
 
+// 波面投影中心的完全通透半径比例，提前退出与可见度曲线共用同一界限。
+const float CLEAR_RADIUS = 0.12;
+
 void main() {
     if (CompositeMode == -2) {
         // 检查每个八位跳变点和紧邻的低侧值，只有硬件转换一致时才启用八位交替。
@@ -144,16 +147,18 @@ void main() {
     vec2 bend = vec2(0.0);
     // 穿过内球时仅缩短正面采样区间，两种视线共用同一段八步积分。
     if (inner.y > inner.x) end = min(end, inner.x);
-    if (end <= begin) { preserveBackground(); return; }
-    integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
-    if (opticalDepth <= 0.00001) { preserveBackground(); return; }
 
     // 由真实波面与视线的夹角决定通透程度，偏离屏幕中心的爆炸也能正确显示。
     // 保留负的入射距离，使玩家进入空气层后仍平滑过渡，不出现包住镜头的亮球。
     vec3 entryNormal = (rayOrigin + ray * outer.x - CenterView) / Radii.y;
     float facing = clamp(-dot(ray, entryNormal), 0.0, 1.0);
     float faceRadius = sqrt(max(1.0 - facing * facing, 0.0));
-    float centerVisibility = smoothstep(0.12, 0.62, faceRadius);
+    // 只剔除 smoothstep 下界以内的全透明中心；双缓冲仍须透传上一层颜色。
+    if (end <= begin || faceRadius <= CLEAR_RADIUS) { preserveBackground(); return; }
+    integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
+    if (opticalDepth <= 0.00001) { preserveBackground(); return; }
+
+    float centerVisibility = smoothstep(CLEAR_RADIUS, 0.62, faceRadius);
     float grazing = pow(1.0 - facing, 0.7);
 
     float projectedRadius = Radii.y * ProjectionScale.y * ScreenSize.y * 0.5
