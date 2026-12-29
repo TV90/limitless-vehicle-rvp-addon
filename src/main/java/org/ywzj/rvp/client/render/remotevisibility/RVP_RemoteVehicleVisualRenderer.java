@@ -512,7 +512,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
         }
     }
 
-    /** 直接绘制 LOD 或静态原模型主体，不进入本体完整 EntityRenderer。 */
+    /** 直接绘制 LOD 或原模型主体，不进入本体完整 EntityRenderer。 */
     private static boolean renderVehicle(ClientLevel level, CandidateContext context, Vec3 cameraPosition,
                                          org.joml.Quaternionf cameraOrientation,
                                          PoseStack poseStack, MultiBufferSource.BufferSource buffers,
@@ -572,6 +572,12 @@ public final class RVP_RemoteVehicleVisualRenderer {
         if (dynamicBaseModel) {
             // 调用远距动态高模辅助，消费已插值部件转角及服务端开关终态。
             applyDynamicHighModelState(proxy, entry, instance, context.cameraDistance);
+        } else if (lodState.pose != null) {
+            // 对动态档使用同一组已插值部件转角，避免代理切档时回到绑定姿态。
+            RVP_ClientRemoteVehicleVisualState.applyPartRotations(proxy, entry.rotatableParts());
+            lodState.pose.applyRemote(proxy);
+            RVP_StateBoneHider.apply(proxy, instance);
+            RVP_DistanceBoneHider.apply(proxy, instance, context.cameraDistance);
         }
         poseStack.pushPose();
         try {
@@ -622,7 +628,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
         }
     }
 
-    /** 在基础高模路径应用方案 A 的部件姿态；LOD 与 Billboard 仍保持静态。 */
+    /** 在基础高模路径应用方案 A 的部件姿态，与显式动态 LOD 共用代理状态。 */
     private static void applyDynamicHighModelState(
             AbstractVehicle proxy,
             RVP_ClientRemoteVehicleVisualState.RenderEntry entry,

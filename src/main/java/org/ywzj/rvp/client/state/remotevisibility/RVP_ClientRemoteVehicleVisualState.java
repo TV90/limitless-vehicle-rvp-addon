@@ -115,6 +115,20 @@ public final class RVP_ClientRemoteVehicleVisualState {
             applyLauncherStates(entry.entityId(), sample.launcherStates);
         }
 
+        // 先完成代理装配，再更新显示用部件。绝不写入正常追踪的实体。
+        for (var item : message.visualParts()) {
+            var entry = message.entries().get(item.entryIndex());
+            var state = PROXIES.get(entry.entityId());
+            if (state == null) continue;
+            var part = state.proxy.getPartUnit(item.partIndex()).orElse(null);
+            if (item.weaponIndex() == -1 && part instanceof org.ywzj.vehicle.vehicle.part.LightUnit lamp) {
+                lamp.setOn(item.value() != 0);
+            } else if (part instanceof org.ywzj.vehicle.vehicle.part.WeaponUnit station
+                    && item.weaponIndex() >= 0 && item.weaponIndex() < station.getIndexedWeapons().size()) {
+                station.getIndexedWeapons().get(item.weaponIndex()).setRemainAmmo(item.value());
+            }
+        }
+
         // 调用完整集合语义立即撤销缺失实体，避免客户端继续显示已失去服务端授权的目标。
         List<Integer> removedIds = PROXIES.keySet().stream()
                 .filter(entityId -> !retainedIds.contains(entityId))
@@ -436,6 +450,24 @@ public final class RVP_ClientRemoteVehicleVisualState {
         proxy.setPower(sample.power);
         proxy.setEngineSpeed(sample.engineSpeed);
         applyPartRotations(proxy, sample.rotatableParts.values());
+        // 显示代理不跑本体开关 tick。用已同步的部署进度驱动支腿等联动骨。
+        if (!sample.launcherStates.isEmpty() && org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager
+                .INSTANCE.visualParts(proxy.getVehicleId()) != null) {
+            for (var rule : org.ywzj.rvp.config.RVP_LauncherDeployConfigCache.get(proxy.getVehicleId())) {
+                var state = sample.launcherStates.get(rule.id());
+                if (state == null || state.switchPartIndex() < 0
+                        || !(proxy.getPartUnit(state.switchPartIndex()).orElse(null) instanceof SwitchableUnit<?> unit)
+                        || unit.getData().getSwitchAnimation() == null) continue;
+                float progress = switch (state.phase()) {
+                    case CLOSED -> 0f;
+                    case OPEN -> 1f;
+                    case DEPLOYING -> (float) state.progressTick() / rule.deployTimeTick();
+                    case RETRACTING -> 1f - (float) state.progressTick() / rule.retractTimeTick();
+                };
+                ((SwitchableUnitAccessor) unit).ywzj_rvp$setSwitchTicks(
+                        progress * unit.getData().getSwitchAnimation().getDurationTicks());
+            }
+        }
         if (sample.destroyed && !proxy.isDestroyed()) {
             proxy.setDestroyed();
         }

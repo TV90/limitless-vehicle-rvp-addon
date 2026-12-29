@@ -78,7 +78,7 @@ public final class LauncherDeployStateMachine {
         for (RVP_LauncherDeployConfig config : configs) {
             LauncherDeployLocalState state = localStates.computeIfAbsent(
                     config.id(),
-                    ignored -> new LauncherDeployLocalState(LauncherDeployRuntimeManager.State.CLOSED, 0)
+                    ignored -> initialState(vehicle, config, clientSide)
             );
 
             advanceState(config, state, speedKph, hasPlayer);
@@ -151,6 +151,42 @@ public final class LauncherDeployStateMachine {
         });
     }
 
+    /** 首次进入本体追踪范围时，开关进度和两轴角度已经随实体到达，不能重播整段收放。 */
+    private static LauncherDeployLocalState initialState(AbstractVehicle vehicle, RVP_LauncherDeployConfig config,
+                                                         boolean clientSide) {
+        var state = new LauncherDeployLocalState(LauncherDeployRuntimeManager.State.CLOSED, 0);
+        if (!clientSide || config.freeAimYawPartUnitId().isEmpty()
+                || org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.INSTANCE.visualParts(vehicle.getVehicleId()) == null
+                || !(vehicle.getPartUnit(config.partUnitId()).orElse(null) instanceof SwitchableUnit<?> unit)
+                || !(vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null) instanceof WeaponUnit rack)
+                || !(vehicle.getPartUnit(config.freeAimYawPartUnitId()).orElse(null) instanceof WeaponUnit turn)) {
+            return state;
+        }
+        float progress = unit.getSwitchProgress(1.0F);
+        if (progress <= 0) return state;
+        if (unit.isOn()) {
+            state.state = unit.isFullyOn() ? LauncherDeployRuntimeManager.State.OPEN
+                    : LauncherDeployRuntimeManager.State.DEPLOYING;
+            state.progressTick = Math.round(progress * config.deployTimeTick());
+        } else {
+            state.state = LauncherDeployRuntimeManager.State.RETRACTING;
+            state.progressTick = Math.round((1.0F - progress) * config.retractTimeTick());
+        }
+        // 收放中途接管时从当前姿态反推曲线起点，避免回到预设的展开角。
+        float pitch = resolveCurrentPitch(config, state);
+        float fraction = poseFraction(config, pitch);
+        if (fraction > 0.001F) {
+            state.openPitchOffset = (rack.getXRot() - pitch) / fraction;
+            state.openYaw = turn.getYRot() / fraction;
+        }
+        return state;
+    }
+
+    private static float poseFraction(RVP_LauncherDeployConfig config, float pitch) {
+        float span = config.deployedPitch() - config.stowedPitch();
+        return span == 0 ? 0 : Mth.clamp((pitch - config.stowedPitch()) / span, 0, 1);
+    }
+
     /** 到位后让本体视线或炮兵地图控制转台和发射站，保留 JSON 中各轴的限位、速度和供电条件。 */
     private static float driveFreeAim(AbstractVehicle vehicle, RVP_LauncherDeployConfig config,
                                       LauncherDeployLocalState state, float curvePitch) {
@@ -176,8 +212,7 @@ public final class LauncherDeployStateMachine {
             state.openYaw = 0;
         }
         // 沿原收放曲线从实际角度回收，反向切换时不跳回预设展开角。
-        float span = config.deployedPitch() - config.stowedPitch();
-        float fraction = span == 0 ? 0 : Mth.clamp((curvePitch - config.stowedPitch()) / span, 0, 1);
+        float fraction = poseFraction(config, curvePitch);
         float pitch = curvePitch + fraction * state.openPitchOffset;
         float yaw = fraction * state.openYaw;
         boolean yawChanged = turn.getYRot() != yaw;

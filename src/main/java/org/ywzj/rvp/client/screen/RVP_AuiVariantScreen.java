@@ -305,6 +305,9 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             Element img = child(host, "img", "art-image", "");
             img.setAttribute("src", source);
             img.setAttribute("alt", "");
+        } else if (source.contains(":")) {
+            // 原生纹理组件直接读取载具包资源，无需复制到界面目录。
+            child(host, "texture", "paint-image", "").setAttribute("src", source);
         } else if (source.startsWith("#") && source.contains("|")) {
             // 热像缩略图：大长方形铺背景色，内嵌小长方形铺热源色。
             String[] colors = source.split("\\|", 2);
@@ -566,6 +569,24 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         return color.backgroundHex + "|" + color.hotHex;
     }
 
+    /** 启用命名涂装的显示资源提供独立名称。 */
+    private static String paintKey(ResourceLocation id) {
+        return "paint." + id.getNamespace() + "." + id.getPath().replace('/', '.');
+    }
+
+    /** 从本体显示资源获取命名涂装的槽位图。旧包继续使用原来的通用图形。 */
+    private static String paintArt(ResourceLocation id) {
+        if (!I18n.exists(paintKey(id))) return "";
+        return ClientAssetsManager.INSTANCE.getVehicleDisplay(id)
+                .map(BaseDisplay::getSlotTexture).map(ResourceLocation::toString).orElse("");
+    }
+
+    /** 未提供翻译的旧载具沿用可搜索的资源路径。 */
+    private static String paintName(ResourceLocation id) {
+        String key = paintKey(id);
+        return I18n.exists(key) ? I18n.get(key) : id.getPath();
+    }
+
     private void buildPaints() {
         el("choices").setTextContent("");
         optionRows.clear();
@@ -573,9 +594,10 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         visiblePaints.clear();
         String query = filter.strip().toLowerCase(Locale.ROOT);
         for (var id : paints) {
-            if (!id.toString().toLowerCase(Locale.ROOT).contains(query)) continue;
+            String label = paintName(id);
+            if (!id.toString().contains(query) && !label.toLowerCase(Locale.ROOT).contains(query)) continue;
             visiblePaints.add(id);
-            option(id.getPath(), "", () -> {
+            option(label, paintArt(id), () -> {
                 // 只有明确点击才发送本体涂装包，筛选与打开界面均不发包。
                 Channel.CHANNEL.sendToServer(new ClientVehicleChangeDisplay(vehicle.getId(), id));
                 pendingPaint = id;
@@ -624,7 +646,7 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
                     ? station.weapon(index).getDisplayName().getString() : "—",
                     artwork(station, index), panel == Panel.WEAPON && stationIndex == i);
         }
-        setRow(paintRow, paint().getPath(), "", panel == Panel.PAINT);
+        setRow(paintRow, paintName(paint()), paintArt(paint()), panel == Panel.PAINT);
         if (thermalRow != null) {
             RVP_ThermalColor color = currentThermal();
             setRow(thermalRow, thermalColorName(color), thermalArt(color), panel == Panel.THERMAL);
@@ -696,7 +718,7 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             updateAuxiliaryStatus();
         } else if (panel == Panel.PAINT) {
             var id = index >= 0 && index < visiblePaints.size() ? visiblePaints.get(index) : paint();
-            detail(id.getPath(), ClientAssetsManager.INSTANCE.getVehicleDisplay(id));
+            detail(paintName(id), ClientAssetsManager.INSTANCE.getVehicleDisplay(id));
             fact("gui.ywzj_rvp.workshop.vehicle", vehicle.getDisplayName().getString());
         } else if (panel == Panel.SMOKE) {
             detail(I18n.get("ui.aerobatic_smoke"), Optional.empty());

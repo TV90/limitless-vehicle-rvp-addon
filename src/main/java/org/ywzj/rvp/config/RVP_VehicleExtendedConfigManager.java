@@ -38,6 +38,17 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
 
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
+    /** 只同步显式列出的视觉部件，未配置的载具不携带附加字段。 */
+    private Map<ResourceLocation, RemoteVisualParts> visualParts = Map.of();
+
+    /** 以武器站 ID 指定需展示的武器序号；lights 开关控制灯具状态。 */
+    public record RemoteVisualParts(Map<String, Integer> weaponSlots, boolean lights) {}
+
+    @Nullable
+    public RemoteVisualParts visualParts(ResourceLocation id) {
+        return visualParts.get(id);
+    }
+
     private Map<ResourceLocation, VehicleExtendedConfig> configs = Map.of();
     /** 原始载具 JSON（含 rvp_custom_mounts / modding_only_multi 等 RVP 扩展字段），供服务端向客户端同步。 */
     private Map<ResourceLocation, JsonElement> rawVehicleJson = Map.of();
@@ -57,10 +68,22 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
             return;
         }
         rawVehicleJson = Map.copyOf(map);
+        Map<ResourceLocation, RemoteVisualParts> visuals = new HashMap<>();
         Map<ResourceLocation, VehicleExtendedConfig> loaded = new HashMap<>();
         map.forEach((vehicleId, json) -> {
             if (!json.isJsonObject()) {
                 return;
+            }
+            if (json.getAsJsonObject().get("rvp_remote_visuals") instanceof JsonObject options) {
+                Map<String, Integer> indices = new LinkedHashMap<>();
+                if (options.get("weapon_slots") instanceof JsonObject slots) {
+                    slots.entrySet().forEach(entry -> {
+                        int index = GsonHelper.getAsInt(slots, entry.getKey(), -1);
+                        if (index >= 0) indices.put(entry.getKey(), index);
+                    });
+                }
+                visuals.put(vehicleId, new RemoteVisualParts(Map.copyOf(indices),
+                        GsonHelper.getAsBoolean(options, "lights", false)));
             }
             VehicleExtendedConfig cfg = parseVehicle(json.getAsJsonObject());
             if (cfg.isEnabled()) {
@@ -68,6 +91,7 @@ public final class RVP_VehicleExtendedConfigManager extends SimplePreparableRelo
             }
         });
         configs = Map.copyOf(loaded);
+        visualParts = Map.copyOf(visuals);
     }
 
     @SubscribeEvent

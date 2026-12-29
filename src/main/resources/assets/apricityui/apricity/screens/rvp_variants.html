@@ -55,6 +55,9 @@
         .slot.active .load { border-top-color: rgba(151,151,148,0.45); }
         .slot:focus-visible, .option:focus-visible, .tab:focus-visible { outline: 1px solid #c7aa70; }
         .bar { flex: 0 0 auto; min-height: 31px; padding: 5px 8px; text-align: left; font-weight: bold; }
+        /* 方形槽位图的主体位于中央，外层裁掉透明留白，保留车漆本色。 */
+        .paint-image { display: block; flex-shrink: 0; width: 28px; height: 28px; transform: scale(1.6); }
+        .plaque .paint-image { width: 120px; height: 120px; transform: scale(1.5); }
         .art-mark { position: relative; display: block; width: 44px; height: 23px; }
         .mark-back, .mark-front { position: absolute; display: block; width: 69%; height: 56%; border: 1.5px solid #e2e4e5; border-radius: 2px; }
         .mark-back { top: 11%; left: 8%; border-right: 0; border-bottom: 0; }

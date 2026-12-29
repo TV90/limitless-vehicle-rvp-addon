@@ -25,12 +25,12 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
  * 整模型 LOD 渲染重定向：
  * <p>
  * LOD 激活时，把 {@link VehicleRender#render} 中的模型、实例、贴图替换为 LOD 版本，
- * 并跳过 {@code applyAnimationPose}（全静态渲染）：
+ * 按该级动画设置分流：
  * <ul>
  *   <li>{@code getModel()} → LOD 的 {@link VehicleBedrockModel}；</li>
- *   <li>{@code getModelInstance()} → LOD 的静态 bind pose 实例；</li>
+ *   <li>{@code getModelInstance()} → 当前档位的独立实例；</li>
  *   <li>{@code getTexture()} → LOD 贴图；</li>
- *   <li>{@code applyAnimationPose(...)} → LOD 激活时跳过。</li>
+ *   <li>{@code applyAnimationPose(...)} → 静态跳过，动态只复用一次主模求姿。</li>
  * </ul>
  * 非 LOD 载具仅同帧热重绘复用已求出的动画。部件/饰品/弹孔仍走原实例渲染。
  */
@@ -105,7 +105,12 @@ public abstract class VehicleRenderLodMixin {
                                            Pose basePose,
                                            RenderContext renderContext) {
         // 复用既有动画转发点，热缓冲只读取同车同实例的姿态；缺少主画面记录时仍按本体流程求姿。
-        if (ywzj_rvp$lodState == null && !RVP_AnimationPose.reusesThermalPose(instance, modelInstance)) {
+        if (ywzj_rvp$lodState != null && ywzj_rvp$lodState.instance == modelInstance) {
+            var pose = ywzj_rvp$lodState.pose;
+            if (pose != null && !RVP_AnimationPose.reusesThermalPose(instance, modelInstance)) {
+                pose.apply(instance, pPartialTick, renderContext);
+            }
+        } else if (!RVP_AnimationPose.reusesThermalPose(instance, modelInstance)) {
             RVP_AnimationPose.apply(instance, pPartialTick, modelInstance, basePose, renderContext);
         }
     }

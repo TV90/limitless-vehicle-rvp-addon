@@ -1,0 +1,18 @@
+{
+  "type": "ywzj_vehicle:wheeled_vehicle",
+  "structure_model": "ywzj_vehicle:vehicle/motorcycle",
+  "attributes": {},
+  "bone_modules": {
+    "equipment": {
+      "modules": [
+        "ecm_active"
+      ],
+      "ecm_active": {
+        "active_duration_ticks": 60,
+        "cooldown_ticks": 400,
+        "decoy_count": 4,
+        "decoy_lifetime_ticks": 200
+      }
+    }
+  }
+}

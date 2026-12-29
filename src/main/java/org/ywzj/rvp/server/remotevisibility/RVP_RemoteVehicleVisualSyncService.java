@@ -452,6 +452,31 @@ public final class RVP_RemoteVehicleVisualSyncService {
         return dx * dx + dz * dz;
     }
 
+    /** 只传递本次授权给观察者的车辆所指定的弹量和灯态，不同步库存或其他武器站。 */
+    private static List<S2CRemoteVehicleVisualSnapshot.PartVisual> collectVisualParts(
+            ServerLevel level, List<S2CRemoteVehicleVisualSnapshot.Entry> entries) {
+        var result = new ArrayList<S2CRemoteVehicleVisualSnapshot.PartVisual>();
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            var config = org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.INSTANCE.visualParts(entry.vehicleId());
+            if (config == null || !(level.getEntity(entry.entityId()) instanceof AbstractVehicle vehicle)) continue;
+            int start = result.size();
+            for (var part : vehicle.getPartUnits()) {
+                if (result.size() - start >= S2CRemoteVehicleVisualSnapshot.MAX_VISUAL_PARTS) break;
+                if (config.lights() && part instanceof org.ywzj.vehicle.vehicle.part.LightUnit lamp) {
+                    result.add(new S2CRemoteVehicleVisualSnapshot.PartVisual(i, part.getIndex(), -1,
+                            lamp.isActive() ? 1 : 0));
+                } else if (part instanceof WeaponUnit station) {
+                    Integer slot = config.weaponSlots().get(part.getId());
+                    if (slot == null || slot >= station.getIndexedWeapons().size()) continue;
+                    int count = station.getIndexedWeapons().get(slot).getRemainAmmo();
+                    result.add(new S2CRemoteVehicleVisualSnapshot.PartVisual(i, part.getIndex(), slot, Math.max(0, count)));
+                }
+            }
+        }
+        return result;
+    }
+
     /** 发送一份包含空集合在内的完整载具视觉快照。 */
     private static void sendSnapshot(
             ServerPlayer player,
@@ -470,7 +495,7 @@ public final class RVP_RemoteVehicleVisualSyncService {
                 RVP_CommonConfig.getRemoteVehicleDynamicSnapshotWarmupMode(),
                 RVP_CommonConfig.getRemoteVehicleMinHeightAboveGroundWithoutDH(),
                 RVP_EntityTrackingRange.visualPolicy(player),
-                entries);
+                entries, collectVisualParts(player.serverLevel(), entries));
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
     }
 
