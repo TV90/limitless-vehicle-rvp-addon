@@ -35,6 +35,8 @@ public record RVP_LauncherDeployConfig(
         boolean applyPitchAfterWeaponTick,
         float stowedPitch,
         float deployedPitch,
+        // 展开后自由瞄准的独立水平转台部件 ID。缺省为空，仍按部署角锁定俯仰。
+        String freeAimYawPartUnitId,
         // 按弹种选择俯仰骨下的独立炮管子骨，子骨内 Cube 的顺序决定发射顺序。
         Map<ResourceLocation, String> barrelBonesByWeapon,
         // 收拢到展开的归一化时间与结构俯仰角，省略时保持线性插值。
@@ -107,6 +109,7 @@ public record RVP_LauncherDeployConfig(
 
         float stowedPitch = GsonHelper.getAsFloat(obj, "stowed_pitch", 0.0F);
         float deployedPitch = GsonHelper.getAsFloat(obj, "deployed_pitch", 88.0F);
+        String freeYaw = GsonHelper.getAsString(obj, "free_aim_yaw_part_unit_id", "").trim();
         return new RVP_LauncherDeployConfig(
                 true,
                 id,
@@ -128,9 +131,11 @@ public record RVP_LauncherDeployConfig(
                 GsonHelper.getAsBoolean(obj, "apply_pitch_after_weapon_tick", false),
                 stowedPitch,
                 deployedPitch,
+                freeYaw,
                 parseBarrelBones(obj.get("barrel_bones_by_weapon")),
                 parsePitchCurve(obj.get("pitch_curve"), stowedPitch, deployedPitch),
-                parseObbYawFollow(obj.get("obb_yaw_follow"), stowedPitch, deployedPitch)
+                // 自由瞄准直接驱动两个逻辑轴，不能再用当前俯仰角衰减水平转角。
+                freeYaw.isEmpty() ? parseObbYawFollow(obj.get("obb_yaw_follow"), stowedPitch, deployedPitch) : null
         );
     }
 

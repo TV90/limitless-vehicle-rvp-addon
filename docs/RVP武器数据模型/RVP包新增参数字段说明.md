@@ -2352,6 +2352,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `part_unit_id` | 所属部件 id（与 `weapon_unit_ids` 至少填一个）。 | 空 |
 | `weapon_unit_ids` | 关联武器站 id 列表（字符串或数组）。 | `[]` |
 | `pitch_part_unit_id` | 俯仰部件 id；缺省取 `weapon_unit_ids[0]` 或 `part_unit_id`。 | — |
+| `free_aim_yaw_part_unit_id` | 展开到位后启用自由瞄准的水平转台部件 ID。水平转台和 `pitch_part_unit_id` 均为武器部件，俯仰组的结构父骨须为该转台。视线与炮兵地图共用两轴，限位和转速取各自 `rot_info`。收起时从当前角度回到运输姿态。启用时忽略 `obb_yaw_follow`，显示脚本直接读取两轴。留空继续锁定展开角。 | 空 |
 | `pitch_group` | 俯仰分组：结构骨骼名（如 `launcher`）或 `<骨骼名>_barrel`（指向该部件的炮管 xTurn 分组）；不匹配任何骨骼时回退 xTurn 分组。缺省自动取部件 xTurn 分组。 | 空 |
 | `deploy_speed_max` | 展开最大速度。 | `2.0` |
 | `retract_speed_min` | 收纳最小速度（默认 `deploy_speed_max + 0.5`）。 | — |

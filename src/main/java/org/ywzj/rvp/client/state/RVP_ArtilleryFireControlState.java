@@ -13,6 +13,7 @@ import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.pojo.Bolt;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -47,6 +48,9 @@ public final class RVP_ArtilleryFireControlState {
     private static Vec3 lastSolveVehiclePos;
     @Nullable
     private static Vec3 lastSolveVehicleVelocity;
+    /** 记录上次解算时独立转台实际使用的槽位。 */
+    @Nullable
+    private static Bolt lastSolveBolt;
     private static TrajectoryMode trajectoryMode = TrajectoryMode.HIGH;
     /** 控制“先偏航、后俯仰”的纯状态门，独立于具体武器站，便于单元测试。 */
     private static final PitchGate PITCH_GATE = new PitchGate();
@@ -57,9 +61,9 @@ public final class RVP_ArtilleryFireControlState {
     /** 当前门控所属武器，防止切换弹种后复用旧俯仰锁。 */
     @Nullable
     private static ResourceLocation aimWeaponId;
-    /** 当前门控所属操作武器站实例。 */
+    /** 当前门控所属水平转台实例。 */
     @Nullable
-    private static WeaponUnit aimOperatorUnit;
+    private static WeaponUnit aimYawUnit;
     /** 当前门控所属实际发射武器站实例。 */
     @Nullable
     private static WeaponUnit aimLaunchUnit;
@@ -133,6 +137,7 @@ public final class RVP_ArtilleryFireControlState {
         lastResolveTick = Integer.MIN_VALUE;
         lastSolveVehiclePos = null;
         lastSolveVehicleVelocity = null;
+        lastSolveBolt = null;
         targetRevision = 0L;
         resetAimGate();
     }
@@ -200,6 +205,7 @@ public final class RVP_ArtilleryFireControlState {
             lastResolveTick = Integer.MIN_VALUE;
             lastSolveVehiclePos = null;
             lastSolveVehicleVelocity = null;
+            lastSolveBolt = null;
             resetAimGate();
             return;
         }
@@ -219,8 +225,10 @@ public final class RVP_ArtilleryFireControlState {
     }
 
     private static void refreshSolution(Context context) {
+        // 逐槽发射后，原点会在车辆静止时改变。仅独立转台重新取槽，避免沿用上一槽的缓存。
+        Bolt bolt = context.yawUnit() == context.operatorUnit() ? null : context.launchUnit().getCurrentBolt();
         boolean contextChanged = context.vehicle().getId() != designatedVehicleId
-                || !context.weaponId().equals(designatedWeaponId);
+                || !context.weaponId().equals(designatedWeaponId) || bolt != lastSolveBolt;
         boolean sourceMoved = lastSolveVehiclePos == null
                 || lastSolveVehiclePos.distanceToSqr(context.vehicle().position()) > 0.0625D
                 || lastSolveVehicleVelocity == null
@@ -257,6 +265,7 @@ public final class RVP_ArtilleryFireControlState {
         lastResolveTick = context.vehicle().tickCount;
         lastSolveVehiclePos = context.vehicle().position();
         lastSolveVehicleVelocity = context.vehicle().getDeltaMovement();
+        lastSolveBolt = bolt;
     }
 
     public static boolean applyAutomaticAim(LocalVehiclePlayer player) {
@@ -279,7 +288,7 @@ public final class RVP_ArtilleryFireControlState {
             resetAimGate();
             aimVehicleId = context.vehicle().getId();
             aimWeaponId = context.weaponId();
-            aimOperatorUnit = context.operatorUnit();
+            aimYawUnit = context.yawUnit();
             aimLaunchUnit = context.launchUnit();
         }
 
@@ -289,12 +298,14 @@ public final class RVP_ArtilleryFireControlState {
                 && context.vehicle().getId() == current.vehicleId()
                 && context.weaponId().equals(current.weaponId());
         Vec3 yawAimPoint = latestSolution ? current.aimPoint() : target;
-        float targetYaw = latestSolution ? current.localYaw() : reachableYaw(context.operatorUnit(), yawAimPoint);
-        boolean movableYaw = context.operatorUnit().rotByAim
-                && context.operatorUnit().getYRotSpeed() > 0.0F
-                && context.operatorUnit().getYRotMax() - context.operatorUnit().getYRotMin() > 1.0E-4F;
+        // 先让水平转台到位。锁俯仰时仍从原操作站遍历，覆盖同属驾驶席的两个子部件。
+        var turn = context.yawUnit();
+        float targetYaw = latestSolution ? current.localYaw() : reachableYaw(turn, yawAimPoint);
+        boolean movableYaw = turn.rotByAim
+                && turn.getYRotSpeed() > 0.0F
+                && turn.getYRotMax() - turn.getYRotMin() > 1.0E-4F;
         GateDecision decision = PITCH_GATE.update(targetRevision, movableYaw, latestSolution,
-                context.operatorUnit().getYRot(), targetYaw);
+                turn.getYRot(), targetYaw);
 
         if (!movableYaw) {
             LOCKED_PITCHES.clear();
@@ -326,7 +337,7 @@ public final class RVP_ArtilleryFireControlState {
     private static boolean aimContextChanged(Context context) {
         return aimVehicleId != context.vehicle().getId()
                 || !context.weaponId().equals(aimWeaponId)
-                || aimOperatorUnit != context.operatorUnit()
+                || aimYawUnit != context.yawUnit()
                 || aimLaunchUnit != context.launchUnit();
     }
 
@@ -335,7 +346,7 @@ public final class RVP_ArtilleryFireControlState {
         LOCKED_PITCHES.clear();
         aimVehicleId = Integer.MIN_VALUE;
         aimWeaponId = null;
-        aimOperatorUnit = null;
+        aimYawUnit = null;
         aimLaunchUnit = null;
     }
 

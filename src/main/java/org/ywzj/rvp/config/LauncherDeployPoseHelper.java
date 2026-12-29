@@ -38,17 +38,32 @@ public final class LauncherDeployPoseHelper {
         Quaternionf before = turn.rotation;
         // 先按当前俯仰重新计算偏航，仅在结构姿态确实变化时刷新关联碰撞盒。
         if (!applyObbYaw(pitch, follow) || (!pitchChanged && turn.rotation.equals(before, 1e-6f))) return;
-        if (pitchChanged) {
-            // 本体本刻已经记录了上一刻姿态，补写当前俯仰时保留原来的插值起点。
-            VehicleCubeGroup xTurn = pitch instanceof WeaponUnit unit ? unit.xTurnGroup : null;
-            Quaternionf oldRack = rack.rotationO;
-            Quaternionf oldTurn = xTurn == null ? null : xTurn.rotationO;
-            pitch.updateRot();
-            rack.rotationO = oldRack;
-            if (xTurn != null) xTurn.rotationO = oldTurn;
-        }
+        if (pitchChanged) updateRotation(pitch);
+        refreshSubtree(pitch.getVehicle(), turn);
+    }
+
+    /** 部署在本体部件更新后接管双轴。保留本刻插值起点，只刷新实际变化的组。 */
+    public static void syncFreeAimPose(WeaponUnit turn, WeaponUnit rack, boolean yawChanged, boolean pitchChanged) {
+        if (!yawChanged && !pitchChanged) return;
+        if (yawChanged) updateRotation(turn);
+        if (pitchChanged) updateRotation(rack);
+        // 俯仰组在水平组下，刷新父组即可同时更新两者。
+        refreshSubtree(rack.getVehicle(), turn.getStructureGroup());
+    }
+
+    private static void updateRotation(RotatableUnit<?> unit) {
+        VehicleCubeGroup group = unit.getStructureGroup();
+        VehicleCubeGroup barrel = unit instanceof WeaponUnit weapon ? weapon.xTurnGroup : null;
+        Quaternionf oldGroup = group.rotationO;
+        Quaternionf oldBarrel = barrel == null ? null : barrel.rotationO;
+        // 用本体的部件变换计算当前旋转，避免混用模型坐标和世界坐标。
+        unit.updateRot();
+        group.rotationO = oldGroup;
+        if (barrel != null) barrel.rotationO = oldBarrel;
+    }
+
+    private static void refreshSubtree(AbstractVehicle vehicle, VehicleCubeGroup turn) {
         // 只更新转台子树。重复调用整车 updateOBBs 会覆盖车身、车轮及支腿的上一刻位置。
-        AbstractVehicle vehicle = pitch.getVehicle();
         for (var box : vehicle.getVehicleCubeOBBs()) refreshBox(vehicle, turn, box);
         for (var part : vehicle.getPartUnits()) {
             for (var box : part.getPartCubeOBBs()) refreshBox(vehicle, turn, box);
