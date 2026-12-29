@@ -46,22 +46,15 @@ void viewRay(vec2 uv, out vec3 rayOrigin, out vec3 rayDirection) {
 }
 
 // 返回视线进入、离开球体的距离；负判别量表示没有相交。
-vec2 sphereInterval(vec3 rayOrigin, vec3 ray, float radius) {
-    vec3 center = CenterView - rayOrigin;
-    float along = dot(ray, center);
-    float discriminant = along * along - dot(center, center) + radius * radius;
+vec2 sphereInterval(float along, float chordBase, float radius) {
+    float discriminant = chordBase + radius * radius;
     if (discriminant <= 0.0) return vec2(1.0, -1.0);
     float halfChord = sqrt(discriminant);
     return vec2(along - halfChord, along + halfChord);
 }
 
-// 用实际投影还原场景距离；天空视作无限远，不猜测近、远裁剪面。
-float sceneDistance(vec2 uv) {
-    float depth = texture(SceneDepth, uv).r;
-    if (depth >= 0.999999) return 1.0e20;
-    vec3 rayOrigin;
-    vec3 ray;
-    viewRay(uv, rayOrigin, ray);
+// 用采样点自身的视线还原场景距离，调用方跳过天空深度。
+float sceneDistance(vec2 uv, vec3 rayOrigin, vec3 ray, float depth) {
     return max(0.0, dot(viewPosition(uv, depth) - rayOrigin, ray));
 }
 
@@ -76,7 +69,6 @@ float billow(vec3 point) {
 
 // 只沿朝向玩家的空气层采样八次，分别累计空气和白雾厚度，以及外推和反向恢复。
 void integrate(vec3 rayOrigin, vec3 ray, float begin, float end, inout float opticalDepth, inout float mistDepth, inout vec2 bend) {
-    if (end <= begin) return;
     float band = max(Radii.y - Radii.x, 0.001);
     float stepLength = (end - begin) / 8.0;
     for (int i = 0; i < 8; ++i) {
@@ -102,7 +94,11 @@ void integrate(vec3 rayOrigin, vec3 ray, float begin, float end, inout float opt
 vec2 safeRefractedUV(vec2 uv, vec2 offset, float entryDistance) {
     vec2 halfPixel = 0.5 / ScreenSize;
     vec2 sampleUV = clamp(uv + offset, halfPixel, 1.0 - halfPixel);
-    return sceneDistance(sampleUV) + 0.05 < entryDistance ? uv : sampleUV;
+    float depth = texture(SceneDepth, sampleUV).r;
+    if (depth >= 0.999999) return sampleUV;
+    vec3 origin, ray;
+    viewRay(sampleUV, origin, ray);
+    return sceneDistance(sampleUV, origin, ray, depth) + 0.05 < entryDistance ? uv : sampleUV;
 }
 
 void main() {
@@ -110,20 +106,26 @@ void main() {
     vec3 rayOrigin;
     vec3 ray;
     viewRay(screenUV, rayOrigin, ray);
-    vec2 outer = sphereInterval(rayOrigin, ray, Radii.y);
+    // 内外球同心，两次求交共用爆心在视线上的投影与判别式公共项。
+    vec3 center = CenterView - rayOrigin;
+    float along = dot(ray, center);
+    float chordBase = along * along - dot(center, center);
+    vec2 outer = sphereInterval(along, chordBase, Radii.y);
     float begin = max(outer.x, 0.0);
     // 到视线离爆心最近的位置就停止，只保留正面；背面不再叠成一颗发白的球。
-    float end = min(min(outer.y, dot(ray, CenterView - rayOrigin)), sceneDistance(screenUV));
+    float end = min(outer.y, along);
     if (end <= begin) discard;
-    vec2 inner = sphereInterval(rayOrigin, ray, Radii.x);
+    // 原像素深度沿已经还原的视线计算，折射像素仍按各自的采样坐标检查遮挡。
+    float depth = texture(SceneDepth, screenUV).r;
+    if (depth < 0.999999) end = min(end, sceneDistance(screenUV, rayOrigin, ray, depth));
+    vec2 inner = sphereInterval(along, chordBase, Radii.x);
     float opticalDepth = 0.0;
     float mistDepth = 0.0;
     vec2 bend = vec2(0.0);
-    if (inner.y > inner.x) {
-        integrate(rayOrigin, ray, begin, min(end, inner.x), opticalDepth, mistDepth, bend);
-    } else {
-        integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
-    }
+    // 穿过内球时仅缩短正面采样区间，两种视线共用同一段八步积分。
+    if (inner.y > inner.x) end = min(end, inner.x);
+    if (end <= begin) discard;
+    integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
     if (opticalDepth <= 0.00001) discard;
 
     // 由真实波面与视线的夹角决定通透程度，偏离屏幕中心的爆炸也能正确显示。
