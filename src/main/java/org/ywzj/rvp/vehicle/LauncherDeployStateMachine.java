@@ -1,6 +1,7 @@
 package org.ywzj.rvp.vehicle;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.ywzj.rvp.config.LauncherDeployLocalState;
@@ -77,14 +78,19 @@ public final class LauncherDeployStateMachine {
         for (RVP_LauncherDeployConfig config : configs) {
             LauncherDeployLocalState state = localStates.computeIfAbsent(
                     config.id(),
-                    ignored -> new LauncherDeployLocalState(LauncherDeployRuntimeManager.State.CLOSED, 0)
+                    ignored -> initialState(vehicle, config, clientSide)
             );
 
             advanceState(config, state, speedKph, hasPlayer);
             syncSwitchable(vehicle, config, state.state);
 
             float currentPitch = resolveCurrentPitch(config, state);
-            driveLauncherPitch(vehicle, config, currentPitch);
+            if (config.freeAimYawPartUnitId().isEmpty()) {
+                driveLauncherPitch(vehicle, config, currentPitch);
+            } else {
+                // 自由瞄准车的快照必须记录实际俯仰，供远端显示和回放使用。
+                currentPitch = driveFreeAim(vehicle, config, state, currentPitch);
+            }
 
             // 节流日志：每 100 tick 记录一次状态/俯仰，便于确认部署是否推进
             long gameTime = vehicle.level().getGameTime();
@@ -143,6 +149,81 @@ public final class LauncherDeployStateMachine {
                 }
             }
         });
+    }
+
+    /** 首次进入本体追踪范围时，开关进度和两轴角度已经随实体到达，不能重播整段收放。 */
+    private static LauncherDeployLocalState initialState(AbstractVehicle vehicle, RVP_LauncherDeployConfig config,
+                                                         boolean clientSide) {
+        var state = new LauncherDeployLocalState(LauncherDeployRuntimeManager.State.CLOSED, 0);
+        if (!clientSide || config.freeAimYawPartUnitId().isEmpty()
+                || org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager.INSTANCE.visualParts(vehicle.getVehicleId()) == null
+                || !(vehicle.getPartUnit(config.partUnitId()).orElse(null) instanceof SwitchableUnit<?> unit)
+                || !(vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null) instanceof WeaponUnit rack)
+                || !(vehicle.getPartUnit(config.freeAimYawPartUnitId()).orElse(null) instanceof WeaponUnit turn)) {
+            return state;
+        }
+        float progress = unit.getSwitchProgress(1.0F);
+        if (progress <= 0) return state;
+        if (unit.isOn()) {
+            state.state = unit.isFullyOn() ? LauncherDeployRuntimeManager.State.OPEN
+                    : LauncherDeployRuntimeManager.State.DEPLOYING;
+            state.progressTick = Math.round(progress * config.deployTimeTick());
+        } else {
+            state.state = LauncherDeployRuntimeManager.State.RETRACTING;
+            state.progressTick = Math.round((1.0F - progress) * config.retractTimeTick());
+        }
+        // 收放中途接管时从当前姿态反推曲线起点，避免回到预设的展开角。
+        float pitch = resolveCurrentPitch(config, state);
+        float fraction = poseFraction(config, pitch);
+        if (fraction > 0.001F) {
+            state.openPitchOffset = (rack.getXRot() - pitch) / fraction;
+            state.openYaw = turn.getYRot() / fraction;
+        }
+        return state;
+    }
+
+    private static float poseFraction(RVP_LauncherDeployConfig config, float pitch) {
+        float span = config.deployedPitch() - config.stowedPitch();
+        return span == 0 ? 0 : Mth.clamp((pitch - config.stowedPitch()) / span, 0, 1);
+    }
+
+    /** 到位后让本体视线或炮兵地图控制转台和发射站，保留 JSON 中各轴的限位、速度和供电条件。 */
+    private static float driveFreeAim(AbstractVehicle vehicle, RVP_LauncherDeployConfig config,
+                                      LauncherDeployLocalState state, float curvePitch) {
+        var yawPart = vehicle.getPartUnit(config.freeAimYawPartUnitId()).orElse(null);
+        var pitchPart = vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null);
+        if (!(yawPart instanceof WeaponUnit turn) || !(pitchPart instanceof WeaponUnit rack)
+                || turn.getStructureGroup() == null || rack.getStructureGroup() == null
+                || rack.getStructureGroup().parent != turn.getStructureGroup()) {
+            // 无法绑定独立转台时保留原有部署动作。
+            driveLauncherPitch(vehicle, config, curvePitch);
+            return curvePitch;
+        }
+        boolean open = state.state == LauncherDeployRuntimeManager.State.OPEN;
+        turn.rotByAim = open;
+        rack.rotByAim = open;
+        if (open) {
+            state.openPitchOffset = rack.getXRot() - config.deployedPitch();
+            state.openYaw = turn.getYRot();
+            return rack.getXRot();
+        }
+        if (state.state == LauncherDeployRuntimeManager.State.CLOSED) {
+            state.openPitchOffset = 0;
+            state.openYaw = 0;
+        }
+        // 沿原收放曲线从实际角度回收，反向切换时不跳回预设展开角。
+        float fraction = poseFraction(config, curvePitch);
+        float pitch = curvePitch + fraction * state.openPitchOffset;
+        float yaw = fraction * state.openYaw;
+        boolean yawChanged = turn.getYRot() != yaw;
+        boolean pitchChanged = rack.getXRot() != pitch;
+        turn.setYAimRot(yaw);
+        turn.setYRot(yaw);
+        rack.setXAimRot(pitch);
+        rack.setXRot(pitch);
+        // 本体已经完成了本刻碰撞更新，收放阶段同步修正本车上装盒。
+        LauncherDeployPoseHelper.syncFreeAimPose(turn, rack, yawChanged, pitchChanged);
+        return pitch;
     }
 
     private static void driveRotatable(RotatableUnit<?> rotatable, RVP_LauncherDeployConfig config, float pitch) {

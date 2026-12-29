@@ -36,6 +36,34 @@ class S2CRemoteVehicleVisualSnapshotTest {
             new ResourceLocation("rvp", "test_aircraft_display");
 
     @Test
+    void optionalVisualsPreserveLightsAndAmmo() {
+        var entries = List.of(entry(41), entry(42));
+        var msg = new S2CRemoteVehicleVisualSnapshot(DIMENSION, 20, 3, true, false,
+                RemoteVehicleBillboardSource.SLOT_TEXTURE, RemoteVehicleSnapshotWarmupMode.MODEL,
+                25, new RVP_RemoteVehicleViewPolicy(true, 16), entries, List.of(
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, 0, 0),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 0, 1, 12),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 2, -1, 1)));
+        assertEquals(msg, roundTrip(msg));
+        assertEquals(List.of(), roundTrip(snapshot(20, 3, entries)).visualParts());
+    }
+
+    @Test
+    void visualPartsRejectInvalidVehicleAndLight() {
+        for (var ammo : List.of(new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 0, 0, 3),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 4096, 0, 3))) {
+            assertThrows(IllegalArgumentException.class, () -> new S2CRemoteVehicleVisualSnapshot(
+                    DIMENSION, 20, 3, true, false, RemoteVehicleBillboardSource.SLOT_TEXTURE,
+                    RemoteVehicleSnapshotWarmupMode.MODEL, 25, new RVP_RemoteVehicleViewPolicy(true, 16),
+                    List.of(entry(42)), List.of(ammo)));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, 0, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, -1, 2));
+    }
+
+    @Test
     void codecRoundTripPreservesEveryField() {
         S2CRemoteVehicleVisualSnapshot message = new S2CRemoteVehicleVisualSnapshot(
                 DIMENSION,

@@ -8,6 +8,8 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.ywzj.rvp.config.LauncherDeployRuntimeManager;
+import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
 import org.ywzj.rvp.util.RVP_CcipUtil;
 import org.ywzj.rvp.weapon.RVP_RocketBallistics;
 import org.ywzj.rvp.weapon.core.RVP_AimContexts;
@@ -68,8 +70,8 @@ public final class RVP_ArtillerySolver {
     /** 高低弹道分界仰角，单位度。 */
     private static final double HIGH_ANGLE_THRESHOLD_DEG = 45.0D;
 
-    /** 母车或本地载具、原座位操作站、实际发射站、叶子武器及其数据、类型、标识与可选缓存地形。 */
-    public record Context(AbstractVehicle vehicle, WeaponUnit operatorUnit, WeaponUnit launchUnit,
+    /** 母车或本地载具、原座位操作站、实际偏航站与发射站、叶子武器及其数据、类型、标识与可选缓存地形。 */
+    public record Context(AbstractVehicle vehicle, WeaponUnit operatorUnit, WeaponUnit yawUnit, WeaponUnit launchUnit,
                            RVP_WeaponBase weapon, RVP_WeaponData data, RVP_EnumWeaponKind kind,
                            ResourceLocation weaponId, @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain) {}
 
@@ -123,7 +125,21 @@ public final class RVP_ArtillerySolver {
         if (launchUnit == null || launchUnit.getBolts().isEmpty() || weaponId == null) {
             return null;
         }
-        return new Context(vehicle, operatorUnit, launchUnit, weapon, data, kind, weaponId, terrain);
+        // 普通炮车仍由操作站控制水平角。固定座位带独立转台时，解算和实际瞄准共用转台的轴心和射界。
+        WeaponUnit yawUnit = operatorUnit;
+        for (var rule : RVP_LauncherDeployConfigCache.get(vehicle.getVehicleId())) {
+            if (rule.freeAimYawPartUnitId().isEmpty() || !rule.pitchPartUnitId().equals(launchUnit.getId())) continue;
+            // 收放中不接受地图目标角或待发请求，防止下一刻覆盖收放姿态。
+            var pose = LauncherDeployRuntimeManager.get(vehicle.getId(), rule.id(), vehicle.level().isClientSide());
+            if (pose == null || pose.state() != LauncherDeployRuntimeManager.State.OPEN) return null;
+            var part = vehicle.getPartUnit(rule.freeAimYawPartUnitId()).orElse(null);
+            if (!(part instanceof WeaponUnit turn) || turn.getStructureGroup() == null
+                    || launchUnit.getStructureGroup() == null
+                    || launchUnit.getStructureGroup().parent != turn.getStructureGroup()) return null;
+            yawUnit = turn;
+            break;
+        }
+        return new Context(vehicle, operatorUnit, yawUnit, launchUnit, weapon, data, kind, weaponId, terrain);
     }
 
     /** 两端都按实际炮口正推落点检查水平误差，调用方负责校验目标版本。 */
@@ -133,17 +149,17 @@ public final class RVP_ArtillerySolver {
                 <= solutionTolerance(target.distanceTo(context.vehicle().position()));
     }
 
-    /** 用同一个解驱动母车根站偏航与实际发射站俯仰。 */
+    /** 用同一个解驱动实际转台偏航与发射站俯仰。 */
     public static void applySolvedAim(Context context, Solution current) {
-        WeaponUnit operator = context.operatorUnit();
+        WeaponUnit turn = context.yawUnit();
         WeaponUnit launcher = context.launchUnit();
         float pitch = (float) -current.elevationDeg();
-        if (operator == launcher) {
+        if (turn == launcher) {
             applyUnitAim(launcher, pitch, current.localYaw());
         } else {
             // 调用本体递归瞄准，保留子站自身的局部偏航。
-            operator.aim(current.aimPoint());
-            applyUnitAim(operator, operator.getXAimRot(), current.localYaw());
+            context.operatorUnit().aim(current.aimPoint());
+            applyUnitAim(turn, turn.getXAimRot(), current.localYaw());
             applyUnitAim(launcher, pitch, launcher.getYAimRot());
         }
     }
@@ -178,15 +194,15 @@ public final class RVP_ArtillerySolver {
         if (targetDistance <= 1.0E-6D) {
             Vec3 aimPoint = muzzle.add(0.0D, 2048.0D, 0.0D);
             return new Solution(aimPoint, null, 90.0D, targetDistance, false,
-                    context.operatorUnit().getYRot(), context.vehicle().getId(), context.weaponId(), revision);
+                    context.yawUnit().getYRot(), context.vehicle().getId(), context.weaponId(), revision);
         }
 
         Vec3 targetDirection = horizontalTarget.scale(1.0D / targetDistance);
         // 调用本体世界坐标转局部角度，并按武器站射界判定偏航可达性。
-        Vec2 rootAimRot = context.operatorUnit().aimRot(target);
-        float yawMin = context.operatorUnit().getYRotMin() - context.operatorUnit().ySelfRot;
-        float yawMax = context.operatorUnit().getYRotMax() - context.operatorUnit().ySelfRot;
-        float desiredLocalYaw = Mth.wrapDegrees(rootAimRot.y - context.operatorUnit().yBarrelSelfRot);
+        Vec2 rootAimRot = context.yawUnit().aimRot(target);
+        float yawMin = context.yawUnit().getYRotMin() - context.yawUnit().ySelfRot;
+        float yawMax = context.yawUnit().getYRotMax() - context.yawUnit().ySelfRot;
+        float desiredLocalYaw = Mth.wrapDegrees(rootAimRot.y - context.yawUnit().yBarrelSelfRot);
         float reachableLocalYaw = Mth.clamp(desiredLocalYaw, yawMin, yawMax);
         boolean yawReachable = Math.abs(Mth.wrapDegrees(desiredLocalYaw - reachableLocalYaw)) <= 0.5F;
 
@@ -275,16 +291,16 @@ public final class RVP_ArtillerySolver {
 
     /** 调用本体骨骼变换及当前炮管偏移，在候选角度下预演发射姿态。 */
     private static AimContext launchPose(Context context, double elevation, float localYaw) {
-        WeaponUnit operator = context.operatorUnit();
+        WeaponUnit turn = context.yawUnit();
         WeaponUnit launcher = context.launchUnit();
         if (launcher.xTurnGroup == null) return launcher.aimContext();
-        var operatorGroup = operator.getStructureGroup();
+        var yawGroup = turn.getStructureGroup();
         var launcherGroup = launcher.getStructureGroup();
         var barrel = launcher.xTurnGroup;
         var transform = barrel.globalTransform(Vec3.ZERO, false, group -> {
-            if (group != operatorGroup && group != launcherGroup && group != barrel) return group.rotation;
+            if (group != yawGroup && group != launcherGroup && group != barrel) return group.rotation;
             Quaternionf rotation = new Quaternionf(group.baseRotation);
-            if (group == operatorGroup) {
+            if (group == yawGroup) {
                 rotation.mul(Axis.YN.rotationDegrees(localYaw));
             } else if (group == launcherGroup) {
                 rotation.mul(Axis.YN.rotationDegrees(launcher.getYRot()));

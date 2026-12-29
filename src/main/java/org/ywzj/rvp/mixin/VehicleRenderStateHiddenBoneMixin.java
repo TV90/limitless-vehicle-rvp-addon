@@ -54,7 +54,7 @@ public abstract class VehicleRenderStateHiddenBoneMixin {
         if (dbg) {
             lastDebugTick = tick;
         }
-        BakedModelInstance instance = vehicle.getVehicleModelInstance();
+        BakedModelInstance instance = org.ywzj.rvp.client.render.RVP_LodModelManager.visibilityInstance(vehicle);
         if (instance == null) {
             // 与 VehicleRender.render 相同的兜底：未绑定实例时使用模型默认实例渲染。
             // 必须与渲染用的实例一致，否则骨骼可见性设置在另一个实例上不生效。

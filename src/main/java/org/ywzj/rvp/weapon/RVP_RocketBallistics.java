@@ -274,6 +274,7 @@ public final class RVP_RocketBallistics {
         // 服务端炮兵预测复用只读地形视图，射线和相邻方块形状查询都不触发同步加载。
         BlockGetter terrain = level instanceof ServerLevel server && fallbackGroundY != null
                 ? RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
+        int minBuildHeight = level.getMinBuildHeight();
         for (int tick = 0; tick < Math.max(maxTicks, 1); tick++) {
             // RVP_BaseBullet performs tickHit() before tickMotion(); collision must use the
             // current velocity, then physics advances the projectile for the next tick.
@@ -286,10 +287,11 @@ public final class RVP_RocketBallistics {
             if (cachedTerrainImpact != null) {
                 return cachedTerrainImpact;
             }
-            Vec3 fallbackImpact = intersectDescendingGroundPlane(pos, segmentEnd, fallbackGroundY);
+            Vec3 fallbackImpact = intersectDescendingGroundPlane(pos, segmentEnd, fallbackGroundY, minBuildHeight);
             if (fallbackImpact != null) {
                 int x = Mth.floor(fallbackImpact.x), z = Mth.floor(fallbackImpact.z);
-                if (!level.hasChunk(x >> 4, z >> 4)
+                // 客户端须查询区块源。缺少已加载地形和地图高度时才按目标平面回退。
+                if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)
                         && (terrainHeightResolver == null || terrainHeightResolver.resolve(x, z) == null)) {
                     return fallbackImpact;
                 }
@@ -312,7 +314,7 @@ public final class RVP_RocketBallistics {
                 state = stepVelocity(state, data, tick + 1.0D, 1.0D, pos.y);
                 pos = pos.add(state.velocity());
             }
-            if (pos.y < level.getMinBuildHeight() - 16) {
+            if (pos.y < minBuildHeight - 16) {
                 return null;
             }
         }
@@ -353,8 +355,9 @@ public final class RVP_RocketBallistics {
     }
 
     @Nullable
-    static Vec3 intersectDescendingGroundPlane(Vec3 from, Vec3 to, @Nullable Double groundY) {
-        if (groundY == null || from == null || to == null || to.y >= from.y
+    static Vec3 intersectDescendingGroundPlane(Vec3 from, Vec3 to, @Nullable Double groundY, int minBuildHeight) {
+        // 战术地图缺少区块和高度缓存时返回维度下界。该占位值不能作为地表参与落点解算。
+        if (groundY == null || groundY <= minBuildHeight || from == null || to == null || to.y >= from.y
                 || from.y < groundY || to.y > groundY) {
             return null;
         }

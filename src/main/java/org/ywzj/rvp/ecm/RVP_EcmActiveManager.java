@@ -295,10 +295,9 @@ public final class RVP_EcmActiveManager {
                             + " noActiveEcm but equippedVehicles=" + equipped + "/" + total);
                 }
             }
-            // P5 的 ARM 优先级将在后续里程碑实现，此处先占位
-            // 分 tick 生成假目标（跨 tick 摊开实体生成开销，避免释放瞬间掉帧）
-            tickPendingDecoys(level);
         }
+        // 待生成队列跨维度共享，每轮仅推进一次。其他维度查不到车并不意味着它已离开世界。
+        tickPendingDecoys(server);
         tickStates(server);
     }
 
@@ -332,21 +331,12 @@ public final class RVP_EcmActiveManager {
                 }
             }
         }
-        // 顺带清理已失效/超时的主动假目标登记（避免幽灵 id 累积）
-        for (ServerLevel level : server.getAllLevels()) {
-            Iterator<Map.Entry<Integer, List<Integer>>> dit = ACTIVE_DECOY_IDS.entrySet().iterator();
-            while (dit.hasNext()) {
-                Map.Entry<Integer, List<Integer>> e = dit.next();
-                // 触发 pruning：collect 会剔除已死亡/卸载的 id
-                collectActiveDecoys(level, e.getKey());
-                if (e.getValue().isEmpty()) {
-                    // 若归属载具已不在 STATES 且假目标已空，则移除空列表
-                    if (!STATES.containsKey(e.getKey())) {
-                        dit.remove();
-                    }
-                }
-            }
-        }
+        // 只在归属车所在维度核对实体，避免另一维度把仍存活的假目标当作失效 ID。
+        ACTIVE_DECOY_IDS.keySet().removeIf(ownerId -> {
+            AbstractVehicle owner = findVehicleAcrossLevels(server, ownerId);
+            return owner == null || !(owner.level() instanceof ServerLevel level)
+                    || collectActiveDecoys(level, ownerId).isEmpty();
+        });
     }
 
     /**
@@ -664,10 +654,8 @@ public final class RVP_EcmActiveManager {
         PENDING_DECOYS.put(owner.getId(), Math.max(1, config.decoyCount()));
     }
 
-    /**
-     * 每主循环 tick 处理待生成队列：每 tick 至多生成一只假目标（跨 tick 摊开实体生成开销）。
-     */
-    private static void tickPendingDecoys(ServerLevel level) {
+    /** 每次干扰状态更新为每辆车至多生成一个假目标。 */
+    private static void tickPendingDecoys(MinecraftServer server) {
         if (PENDING_DECOYS.isEmpty()) {
             return;
         }
@@ -675,8 +663,8 @@ public final class RVP_EcmActiveManager {
         while (it.hasNext()) {
             Map.Entry<Integer, Integer> entry = it.next();
             int ownerId = entry.getKey();
-            AbstractVehicle owner = findVehicleById(level, ownerId);
-            if (owner == null || !owner.isAlive()) {
+            AbstractVehicle owner = findVehicleAcrossLevels(server, ownerId);
+            if (owner == null || !owner.isAlive() || !(owner.level() instanceof ServerLevel level)) {
                 it.remove();
                 continue;
             }
@@ -694,12 +682,6 @@ public final class RVP_EcmActiveManager {
                 entry.setValue(left);
             }
         }
-    }
-
-    /** 按实体 id 在本维度查找载具（主动ECM 假目标仅在释放者所在维度生成）。 */
-    private static AbstractVehicle findVehicleById(ServerLevel level, int entityId) {
-        Entity e = level.getEntity(entityId);
-        return e instanceof AbstractVehicle v ? v : null;
     }
 
     /**
@@ -750,6 +732,7 @@ public final class RVP_EcmActiveManager {
     }
 
     private static void clearActiveDecoys(ServerLevel level, int ownerVehicleId) {
+        PENDING_DECOYS.remove(ownerVehicleId);
         List<Integer> ids = ACTIVE_DECOY_IDS.remove(ownerVehicleId);
         if (ids == null) {
             return;
@@ -767,6 +750,10 @@ public final class RVP_EcmActiveManager {
      */
     public static List<RVP_EcmDecoyEntity> collectActiveDecoys(ServerLevel level, int ownerVehicleId) {
         List<RVP_EcmDecoyEntity> out = new ArrayList<>();
+        // 其他维度的查询没有本车的实体视图，不应删改它的登记表。
+        if (!(level.getEntity(ownerVehicleId) instanceof AbstractVehicle)) {
+            return out;
+        }
         List<Integer> ids = ACTIVE_DECOY_IDS.get(ownerVehicleId);
         if (ids == null) {
             return out;

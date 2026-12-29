@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class RVP_RocketBallisticsTest {
 
@@ -28,7 +29,7 @@ class RVP_RocketBallisticsTest {
         Vec3 impact = RVP_RocketBallistics.intersectDescendingGroundPlane(
                 new Vec3(1000, 70, 0),
                 new Vec3(1006, 58, 0),
-                64.0D);
+                64.0D, -64);
 
         assertNotNull(impact);
         assertEquals(64.0D, impact.y, 1.0E-6D);
@@ -45,6 +46,24 @@ class RVP_RocketBallisticsTest {
         assertEquals(10.0D, average.from.y, 1.0E-9D);
         assertEquals(1.0D, average.from.z, 1.0E-9D);
         assertEquals(1.0f, average.direction.x, 1.0E-6f);
+    }
+
+    @Test
+    void unknownMapHeightDoesNotProduceAWorldFloorImpact() {
+        // 未勘查地块的高度占位值取决于维度，不能写死为主世界的 -64。
+        for (int bottom : new int[]{-64, 0}) {
+            assertNull(RVP_RocketBallistics.intersectDescendingGroundPlane(
+                    new Vec3(5, bottom + 2, 0), new Vec3(6, bottom - 1, 0), (double) bottom, bottom));
+        }
+    }
+
+    @Test
+    void validNegativeSurfaceStillProvidesFallback() {
+        // 下界之上的第一个方块顶面仍是有效目标。
+        Vec3 hit = RVP_RocketBallistics.intersectDescendingGroundPlane(
+                new Vec3(5, -62, 0), new Vec3(6, -65, 0), -63.0D, -64);
+        assertNotNull(hit);
+        assertEquals(-63.0D, hit.y, 1.0E-6D);
     }
 
     @Test

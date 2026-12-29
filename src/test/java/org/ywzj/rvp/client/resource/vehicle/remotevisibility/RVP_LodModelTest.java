@@ -10,6 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class RVP_LodModelTest {
     @Test
+    void dynamicPoseIsAnExplicitPerRuleChoice() {
+        RVP_LodModel.Pojo item = new RVP_LodModel.Pojo();
+        item.model = "rvp:entity/lod/sample";
+        assertEquals(false, item.toRule().dynamic);
+        item.dynamic = true;
+        assertEquals(true, item.toRule().dynamic);
+    }
+
+    @Test
     void parseFiltersMissingAndInvalidModelIds() {
         RVP_LodModel.Pojo missing = new RVP_LodModel.Pojo();
         RVP_LodModel.Pojo invalid = new RVP_LodModel.Pojo();

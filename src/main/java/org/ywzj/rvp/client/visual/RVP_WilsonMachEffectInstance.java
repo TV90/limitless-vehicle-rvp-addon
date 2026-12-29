@@ -59,8 +59,7 @@ public final class RVP_WilsonMachEffectInstance implements RVP_ClientVisualEffec
         this.duration = duration;
         this.tuning = tuning;
         // 调用寿命换算，调慢前沿时不会被原云团寿命提前清理。
-        totalDuration = event.density() > 0 || event.flash() || event.shake()
-                ? tuning.totalDuration(duration) : tuning.frontDuration(duration);
+        totalDuration = isShockwaveFront() ? tuning.frontDuration(duration) : tuning.totalDuration(duration);
         age = initialAge;
         // 调用共享尺寸函数与服务端保持一致。
         radius = RVP_ShockwaveProfile.visualRadius(event.baseExplosionRadius(), event.scale());
@@ -75,6 +74,12 @@ public final class RVP_WilsonMachEffectInstance implements RVP_ClientVisualEffec
         // 调用球面亮带服务，保留真实爆心；球面由地形深度遮挡，不再按八方向压扁形状。
         wave = RVP_ShockwaveRenderer.spawn(event.position().x, event.position().y, event.position().z,
                 initialAge, duration, radius, tuning, event.seed());
+    }
+
+    @Override
+    public boolean isShockwaveFront() {
+        // 与前沿寿命判定一致，载具爆炸的延迟声音不改变波面分类。
+        return event.density() <= 0 && !event.flash() && !event.shake();
     }
 
     private void createClouds() {

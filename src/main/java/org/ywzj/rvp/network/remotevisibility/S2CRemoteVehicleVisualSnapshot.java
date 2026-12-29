@@ -26,6 +26,7 @@ import java.util.function.Supplier;
  * @param minHeightAboveGroundWithoutDH 未开启 DH 时的最低离地高度，单位米（格）；默认 25，-1 禁用限制
  * @param viewPolicy 本连接的服务端权威视距和超视距显示许可
  * @param entries 当前服务端授权的完整载具视觉条目集合
+ * @param visualParts 按本快照车辆和部件序号传递的灯具及弹量状态
  */
 public record S2CRemoteVehicleVisualSnapshot(
         ResourceLocation dimension,
@@ -37,13 +38,43 @@ public record S2CRemoteVehicleVisualSnapshot(
         RemoteVehicleSnapshotWarmupMode dynamicSnapshotWarmupMode,
         int minHeightAboveGroundWithoutDH,
         RVP_RemoteVehicleViewPolicy viewPolicy,
-        List<Entry> entries) {
+        List<Entry> entries,
+        List<PartVisual> visualParts) {
+
+    /** 旧快照没有附加部件状态，原有字段和条目编码保持不变。 */
+    public S2CRemoteVehicleVisualSnapshot(
+            ResourceLocation dimension,
+            long serverGameTime,
+            long sequence,
+            boolean aggressiveLodBillboard,
+            boolean forceAllVehicleBillboard,
+            RemoteVehicleBillboardSource billboardSource,
+            RemoteVehicleSnapshotWarmupMode dynamicSnapshotWarmupMode,
+            int minHeightAboveGroundWithoutDH,
+            RVP_RemoteVehicleViewPolicy viewPolicy,
+            List<Entry> entries) {
+        this(dimension, serverGameTime, sequence, aggressiveLodBillboard, forceAllVehicleBillboard,
+                billboardSource, dynamicSnapshotWarmupMode, minHeightAboveGroundWithoutDH,
+                viewPolicy, entries, List.of());
+    }
+
+    /** 车辆序号、部件序号、武器槽序号和余量。槽序号 -1 表示灯具，值为 0 或 1。 */
+    public record PartVisual(int entryIndex, int partIndex, int weaponIndex, int value) {
+        public PartVisual {
+            if (entryIndex < 0 || partIndex < 0 || weaponIndex < -1 || value < 0 || (weaponIndex == -1 && value > 1)) {
+                throw new IllegalArgumentException("Invalid remote visual parts");
+            }
+        }
+    }
+
     /** 单份载具视觉快照允许的最大条目数。 */
     public static final int MAX_ENTRIES = 1024;
     /** 单辆载具允许同步的最大旋转部件数。 */
     public static final int MAX_ROTATABLE_PARTS = 128;
     /** 单辆载具允许同步的最大开关部件数。 */
     public static final int MAX_SWITCHABLE_PARTS = 128;
+    /** 附加视觉条目按单车 128 条封顶；部件编号独立于条目数量。 */
+    public static final int MAX_VISUAL_PARTS = 128;
     /** 单辆载具允许同步的最大发射架规则数。 */
     public static final int MAX_LAUNCHER_STATES = 16;
     /** 条目损毁状态位。 */
@@ -67,6 +98,16 @@ public record S2CRemoteVehicleVisualSnapshot(
             throw new IllegalArgumentException("RVP remote vehicle entry count exceeds 1024");
         }
         entries = List.copyOf(entries);
+        visualParts = List.copyOf(visualParts);
+        if (visualParts.size() > entries.size() * MAX_VISUAL_PARTS) {
+            throw new IllegalArgumentException("Too many remote visual parts values");
+        }
+        for (var part : visualParts) {
+            if (part.entryIndex >= entries.size()
+                    || part.partIndex > 4095 || part.weaponIndex > 4095) {
+                throw new IllegalArgumentException("Missing remote vehicle or invalid part index");
+            }
+        }
     }
 
     /** 将远距载具视觉完整集合写入网络缓冲区。 */
@@ -87,6 +128,16 @@ public record S2CRemoteVehicleVisualSnapshot(
         buffer.writeVarInt(message.entries.size());
         for (Entry entry : message.entries) {
             writeEntry(buffer, entry);
+        }
+        // 可选尾段。没有请求附加状态的车型时，连计数字节也不添加。
+        if (!message.visualParts.isEmpty()) {
+            buffer.writeVarInt(message.visualParts.size());
+            for (var part : message.visualParts) {
+                buffer.writeVarInt(part.entryIndex);
+                buffer.writeVarInt(part.partIndex);
+                buffer.writeVarInt(part.weaponIndex + 1);
+                buffer.writeVarInt(part.value);
+            }
         }
     }
 
@@ -115,10 +166,19 @@ public record S2CRemoteVehicleVisualSnapshot(
             for (int index = 0; index < entryCount; index++) {
                 entries.add(readEntry(buffer));
             }
+            List<PartVisual> parts = List.of();
+            if (buffer.isReadable()) {
+                int count = readBoundedCount(buffer, entryCount * MAX_VISUAL_PARTS, "visual parts");
+                parts = new java.util.ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    parts.add(new PartVisual(buffer.readVarInt(), buffer.readVarInt(),
+                            buffer.readVarInt() - 1, buffer.readVarInt()));
+                }
+            }
             return new S2CRemoteVehicleVisualSnapshot(
                     dimension, serverGameTime, sequence,
                     aggressiveLodBillboard, forceAllVehicleBillboard,
-                    billboardSource, dynamicSnapshotWarmupMode, minHeightAboveGroundWithoutDH, viewPolicy, entries);
+                    billboardSource, dynamicSnapshotWarmupMode, minHeightAboveGroundWithoutDH, viewPolicy, entries, parts);
         } catch (DecoderException exception) {
             throw exception;
         } catch (RuntimeException exception) {

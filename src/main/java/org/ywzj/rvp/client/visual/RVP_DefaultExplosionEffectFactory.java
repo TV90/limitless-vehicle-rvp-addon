@@ -186,13 +186,17 @@ public final class RVP_DefaultExplosionEffectFactory implements RVP_ClientVisual
 
     @Override
     public Optional<RVP_ClientVisualEffect> create(ClientLevel level, RVP_VisualEffectEvent event) {
-        // 临时开关：RVP 武器默认爆炸事件改走本体普通爆炸特效（>32 不转核爆），保留 MCHR 工厂供 ERA/炮管等复用。
-        if (RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(event.canonicalPresetDataJson())) {
-            RVP_BaseExplosionEffect.play(level, event.position(),
-                    Math.max(0.5f, event.baseExplosionRadius()));
-            return Optional.empty();
-        }
+        // 调用 RVP 默认爆炸事件解码器，从公共事件载荷恢复服务端确定的类型化武器分类。
+        RVP_EnumWeaponKind weaponKind = RVP_DefaultExplosionEventData.decodeWeaponKind(
+                event.canonicalPresetDataJson());
+        long elapsed = Math.max(0L, level.getGameTime() - event.startGameTime());
+        int initialAge = elapsed >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) elapsed;
         float radius = Math.max(0.5f, event.baseExplosionRadius());
+        // 新视觉自带闪光，只保留原有声音生命周期，按事件年龄补偿传播延迟。
+        if (RVP_DefaultExplosionEventData.decodeBaseExplosionVisual(event.canonicalPresetDataJson())) {
+            RVP_BaseExplosionEffect.play(level, event.position(), radius);
+            return Optional.of(new RVP_DefaultExplosionEffectInstance(level, event, weaponKind, initialAge, false));
+        }
         float density = Math.max(0.25f, event.density());
         RandomSource random = RandomSource.create(event.seed());
         ParticleEngine engine = Minecraft.getInstance().particleEngine;
@@ -204,11 +208,7 @@ public final class RVP_DefaultExplosionEffectFactory implements RVP_ClientVisual
         if (level.getFluidState(BlockPos.containing(center.x, center.y, center.z))
                 .is(net.minecraft.tags.FluidTags.WATER)) {
             spawnUnderwaterExplosionEffect(level, random, center, radius, density);
-            RVP_EnumWeaponKind underwaterWeaponKind = RVP_DefaultExplosionEventData.decodeWeaponKind(
-                    event.canonicalPresetDataJson());
-            long underwaterElapsed = Math.max(0L, level.getGameTime() - event.startGameTime());
-            return Optional.of(new RVP_DefaultExplosionEffectInstance(level, event, underwaterWeaponKind,
-                    underwaterElapsed >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) underwaterElapsed));
+            return Optional.of(new RVP_DefaultExplosionEffectInstance(level, event, weaponKind, initialAge, true));
         }
 
         // ── 1) 起爆闪光：flare.png 大光斑快速放大淡出（替代 vanilla EXPLOSION_EMITTER）──
@@ -343,11 +343,6 @@ public final class RVP_DefaultExplosionEffectFactory implements RVP_ClientVisual
             }
         }
 
-        // 调用 RVP 默认爆炸事件解码器，从公共事件载荷恢复服务端确定的类型化武器分类。
-        RVP_EnumWeaponKind weaponKind = RVP_DefaultExplosionEventData.decodeWeaponKind(
-                event.canonicalPresetDataJson());
-        long elapsed = Math.max(0L, level.getGameTime() - event.startGameTime());
-        int initialAge = elapsed >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) elapsed;
-        return Optional.of(new RVP_DefaultExplosionEffectInstance(level, event, weaponKind, initialAge));
+        return Optional.of(new RVP_DefaultExplosionEffectInstance(level, event, weaponKind, initialAge, true));
     }
 }

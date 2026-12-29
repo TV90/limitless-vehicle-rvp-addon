@@ -2,8 +2,18 @@
 
 // 当前画面的只读颜色副本，用于空气折射，避免边读边写同一张纹理。
 uniform sampler2D SceneColor;
+// 非零视口原点下的原始插值坐标。
+uniform sampler2D RasterUV;
+// 插值表内的视口左下角，单位像素。
+uniform vec2 RasterOrigin;
+// -3 独立波面实例，-2 检查量化，-1 记录插值，0 局部绘制，1/2 半精度原点/偏移，3/4 八位原点/偏移。
+uniform int CompositeMode;
 // 当前画面的只读深度副本，用于裁掉被前景挡住的波面。
 uniform sampler2D SceneDepth;
+// 自适应积分场，xy 为原屏像素偏移，z 为雾量，w 为插值有效标记。
+uniform sampler2D OpticalField;
+// 0 原始绘制，1 生成积分场，2 全分辨率合成。
+uniform int FieldMode;
 // 当前世界投影的逆矩阵，把像素和深度还原成真实观察空间坐标。
 uniform mat4 InverseProjection;
 // 观察空间方向转回世界方向，使空气纹理固定在爆心，不随相机转动。
@@ -13,21 +23,21 @@ uniform vec2 ProjectionScale;
 // 复制视口的实际像素尺寸。
 uniform vec2 ScreenSize;
 // 爆心的观察空间坐标，摄像机位于原点。
-uniform vec3 CenterView;
+flat in vec3 CenterView;
 // 空气层的内、外半径，单位格。
-uniform vec2 Radii;
+flat in vec2 Radii;
 // 凝结雾亮度；透明压力层传入 0，只扭曲背景。
-uniform float Brightness;
+flat in float Brightness;
 // 同时作用于凝结雾和折射的生命周期淡出。
-uniform float LifeFade;
+flat in float LifeFade;
 // 背景推挤与回弹的强度。
-uniform float Refraction;
+flat in float Refraction;
 // 折射边缘的轻微颜色分离强度。
-uniform float Dispersion;
+flat in float Dispersion;
 // 按统一时钟换算的动画年龄，用于缓慢改变空气纹理。
-uniform float Age;
+flat in float Age;
 // 按爆心区分的纹理偏移，避免不同爆炸使用完全相同的雾形。
-uniform vec3 NoiseOrigin;
+flat in vec3 NoiseOrigin;
 
 // 顶点程序提供的屏幕采样坐标。
 in vec2 screenUV;
@@ -46,22 +56,15 @@ void viewRay(vec2 uv, out vec3 rayOrigin, out vec3 rayDirection) {
 }
 
 // 返回视线进入、离开球体的距离；负判别量表示没有相交。
-vec2 sphereInterval(vec3 rayOrigin, vec3 ray, float radius) {
-    vec3 center = CenterView - rayOrigin;
-    float along = dot(ray, center);
-    float discriminant = along * along - dot(center, center) + radius * radius;
+vec2 sphereInterval(float along, float chordBase, float radius) {
+    float discriminant = chordBase + radius * radius;
     if (discriminant <= 0.0) return vec2(1.0, -1.0);
     float halfChord = sqrt(discriminant);
     return vec2(along - halfChord, along + halfChord);
 }
 
-// 用实际投影还原场景距离；天空视作无限远，不猜测近、远裁剪面。
-float sceneDistance(vec2 uv) {
-    float depth = texture(SceneDepth, uv).r;
-    if (depth >= 0.999999) return 1.0e20;
-    vec3 rayOrigin;
-    vec3 ray;
-    viewRay(uv, rayOrigin, ray);
+// 用采样点自身的视线还原场景距离，调用方跳过天空深度。
+float sceneDistance(vec2 uv, vec3 rayOrigin, vec3 ray, float depth) {
     return max(0.0, dot(viewPosition(uv, depth) - rayOrigin, ray));
 }
 
@@ -76,7 +79,6 @@ float billow(vec3 point) {
 
 // 只沿朝向玩家的空气层采样八次，分别累计空气和白雾厚度，以及外推和反向恢复。
 void integrate(vec3 rayOrigin, vec3 ray, float begin, float end, inout float opticalDepth, inout float mistDepth, inout vec2 bend) {
-    if (end <= begin) return;
     float band = max(Radii.y - Radii.x, 0.001);
     float stepLength = (end - begin) / 8.0;
     for (int i = 0; i < 8; ++i) {
@@ -102,36 +104,96 @@ void integrate(vec3 rayOrigin, vec3 ray, float begin, float end, inout float opt
 vec2 safeRefractedUV(vec2 uv, vec2 offset, float entryDistance) {
     vec2 halfPixel = 0.5 / ScreenSize;
     vec2 sampleUV = clamp(uv + offset, halfPixel, 1.0 - halfPixel);
-    return sceneDistance(sampleUV) + 0.05 < entryDistance ? uv : sampleUV;
+    float depth = texture(SceneDepth, sampleUV).r;
+    if (depth >= 0.999999) return sampleUV;
+    vec3 origin, ray;
+    viewRay(sampleUV, origin, ray);
+    return sceneDistance(sampleUV, origin, ray, depth) + 0.05 < entryDistance ? uv : sampleUV;
+}
+
+// 局部绘制保留原目标；交替绘制必须逐像素传递上一层的颜色和透明度。
+void preserveBackground() {
+    if (FieldMode == 1) { fragColor = vec4(0.0); return; }
+    if (CompositeMode <= 0) discard;
+    fragColor = texelFetch(SceneColor, ivec2(screenUV * ScreenSize), 0);
+}
+
+// 波面投影中心的完全通透半径比例，提前退出与可见度曲线共用同一界限。
+const float CLEAR_RADIUS = 0.12;
+
+// 始终按原始分辨率取背景和三个色散通道，保留全精度遮挡检查与逐层颜色转换。
+void composite(vec2 uv, vec2 offset, float mist, float begin) {
+    vec2 redUV = safeRefractedUV(uv, offset * (1.0 + Dispersion), begin);
+    vec2 greenUV = safeRefractedUV(uv, offset, begin);
+    vec2 blueUV = safeRefractedUV(uv, offset * (1.0 - Dispersion), begin);
+    vec4 background = texture(SceneColor, uv);
+    vec3 refracted = vec3(texture(SceneColor, redUV).r, texture(SceneColor, greenUV).g,
+            texture(SceneColor, blueUV).b);
+    fragColor = vec4(mix(refracted, vec3(0.94, 0.965, 0.985), mist), background.a);
+    if (CompositeMode >= 3) {
+        // 仅在硬件检查通过时复现每层写入八位目标后的舍入，再交给半精度副本。
+        vec4 fixedColor = floor(clamp(fragColor, 0.0, 1.0) * 4096.0) / 4096.0;
+        fragColor = ceil(fixedColor * 255.0 - 0.5) / 255.0;
+    }
 }
 
 void main() {
-    if (LifeFade <= 0.0001 || Radii.y <= Radii.x) discard;
+    if (CompositeMode == -2) {
+        // 检查每个八位跳变点和紧邻的低侧值，只有硬件转换一致时才启用八位交替。
+        float edge = (floor(gl_FragCoord.x * 4096.0 / 255.0) + 1.0) / 4096.0;
+        fragColor = vec4(edge - 1.0 / 16777216.0, edge, 0.0, 1.0);
+        return;
+    }
+    if (CompositeMode == -1) { fragColor = vec4(screenUV, 0.0, 1.0); return; }
+    // 实例矩形直接按窗口像素查表，避免重新插值造成颜色采样偏移。
+    vec2 uv = screenUV;
+    if (CompositeMode == -3) uv = texelFetch(RasterUV, ivec2(gl_FragCoord.xy), 0).xy;
+    else if (FieldMode == 0 && (CompositeMode == 2 || CompositeMode == 4))
+        uv = texelFetch(RasterUV, ivec2(screenUV * ScreenSize + RasterOrigin), 0).xy;
+    if (LifeFade <= 0.0001 || Radii.y <= Radii.x) { preserveBackground(); return; }
     vec3 rayOrigin;
     vec3 ray;
-    viewRay(screenUV, rayOrigin, ray);
-    vec2 outer = sphereInterval(rayOrigin, ray, Radii.y);
+    viewRay(uv, rayOrigin, ray);
+    // 内外球同心，两次求交共用爆心在视线上的投影与判别式公共项。
+    vec3 center = CenterView - rayOrigin;
+    float along = dot(ray, center);
+    float chordBase = along * along - dot(center, center);
+    vec2 outer = sphereInterval(along, chordBase, Radii.y);
     float begin = max(outer.x, 0.0);
     // 到视线离爆心最近的位置就停止，只保留正面；背面不再叠成一颗发白的球。
-    float end = min(min(outer.y, dot(ray, CenterView - rayOrigin)), sceneDistance(screenUV));
-    if (end <= begin) discard;
-    vec2 inner = sphereInterval(rayOrigin, ray, Radii.x);
+    float end = min(outer.y, along);
+    if (end <= begin) { preserveBackground(); return; }
+    // 积分场只包含完整波面，物体截断波面时在原像素上沿实际可见区间重算。
+    float depth = FieldMode == 1 ? 1.0 : texture(SceneDepth, uv).r;
+    float limit = depth < 0.999999 ? sceneDistance(uv, rayOrigin, ray, depth) : 1.0e20;
+    vec2 inner = sphereInterval(along, chordBase, Radii.x);
     float opticalDepth = 0.0;
     float mistDepth = 0.0;
     vec2 bend = vec2(0.0);
-    if (inner.y > inner.x) {
-        integrate(rayOrigin, ray, begin, min(end, inner.x), opticalDepth, mistDepth, bend);
-    } else {
-        integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
-    }
-    if (opticalDepth <= 0.00001) discard;
+    // 穿过内球时仅缩短正面采样区间，两种视线共用同一段八步积分。
+    if (inner.y > inner.x) end = min(end, inner.x);
+    bool clipped = limit < end;
+    end = min(end, limit);
 
     // 由真实波面与视线的夹角决定通透程度，偏离屏幕中心的爆炸也能正确显示。
     // 保留负的入射距离，使玩家进入空气层后仍平滑过渡，不出现包住镜头的亮球。
     vec3 entryNormal = (rayOrigin + ray * outer.x - CenterView) / Radii.y;
     float facing = clamp(-dot(ray, entryNormal), 0.0, 1.0);
     float faceRadius = sqrt(max(1.0 - facing * facing, 0.0));
-    float centerVisibility = smoothstep(0.12, 0.62, faceRadius);
+    // 只剔除 smoothstep 下界以内的全透明中心；双缓冲仍须透传上一层颜色。
+    if (end <= begin || faceRadius <= CLEAR_RADIUS) { preserveBackground(); return; }
+    // 只有插值邻域完全有效才复用，否则按原分辨率执行八步积分。
+    if (FieldMode == 2 && !clipped) {
+        vec4 field = texture(OpticalField, uv);
+        if (field.w == 1.0) {
+            composite(uv, field.xy / ScreenSize, field.z, begin);
+            return;
+        }
+    }
+    integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
+    if (opticalDepth <= 0.00001) { preserveBackground(); return; }
+
+    float centerVisibility = smoothstep(CLEAR_RADIUS, 0.62, faceRadius);
     float grazing = pow(1.0 - facing, 0.7);
 
     float projectedRadius = Radii.y * ProjectionScale.y * ScreenSize.y * 0.5
@@ -139,12 +201,6 @@ void main() {
     float displacementPixels = clamp(1.0 + projectedRadius * 0.030, 1.2, 16.0);
     bend /= 1.0 + length(bend) * 0.35;
     vec2 offset = bend * displacementPixels * Refraction * LifeFade * centerVisibility / ScreenSize;
-    vec2 redUV = safeRefractedUV(screenUV, offset * (1.0 + Dispersion), begin);
-    vec2 greenUV = safeRefractedUV(screenUV, offset, begin);
-    vec2 blueUV = safeRefractedUV(screenUV, offset * (1.0 - Dispersion), begin);
-    vec4 background = texture(SceneColor, screenUV);
-    vec3 refracted = vec3(texture(SceneColor, redUV).r, texture(SceneColor, greenUV).g,
-            texture(SceneColor, blueUV).b);
     // 可见波带由内向外逐渐透明，外层以折射表现薄空气，内层保留较厚的凝结雾。
     float innerRatio = Radii.x / Radii.y;
     float mistProgress = clamp((faceRadius - innerRatio) / max(1.0 - innerRatio, 0.001), 0.0, 1.0);
@@ -153,5 +209,12 @@ void main() {
     // 雾量的中心过渡与折射分开，保留正面通透，同时避免外沿因斜视而更白。
     float mist = clamp(Brightness * LifeFade * 4.6 * mistFacing * pow(centerVisibility, 1.5)
             * outwardMist * (1.0 - exp(-mistDepth * 0.8)), 0.0, 0.7);
-    fragColor = vec4(mix(refracted, vec3(0.94, 0.965, 0.985), mist), background.a);
+    if (FieldMode == 1) {
+        // 只在平滑区域插值。球壳相切处和轮廓边缘保留逐像素积分。
+        float margin = 5.0 / max(projectedRadius, 1.0);
+        bool edge = (1.0 - faceRadius < margin || abs(faceRadius - innerRatio) < margin);
+        fragColor = vec4(offset * ScreenSize, mist, edge ? -1.0 : 1.0);
+        return;
+    }
+    composite(uv, offset, mist, begin);
 }

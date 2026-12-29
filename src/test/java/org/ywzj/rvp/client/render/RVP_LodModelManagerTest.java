@@ -22,6 +22,15 @@ class RVP_LodModelManagerTest {
             rule("rvp:lod_far", 300.0D, 200.0D, 30.0D, 500.0D, 400.0D));
 
     @Test
+    void skinAndAnimationBindingsMustBothMatch() {
+        ResourceLocation base = ResourceLocation.tryParse("example:truck");
+        ResourceLocation snow = ResourceLocation.tryParse("example:truck_winter");
+        assertTrue(RVP_LodModelManager.bindingMatches(base, ResourceLocation.tryParse("example:truck"), true));
+        assertFalse(RVP_LodModelManager.bindingMatches(base, snow, true));
+        assertFalse(RVP_LodModelManager.bindingMatches(base, base, false));
+    }
+
+    @Test
     void selectsLevelsFromFarthestToNearest() {
         assertEquals(1, RVP_LodModelManager.selectLevel(RULES, false, 350.0D, -1, false, 1.0D));
         assertEquals(0, RVP_LodModelManager.selectLevel(RULES, false, 150.0D, -1, false, 1.0D));

@@ -36,9 +36,19 @@ public class RVP_LodModel {
     public final double zoomDistance;
     public final double zoomAirDistance;
 
+    /** 是否应用主模型的动作和显隐，旧资源缺省关闭。 */
+    public final boolean dynamic;
+
     public RVP_LodModel(ResourceLocation model, ResourceLocation modelAir, ResourceLocation texture,
                         double distance, double airDistance, double airHeight,
                         double zoomDistance, double zoomAirDistance) {
+        this(model, modelAir, texture, distance, airDistance, airHeight, zoomDistance, zoomAirDistance, false);
+    }
+
+    private RVP_LodModel(ResourceLocation model, ResourceLocation modelAir, ResourceLocation texture,
+                         double distance, double airDistance, double airHeight,
+                         double zoomDistance, double zoomAirDistance, boolean dynamic) {
+        this.dynamic = dynamic;
         this.model = model;
         this.modelAir = modelAir;
         this.texture = texture;
@@ -82,6 +92,10 @@ public class RVP_LodModel {
     }
 
     public static class Pojo {
+        /** 低模含同名活动骨，使用已有动画控制器。 */
+        @SerializedName("dynamic")
+        public boolean dynamic;
+
         @SerializedName("model")
         public String model = "";
 
@@ -117,7 +131,7 @@ public class RVP_LodModel {
                     ? null : ResourceLocation.tryParse(texture);
             return new RVP_LodModel(modelId, airModelId, textureId,
                     Math.max(0, distance), Math.max(0, airDistance), Math.max(0, airHeight),
-                    zoomDistance, zoomAirDistance);
+                    zoomDistance, zoomAirDistance, dynamic);
         }
     }
 }

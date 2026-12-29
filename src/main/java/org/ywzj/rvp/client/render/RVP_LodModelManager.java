@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 依据 display JSON 的 {@code lod_models} 配置，在当前玩家与载具的距离（或载具离地状态）
  * 达到阈值时，用低面数模型整体替换载具主体渲染：
  * <ul>
- *   <li>全静态：LOD 级使用烘焙后的静态 bind pose 实例，跳过 {@code applyAnimationPose}；</li>
+ *   <li>默认静态，显式 dynamic 的档位按骨名复用主模型姿态；</li>
  *   <li>贴图随 LOD 更换（{@code texture} 缺省沿用原贴图）；</li>
  *   <li>离地判定：载具相对地面高度 {@code >= air_height} 视为飞行，使用 {@code air_distance} 阈值；</li>
  *   <li>滞后防抖：进入用配置阈值 T，退回用 {@code T × 0.85}；</li>
@@ -57,8 +57,9 @@ public final class RVP_LodModelManager {
     /** display → 已完成烘焙校验的规则。 */
     private static final Map<BaseDisplay, List<RVP_LodModel>> DISPLAY_RULES = new ConcurrentHashMap<>();
 
-    /** LOD 模型资源 ID → 静态烘焙模型（按需构建，同一机体的多种涂装共享）。 */
-    private static final Map<ResourceLocation, VehicleBedrockModel> MODEL_CACHE = new HashMap<>();
+    /** 同一资源可被静态、动态规则分别引用。两种烘焙使用不同的骨合并策略。 */
+    private record ModelKey(ResourceLocation id, boolean dynamic) {}
+    private static final Map<ModelKey, VehicleBedrockModel> MODEL_CACHE = new HashMap<>();
 
     /** 载具 → 当前激活的 LOD 状态（每车独立实例）。 */
     private static final Map<AbstractVehicle, VehicleLodState> VEHICLE_STATES =
@@ -83,9 +84,21 @@ public final class RVP_LodModelManager {
         public final VehicleBedrockModel model;
         public final BakedModelInstance instance;
         public final ResourceLocation texture;
+        /** 此实例绑定的显示变体。几何可以共享，贴图和动画绑定属于当前显示。 */
+        private final ResourceLocation displayId;
+
+        /** 每车独立的动画源和同名骨绑定；静态档位不分配。 */
+        public final RVP_LodPose pose;
 
         public VehicleLodState(int levelIndex, boolean air, VehicleBedrockModel model,
                                BakedModelInstance instance, ResourceLocation texture) {
+            this(levelIndex, air, model, instance, texture, null, null);
+        }
+
+        private VehicleLodState(int levelIndex, boolean air, VehicleBedrockModel model,
+                                BakedModelInstance instance, ResourceLocation texture, RVP_LodPose pose, ResourceLocation displayId) {
+            this.displayId = displayId;
+            this.pose = pose;
             this.levelIndex = levelIndex;
             this.air = air;
             this.model = model;
@@ -186,7 +199,7 @@ public final class RVP_LodModelManager {
             if (rule.texture != null && minecraft.getResourceManager().getResource(rule.texture).isEmpty()) {
                 continue;
             }
-            if (!bakeLodModel(rule.model) || (rule.modelAir != null && !bakeLodModel(rule.modelAir))) {
+            if (!bakeLodModel(new ModelKey(rule.model, rule.dynamic)) || (rule.modelAir != null && !bakeLodModel(new ModelKey(rule.modelAir, rule.dynamic)))) {
                 continue;
             }
             if (rule.texture != null) {
@@ -201,7 +214,7 @@ public final class RVP_LodModelManager {
     }
 
     /** 按资源 ID 烘焙 LOD 静态模型（已存在则跳过）；成功返回 true。 */
-    private static boolean bakeLodModel(ResourceLocation modelId) {
+    private static boolean bakeLodModel(ModelKey modelId) {
         if (MODEL_CACHE.containsKey(modelId)) {
             return true;
         }
@@ -214,13 +227,14 @@ public final class RVP_LodModelManager {
     }
 
     /**
-     * LOD 全静态：无动画骨骼、无特殊骨骼，烘焙静态几何，实例即静态 bind pose。
+     * 按规则保留动态骨或折叠静态几何；两个档位都不重复加载控制器。
      * <p>
      * 注意：不走 {@code ClientAssetsManager.getModel}——车辆资源包（limitless_vehicle）通过
      * SecureJar 挂载，其目录扫描（listResources）不进入深层子目录（如 entity/lod/），
      * 直接按文件路径读取不受影响。
      */
-    private static VehicleBedrockModel buildLodModel(ResourceLocation modelId) {
+    private static VehicleBedrockModel buildLodModel(ModelKey key) {
+        ResourceLocation modelId = key.id();
         ResourceLocation fileRl = new ResourceLocation(modelId.getNamespace(),
                 "models/bedrock/" + modelId.getPath() + ".json");
         var rm = Minecraft.getInstance().getResourceManager();
@@ -235,7 +249,9 @@ public final class RVP_LodModelManager {
             if (pojo == null) {
                 return null;
             }
-            BakerOptions options = new BakerOptions(Set.of(), Set.of(), Set.of(), true, false, true);
+            // 动态低模的保留骨由模型自己提供，不能复用主模型编译后的数字索引。
+            BakerOptions options = new BakerOptions(Set.of(), Set.of(),
+                    key.dynamic() ? Set.of(java.util.regex.Pattern.compile(".*")) : Set.of(), true, false, true);
             return new VehicleBedrockModel(pojo, List.of(), options);
         } catch (IOException | JsonParseException e) {
             return null;
@@ -295,6 +311,12 @@ public final class RVP_LodModelManager {
         return validState(vehicle);
     }
 
+    /** 状态骨隐藏在本体渲染提交前执行，使用刚选中的动态实例，不再触发选级。 */
+    public static BakedModelInstance visibilityInstance(AbstractVehicle vehicle) {
+        var state = VEHICLE_STATES.get(vehicle);
+        return state != null && state.pose != null ? state.instance : vehicle.getVehicleModelInstance();
+    }
+
     /**
      * 仅查询代理 display 是否具有已成功烘焙的 LOD 规则，不创建每车模型实例。
      * 预算器用它在 LOD 解析前区分静态低模与原模型回退。
@@ -331,12 +353,24 @@ public final class RVP_LodModelManager {
 
     /** 判断本 Tick 是否需要评估；远端代理无历史记录时必须立即评估。 */
     private static boolean shouldEvaluate(AbstractVehicle vehicle, long tick, boolean immediateFirst) {
+        // 本体的涂装同步会重建主模。同档位也要立即换图并重新匹配骨骼，保留距离回差。
+        VehicleLodState state = VEHICLE_STATES.get(vehicle);
+        if (state != null && !bindingMatches(state.displayId, vehicle.getDisplayId(),
+                state.pose == null || state.pose.usesSource(vehicle.getVehicleModelInstance()))) {
+            LAST_EVALUATION_TICKS.put(vehicle, tick);
+            return true;
+        }
         Long lastTick = LAST_EVALUATION_TICKS.get(vehicle);
         if (!shouldEvaluate(tick, lastTick, immediateFirst)) {
             return false;
         }
         LAST_EVALUATION_TICKS.put(vehicle, tick);
         return true;
+    }
+
+    /** 共享同一几何的涂装也必须分别校验显示 ID 和动态实例。 */
+    static boolean bindingMatches(ResourceLocation bound, ResourceLocation current, boolean sourceMatches) {
+        return sourceMatches && current.equals(bound);
     }
 
     /** 可单元测试的首次评估与 20 Tick 节流判定。 */
@@ -377,8 +411,10 @@ public final class RVP_LodModelManager {
                 : heightAboveGroundFromWorld(vehicle);
         boolean air = isAirborne(rules, currentLevel, heightAboveGround);
         int target = selectLevel(rules, air, distance, currentLevel);
-        // 级别与离地状态都无变化时才保持（离地切换可能导致地面/空中模型不同）
-        if (target == currentLevel && current != null && current.air == air) {
+        // 档位、离地状态和本体的显示实例均未改变时才可沿用缓存。
+        if (target == currentLevel && current != null && current.air == air
+                && bindingMatches(current.displayId, vehicle.getDisplayId(),
+                        current.pose == null || current.pose.usesSource(vehicle.getVehicleModelInstance()))) {
             return; // 选择结果无变化
         }
         if (target < 0) {
@@ -387,13 +423,24 @@ public final class RVP_LodModelManager {
         }
         RVP_LodModel rule = rules.get(target);
         ResourceLocation modelId = rule.modelId(air);
-        VehicleBedrockModel lodModel = MODEL_CACHE.get(modelId);
+        VehicleBedrockModel lodModel = MODEL_CACHE.get(new ModelKey(modelId, rule.dynamic));
         if (lodModel == null) {
+            VEHICLE_STATES.remove(vehicle);
             return;
         }
         BakedModelInstance instance = lodModel.createBakedInstance();
         ResourceLocation texture = rule.texture != null ? rule.texture : display.getTexture();
-        VEHICLE_STATES.put(vehicle, new VehicleLodState(target, air, lodModel, instance, texture));
+        RVP_LodPose pose = null;
+        if (rule.dynamic) {
+            // 使用本车已有动画实例。初始化还未完成时继续走主模型，下一轮重新评估。
+            var source = vehicle.getVehicleModelInstance();
+            if (source == null) {
+                VEHICLE_STATES.remove(vehicle);
+                return;
+            }
+            pose = new RVP_LodPose(vehicle, source, instance);
+        }
+        VEHICLE_STATES.put(vehicle, new VehicleLodState(target, air, lodModel, instance, texture, pose, vehicle.getDisplayId()));
     }
 
     /** 从最远级向最近级选择：激活中的级用退回阈值（T×0.85）保持，未激活的级用进入阈值（T）。 */
