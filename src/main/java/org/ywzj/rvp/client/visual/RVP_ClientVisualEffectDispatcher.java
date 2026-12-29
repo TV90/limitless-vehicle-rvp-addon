@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.slf4j.Logger;
 import org.ywzj.rvp.client.light.RVP_SkyScatterTrace;
+import org.ywzj.rvp.client.visual.shockwave.RVP_ShockwaveRenderer;
 import org.ywzj.rvp.weapon.visual.api.RVP_VisualEffectEvent;
 
 import java.util.ArrayList;
@@ -20,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RVP_ClientVisualEffectDispatcher {
     /** 日志记录器。 */
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** 同时活动的视觉实例硬上限。 */
+    /** 纯冲击前沿以外的活动实例上限。 */
     private static final int MAX_ACTIVE_EFFECTS = 24;
     /** 威尔逊云复杂效果同时最多四个。 */
     private static final int MAX_COMPLEX_EFFECTS = 4;
@@ -64,25 +65,35 @@ public final class RVP_ClientVisualEffectDispatcher {
         if (created.isEmpty()) {
             return;
         }
-        if (ACTIVE_EFFECTS.size() >= MAX_ACTIVE_EFFECTS) {
-            // 调用效果生命周期接口清理最旧实例，保证连续引爆不会突破全局实例预算。
-            ACTIVE_EFFECTS.remove(0).close();
-        }
-        if (created.get() instanceof RVP_WilsonMachEffectInstance) {
-            long count = ACTIVE_EFFECTS.stream().filter(RVP_ClientVisualEffectDispatcher::isComplex).count();
-            if (count >= MAX_COMPLEX_EFFECTS) {
-                for (int index = 0; index < ACTIVE_EFFECTS.size(); index++) {
-                    if (isComplex(ACTIVE_EFFECTS.get(index))) {
-                        // 调用关闭入口，同时取消最旧复杂效果的云团、球壳与延迟音。
-                        ACTIVE_EFFECTS.remove(index).close();
-                        break;
-                    }
-                }
+        // 默认爆炸自行管理光，纯前沿不带闪光；完整威尔逊效果包装后仍计入复杂效果预算。
+        retain(ACTIVE_EFFECTS, event.flash() && !RVP_DefaultExplosionEffectFactory.EFFECT_TYPE.equals(event.effectType())
+                ? new RVP_LitVisualEffect(level, event, created.get()) : created.get());
+    }
+
+    /** 保持绘制顺序，纯前沿与其他效果分别淘汰，避免 16 次爆炸的声音和波面互相挤占。 */
+    static void retain(List<RVP_ClientVisualEffect> active, RVP_ClientVisualEffect incoming) {
+        boolean front = incoming.isShockwaveFront();
+        int limit = front ? RVP_ShockwaveRenderer.MAX_WAVES : MAX_ACTIVE_EFFECTS;
+        int oldest = -1;
+        int count = 0;
+        int complexCount = 0;
+        int oldestComplex = -1;
+        // 仅完整威尔逊效果受云团上限约束，附加短光不改变分类。
+        boolean complex = !front && isComplex(incoming);
+        for (int i = 0; i < active.size(); i++) {
+            RVP_ClientVisualEffect effect = active.get(i);
+            if (effect.isShockwaveFront() != front) { continue; }
+            if (oldest < 0) { oldest = i; }
+            count++;
+            if (complex && isComplex(effect)) {
+                if (oldestComplex < 0) { oldestComplex = i; }
+                complexCount++;
             }
         }
-        // 默认工厂已在自身实例管理光；其它显式 flash 事件通过组合附加，自动压力波 flash=false 不重复点亮。
-        ACTIVE_EFFECTS.add(event.flash() && !RVP_DefaultExplosionEffectFactory.EFFECT_TYPE.equals(event.effectType())
-                ? new RVP_LitVisualEffect(level, event, created.get()) : created.get());
+        // 同时达到两种上限时只需释放一个最旧的复杂效果。
+        int evict = complexCount >= MAX_COMPLEX_EFFECTS ? oldestComplex : count >= limit ? oldest : -1;
+        if (evict >= 0) { active.remove(evict).close(); }
+        active.add(incoming);
     }
 
     /** 包装后仍按原实例复杂度计数，不改变既有粒子/云团预算。 */

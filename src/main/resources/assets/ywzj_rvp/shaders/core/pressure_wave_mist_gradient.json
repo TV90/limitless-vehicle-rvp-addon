@@ -2,8 +2,10 @@
   "vertex": "ywzj_rvp:pressure_wave_volume",
   "fragment": "ywzj_rvp:pressure_wave_mist_gradient",
   "attributes": ["Position"],
-  "samplers": [{"name": "SceneColor"}, {"name": "SceneDepth"}],
+  "samplers": [{"name": "SceneColor"}, {"name": "SceneDepth"}, {"name": "RasterUV"}],
   "uniforms": [
+    {"name": "RasterOrigin", "type": "float", "count": 2, "values": [0, 0]},
+    {"name": "CompositeMode", "type": "int", "count": 1, "values": [0]},
     {"name": "InverseProjection", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
     {"name": "ViewToWorld", "type": "matrix3x3", "count": 9, "values": [1, 0, 0, 0, 1, 0, 0, 0, 1]},
     {"name": "ProjectionScale", "type": "float", "count": 2, "values": [1, 1]},

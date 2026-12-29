@@ -2,6 +2,12 @@
 
 // 当前画面的只读颜色副本，用于空气折射，避免边读边写同一张纹理。
 uniform sampler2D SceneColor;
+// 非零视口原点下的原始插值坐标。
+uniform sampler2D RasterUV;
+// 插值表内的视口左下角，单位像素。
+uniform vec2 RasterOrigin;
+// -2 检查量化，-1 记录插值，0 局部绘制，1/2 半精度原点/偏移，3/4 八位原点/偏移。
+uniform int CompositeMode;
 // 当前画面的只读深度副本，用于裁掉被前景挡住的波面。
 uniform sampler2D SceneDepth;
 // 当前世界投影的逆矩阵，把像素和深度还原成真实观察空间坐标。
@@ -101,11 +107,25 @@ vec2 safeRefractedUV(vec2 uv, vec2 offset, float entryDistance) {
     return sceneDistance(sampleUV, origin, ray, depth) + 0.05 < entryDistance ? uv : sampleUV;
 }
 
+// 局部绘制保留原目标；交替绘制必须逐像素传递上一层的颜色和透明度。
+void preserveBackground() {
+    if (CompositeMode == 0) discard;
+    fragColor = texelFetch(SceneColor, ivec2(screenUV * ScreenSize), 0);
+}
+
 void main() {
-    if (LifeFade <= 0.0001 || Radii.y <= Radii.x) discard;
+    if (CompositeMode == -2) {
+        // 检查每个八位跳变点和紧邻的低侧值，只有硬件转换一致时才启用八位交替。
+        float edge = (floor(gl_FragCoord.x * 4096.0 / 255.0) + 1.0) / 4096.0;
+        fragColor = vec4(edge - 1.0 / 16777216.0, edge, 0.0, 1.0);
+        return;
+    }
+    if (CompositeMode == -1) { fragColor = vec4(screenUV, 0.0, 1.0); return; }
+    vec2 uv = (CompositeMode == 2 || CompositeMode == 4) ? texelFetch(RasterUV, ivec2(screenUV * ScreenSize + RasterOrigin), 0).xy : screenUV;
+    if (LifeFade <= 0.0001 || Radii.y <= Radii.x) { preserveBackground(); return; }
     vec3 rayOrigin;
     vec3 ray;
-    viewRay(screenUV, rayOrigin, ray);
+    viewRay(uv, rayOrigin, ray);
     // 内外球同心，两次求交共用爆心在视线上的投影与判别式公共项。
     vec3 center = CenterView - rayOrigin;
     float along = dot(ray, center);
@@ -114,19 +134,19 @@ void main() {
     float begin = max(outer.x, 0.0);
     // 到视线离爆心最近的位置就停止，只保留正面；背面不再叠成一颗发白的球。
     float end = min(outer.y, along);
-    if (end <= begin) discard;
+    if (end <= begin) { preserveBackground(); return; }
     // 原像素深度沿已经还原的视线计算，折射像素仍按各自的采样坐标检查遮挡。
-    float depth = texture(SceneDepth, screenUV).r;
-    if (depth < 0.999999) end = min(end, sceneDistance(screenUV, rayOrigin, ray, depth));
+    float depth = texture(SceneDepth, uv).r;
+    if (depth < 0.999999) end = min(end, sceneDistance(uv, rayOrigin, ray, depth));
     vec2 inner = sphereInterval(along, chordBase, Radii.x);
     float opticalDepth = 0.0;
     float mistDepth = 0.0;
     vec2 bend = vec2(0.0);
     // 穿过内球时仅缩短正面采样区间，两种视线共用同一段八步积分。
     if (inner.y > inner.x) end = min(end, inner.x);
-    if (end <= begin) discard;
+    if (end <= begin) { preserveBackground(); return; }
     integrate(rayOrigin, ray, begin, end, opticalDepth, mistDepth, bend);
-    if (opticalDepth <= 0.00001) discard;
+    if (opticalDepth <= 0.00001) { preserveBackground(); return; }
 
     // 由真实波面与视线的夹角决定通透程度，偏离屏幕中心的爆炸也能正确显示。
     // 保留负的入射距离，使玩家进入空气层后仍平滑过渡，不出现包住镜头的亮球。
@@ -141,10 +161,10 @@ void main() {
     float displacementPixels = clamp(1.0 + projectedRadius * 0.030, 1.2, 16.0);
     bend /= 1.0 + length(bend) * 0.35;
     vec2 offset = bend * displacementPixels * Refraction * LifeFade * centerVisibility / ScreenSize;
-    vec2 redUV = safeRefractedUV(screenUV, offset * (1.0 + Dispersion), begin);
-    vec2 greenUV = safeRefractedUV(screenUV, offset, begin);
-    vec2 blueUV = safeRefractedUV(screenUV, offset * (1.0 - Dispersion), begin);
-    vec4 background = texture(SceneColor, screenUV);
+    vec2 redUV = safeRefractedUV(uv, offset * (1.0 + Dispersion), begin);
+    vec2 greenUV = safeRefractedUV(uv, offset, begin);
+    vec2 blueUV = safeRefractedUV(uv, offset * (1.0 - Dispersion), begin);
+    vec4 background = texture(SceneColor, uv);
     vec3 refracted = vec3(texture(SceneColor, redUV).r, texture(SceneColor, greenUV).g,
             texture(SceneColor, blueUV).b);
     // 可见波带由内向外逐渐透明，外层以折射表现薄空气，内层保留较厚的凝结雾。
@@ -156,4 +176,9 @@ void main() {
     float mist = clamp(Brightness * LifeFade * 4.6 * mistFacing * pow(centerVisibility, 1.5)
             * outwardMist * (1.0 - exp(-mistDepth * 0.8)), 0.0, 0.7);
     fragColor = vec4(mix(refracted, vec3(0.94, 0.965, 0.985), mist), background.a);
+    if (CompositeMode >= 3) {
+        // 仅在硬件检查通过时复现每层写入八位目标后的舍入，再交给半精度副本。
+        vec4 fixedColor = floor(clamp(fragColor, 0.0, 1.0) * 4096.0) / 4096.0;
+        fragColor = ceil(fixedColor * 255.0 - 0.5) / 255.0;
+    }
 }

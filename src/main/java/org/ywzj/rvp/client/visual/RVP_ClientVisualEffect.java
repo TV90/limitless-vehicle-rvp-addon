@@ -4,6 +4,9 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 
 /** 单个客户端视觉效果的最小生命周期接口。 */
 public interface RVP_ClientVisualEffect {
+    /** 纯冲击前沿与同次爆炸的声音实例分别计数，避免连续引爆提前挤掉波面。 */
+    default boolean isShockwaveFront() { return false; }
+
     /** 推进一次客户端逻辑 tick。 */
     void tick();
 

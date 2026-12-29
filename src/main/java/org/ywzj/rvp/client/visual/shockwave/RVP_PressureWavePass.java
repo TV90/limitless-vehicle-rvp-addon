@@ -42,6 +42,18 @@ final class RVP_PressureWavePass {
     private ShaderInstance shader;
     /** 当前背景副本；半精度浮点避免光影画面中超过 1 的颜色被截断。 */
     private int sceneColor;
+    /** 全屏波面交替写入的第二张颜色纹理，首次需要时才分配。 */
+    private int alternateColor;
+    /** 仅挂接自有颜色纹理的临时绘制目标。 */
+    private int waveFramebuffer;
+    /** 当前着色器是否能复现显卡的八位颜色舍入，首次遇到线性 RGBA8 时检查。 */
+    private Boolean byteRounding;
+    /** 偏移视口在原窗口位置生成的插值坐标，仅视口原点非零时需要。 */
+    private int rasterUV;
+    /** 已缓存插值表的窗口横向偏移。 */
+    private int rasterX;
+    /** 已缓存插值表的窗口纵向偏移。 */
+    private int rasterY;
     /** 当前深度副本，使用最近点采样，避免物体边缘的深度被插值。 */
     private int sceneDepth;
     /** 副本宽度（像素）。 */
@@ -91,7 +103,7 @@ final class RVP_PressureWavePass {
     void registerShader(RegisterShadersEvent event) throws IOException {
         // 调用 RVP 资源命名入口，注册获准新增的内浓外淡程序；正面中心仍保持通透。
         event.registerShader(new ShaderInstance(event.getResourceProvider(),
-                RVP_MOD.modLocation("pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION), loaded -> shader = loaded);
+                RVP_MOD.modLocation("pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION), loaded -> { shader = loaded; byteRounding = null; });
     }
 
     /**
@@ -154,6 +166,7 @@ final class RVP_PressureWavePass {
                         || !Arrays.equals(state.viewport, depthViewport)) { return; }
                 shader.setSampler("SceneColor", sceneColor);
                 shader.setSampler("SceneDepth", sceneDepth);
+                shader.setSampler("RasterUV", sceneDepth);
                 shader.safeGetUniform("InverseProjection").set(new Matrix4f(projection).invert());
                 shader.safeGetUniform("ViewToWorld").set(new Matrix3f(view).invert());
                 shader.safeGetUniform("ProjectionScale").set(projection.m00(), projection.m11());
@@ -168,15 +181,27 @@ final class RVP_PressureWavePass {
                 RVP_GlStateSync.colorMask(true, true, true, true);
                 // 场景与深度使用各自纹理参数，不能沿用外部阴影比较或要求 mipmap 的采样器。
                 if (state.samplerSupported) {
-                    GL33.glBindSampler(0, 0); GL33.glBindSampler(1, 0);
+                    GL33.glBindSampler(0, 0); GL33.glBindSampler(1, 0); GL33.glBindSampler(2, 0);
                 }
                 // 只写调用方正在显示的第一个颜色附件，不能污染光影的其它材质缓冲。
                 GL11.glDrawBuffer(state.drawBuffers[0]);
+                shader.safeGetUniform("CompositeMode").set(0);
                 // 相交波面按原顺序合成，互不采样的波面共用同一轮背景快照。
                 Layers[] batch = new Layers[waves.size()];
                 int count = 0;
                 for (int i = 0; i < waves.size(); i++) {
                     Wave body = waves.get(i);
+                    // 连续全屏层按原顺序交替合成。外部裁剪不能被全屏透传覆盖。
+                    if (!state.scissorEnabled && fullScreen(body) && state.colorMode() != 0) {
+                        int end = i + 1;
+                        while (end < waves.size() && fullScreen(waves.get(end))) { end++; }
+                        if (end - i >= 2 && canAlternate(state)) {
+                            if (count > 0) { renderBatch(state.viewport, batch, count); count = 0; }
+                            renderFullScreen(state, waves, i, end);
+                            i = end - 1;
+                            continue;
+                        }
+                    }
                     // appendLayers 的两层共用同一个投影范围；单层事件无需刷新第二次。
                     Wave front = i + 1 < waves.size() && body.bounds.equals(waves.get(i + 1).bounds)
                             ? waves.get(i + 1) : null;
@@ -196,6 +221,124 @@ final class RVP_PressureWavePass {
                 if (count > 0) { renderBatch(state.viewport, batch, count); }
             }
         }
+    }
+
+    /** 只有覆盖整个视口的裁剪框才能完全替换下一张背景。 */
+    private static boolean fullScreen(Wave wave) {
+        var b = wave.bounds;
+        return b.left() <= -1 && b.bottom() <= -1 && b.right() >= 1 && b.top() >= 1;
+    }
+
+    /** 只有原目标的逐层颜色精度可复现时才交替写入。 */
+    private boolean canAlternate(State state) {
+        if (state.colorMode() == 1) { return true; }
+        if (byteRounding == null) {
+            // 不改变其它渲染器的像素打包缓冲或跳行参数。
+            if (GL11.glGetInteger(org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER_BINDING) != 0
+                    || GL11.glGetInteger(GL11.GL_PACK_SKIP_PIXELS) != 0
+                    || GL11.glGetInteger(GL11.GL_PACK_SKIP_ROWS) != 0) { return false; }
+            byteRounding = checkByteRounding(state);
+        }
+        return byteRounding;
+    }
+
+    /** 一次检查 255 个量化分界的两侧。不同驱动舍入不一致时继续使用原目标逐层写回。 */
+    private boolean checkByteRounding(State state) {
+        int probe = createTexture(GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_NEAREST, 256, 1);
+        try {
+            // 在独立附件生成一行边界样本，不读回游戏画面。
+            drawAuxiliary(probe, 0, 0, 256, 1, -2);
+            java.nio.ByteBuffer pixels = org.lwjgl.BufferUtils.createByteBuffer(256 * 4);
+            RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+            RVP_GlStateSync.bindTexture2D(probe);
+            GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+            for (int i = 0; i < 255; i++) {
+                if ((pixels.get(4 * i) & 255) != i || (pixels.get(4 * i + 1) & 255) != i + 1) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            // 即使舍入不匹配也必须让随后的局部路径回到原视口。
+            bindOutput(state);
+            shader.safeGetUniform("CompositeMode").set(0);
+            RenderSystem.deleteTexture(probe);
+        }
+    }
+
+    /** 将当前辅助纹理设为唯一写入附件，不改动场景的读取绑定。 */
+    private void bindTarget(int texture) {
+        if (waveFramebuffer == 0) { waveFramebuffer = GL30.glGenFramebuffers(); }
+        RVP_GlStateSync.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, waveFramebuffer);
+        GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D, texture, 0);
+    }
+
+    /** 把最终结果直接写回原目标，恢复窗口偏移。 */
+    private void bindOutput(State state) {
+        RVP_GlStateSync.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, state.drawFramebuffer);
+        GL11.glViewport(state.viewport[0], state.viewport[1], width, height);
+        GL11.glScissor(state.viewport[0], state.viewport[1], width, height);
+    }
+
+    /** 只在初始化时绘制插值表或量化样本，不计入冲击波层数。 */
+    private void drawAuxiliary(int texture, int x, int y, int w, int h, int mode) {
+        bindTarget(texture);
+        GL11.glViewport(x, y, w, h);
+        GL11.glScissor(x, y, w, h);
+        shader.safeGetUniform("CompositeMode").set(mode);
+        shader.apply();
+        try {
+            RVP_GlStateSync.blend(false);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        } finally {
+            shader.clear();
+        }
+    }
+
+    /** 偏移视口变为零原点后，硬件插值末位会变化。保留原插值避免折射逐层放大误差。 */
+    private void prepareRasterUV(int x, int y) {
+        if (rasterUV == 0 || x != rasterX || y != rasterY) {
+            if (rasterUV != 0) { RenderSystem.deleteTexture(rasterUV); }
+            rasterX = x;
+            rasterY = y;
+            // 仅非零原点的视口需要这张表，尺寸和原点不变时跨帧复用。
+            rasterUV = createTexture(GL30.GL_RG32F, GL30.GL_RG, GL11.GL_NEAREST, width + x, height + y);
+            drawAuxiliary(rasterUV, x, y, width, height, -1);
+        }
+        shader.setSampler("RasterUV", rasterUV);
+        shader.safeGetUniform("RasterOrigin").set((float) x, (float) y);
+    }
+
+    /** 首层复制一次外部背景，后续层只读上一层的结果，末层直接写回原目标。 */
+    private void renderFullScreen(State state, List<Wave> waves, int start, int end) {
+        if (alternateColor == 0) {
+            // 与原背景副本保持相同的浮点精度和滤波。
+            alternateColor = createTexture(GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_LINEAR, width, height);
+        }
+        copyScene(sceneColor, state.viewport, 0, 0, width, height);
+        RVP_RenderPerformance.copy(width, height, 8);
+        int x = state.viewport[0], y = state.viewport[1];
+        boolean offset = x != 0 || y != 0;
+        if (offset) { prepareRasterUV(x, y); }
+        // 1/2 对应半精度原点/偏移，3/4 对应通过舍入检查的八位原点/偏移。
+        shader.safeGetUniform("CompositeMode").set((offset ? 2 : 1) + (state.colorMode() == 2 ? 2 : 0));
+        GL11.glViewport(0, 0, width, height);
+        GL11.glScissor(0, 0, width, height);
+        int source = sceneColor;
+        for (int i = start; i < end; i++) {
+            int target = source == sceneColor ? alternateColor : sceneColor;
+            if (i == end - 1) { bindOutput(state); }
+            else { bindTarget(target); }
+            shader.setSampler("SceneColor", source);
+            // 复用原有八步积分、色散和逐层性能统计。
+            draw(waves.get(i));
+            source = target;
+        }
+        // 之后可能还有局部波面，恢复原位绘制的采样与丢弃规则。
+        shader.setSampler("SceneColor", sceneColor);
+        shader.setSampler("RasterUV", sceneDepth);
+        shader.safeGetUniform("CompositeMode").set(0);
     }
 
     /** 两层的写入框相同，首次复制覆盖两层最远取色范围。坐标相对视口原点。 */
@@ -273,8 +416,8 @@ final class RVP_PressureWavePass {
         width = requestedWidth;
         height = requestedHeight;
         // 调用统一纹理分配，颜色采用线性采样，深度采用最近点采样。
-        sceneColor = createTexture(GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_LINEAR);
-        sceneDepth = createTexture(GL30.GL_DEPTH_COMPONENT32F, GL11.GL_DEPTH_COMPONENT, GL11.GL_NEAREST);
+        sceneColor = createTexture(GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_LINEAR, width, height);
+        sceneDepth = createTexture(GL30.GL_DEPTH_COMPONENT32F, GL11.GL_DEPTH_COMPONENT, GL11.GL_NEAREST, width, height);
         vertexArray = GL30.glGenVertexArrays();
         vertexBuffer = GL15.glGenBuffers();
         GL30.glBindVertexArray(vertexArray);
@@ -285,7 +428,7 @@ final class RVP_PressureWavePass {
     }
 
     /** 创建只属于本合成器的二维纹理，不改变调用方场景纹理的采样参数。 */
-    private int createTexture(int internalFormat, int format, int filter) {
+    private int createTexture(int internalFormat, int format, int filter, int width, int height) {
         int texture = GL11.glGenTextures();
         // 调用双向纹理同步，新建显存不允许写到外部原生恢复后的错误绑定上。
         RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
@@ -310,6 +453,9 @@ final class RVP_PressureWavePass {
     void release() {
         depthReady = false;
         Arrays.fill(depthViewport, 0);
+        if (rasterUV != 0) { RenderSystem.deleteTexture(rasterUV); rasterUV = 0; }
+        if (waveFramebuffer != 0) { GL30.glDeleteFramebuffers(waveFramebuffer); waveFramebuffer = 0; }
+        if (alternateColor != 0) { RenderSystem.deleteTexture(alternateColor); alternateColor = 0; }
         if (sceneColor != 0) { RenderSystem.deleteTexture(sceneColor); sceneColor = 0; }
         if (sceneDepth != 0) { RenderSystem.deleteTexture(sceneDepth); sceneDepth = 0; }
         if (vertexBuffer != 0) { GL15.glDeleteBuffers(vertexBuffer); vertexBuffer = 0; }
@@ -346,10 +492,10 @@ final class RVP_PressureWavePass {
         private final int arrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         /** 原活动纹理单元。 */
         private final int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        /** 本程序使用的两个纹理单元的原绑定。 */
-        private final int[] textures = new int[2];
-        /** 两个输入单元原有的独立采样器；没有独立采样器支持时不查询、不调用。 */
-        private final int[] samplers = new int[2];
+        /** 本程序使用的三个纹理单元的原绑定。 */
+        private final int[] textures = new int[3];
+        /** 三个输入单元原有的独立采样器；没有独立采样器支持时不查询、不调用。 */
+        private final int[] samplers = new int[3];
         /** 保持原版允许的 OpenGL 3.2 下限，不能无条件调用 GL 3.3 采样器入口。 */
         private final boolean samplerSupported = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects;
         /** 原模板测试开关，特效只在自己的作用域内关闭。 */
@@ -402,6 +548,31 @@ final class RVP_PressureWavePass {
             GL11.glReadBuffer(drawBuffers[0]);
         }
 
+        /** 同帧只查询一次目标精度；未知格式仍逐层回写原目标。 */
+        private int mode = -1;
+
+        private int colorMode() {
+            if (mode >= 0) { return mode; }
+            mode = 0;
+            if (drawFramebuffer == 0 || viewport[0] < 0 || viewport[1] < 0 || GL11.glGetInteger(GL13.GL_SAMPLES) > 1) { return mode; }
+            int sizeLimit = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+            if (viewport[0] > sizeLimit - viewport[2] || viewport[1] > sizeLimit - viewport[3]) { return mode; }
+            int attachment = drawBuffers[0];
+            int target = GL30.GL_DRAW_FRAMEBUFFER;
+            int type = GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+            int bits = GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE);
+            if (GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE) != bits
+                    || GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE) != bits
+                    || GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE) != bits
+                    || GL30.glGetFramebufferAttachmentParameteri(target, attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING) != GL11.GL_LINEAR) {
+                return mode;
+            }
+            if (type == GL30.GL_UNSIGNED_NORMALIZED && bits == 8) { mode = 2; }
+            if (type == GL11.GL_FLOAT && bits == 16) { mode = 1; }
+
+            return mode;
+        }
+
         /** 检查实际绘制缓冲的深度附件，兼容纹理、渲染缓冲以及窗口默认缓冲。 */
         private boolean hasDepth() {
             int attachment = drawFramebuffer == 0 ? GL11.GL_DEPTH : GL30.GL_DEPTH_ATTACHMENT;
@@ -452,6 +623,7 @@ final class RVP_PressureWavePass {
             // 调用双向状态恢复，不能只恢复显卡而把引擎或 Oculus 的缓存留在特效状态。
             RVP_GlStateSync.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
             GL20.glDrawBuffers(drawBuffers);
+            if (mode > 0) { GL11.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]); }
             RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFramebuffer);
             GL11.glReadBuffer(sourceReadBuffer);
             RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);

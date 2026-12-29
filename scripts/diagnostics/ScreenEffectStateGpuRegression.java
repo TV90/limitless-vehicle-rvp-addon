@@ -204,7 +204,7 @@ public final class ScreenEffectStateGpuRegression {
         Class<?> passType = Class.forName("org.ywzj.rvp.client.visual.shockwave.RVP_PressureWavePass");
         Constructor<?> passConstructor = passType.getDeclaredConstructor(); passConstructor.setAccessible(true);
         Object pass = passConstructor.newInstance();
-        int[] samplers = {GL33.glGenSamplers(), GL33.glGenSamplers()};
+        int[] samplers = {GL33.glGenSamplers(), GL33.glGenSamplers(), GL33.glGenSamplers()};
         try (ShaderInstance shader = new ShaderInstance(resources(root),
                 ResourceLocation.fromNamespaceAndPath("ywzj_rvp", "pressure_wave_mist_gradient"), DefaultVertexFormat.POSITION)) {
             Field shaderField = passType.getDeclaredField("shader"); shaderField.setAccessible(true); shaderField.set(pass, shader);
@@ -244,6 +244,39 @@ public final class ScreenEffectStateGpuRegression {
             float brightest = 0;
             for (int i = 0; i < pixels.length; i += 4) { brightest = Math.max(brightest, pixels[i]); }
             require(brightest > SKY[0] + .01F, "pressure wave control did not draw visible mist");
+            // 用相同画面比较逐层回写与双缓冲，覆盖奇偶层、偏移视口、未命中像素透传及局部路径切换。
+            Object bent = waveConstructor.newInstance(new Vector3f(1, 0, -6), 2F, 4F, .12F, 1F, 2F, .06F, 8F,
+                    new RVP_PressureWaveGeometry.Bounds(-1, -1, 1, 1), new Vector3f());
+            Object local = waveConstructor.newInstance(new Vector3f(0, 0, -6), 1F, 2F, .15F, 1F, 1F, .06F, 8F,
+                    new RVP_PressureWaveGeometry.Bounds(-.5F, -.5F, .5F, .5F), new Vector3f());
+            for (List<Object> layers : List.of(List.of(mist, bent), List.of(local, bent, mist, bent, local))) {
+                float[] reference = new float[pixels.length];
+                for (boolean clipped : new boolean[]{true, false}) {
+                    // 完整外部裁剪强制走局部复制，关闭裁剪后相同输入应逐像素一致。
+                    RVP_GlStateSync.scissor(clipped);
+                    GL11.glScissor(0, 0, SIZE, SIZE);
+                    GL11.glViewport(1, 2, SIZE - 2, SIZE - 3);
+                    RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
+                    RVP_GlStateSync.bindTexture2D(color);
+                    GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+                    require(Boolean.TRUE.equals(invoke(pass, "captureDepth", new Class<?>[0])), "offset depth capture");
+                    invoke(pass, "render", new Class<?>[] {Matrix4f.class, Matrix4f.class, List.class},
+                            new Matrix4f().perspective((float) Math.PI / 2, 1, .1F, 100), new Matrix4f(), layers);
+                    int[] viewport = new int[4];
+                    GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+                    require(java.util.Arrays.equals(viewport, new int[]{1, 2, SIZE - 2, SIZE - 3}), "pressure viewport");
+                    require(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) == world, "pressure output");
+                    float[] actual = new float[pixels.length];
+                    GL11.glReadPixels(0, 0, SIZE, SIZE, GL11.GL_RGBA, GL11.GL_FLOAT, actual);
+                    if (clipped) { reference = actual; }
+                    else { require(java.util.Arrays.equals(reference, actual), "pressure ping-pong pixel mismatch"); }
+                }
+            }
+            Field alternate = passType.getDeclaredField("alternateColor");
+            alternate.setAccessible(true);
+            require(alternate.getInt(pass) != 0, "pressure ping-pong path inactive");
+            GL11.glViewport(0, 0, SIZE, SIZE);
+            System.out.println("PASS pressure ping-pong odd/even layers, mixed regions and offset viewport");
             float[] worldDepth = new float[1];
             GL11.glReadPixels(8, 8, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, worldDepth);
             require(Math.abs(worldDepth[0] - 1F) < .00001F, "pressure wave overwrote world depth");

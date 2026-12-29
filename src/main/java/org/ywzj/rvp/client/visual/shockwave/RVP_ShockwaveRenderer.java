@@ -35,7 +35,9 @@ public final class RVP_ShockwaveRenderer {
     private static final ResourceLocation SHADER = RVP_MOD.modLocation("warp_world");
     /** 既有事件参数的标准时间长度（tick）。 */
     private static final int LIFETIME = 220;
-    /** 最多同时保留 8 个空气层，不生成粒子或逐帧查询地形。 */
+    /** 普通冲击波的同屏上限，每个波面可包含雾层和透明折射层。 */
+    public static final int MAX_WAVES = 16;
+    /** 按创建顺序保留普通波面，不生成粒子或逐帧查询地形。 */
     private static final List<Shockwave> ACTIVE = new ArrayList<>();
     /** 普通空气层的屏幕合成器；临时颜色与深度只保存在显存。 */
     private static final RVP_PressureWavePass VOLUME = new RVP_PressureWavePass();
@@ -74,9 +76,16 @@ public final class RVP_ShockwaveRenderer {
         ensureLevel();
         int duration = tuning.duration(sphere, baseDuration);
         if (initialAge >= duration || !Float.isFinite(radius) || radius <= 0) { return null; }
-        if (ACTIVE.size() >= 8) { ACTIVE.remove(0); }
+        // 调用波面登记，超限时只移除最早的可见波面。
+        return register(ACTIVE, x, y, z, initialAge, duration, baseDuration, tuning);
+    }
+
+    /** 只管理可见波面，震动传播和核爆球壳由各自的生命周期管理。 */
+    static Shockwave register(List<Shockwave> waves, double x, double y, double z, int initialAge,
+            int duration, int baseDuration, RVP_ShockwaveRuntimeTuning.Snapshot tuning) {
+        if (waves.size() >= MAX_WAVES) { waves.remove(0); }
         Shockwave wave = new Shockwave(x, y, z, Math.max(0, initialAge), duration, baseDuration, tuning);
-        ACTIVE.add(wave);
+        waves.add(wave);
         return wave;
     }
 
@@ -154,7 +163,7 @@ public final class RVP_ShockwaveRenderer {
             return;
         }
         Vec3 camera = event.getCamera().getPosition();
-        // 每个爆炸最多一层宽厚雾和一层透明压力波前；活跃爆炸总量仍限制为 8 个。
+        // 每个爆炸最多一层宽厚雾和一层透明压力波前，按实际波面数预留空间。
         List<RVP_PressureWavePass.Wave> visible = new ArrayList<>(ACTIVE.size() * 2);
         for (Shockwave wave : ACTIVE) {
             // 调用原年龄换算；延长震动传播不能延长可见空气层。
