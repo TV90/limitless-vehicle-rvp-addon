@@ -51,6 +51,15 @@ public final class RVP_FollowParentRotationHelper {
         if (!(unit.getData() instanceof WeaponUnitDataExt ext)) {
             return;
         }
+        // 子站已从结构父骨继承方位，仅同步俯仰角，保留自己的耳轴、炮口和受击盒。
+        if (ext.ywzj_rvp$followParentPitch()) {
+            WeaponUnit parent = unit.getParentWeaponUnit();
+            if (parent != null && parent != unit && unit.xTurnGroup != null) {
+                // 用母站实际转角刷新子站变换，避免将母站俯仰枢轴的位移叠加到远置炮口。
+                unit.setXRot(parent.getXRot());
+                unit.updateRot();
+            }
+        }
         List<String> ids = ext.ywzj_rvp$getFollowParentOnlyPartUnitIds();
         if (ids.isEmpty()) {
             RVP_HitboxDebug.noteEmptyConfig(unit.getId());

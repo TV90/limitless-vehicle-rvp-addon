@@ -43,6 +43,9 @@ public interface WeaponUnitDataExt {
     /** 查询开镜相机挂点是否跟随炮管俯仰（crt_ui_operator 语法糖展开的目标开关）；默认 false。 */
     boolean ywzj_rvp$opticalSightFollowPitch();
 
+    /** 子站绕自己的耳轴跟随母站俯仰，默认关闭。 */
+    boolean ywzj_rvp$followParentPitch();
+
     /** 取得仅跟随父部件姿态的部件ID列表。 */
     List<String> ywzj_rvp$getFollowParentOnlyPartUnitIds();
 

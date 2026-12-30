@@ -68,6 +68,11 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Unique
     private boolean ywzj_rvp$opticalSightFollowPitch;
 
+    /** 布尔开关，默认 false。仅同座副武器有独立耳轴且挂在方位骨下时启用。 */
+    @SerializedName("rvp_follow_parent_pitch")
+    @Unique
+    private boolean ywzj_rvp$followParentPitch;
+
     /** 仅跟随父部件姿态的部件ID列表；默认空列表。 */
     @SerializedName("rvp_follow_parent_only_part_unit_ids")
     @Unique
@@ -167,6 +172,11 @@ public class WeaponUnitPojoMixin implements WeaponUnitPojoExt {
     @Override
     public boolean ywzj_rvp$opticalSightFollowPitch() {
         return ywzj_rvp$opticalSightFollowPitch;
+    }
+
+    @Override
+    public boolean ywzj_rvp$followParentPitch() {
+        return ywzj_rvp$followParentPitch;
     }
 
     @Override
