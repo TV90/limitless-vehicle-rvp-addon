@@ -459,8 +459,12 @@ public final class RVP_RemoteVehicleVisualSyncService {
                 } else if (part instanceof WeaponUnit station) {
                     Integer slot = config.weaponSlots().get(part.getId());
                     if (slot == null || slot >= station.getIndexedWeapons().size()) continue;
-                    int count = station.getIndexedWeapons().get(slot).getRemainAmmo();
-                    result.add(new S2CRemoteVehicleVisualSnapshot.PartVisual(i, part.getIndex(), slot, Math.max(0, count)));
+                    // 只读配置明确要求同步的站内槽。零余量时仍要保留该实体的装备选择。
+                    var weapon = station.getIndexedWeapons().get(slot);
+                    int selected = weapon instanceof org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons multi
+                            ? multi.getSelectedIndex() : -1;
+                    result.add(new S2CRemoteVehicleVisualSnapshot.PartVisual(i, part.getIndex(), slot,
+                            Math.max(0, weapon.getRemainAmmo()), selected));
                 }
             }
         }

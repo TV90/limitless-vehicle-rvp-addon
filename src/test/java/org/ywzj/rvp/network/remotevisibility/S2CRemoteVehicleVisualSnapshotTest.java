@@ -49,6 +49,23 @@ class S2CRemoteVehicleVisualSnapshotTest {
     }
 
     @Test
+    void twoEmptyVehiclesKeepIndependentSelections() {
+        var entries = List.of(entry(41), entry(42));
+        var both = new S2CRemoteVehicleVisualSnapshot(DIMENSION, 20, 3, true, false,
+                RemoteVehicleBillboardSource.SLOT_TEXTURE, RemoteVehicleSnapshotWarmupMode.MODEL,
+                25, new RVP_RemoteVehicleViewPolicy(true, 16), entries, List.of(
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, 0, 0, 1),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 0, 0, 0, 0),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 1, 4095, 12, 4095),
+                new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 2, -1, 1)));
+        assertEquals(both, roundTrip(both));
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, -1, 1, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 0, 1, 0, 4096));
+    }
+
+    @Test
     void visualPartsRejectInvalidVehicleAndLight() {
         for (var ammo : List.of(new S2CRemoteVehicleVisualSnapshot.PartVisual(1, 0, 0, 3),
                 new S2CRemoteVehicleVisualSnapshot.PartVisual(0, 4096, 0, 3))) {
