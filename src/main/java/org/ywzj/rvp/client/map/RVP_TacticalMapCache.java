@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.map;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
@@ -26,15 +27,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Queue;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -50,10 +49,13 @@ public final class RVP_TacticalMapCache {
     private static final String MULTIPLAYER_PREFIX = "mp_";
     private static final String SESSION_PREFIX = "session_";
 
-    private static final Queue<LevelChunk> PENDING_CHUNKS = new ArrayDeque<>();
+    // 同一列只保留最新快照，原有插入顺序用于处理远端积压。
+    private static final Long2ObjectLinkedOpenHashMap<LevelChunk> PENDING_CHUNKS = new Long2ObjectLinkedOpenHashMap<>();
+    private static long[] nearestKeys = new long[8];
+    private static double[] nearestDistances = new double[8];
     private static final Map<TilePos, NativeImage> TILE_IMAGES = new HashMap<>();
     private static final Map<TilePos, DynamicTexture> TILE_TEXTURES = new HashMap<>();
-    private static final Map<Long, short[]> CHUNK_HEIGHTS = new HashMap<>();
+    private static final Long2ObjectOpenHashMap<short[]> CHUNK_HEIGHTS = new Long2ObjectOpenHashMap<>();
     private static final Set<TilePos> DIRTY_TILES = new HashSet<>();
     private static final Set<TilePos> DIRTY_TILES_TO_PERSIST = new HashSet<>();
     private static String currentWorldKey;
@@ -87,7 +89,7 @@ public final class RVP_TacticalMapCache {
             return;
         }
         setWorldContext(chunk.getLevel());
-        PENDING_CHUNKS.offer(chunk);
+        PENDING_CHUNKS.put(chunk.getPos().toLong(), chunk);
     }
 
     public static void processChunkUpdates(Level level, double focusX, double focusZ, int maxCount) {
@@ -96,17 +98,39 @@ public final class RVP_TacticalMapCache {
         }
         setWorldContext(level);
 
-        List<LevelChunk> chunks = new ArrayList<>(PENDING_CHUNKS);
-        PENDING_CHUNKS.clear();
-        chunks.sort(Comparator.comparingDouble(chunk -> chunkDistanceSq(chunk, focusX, focusZ)));
-
-        int processed = 0;
-        for (LevelChunk chunk : chunks) {
-            if (processed < maxCount && chunk.getLevel() == level) {
-                sampleChunk(level, chunk);
-                processed++;
-            } else {
-                PENDING_CHUNKS.offer(chunk);
+        int limit = Math.min(maxCount, PENDING_CHUNKS.size());
+        if (limit > nearestKeys.length) {
+            nearestKeys = new long[limit];
+            nearestDistances = new double[limit];
+        }
+        int used = 0;
+        // 每刻通常只取六列，无需为剩余的几千列分配列表并排序。
+        var entries = PENDING_CHUNKS.long2ObjectEntrySet().fastIterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (entry.getValue().getLevel() != level) {
+                entries.remove();
+                continue;
+            }
+            double distance = chunkDistanceSq(entry.getValue(), focusX, focusZ);
+            if (used == limit) {
+                if (distance >= nearestDistances[used - 1]) continue;
+                --used;
+            }
+            int i = used++;
+            while (i > 0 && nearestDistances[i - 1] > distance) {
+                nearestKeys[i] = nearestKeys[i - 1];
+                nearestDistances[i] = nearestDistances[i - 1];
+                --i;
+            }
+            nearestKeys[i] = entry.getLongKey();
+            nearestDistances[i] = distance;
+        }
+        for (int i = 0; i < used; i++) sampleChunk(level, PENDING_CHUNKS.remove(nearestKeys[i]));
+        if (PENDING_CHUNKS.size() > 96) {
+            long deadline = System.nanoTime() + 300_000L;
+            for (int i = 0; i < 10 && System.nanoTime() < deadline; i++) {
+                sampleChunk(level, PENDING_CHUNKS.removeFirst());
             }
         }
     }
@@ -320,6 +344,10 @@ public final class RVP_TacticalMapCache {
         int minZ = chunk.getPos().getMinBlockZ();
         short[] heights = new short[16 * 16];
 
+        // 图块为 256×256，区块为对齐的 16×16，整列采样只需查找一次图块。
+        TilePos tilePos = new TilePos(minX >> TILE_SIZE_BITS, minZ >> TILE_SIZE_BITS);
+        NativeImage image = null;
+        BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
         for (int z = 0; z < 16; z++) {
             int prevHeight = 0;
             boolean prevSet = false;
@@ -336,7 +364,7 @@ public final class RVP_TacticalMapCache {
                     continue;
                 }
 
-                BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos(worldX, y, worldZ);
+                mutablePos.set(worldX, y, worldZ);
                 var state = chunk.getBlockState(mutablePos);
 
                 while (y > level.getMinBuildHeight() && state.getMapColor(level, mutablePos) == MapColor.NONE) {
@@ -368,14 +396,16 @@ public final class RVP_TacticalMapCache {
 
                 if (actualColor != MapColor.NONE) {
                     int abgr = calculateAbgr(actualColor, brightness);
-                    TilePos tilePos = new TilePos(worldX >> TILE_SIZE_BITS, worldZ >> TILE_SIZE_BITS);
+                    if (image == null) image = getOrCreateTile(tilePos);
                     int localX = worldX & (TILE_SIZE - 1);
                     int localZ = worldZ & (TILE_SIZE - 1);
-                    getOrCreateTile(tilePos).setPixelRGBA(localX, localZ, abgr);
-                    DIRTY_TILES.add(tilePos);
-                    DIRTY_TILES_TO_PERSIST.add(tilePos);
+                    image.setPixelRGBA(localX, localZ, abgr);
                 }
             }
+        }
+        if (image != null) {
+            DIRTY_TILES.add(tilePos);
+            DIRTY_TILES_TO_PERSIST.add(tilePos);
         }
         CHUNK_HEIGHTS.put(chunkKey(chunk.getPos().x, chunk.getPos().z), heights);
     }

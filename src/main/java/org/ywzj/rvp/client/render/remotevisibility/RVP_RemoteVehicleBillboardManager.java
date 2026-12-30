@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
+import org.ywzj.rvp.client.resource.vehicle.RVP_MatchVehicleAssets;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -228,6 +229,19 @@ public final class RVP_RemoteVehicleBillboardManager {
         return mode == RenderMode.NORMAL_MODEL || usesHighModelBudget(mode) || textureAvailable;
     }
 
+    // 记录 TextureManager 注册完成的凭据，不能仅依赖后台图片已解码。
+    private static final java.util.Map<ResourceLocation, java.util.concurrent.CompletableFuture<Void>> pendingTextures =
+            new java.util.HashMap<>();
+
+    public static void preload(ResourceLocation texture) {
+        if (texture == null || RVP_MatchVehicleAssets.preparing(texture) || pendingTextures.containsKey(texture)) return;
+        var future = Minecraft.getInstance().getTextureManager().preload(texture, net.minecraft.Util.backgroundExecutor());
+        if (!future.isDone()) {
+            pendingTextures.put(texture, future);
+            future.whenCompleteAsync((ignored, error) -> pendingTextures.remove(texture, future), Minecraft.getInstance());
+        }
+    }
+
     /**
      * 按预算器已经排好的优先级预热至多一张动态快照。
      * <p>
@@ -240,6 +254,9 @@ public final class RVP_RemoteVehicleBillboardManager {
                     || FAILED_SNAPSHOTS.contains(plan.snapshotKey)) {
                 continue;
             }
+            // 跳过尚未就绪的一项，不让空白图进入缓存，也不阻塞其他已就绪的代理。
+            if (pendingTextures.containsKey(plan.modelTexture) || (RVP_MatchVehicleAssets.preparing(plan.modelTexture)
+                    && Minecraft.getInstance().getTextureManager().getTexture(plan.modelTexture, null) == null)) continue;
             if (!generateSnapshot(plan)) {
                 markSnapshotFailed(plan.snapshotKey);
             }
@@ -479,6 +496,7 @@ public final class RVP_RemoteVehicleBillboardManager {
 
     /** 在渲染线程注销纹理并销毁全部 RenderTarget。 */
     private static void clearOnRenderThread() {
+        pendingTextures.clear();
         Minecraft minecraft = Minecraft.getInstance();
         for (CachedSnapshot snapshot : SNAPSHOT_CACHE.values()) {
             releaseSnapshot(minecraft, snapshot);

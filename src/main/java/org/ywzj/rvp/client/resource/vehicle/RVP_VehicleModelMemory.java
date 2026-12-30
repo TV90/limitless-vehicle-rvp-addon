@@ -113,7 +113,7 @@ public final class RVP_VehicleModelMemory {
     private static void select(@Nullable ResourceLocation id) {
         var display = id == null ? null : ClientAssetsManager.INSTANCE.getVehicleDisplay(id).orElse(null);
         var next = display instanceof RVP_DeferredDisplay d ? d.deferredBody() : null;
-        if (next != null && !next.canPrefetch()) next = null;
+        if (next != null && (!next.canPrefetch() || RVP_MatchVehicleAssets.preparingModel(next))) next = null;
         if (selected != next) {
             job = null;
             selected = next;

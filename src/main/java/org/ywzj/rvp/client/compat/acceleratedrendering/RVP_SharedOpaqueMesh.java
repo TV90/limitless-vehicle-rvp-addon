@@ -112,15 +112,25 @@ public final class RVP_SharedOpaqueMesh {
                 && !RVP_LightingCompatibility.shadersActive() && StaticMeshRenderer.isOwnerEnabled(OWNER);
     }
 
-    /** 加载页只准备几何，不要求此刻已绑定世界绘制目标。 */
+    /** 只准备共享几何。AR 的 DenseConsumer 和普通批次都通过相同的 GeometryKey 查找。 */
     public static boolean canPrepareWorld() {
-        return !ModList.get().isLoaded("acceleratedrendering") && !RVP_EodasRenderer.submittingOwnship()
-                && StaticMeshRenderer.isOwnerEnabled(OWNER);
+        return !RVP_EodasRenderer.submittingOwnship() && StaticMeshRenderer.isOwnerEnabled(OWNER);
+    }
+
+    public static int prepareMinVertices() {
+        return ModList.get().isLoaded("acceleratedrendering") ? RVP_ClientConfig.getAcceleratedDenseMinVertices()
+                : worldBatchMinVertices();
     }
 
     /** 标准世界缓冲没有 AR 消费者时才由 SBM 直接绘制，保留本机深度裁剪和离屏渲染。 */
     public static boolean canBatchWorld() {
-        return canPrepareWorld() && Minecraft.getInstance().getMainRenderTarget().frameBufferId
+        return !ModList.get().isLoaded("acceleratedrendering") && canBatchPlainBuffer();
+    }
+
+    /** AR 没有接管的原版消费者也可以使用同一组已预热几何。 */
+    public static boolean canBatchPlainBuffer() {
+        return canPrepareWorld()
+                && Minecraft.getInstance().getMainRenderTarget().frameBufferId
                 == GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
     }
 

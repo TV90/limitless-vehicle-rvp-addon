@@ -1,6 +1,7 @@
 package org.ywzj.rvp.client.state.remotevisibility;
 
 import net.minecraft.client.Minecraft;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleBillboardManager;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -456,6 +457,8 @@ public final class RVP_ClientRemoteVehicleVisualState {
         proxy.initDisplayData();
         applyLatestDynamicState(proxy, sample);
         applyPose(proxy, sample.position, sample.xRot, sample.yRot, sample.zRot);
+        org.ywzj.vehicle.client.resource.ClientAssetsManager.INSTANCE.getVehicleDisplay(proxy.getDisplayId())
+                .ifPresent(display -> RVP_RemoteVehicleBillboardManager.preload(display.getTexture()));
         return proxy;
     }
 
