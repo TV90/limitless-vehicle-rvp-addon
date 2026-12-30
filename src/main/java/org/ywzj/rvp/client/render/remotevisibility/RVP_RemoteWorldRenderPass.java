@@ -113,7 +113,7 @@ public final class RVP_RemoteWorldRenderPass {
             int terrain = viewport[0] == 0 && viewport[1] == 0 && viewport[2] == main.width && viewport[3] == main.height
                     ? org.ywzj.rvp.client.compat.RVP_WorldMotion.depth() : -1;
             terrainUniforms(depthSeedShader, worldProjection, passProjection, terrain);
-            terrainUniforms(compositeShader, worldProjection, passProjection, terrain);
+            if (!replay) terrainUniforms(compositeShader, worldProjection, passProjection, terrain);
             depthSeedShader.setSampler("HorizonDepth", terrain < 0 ? background.textureId() : terrain);
             seedDepth(passProjection, worldToPass, background.textureId(), history);
             // 原版粒子可使用 ONE/ZERO 写 Alpha，不能假定离屏 Alpha 是累计覆盖率；直接以原画面作底。
@@ -129,7 +129,17 @@ public final class RVP_RemoteWorldRenderPass {
             // 调用独立深度复制，跨载具、弹体、粒子阶段保留真实远距深度，不能只保存世界 far 处的截断值。
             RVP_GlStateSync.activeTexture(GL13.GL_TEXTURE0);
             if (!thermal) PREVIOUS_DEPTH.copyFrom(TARGET.framebufferId(), 0, 0);
-            composite(destination, viewport, passToWorld, worldToPass, background.textureId(), replay);
+            if (replay) {
+                // 热像重放只需等尺寸复制颜色，目标深度已有本帧载具，不能再次转换或覆盖。
+                RVP_GlStateSync.scissor(false);
+                RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, TARGET.framebufferId());
+                RVP_GlStateSync.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination);
+                GL30.glBlitFramebuffer(0, 0, viewport[2], viewport[3],
+                        viewport[0], viewport[1], viewport[0] + viewport[2], viewport[1] + viewport[3],
+                        GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+                return;
+            }
+            composite(destination, viewport, passToWorld, worldToPass, background.textureId());
             // 热缓冲保留本体复制的深度，不能把热源写回后续弹体和粒子的普通世界历史。
             if (thermal) return;
             if (saveBackground) thermalPlan = plan;
@@ -162,11 +172,10 @@ public final class RVP_RemoteWorldRenderPass {
 
     /** 颜色已在真实几何阶段完成遮挡；只把可见结果的深度编码换回世界投影。 */
     private static void composite(int destination, int[] viewport, DepthTransform passToWorld,
-                                  DepthTransform worldToPass, int worldDepth, boolean colorOnly) {
+                                  DepthTransform worldToPass, int worldDepth) {
         RVP_GlStateSync.bindFramebuffer(GL30.GL_FRAMEBUFFER, destination);
         GL11.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
         fullscreenState();
-        if (colorOnly) RVP_GlStateSync.depthMask(false);
         RVP_GlStateSync.colorMask(true, true, true, true);
         RVP_GlStateSync.blend(false);
         compositeShader.setSampler("PassColor", TARGET.colorTextureId());
