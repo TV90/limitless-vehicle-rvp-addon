@@ -39,6 +39,7 @@ public final class RVP_CcipUtil {
                 && !usesPropulsion
                 && data.getGravity() == 0f;
         int previousGroundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
+        var preview = RVP_PredictionTerrain.forLevel(level);
 
         for (int tick = 0; tick < MAX_TICKS; tick++) {
             if (usesPropulsion) {
@@ -56,7 +57,10 @@ public final class RVP_CcipUtil {
             z += velocity.z;
 
             int groundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
-            if (y <= groundY) {
+            Vec3 impact = null;
+            if (y <= groundY && (preview == null || groundY > level.getMinBuildHeight())) {
+                // 从缺块飞入实景时，维度下界不是上一列的地面，不能拿来插值。
+                if (preview != null && previousGroundY <= level.getMinBuildHeight()) previousGroundY = groundY;
                 // 段内解出穿越地面的比例并插值：整 tick 结算会让高速载具的落点按一步（2~3 格）跳格，
                 // 表现就是 CCIP 准星在高速时抖动。高度同样在前后两列之间插值，保证连续。
                 double previousClearance = previousY - previousGroundY;
@@ -65,11 +69,16 @@ public final class RVP_CcipUtil {
                 double t = denominator > 1.0E-9D
                         ? Mth.clamp(previousClearance / denominator, 0.0D, 1.0D)
                         : 1.0D;
-                return new Vec3(
+                impact = new Vec3(
                         Mth.lerp(t, previousX, x),
                         Mth.lerp(t, previousGroundY, groundY),
                         Mth.lerp(t, previousZ, z));
             }
+            if (preview != null && Math.min(previousY, y) <= level.getMaxBuildHeight()) {
+                impact = preview.impact(level, new Vec3(previousX, previousY, previousZ), new Vec3(x, y, z), impact);
+                if (impact == null && y < level.getMinBuildHeight()) return null;
+            }
+            if (impact != null) return impact;
             previousGroundY = groundY;
         }
         return null;
@@ -185,6 +194,7 @@ public final class RVP_CcipUtil {
         int maxTicks = Mth.clamp(data.getLife() > 0 ? data.getLife() : 120, 10, 120);
         Vec3 position = startPos;
         double travelled = 0.0D;
+        var preview = RVP_PredictionTerrain.forLevel(level);
         for (int tick = 0; tick < maxTicks; tick++) {
             Vec3 next;
             Vec3 nextVelocity;
@@ -209,9 +219,9 @@ public final class RVP_CcipUtil {
             }
             // 调用本体命中求交：方块+实体 AABB+遮挡一体语义，返回点与段终点不重合即段内有命中
             Vec3 segmentHit = VectorUtil.hitPosition(contextEntity, position, next);
-            if (segmentHit.distanceToSqr(next) > 1.0E-6) {
-                return segmentHit;
-            }
+            Vec3 impact = segmentHit.distanceToSqr(next) > 1.0E-6 ? segmentHit : null;
+            if (preview != null) impact = preview.impact(level, position, next, impact);
+            if (impact != null) return impact;
             position = next;
             velocity = nextVelocity;
             travelled += velocity.length();

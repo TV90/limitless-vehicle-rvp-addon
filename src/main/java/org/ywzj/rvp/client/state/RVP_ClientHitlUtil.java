@@ -9,6 +9,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.vehicle.util.VectorUtil;
 
 public final class RVP_ClientHitlUtil {
@@ -38,6 +39,12 @@ public final class RVP_ClientHitlUtil {
             Minecraft mc, Entity missile, float aimYaw, float aimPitch, double range, boolean includeEntities) {
         HitResult hit = raycastFromBodyAim(mc, missile, aimYaw, aimPitch, range, includeEntities);
         if (hit != null) {
+            // 仅补画面准星与测距。按键仍读取原生 HitResult，MISS 仍提交完整射线由服务端重算。
+            Vec3 start = bodyAimOrigin(missile);
+            Vec3 terrain = RVP_WorldMotion.terrainHit(start, hit.getLocation());
+            if (terrain != null && start.distanceToSqr(terrain) < start.distanceToSqr(hit.getLocation())) {
+                return terrain;
+            }
             if (hit.getType() == HitResult.Type.ENTITY && hit instanceof EntityHitResult entityHit
                     && entityHit.getEntity() != null) {
                 // [RVP] §46：HITL 瞄准点与制导目标点同源（最大 OBB 中心，非载具回退 AABB 中心）
@@ -50,14 +57,18 @@ public final class RVP_ClientHitlUtil {
         return aimPointAlongRay(missile, aimYaw, aimPitch, range);
     }
 
-    public static Vec3 aimPointAlongRay(Entity missile, float aimYaw, float aimPitch, double range) {
+    private static Vec3 bodyAimOrigin(Entity missile) {
         float bodyYaw = RVP_ClientHitlCamera.getBodyYaw();
         float bodyPitch = RVP_ClientHitlCamera.getBodyPitch();
         Vec3 start = lensPosition(missile, bodyYaw, bodyPitch);
         if (start.lengthSqr() <= 1.0E-4) {
             start = missile.position().add(VectorUtil.rotToVec(bodyPitch, bodyYaw).normalize().scale(1.2));
         }
-        return start.add(VectorUtil.rotToVec(aimPitch, aimYaw).normalize().scale(range));
+        return start;
+    }
+
+    public static Vec3 aimPointAlongRay(Entity missile, float aimYaw, float aimPitch, double range) {
+        return bodyAimOrigin(missile).add(VectorUtil.rotToVec(aimPitch, aimYaw).normalize().scale(range));
     }
 
     /** Ray from body-fixed lens along aim direction (body + offset). */
@@ -66,12 +77,7 @@ public final class RVP_ClientHitlUtil {
         if (mc.level == null || missile == null) {
             return null;
         }
-        float bodyYaw = RVP_ClientHitlCamera.getBodyYaw();
-        float bodyPitch = RVP_ClientHitlCamera.getBodyPitch();
-        Vec3 start = lensPosition(missile, bodyYaw, bodyPitch);
-        if (start.lengthSqr() <= 1.0E-4) {
-            start = missile.position().add(VectorUtil.rotToVec(bodyPitch, bodyYaw).normalize().scale(1.2));
-        }
+        Vec3 start = bodyAimOrigin(missile);
         Vec3 end = start.add(VectorUtil.rotToVec(aimPitch, aimYaw).normalize().scale(range));
         BlockHitResult blockHit = mc.level.clip(new ClipContext(
                 start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, missile));

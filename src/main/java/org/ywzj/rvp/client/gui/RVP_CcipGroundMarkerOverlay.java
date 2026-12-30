@@ -23,6 +23,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
@@ -189,14 +190,16 @@ public final class RVP_CcipGroundMarkerOverlay {
     /**
      * 指定列的地表高度（地表上方第一格空气）。
      *
-     * <p>已加载区块走原版 MOTION_BLOCKING 高度图；未加载区块回退到战术地图缓存高度
-     * （WORLD_SURFACE，与 MOTION_BLOCKING 在普通地形上等价），两者都拿不到返回 null。</p>
+     * <p>真实区块优先，缺块使用与弹道相同的远景地表，最后才查地图缓存。</p>
      */
     private static Integer surfaceY(Level level, int x, int z) {
-        if (level.hasChunkAt(new BlockPos(x, 0, z))) {
+        if (level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
             return level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
         }
-        return RVP_TacticalMapCache.getCachedHeight(x, z);
+        Integer surface = RVP_WorldMotion.surfaceY(x, z);
+        if (surface != null) return surface;
+        Integer cached = RVP_TacticalMapCache.getCachedHeight(x, z);
+        return cached != null ? cached + 1 : null;
     }
 
     /**

@@ -16,6 +16,8 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 
+import java.util.List;
+
 public final class RVP_LaserRangefinder {
     public record Measurement(Vec3 point, @Nullable AbstractVehicle targetVehicle) {}
 
@@ -52,23 +54,30 @@ public final class RVP_LaserRangefinder {
             Vec3 border = new AABB(unloaded).clip(origin, end).orElse(origin);
             maxRange = Math.max(0, origin.distanceTo(border) - 1.0E-3);
         }
-        return trace(vehicle, operator, origin, direction, maxRange, null);
+        return trace(vehicle, operator, origin, direction, maxRange, null, List.of());
     }
 
     /** 仅在客户端有当前地图的远景时调用。地形补测不会产生实体命中或激光告警。 */
     @Nullable
     public static Measurement measureWithTerrain(AbstractVehicle vehicle, LivingEntity operator,
                                                   Vec3 origin, Vec3 direction, double range, @Nullable Vec3 terrain) {
+        return measureWithTerrain(vehicle, operator, origin, direction, range, terrain, List.of());
+    }
+
+    @Nullable
+    public static Measurement measureWithTerrain(AbstractVehicle vehicle, LivingEntity operator,
+                                                  Vec3 origin, Vec3 direction, double range, @Nullable Vec3 terrain,
+                                                  List<AbstractVehicle> remoteTargets) {
         // 继续走原生光束的碰撞过滤，让更近的真实墙体、载具及烟幕优先。
         return trace(vehicle, operator, origin, direction,
-                terrain == null ? range : Math.min(range, origin.distanceTo(terrain)), terrain);
+                terrain == null ? range : Math.min(range, origin.distanceTo(terrain)), terrain, remoteTargets);
     }
 
     @Nullable
     private static Measurement trace(AbstractVehicle vehicle, LivingEntity operator, Vec3 origin, Vec3 direction,
-                                     double maxRange, @Nullable Vec3 terrain) {
+                                     double maxRange, @Nullable Vec3 terrain, List<AbstractVehicle> remoteTargets) {
         RVP_LaserBeam beam = RVP_LaserRaycast.computeBeam(vehicle.level(), vehicle, operator,
-                origin, direction, (float) maxRange, 0);
+                origin, direction, (float) maxRange, 0, remoteTargets);
         if (beam.smokeBlocked()) return null;
         if (!beam.hitSomething()) return terrain == null ? null : new Measurement(terrain, null);
         if (beam.hitEntity() instanceof AbstractVehicle target) {

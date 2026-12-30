@@ -9,6 +9,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.weapon.core.RVP_FocusLockSnapState;
 import org.ywzj.rvp.weapon.core.RVP_WeaponSensorHelper;
@@ -132,7 +133,8 @@ public final class RVP_FocusLockSnap {
             if (distance >= bestDistance) {
                 continue;
             }
-            if (ElectroOptical.checkTarget(station, vehicle) != vehicle) {
+            if (ElectroOptical.checkTarget(station, vehicle) != vehicle
+                    || RVP_WorldMotion.obstructed(station.worldPivotPosition(), vehicle.getBoundingBox().getCenter())) {
                 continue;
             }
             best = vehicle;
