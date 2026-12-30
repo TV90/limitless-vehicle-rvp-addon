@@ -12,13 +12,19 @@ public final class RVP_WorldMotion {
 
     private RVP_WorldMotion() {}
 
-    private record Hooks(Method active, Method request, Method depth, Method ray) {}
+    private record Hooks(Method active, Method request, Method depth, Method ray, Method surface) {}
 
     private static Hooks hooks() {
         try {
             var api = Class.forName("top.tv90.worldmotion.WorldMotion$Client", false, RVP_WorldMotion.class.getClassLoader());
+            Method surface;
+            try {
+                surface = api.getMethod("terrainSurfaceY", int.class, int.class);
+            } catch (NoSuchMethodException previousVersion) {
+                surface = null;
+            }
             return new Hooks(api.getMethod("hasTerrain"), api.getMethod("requestTerrainDepth"),
-                    api.getMethod("terrainDepth"), api.getMethod("terrainHit", Vec3.class, Vec3.class));
+                    api.getMethod("terrainDepth"), api.getMethod("terrainHit", Vec3.class, Vec3.class), surface);
         } catch (ClassNotFoundException | NoSuchMethodException unavailable) {
             return null;
         }
@@ -47,5 +53,16 @@ public final class RVP_WorldMotion {
     /** 只查询当前场景缺块位置的静态实体表面，不生成实体或请求区块。 */
     public static Vec3 terrainHit(Vec3 from, Vec3 to) {
         return HOOKS == null ? null : (Vec3) call(HOOKS.ray, from, to);
+    }
+
+    /** 判定目标前方的遮挡，保留与远景深度合成相同的表面容差。 */
+    public static boolean obstructed(Vec3 from, Vec3 target) {
+        Vec3 hit = terrainHit(from, target);
+        return hit != null && hit.distanceToSqr(target) > 0.35 * 0.35;
+    }
+
+    /** 缺块时的远景表面上方第一格，无覆盖时保留调用方原有回退。 */
+    public static Integer surfaceY(int x, int z) {
+        return HOOKS == null || HOOKS.surface == null ? null : (Integer) call(HOOKS.surface, x, z);
     }
 }

@@ -34,6 +34,7 @@ import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi;
 import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi.Action;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapHost;
@@ -1307,12 +1308,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (mc.level == null) {
             return -64;
         }
-        int y = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-        if (y > mc.level.getMinBuildHeight()) {
-            return y;
+        if (mc.level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+            return mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
         }
+        Integer surface = RVP_WorldMotion.surfaceY(x, z);
+        if (surface != null) return surface;
         Integer cachedHeight = RVP_TacticalMapCache.getCachedHeight(x, z);
-        return cachedHeight != null ? cachedHeight + 1 : y;
+        return cachedHeight != null ? cachedHeight + 1 : mc.level.getMinBuildHeight();
     }
 
     @Override

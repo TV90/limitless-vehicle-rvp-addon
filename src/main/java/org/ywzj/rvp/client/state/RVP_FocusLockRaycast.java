@@ -6,6 +6,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.vehicle.api.entity.SightObstruction;
 import org.ywzj.vehicle.api.entity.TargetObstruction;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -25,7 +26,7 @@ public final class RVP_FocusLockRaycast {
     /** 工具类不允许实例化。 */
     private RVP_FocusLockRaycast() {}
 
-    /** 返回最近的已加载真实表面；无命中返回 null，绝不返回临时远端点。 */
+    /** 已加载表面须位于远景遮挡之前。落空时由焦点 Tick 合并长距离查询。 */
     @Nullable
     public static Vec3 loadedSurface(WeaponUnit station, Vec3 origin, Vec3 direction) {
         // 调用坐标检查，拒绝初始化或世界卸载期间的无效射线。
@@ -45,6 +46,10 @@ public final class RVP_FocusLockRaycast {
                 && !(entity.getEntity() instanceof TargetObstruction)
                 && (nearest == null || origin.distanceToSqr(entity.getLocation()) < origin.distanceToSqr(nearest))) {
             nearest = entity.getLocation();
+        }
+        if (nearest != null) {
+            Vec3 terrain = RVP_WorldMotion.terrainHit(origin, nearest);
+            if (terrain != null && origin.distanceToSqr(terrain) < origin.distanceToSqr(nearest)) return terrain;
         }
         return nearest;
     }
