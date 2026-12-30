@@ -14,6 +14,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.ext.WeaponUnitDataExt;
 import org.ywzj.rvp.network.C2SLaserRangefinder;
 import org.ywzj.rvp.network.RVP_Network;
@@ -207,8 +208,12 @@ public final class RVP_LaserRangefinderClient {
                 : podRay != null ? podRay.direction() : local.cameraDirection(0).normalize();
         // 调用客户端和服务端共用的观瞄挂点；非接入站继续走原测距路径。
         Vec3 sightOrigin = podRay != null ? podRay.origin() : RVP_ScopeOrigin.position(station, 1);
-        var hit = RVP_LaserRangefinder.measure(mc.level, station.getVehicle(), mc.player, sightOrigin,
-                sightDirection, mc.options.getEffectiveRenderDistance() * 16.0);
+        double range = mc.options.getEffectiveRenderDistance() * 16.0;
+        // 远景只补未加载区块，真实目标与告警仍遵守原生测距范围和服务端复核。
+        var hit = RVP_WorldMotion.active()
+                ? RVP_LaserRangefinder.measureWithTerrain(station.getVehicle(), mc.player, sightOrigin, sightDirection,
+                        range, RVP_WorldMotion.terrainHit(sightOrigin, sightOrigin.add(sightDirection.scale(RVP_WorldMotion.RANGE))))
+                : RVP_LaserRangefinder.measure(mc.level, station.getVehicle(), mc.player, sightOrigin, sightDirection, range);
         boolean passive = RVP_LaserRangefinder.isCoincidence(station);
         long now = mc.level.getGameTime();
         var result = RVP_LaserRangeTable.Result.MISS;

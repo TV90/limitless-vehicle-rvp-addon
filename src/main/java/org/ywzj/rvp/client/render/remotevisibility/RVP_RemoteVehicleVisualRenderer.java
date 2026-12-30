@@ -24,6 +24,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import org.ywzj.rvp.client.render.RVP_VehicleRender;
 import net.minecraftforge.fml.common.Mod;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DistantHorizonsCompatBootstrap;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DhVehicleFrameCoordinator;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DhVehicleFramePlan;
@@ -73,6 +74,12 @@ public final class RVP_RemoteVehicleVisualRenderer {
     private static Map<Integer, Entity> loadedHandoverEntities = Map.of();
     /** 本帧远距计划，供热成像通道在实体阶段末尾复用同一选择与投影，不重新筛选。 */
     private static RVP_RemoteVehicleFramePlan worldPlan;
+    /** 本帧通过可见性门禁的插值数据，供实体阶段之后的 HUD 读取。 */
+    private static final List<RVP_ClientRemoteVehicleVisualState.RenderEntry> MARKERS = new ArrayList<>();
+
+    public static Iterable<RVP_ClientRemoteVehicleVisualState.RenderEntry> markerEntries() {
+        return MARKERS;
+    }
 
     /** 本帧等待原生主体提交的可见备用项，按对象身份区分真实车和同编号代理。 */
     private static final Map<Entity, Standby> STANDBY = new IdentityHashMap<>();
@@ -98,6 +105,8 @@ public final class RVP_RemoteVehicleVisualRenderer {
             // 调用名单发布，在正常实体及 DH 真实载具保护层绘制前确定唯一来源。
             publishHandover(remotePlan);
             if (!dhRoute) {
+                // 真车未提交时也可能发生补绘，提前取得这一帧的地形遮挡深度。
+                if (remotePlan != null || !STANDBY.isEmpty()) RVP_WorldMotion.requestDepth();
                 // 在原生实体遍历前开启地形补画收集。
                 RVP_VehicleRender.beginWorldEntities();
                 RVP_DhVehicleFrameCoordinator.clear();
@@ -119,7 +128,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
                 RVP_DhVehicleFrameCoordinator.finishLateOutput(event);
             } finally {
                 // 调用交接清理，离屏预览或下一次世界渲染不能沿用本帧隐藏名单。
-                clearHandover();
+                clearWorldPlan();
             }
             return;
         }
@@ -150,6 +159,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
 
     /** 读取当前事件并建立不可变的候选、预算、投影与相机计划；没有目标时返回 null。 */
     public static RVP_RemoteVehicleFramePlan prepareFrame(RenderLevelStageEvent event) {
+        MARKERS.clear();
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         if (level == null || RVP_ClientConfig.getRemoteVehicleMaxRenderedVehicles() <= 0) {
@@ -184,6 +194,7 @@ public final class RVP_RemoteVehicleVisualRenderer {
             // 自车和主动隐藏的实体不建立备用项，也不生成贴图或占用绘制预算。
             if (local != null && (local.isInvisible() || RVP_ClientRemoteViewDistance.isLocalVehicle(local))) continue;
             if (!Double.isFinite(entry.position().distanceToSqr(cameraPosition))) continue;
+            MARKERS.add(entry);
             double rawStructureSize = entry.proxy().getStructureLength();
             if (!Double.isFinite(rawStructureSize)) {
                 continue;
@@ -421,6 +432,12 @@ public final class RVP_RemoteVehicleVisualRenderer {
 
     /** 丢弃未消费计划及真实实体引用，供帧结束和退出连接共用。 */
     public static void clearHandover() {
+        MARKERS.clear();
+        clearWorldPlan();
+    }
+
+    // HUD 在 AFTER_LEVEL 之后才读取本帧蓝标。
+    private static void clearWorldPlan() {
         // 清除可能因中断而未结算的地形候选。
         RVP_VehicleRender.clearWorldEntities();
         STANDBY.clear();

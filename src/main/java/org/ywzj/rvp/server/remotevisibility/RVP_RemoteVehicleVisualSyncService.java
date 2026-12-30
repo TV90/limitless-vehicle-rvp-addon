@@ -22,6 +22,7 @@ import org.ywzj.rvp.config.LauncherDeployRuntimeManager;
 import org.ywzj.rvp.config.RVP_LauncherDeployConfig;
 import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
 import org.ywzj.rvp.network.RVP_Network;
+import org.ywzj.rvp.network.RVP_TacticalRevealSyncService;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.LauncherDeployPhase;
 import org.ywzj.rvp.network.remotevisibility.S2CRemoteVehicleVisualSnapshot.LauncherDeployVisualState;
@@ -223,8 +224,12 @@ public final class RVP_RemoteVehicleVisualSyncService {
                     && isDetectedByObserverOrLinkedRadar(observerVehicle, target);
             // 调用每玩家交接范围解析，让备用快照与远距优先预算同时跟随服务端范围和客户端视距。
             double handoverDistance = RVP_EntityTrackingRange.resolve(player, target);
+            // 读取本次 Forge 实体配对状态，避免区块等待期间仅凭理论半径撤下代理。
+            boolean missingPairing = horizontalDistanceSq <= handoverDistance * handoverDistance
+                    && !RVP_TacticalRevealSyncService.isTrackingVehicle(player, target)
+                    && !target.isInvisibleTo(player) && target.broadcastToPlayer(player);
             candidates.add(new Candidate(target.getId(), category, horizontalDistanceSq, radarDetected,
-                    handoverDistance));
+                    handoverDistance, missingPairing));
         }
         // 调用纯可见性策略，在发送和租约汇总前完成服务端权威白名单、距离及数量裁剪。
         List<Candidate> selected = RVP_RemoteVehicleVisibilityPolicy.selectTargets(
@@ -250,6 +255,8 @@ public final class RVP_RemoteVehicleVisualSyncService {
             }
             // 配对无法证明客户端已提交模型，完整保留可见性预算选中的交接区目标。
             entries.add(entry);
+            // 原有预热区以内的临时补画不延长服务器区块寿命。
+            if (!candidate.inRemoteWindow()) continue;
             authorizationUnion.computeIfAbsent(
                             target.getUUID(),
                             ignored -> new MutableAuthorization(target.getUUID(), target.getId()))

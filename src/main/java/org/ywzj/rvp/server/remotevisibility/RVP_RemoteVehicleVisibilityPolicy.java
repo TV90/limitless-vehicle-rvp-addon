@@ -132,17 +132,17 @@ public final class RVP_RemoteVehicleVisibilityPolicy {
         double directRadarDistanceSq = RADAR_DIRECT_VISIBILITY_DISTANCE * RADAR_DIRECT_VISIBILITY_DISTANCE;
         return candidates.stream()
                 .filter(candidate -> candidate.entityId() != observerVehicleId)
-                // 调用统一交接范围计算，让每个目标按服务端实际同步半径提前准备代理。
-                .filter(candidate -> candidate.horizontalDistanceSq()
-                        >= RVP_EntityTrackingRange.preparationDistanceSquared(candidate.handoverDistance())
-                        && candidate.horizontalDistanceSq() <= maximumDistanceSq)
+                // 区块尚未交付时，原生范围内也可能没有实体配对，补画仍需通过下方授权。
+                .filter(candidate -> candidate.horizontalDistanceSq() <= maximumDistanceSq
+                        && (candidate.missingPairing() || candidate.inRemoteWindow()))
                 .filter(candidate -> observerCategory == null
                         || allowedTargetTypes.contains(candidate.category()))
                 .filter(candidate -> mode != VisibilityMode.RADAR_DETECTED
                         || candidate.horizontalDistanceSq() <= directRadarDistanceSq
                         || candidate.radarDetected())
-                // 已在远距的目标优先占用原有数量预算，近距备用条目只使用剩余名额。
-                .sorted(Comparator.comparing((Candidate candidate) -> candidate.horizontalDistanceSq()
+                // 未配对目标与远距目标同样需要代理，已配对的备用条目只使用剩余名额。
+                .sorted(Comparator.comparing((Candidate candidate) -> !candidate.missingPairing()
+                                && candidate.horizontalDistanceSq()
                                 <= candidate.handoverDistance() * candidate.handoverDistance())
                         .thenComparingDouble(Candidate::horizontalDistanceSq)
                         .thenComparingInt(Candidate::entityId))
@@ -178,13 +178,26 @@ public final class RVP_RemoteVehicleVisibilityPolicy {
      * @param horizontalDistanceSq 观察者到目标的水平距离平方，单位格平方
      * @param radarDetected 本机或授权数据链雷达当前是否发现目标
      * @param handoverDistance 当前玩家的近远交接半径，综合服务端同步范围与客户端视距，单位格
+     * @param missingPairing 本次同步时处在原生范围内、尚无实体配对且允许补画
      */
     public record Candidate(
             int entityId,
             VehicleCategory category,
             double horizontalDistanceSq,
             boolean radarDetected,
-            double handoverDistance) {
+            double handoverDistance,
+            boolean missingPairing) {
+        /** 未提供配对信息时保留原有交接边界，不扩大同步范围。 */
+        public Candidate(int entityId, VehicleCategory category, double horizontalDistanceSq,
+                         boolean radarDetected, double handoverDistance) {
+            this(entityId, category, horizontalDistanceSq, radarDetected, handoverDistance, false);
+        }
+
+        /** 调用统一交接范围计算，原有预热区和远距区才可参与区块租约。 */
+        boolean inRemoteWindow() {
+            return horizontalDistanceSq >= RVP_EntityTrackingRange.preparationDistanceSquared(handoverDistance);
+        }
+
         public Candidate {
             Objects.requireNonNull(category, "category");
             if (entityId < 0 || !Double.isFinite(horizontalDistanceSq) || horizontalDistanceSq < 0.0D

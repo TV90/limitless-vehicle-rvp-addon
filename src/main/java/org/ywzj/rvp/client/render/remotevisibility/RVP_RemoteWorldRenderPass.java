@@ -89,6 +89,13 @@ public final class RVP_RemoteWorldRenderPass {
             PREVIOUS_DEPTH.ensureSize(viewport[2], viewport[3]);
             // 调用自有深度副本，在写离屏附件前复制世界；支持普通深度与带模板的世界附件。
             WORLD_DEPTH.copyFrom(destination, viewport[0], viewport[1]);
+            // 远景的线性深度仅属于当前相机和当前帧。不同分辨率的缓冲不能直接共用。
+            var main = net.minecraft.client.Minecraft.getInstance().getMainRenderTarget();
+            int terrain = viewport[0] == 0 && viewport[1] == 0 && viewport[2] == main.width && viewport[3] == main.height
+                    ? org.ywzj.rvp.client.compat.RVP_WorldMotion.depth() : -1;
+            terrainUniforms(depthSeedShader, worldProjection, passProjection, terrain);
+            terrainUniforms(compositeShader, worldProjection, passProjection, terrain);
+            depthSeedShader.setSampler("HorizonDepth", terrain < 0 ? WORLD_DEPTH.textureId() : terrain);
             seedDepth(passProjection, worldToPass);
             // 原版粒子可使用 ONE/ZERO 写 Alpha，不能假定离屏 Alpha 是累计覆盖率；直接以原画面作底。
             RVP_GlStateSync.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, destination);
@@ -145,6 +152,12 @@ public final class RVP_RemoteWorldRenderPass {
         setTransform(compositeShader, "PassToWorld", passToWorld);
         setTransform(compositeShader, "WorldToPass", worldToPass);
         drawFullscreen(compositeShader);
+    }
+
+    private static void terrainUniforms(ShaderInstance shader, Matrix4f world, Matrix4f pass, int terrain) {
+        shader.safeGetUniform("HasHorizon").set(terrain >= 0 ? 1 : 0);
+        shader.safeGetUniform("WorldProjection").set((1 - world.m22()) * .5f, world.m32() * .5f);
+        shader.safeGetUniform("HorizonProjection").set((1 - pass.m22()) * .5f, pass.m32() * .5f);
     }
 
     /** 全屏深度初始化/重编码需要实际写深度；几何阶段在播种完成后恢复 LEQUAL。 */

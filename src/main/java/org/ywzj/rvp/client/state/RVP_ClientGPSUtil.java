@@ -10,6 +10,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.network.C2SSetGPSTarget;
 import org.ywzj.rvp.network.RVP_Network;
@@ -215,8 +216,15 @@ public class RVP_ClientGPSUtil {
             direction = new Vec3(forward);
         }
         // 调用本体选点距离，GPS 的距离上限和方块命中规则保持原语义。
-        Vec3 end = start.add(direction.scale(LocalVehiclePlayer.renderDistance()));
+        // 真实区块按原来的碰撞形状选点。远景只在更近的缺块处参与，不穿过实墙。
+        boolean terrain = RVP_WorldMotion.active();
+        Vec3 end = start.add(direction.scale(terrain ? RVP_WorldMotion.RANGE : LocalVehiclePlayer.renderDistance()));
         BlockHitResult hit = player.level().clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (terrain) {
+            Vec3 limit = hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : end;
+            Vec3 point = RVP_WorldMotion.terrainHit(start, limit);
+            if (point != null && start.distanceToSqr(point) < start.distanceToSqr(limit)) return point;
+        }
         if (hit.getType() != HitResult.Type.BLOCK) {
             return null;
         }

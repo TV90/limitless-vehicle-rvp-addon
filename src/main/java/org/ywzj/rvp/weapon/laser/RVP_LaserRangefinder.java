@@ -52,11 +52,25 @@ public final class RVP_LaserRangefinder {
             Vec3 border = new AABB(unloaded).clip(origin, end).orElse(origin);
             maxRange = Math.max(0, origin.distanceTo(border) - 1.0E-3);
         }
-        RVP_LaserBeam beam = RVP_LaserRaycast.computeBeam(level, vehicle, operator,
+        return trace(vehicle, operator, origin, direction, maxRange, null);
+    }
+
+    /** 仅在客户端有当前地图的远景时调用。地形补测不会产生实体命中或激光告警。 */
+    @Nullable
+    public static Measurement measureWithTerrain(AbstractVehicle vehicle, LivingEntity operator,
+                                                  Vec3 origin, Vec3 direction, double range, @Nullable Vec3 terrain) {
+        // 继续走原生光束的碰撞过滤，让更近的真实墙体、载具及烟幕优先。
+        return trace(vehicle, operator, origin, direction,
+                terrain == null ? range : Math.min(range, origin.distanceTo(terrain)), terrain);
+    }
+
+    @Nullable
+    private static Measurement trace(AbstractVehicle vehicle, LivingEntity operator, Vec3 origin, Vec3 direction,
+                                     double maxRange, @Nullable Vec3 terrain) {
+        RVP_LaserBeam beam = RVP_LaserRaycast.computeBeam(vehicle.level(), vehicle, operator,
                 origin, direction, (float) maxRange, 0);
-        if (!beam.hitSomething() || beam.smokeBlocked()) {
-            return null;
-        }
+        if (beam.smokeBlocked()) return null;
+        if (!beam.hitSomething()) return terrain == null ? null : new Measurement(terrain, null);
         if (beam.hitEntity() instanceof AbstractVehicle target) {
             if (beam.vehicleHit() != null) {
                 return new Measurement(beam.vehicleHit().box().center(), target);

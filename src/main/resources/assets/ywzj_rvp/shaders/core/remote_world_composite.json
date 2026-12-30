@@ -4,6 +4,9 @@
   "attributes": ["Position"],
   "samplers": [{"name": "PassColor"}, {"name": "PassDepth"}, {"name": "WorldDepthCopy"}],
   "uniforms": [
+    {"name": "HasHorizon", "type": "int", "count": 1, "values": [0]},
+    {"name": "WorldProjection", "type": "float", "count": 2, "values": [1.0, 0.0]},
+    {"name": "HorizonProjection", "type": "float", "count": 2, "values": [1.0, 0.0]},
     {"name": "PassToWorld", "type": "float", "count": 2, "values": [1.0, 1.0]},
     {"name": "WorldToPass", "type": "float", "count": 2, "values": [1.0, 1.0]}
   ]
