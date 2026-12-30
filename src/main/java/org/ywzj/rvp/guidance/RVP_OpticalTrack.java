@@ -30,10 +30,16 @@ public final class RVP_OpticalTrack {
     private int nextScan;
     /** TV 发射前确认的识别模式；ATV 自主搜索使用白光。 */
     private boolean thermal;
+    private float magnification = 1f;
     private RVP_HitlLockSnapshot snapshot = RVP_HitlLockSnapshot.EMPTY;
 
     public void designate(Entity entity, Vec3 point, boolean thermal) {
+        designate(entity, point, thermal, 1f);
+    }
+
+    public void designate(Entity entity, Vec3 point, boolean thermal, float magnification) {
         this.thermal = thermal;
+        this.magnification = Math.max(1f, magnification);
         target = entity == null ? null : entity.getUUID();
         ground = entity == null ? point : null;
     }
@@ -68,7 +74,7 @@ public final class RVP_OpticalTrack {
         if (entity != null && (!automatic || includes(entity)) && RVP_OpticalTargeting.isCandidate(missile, missile.getShooterVehicle(), entity, automatic)) {
             // 导引头按自身视点和 1 倍参考视场重算实体跟踪分。
             var visible = RVP_OpticalTargeting.sample(missile, view, entity, distance, angle);
-            if (RVP_OpticalTargeting.scopeConfidence(visible, view, 1f, thermal) >= data.getRecognitionLockThreshold()) {
+            if (RVP_OpticalTargeting.scopeConfidence(visible, view, automatic ? 1f : magnification, thermal) >= data.getRecognitionLockThreshold()) {
                 contact = visible;
             }
         }
@@ -110,6 +116,7 @@ public final class RVP_OpticalTrack {
     public void save(CompoundTag tag) {
         if (!models.isEmpty()) tag.put("rvp_atv_models", RVP_AtvBindings.encode(models));
         if (thermal) tag.putBoolean("rvp_optical_thermal", true);
+        if (magnification > 1f) tag.putFloat("rvp_optical_zoom", magnification);
         if (target != null) tag.putUUID("rvp_optical_target", target);
         if (ground != null) {
             tag.putDouble("rvp_optical_ground_x", ground.x);
@@ -121,6 +128,7 @@ public final class RVP_OpticalTrack {
     public void load(CompoundTag tag) {
         models = RVP_AtvBindings.decode(tag.getList("rvp_atv_models", net.minecraft.nbt.Tag.TAG_COMPOUND));
         thermal = tag.getBoolean("rvp_optical_thermal");
+        magnification = Math.max(1f, tag.getFloat("rvp_optical_zoom"));
         if (tag.hasUUID("rvp_optical_target")) target = tag.getUUID("rvp_optical_target");
         if (tag.contains("rvp_optical_ground_x")) {
             ground = new Vec3(tag.getDouble("rvp_optical_ground_x"), tag.getDouble("rvp_optical_ground_y"),

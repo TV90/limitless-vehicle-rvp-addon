@@ -235,18 +235,14 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
         if (activeType == RVP_EnumGuidanceType.ARH || activeType == RVP_EnumGuidanceType.AIR) {
             tickActiveSeekerTargetManagement(activeType);
         }
-        if (activeType == RVP_EnumGuidanceType.ARH) {
-            // 当前实体为空时才解析原指定目标，干扰判定段与已开机都可触发 RWR。
-            Entity radarTarget = targetEntity != null ? targetEntity : rvp$getActiveSeekerDesignatedTargetEntity();
-            RVP_MissileWarnService.tickRwr(this, radarTarget, countermeasurePhaseActive || activeRadarOn);
-        }
-        // 通知使用父类制导前这一刻的目标与捕获状态；父类刚取得的目标从后续发送刻起可见。
-        RVP_MissileWarnService.tickTracking(this, activeType, getTargetEntity(),
-                isAutonomousSeekerOn() && hasAutonomousSeekerCatch(), hasSmokeBreakLock());
-
         super.tickGuidance();
         // AIR 本刻完成红外捕获或雷达更新后再计时，避免边界 tick 先自毁再捕获。
         if (activeType == RVP_EnumGuidanceType.AIR && !datalinkFlight().isWaiting()) tickAirTargetLoss();
+
+        // 只通知本刻制导结束后仍在追踪的实体。失援后的原指定身份只用于复捕，不代表当前目标。
+        if (life > 0 && !isRemoved() && tickCount % 2 == 0 && getTargetEntity() != null) {
+            RVP_MissileWarnService.tickWarnings(this, resolveNewActiveSeekerType(), countermeasurePhaseActive);
+        }
 
         // 服务端：DIRCM 对 HITL 弹的临时干扰状态变化 → 同步客户端（白闪滤镜驱动）
         if (!level().isClientSide()) {
@@ -1136,9 +1132,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
     }
 
     private void updateOpticalVideoPath(net.minecraft.server.level.ServerLevel level) {
-        hitlLinkBlocked = org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.check(level, this,
-                shooterVehicle.getBoundingBox().getCenter(), position())
-                != org.ywzj.rvp.server.hitl.RVP_HitlRadioPath.Result.CLEAR;
+        // TV / ATV 回看沿用真实地形与服务端远景遮挡，不因中间缺块误报无画面。
+        hitlLinkBlocked = !org.ywzj.rvp.guidance.RVP_OpticalTerrain.clear(level, this,
+                shooterVehicle.getBoundingBox().getCenter(), position());
     }
 
     public void rvp$exitHitl() {

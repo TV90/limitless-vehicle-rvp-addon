@@ -70,6 +70,9 @@ public final class RVP_ProjectileSimulationLevel extends ServerLevel {
         opticalBlockLight = blockLight;
     }
 
+    /** 指定一段未接收的地形，保留两个端点的真实区块。 */
+    public void setOpticalMissingChunkZ(int chunkZ) { chunkSource.missingZ = chunkZ; }
+
     @Override public float getTimeOfDay(float partialTick) { return opticalTime; }
 
     @Override public int getBrightness(LightLayer layer, BlockPos position) {
@@ -130,7 +133,10 @@ public final class RVP_ProjectileSimulationLevel extends ServerLevel {
     private static final class ReadOnlyChunkSource extends net.minecraft.server.level.ServerChunkCache {
         /** 所有场景坐标共用的只读视图，实际位置仍由原环境方法判断。 */ private ReadOnlyChunk view;
         private ReadOnlyChunkSource() { super(null, null, null, null, null, null, 0, 0, false, null, null, null); }
-        @Override public net.minecraft.world.level.chunk.LevelChunk getChunkNow(int x, int z) { return view; }
+        private Integer missingZ;
+        @Override public net.minecraft.world.level.chunk.LevelChunk getChunkNow(int x, int z) {
+            return missingZ != null && missingZ == z ? null : view;
+        }
         @Override public net.minecraft.world.level.chunk.ChunkAccess getChunk(int x, int z,
                 net.minecraft.world.level.chunk.ChunkStatus status, boolean create) {
             throw new AssertionError("数值环境不得执行同步区块加载");

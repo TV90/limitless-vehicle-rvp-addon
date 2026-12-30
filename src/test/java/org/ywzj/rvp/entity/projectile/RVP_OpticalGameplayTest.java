@@ -104,6 +104,27 @@ class RVP_OpticalGameplayTest {
     }
 
     @Test
+    void zoomConfirmedByLauncherSurvivesFirstGuidanceTickAndSave() {
+        var level = RVP_ProjectileSimulationLevel.create(0, null);
+        var target = vehicle(level, 0, 100, false);
+        target.setBoundingBox(new AABB(-0.45, 8.55, 99, 0.45, 9.45, 101));
+        var normal = new Missile(level, "TV");
+        normal.opticalTrack().designate(target, target.position(), false);
+        normal.guide(5);
+        assertNull(normal.getTargetEntity());
+        var zoomed = new Missile(level, "TV");
+        zoomed.opticalTrack().designate(target, target.position(), false, 12f);
+        zoomed.guide(5);
+        assertSame(target, zoomed.getTargetEntity());
+        var tag = new CompoundTag();
+        zoomed.opticalTrack().save(tag);
+        var restored = new Missile(level, "TV");
+        restored.opticalTrack().load(tag);
+        restored.guide(6);
+        assertSame(target, restored.getTargetEntity());
+    }
+
+    @Test
     void consecutiveTvShotsRetainTheirOwnTargetsAndTrackThroughVideoLoss() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         var first = vehicle(level, 0, 40, false);

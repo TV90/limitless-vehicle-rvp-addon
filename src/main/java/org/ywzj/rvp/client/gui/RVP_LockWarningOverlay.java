@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.gui;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -8,6 +9,7 @@ import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
 import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.state.RVP_ClientLockWarningState;
+import org.ywzj.rvp.client.state.RVP_ClientMissileTrackAlert;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureConfigManager;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureData;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureSystemData;
@@ -47,10 +49,13 @@ public class RVP_LockWarningOverlay implements IGuiOverlay {
         if (vehicle == null || vehicle.level() == null) {
             return;
         }
-        boolean laser = RVP_ClientLockWarningState.isLaserTrack();
-        boolean hitlTv = RVP_ClientLockWarningState.isHitlTvTrack();
-        boolean irTrack = RVP_ClientLockWarningState.isIrTrack();
-        boolean arhTrack = RVP_ClientLockWarningState.isArhTrack();
+        // 同一帧统一取时，防止临界点一半提示过期，另一半仍在显示。
+        RVP_ClientLockWarningState state = RVP_ClientMissileTrackAlert.current(vehicle.getId());
+        long now = Util.getMillis();
+        boolean laser = state != null && state.isLaserTrack(now);
+        boolean hitlTv = state != null && state.isHitlTvTrack(now);
+        boolean irTrack = state != null && state.isIrTrack(now);
+        boolean arhTrack = state != null && state.isArhTrack(now);
         boolean radarLock = hasRadarLock(vehicle);
         if (!laser && !hitlTv && !irTrack && !arhTrack && !radarLock) {
             return;

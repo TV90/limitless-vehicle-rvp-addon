@@ -467,6 +467,8 @@ public class RVP_ClientEvents {
         RVP_ClientGunnerProfileState.INSTANCE.clientTick();
 
         ywzj_rvp$syncLocalVehiclePlayerSeat();
+        // 座位同步后核对本车身份，停掉已失锁或离车的告警声。
+        org.ywzj.rvp.client.state.RVP_ClientMissileTrackAlert.tick();
 
         RVP_ClientBulletHitDebugState.clientTick();
         RVP_ClientHitIndicatorState.clientTick();

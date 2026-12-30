@@ -67,6 +67,17 @@ public class RVP_RadarOverlay implements IGuiOverlay {
      *  600ms 内恒全亮保证文字常亮不闪，之后 1000ms 渐隐。 */
     private static final float SEARCH_TEXT_STEADY_MS = 600f;
 
+    /** 上方居中告警的唯一来源，下方本体提示仅跳过这里已经显示的同一翻译键。 */
+    static String centerWarning(WarningReceiver receiver) {
+        if (receiver == null || receiver.targets.isEmpty()) return null;
+        boolean locked = false;
+        for (var target : receiver.targets.values()) {
+            if (target.warnType() == WarnType.MISSILE_LAUNCH) return "ui.missile_incoming";
+            if (target.warnType() == WarnType.RADAR_LOCK) locked = true;
+        }
+        return locked ? "ui.being_locked" : null;
+    }
+
     @Override
     public void render(ForgeGui gui, GuiGraphics guiGraphics, float partialTick, int screenWidth, int screenHeight) {
         // 调用 HITL 状态门：弹上相机不绘制母车雷达、外置雷达和 RWR，退出后自然恢复。
@@ -180,10 +191,9 @@ public class RVP_RadarOverlay implements IGuiOverlay {
                 poseStack.pushPose();
                 {
                     poseStack.translate((float) screenWidth / 2, (float) screenHeight / 2, 0);
-                    if (warningReceiver.targets.values().stream().anyMatch(warnTarget -> warnTarget.warnType() == WarnType.MISSILE_LAUNCH)) {
-                        guiGraphics.drawCenteredString(Minecraft.getInstance().font, Component.translatable("ui.missile_incoming"), 0, -55, Color.RED);
-                    } else if (warningReceiver.targets.values().stream().anyMatch(warnTarget -> warnTarget.warnType() == WarnType.RADAR_LOCK)) {
-                        guiGraphics.drawCenteredString(Minecraft.getInstance().font, Component.translatable("ui.being_locked"), 0, -55, Color.RED);
+                    String warning = centerWarning(warningReceiver);
+                    if (warning != null) {
+                        guiGraphics.drawCenteredString(Minecraft.getInstance().font, Component.translatable(warning), 0, -55, Color.RED);
                     }
                 }
                 poseStack.popPose();
