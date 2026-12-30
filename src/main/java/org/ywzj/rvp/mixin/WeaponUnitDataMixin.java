@@ -74,10 +74,6 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Unique
     private boolean ywzj_rvp$opticalSightFollowPitch;
 
-    /** 布尔开关，默认 false。仅同座副武器有独立耳轴且挂在方位骨下时启用。 */
-    @Unique
-    private boolean ywzj_rvp$followParentPitch;
-
     /** 仅跟随父部件姿态的部件ID列表；默认空列表。 */
     @Unique
     private List<String> ywzj_rvp$followParentOnlyPartUnitIds = List.of();
@@ -127,7 +123,6 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
             this.ywzj_rvp$fireControlOffAxisDeg = ext.ywzj_rvp$getFireControlOffAxisDeg();
             this.ywzj_rvp$disableCrtEffect = ext.ywzj_rvp$disableCrtEffect();
             this.ywzj_rvp$opticalSightFollowPitch = ext.ywzj_rvp$opticalSightFollowPitch();
-            this.ywzj_rvp$followParentPitch = ext.ywzj_rvp$followParentPitch();
             this.ywzj_rvp$followParentOnlyPartUnitIds = ywzj_rvp$safeCopy(ext.ywzj_rvp$getFollowParentOnlyPartUnitIds());
             this.ywzj_rvp$structureBoltBones = ywzj_rvp$safeCopy(ext.ywzj_rvp$getStructureBoltBones());
             this.ywzj_rvp$opticalSightPivot = ext.ywzj_rvp$getOpticalSightPivot();
@@ -267,11 +262,6 @@ public class WeaponUnitDataMixin implements WeaponUnitDataExt {
     @Override
     public boolean ywzj_rvp$opticalSightFollowPitch() {
         return ywzj_rvp$opticalSightFollowPitch;
-    }
-
-    @Override
-    public boolean ywzj_rvp$followParentPitch() {
-        return ywzj_rvp$followParentPitch;
     }
 
     @Override
