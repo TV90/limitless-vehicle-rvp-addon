@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.screen;
 
+import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.runtime.BakedModelInstance;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -54,6 +55,14 @@ final class RVP_WorkshopPreview {
     private final boolean auxiliary;
     /** 候选模型在默认视角的轮廓中心和投影宽高，只在切换候选时测量。 */
     private final Frame frame;
+    /** 展位不借用世界实体的弹体实例，车辆与弹体只有缩放和平移共用。 */
+    final RVP_WorkshopExhibit exhibit = new RVP_WorkshopExhibit();
+    private ResourceLocation payload;
+    private Frame exhibitFrame;
+
+    void selectPayload(ResourceLocation id) {
+        payload = id;
+    }
 
     RVP_WorkshopPreview(AbstractVehicle vehicle, boolean auxiliary) {
         fixedWing = vehicle instanceof FixedWingVehicle;
@@ -81,6 +90,7 @@ final class RVP_WorkshopPreview {
 
     /** 资源重载的 apply 阶段在渲染线程上传；像素处理和采样方式沿用原效果。 */
     static void installBackdrop(NativeImage image) {
+        RVP_WorkshopPayloads.revision++;
         var textures = Minecraft.getInstance().getTextureManager();
         if (image != null) {
             var texture = new DynamicTexture(image);
@@ -142,6 +152,7 @@ final class RVP_WorkshopPreview {
         pitch = fixedWing ? -14f : FRONT_PITCH;
         zoom = fixedWing && !auxiliary ? 1.12f : 1f;
         panX = panY = 0;
+        exhibit.reset();
     }
 
     void zoom(double delta) {
@@ -172,7 +183,7 @@ final class RVP_WorkshopPreview {
     }
 
     /** center 是模型局部坐标，width、height 是默认视角的投影跨度，单位为格。 */
-    private record Frame(Vec3 center, double width, double height) {}
+    record Frame(Vec3 center, double width, double height, double depth) {}
 
     private static Frame measureFrame(AbstractVehicle vehicle, float yaw, float pitch) {
         var instance = vehicle.getVehicleModelInstance();
@@ -180,6 +191,11 @@ final class RVP_WorkshopPreview {
         // 对预览实体应用和实际绘制相同的初始姿态，包含高出的设备与伸出车身的旋翼。
         org.ywzj.rvp.client.render.RVP_AnimationPose.apply(vehicle, 1f, instance, false);
         var view = Axis.XP.rotationDegrees(pitch).mul(Axis.YP.rotationDegrees(yaw));
+        return measure(instance, view);
+    }
+
+    /** 从实际可见的烘焙网格求投影范围。仅在建立模型时执行，平移和拖动无需遍历顶点。 */
+    static Frame measure(BakedModelInstance instance, Quaternionf view) {
         var min = new Vector3f(Float.POSITIVE_INFINITY);
         var max = new Vector3f(Float.NEGATIVE_INFINITY);
         var point = new Vector3f();
@@ -200,11 +216,11 @@ final class RVP_WorkshopPreview {
                 }
             }
         }
-        double width = max.x - min.x, height = max.y - min.y;
+        double width = max.x - min.x, height = max.y - min.y, depth = max.z - min.z;
         if (!(width > 0 && height > 0)) return null;
         // 将投影中心还原到模型空间，拖动旋转后仍绕模型本身转动。
         var center = min.lerp(max, 0.5f).rotate(view.conjugate());
-        return new Frame(new Vec3(center.x, center.y, center.z), width, height);
+        return new Frame(new Vec3(center.x, center.y, center.z), width, height, depth);
     }
 
     private void drawModel(GuiGraphics gui, AbstractVehicle vehicle, int width, int height) {
@@ -216,17 +232,43 @@ final class RVP_WorkshopPreview {
         // 辅助载具上下留出候选列表和底栏的空间，横向较宽的机翼按屏宽约束。
         double scale = Math.min(width * (auxiliary ? 0.32 : 0.85) / fitWidth,
                 height * (auxiliary ? 0.27 : 0.75) / fitHeight);
+        long now = net.minecraft.Util.getMillis();
+        boolean showing = exhibit.select(vehicle, payload, now);
+        if (showing && exhibitFrame == null) {
+            // 同一辆车的不同装备共用初始视角的车身参考框，换装时不跟随武器切换跳变。
+            exhibitFrame = measureFrame(vehicle, fixedWing ? -48f : FRONT_YAW, 0);
+        }
+        showing &= exhibitFrame != null;
+        if (showing) scale = exhibit.fit(width, height, exhibitFrame);
         float pixels = (float) scale * zoom;
+        float floor = showing ? exhibit.floor(height, pixels, zoom, panY) : 0;
         var pivot = vehicle.centerOffset;
         var center = body == null ? pivot : body.offset();
         if (frame != null) center = frame.center();
+        if (showing) center = exhibitFrame.center();
+        try {
+            drawVehicle(gui, vehicle, width, height, pixels, pivot, center, showing, floor);
+            // 展台和车体共享光照及深度。水平拖车不会带着弹体绕到车后。
+            if (showing) exhibit.draw(gui, width * (.287f + panX), floor, pixels, now);
+        } finally {
+            Lighting.setupFor3DItems();
+            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        }
+    }
+
+    private void drawVehicle(GuiGraphics gui, AbstractVehicle vehicle, int width, int height, float pixels,
+                             Vec3 pivot, Vec3 center, boolean showing, float floor) {
         var pose = gui.pose();
         var dispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
         pose.pushPose();
         try {
             double anchorX = auxiliary ? 0.5 : 0.607;
             double anchorY = auxiliary ? 0.5 : (fixedWing ? 0.59 : 0.633);
-            pose.translate(width * (anchorX + panX), height * (anchorY + panY), 400);
+            if (showing) {
+                pose.translate(width * (.536 + panX + .22 * Math.max(0, zoom - 1.12)), floor - exhibitFrame.height() * pixels * .5, 400);
+            } else {
+                pose.translate(width * (anchorX + panX), height * (anchorY + panY), 400);
+            }
             // GUI 的 Y 轴向下，只翻转位置矩阵；参与光照的模型法线仍然向上。
             pose.mulPoseMatrix(new Matrix4f().scaling(pixels, -pixels, pixels));
             pose.mulPose(Axis.XP.rotationDegrees(pitch));
@@ -242,8 +284,6 @@ final class RVP_WorkshopPreview {
             gui.flush();
         } finally {
             pose.popPose();
-            Lighting.setupFor3DItems();
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         }
     }
 }

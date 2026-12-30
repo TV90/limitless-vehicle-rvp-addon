@@ -157,15 +157,30 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         setShowDefaultBackground(false);
     }
 
+    /** 原生 Screen 默认在改尺寸时重新调用 init。Apricity 仍持有原文档，
+     * 重建会重复追加原生装备栏以及 BFMC 的价格和监听器。父类 resize 会重新排版。 */
+    @Override
+    protected void repositionElements() {
+        if (doc == null || doc != getLinkedDocument()) {
+            super.repositionElements();
+            return;
+        }
+        dragButton = -1;
+        camera().exhibit.release();
+        updateWorkshopSize();
+    }
+
+    private void updateWorkshopSize() {
+        boolean compact = minecraft.getWindow().getWidth() < 1080 || minecraft.getWindow().getHeight() < 600;
+        el("workshop").setClassName(compact ? "compact" : "");
+    }
+
     @Override
     protected void init() {
         super.init();
         doc = getLinkedDocument();
         if (doc == null) return;
-        // 浏览器模式按显示器计算 CSS 宽度；根据实际窗口补偿小窗口的文字大小。
-        if (minecraft.getWindow().getWidth() < 1080 || minecraft.getWindow().getHeight() < 600) {
-            el("workshop").setClassName("compact");
-        }
+        updateWorkshopSize();
         // 从真实实体与本体的涂装组读取数据，保留没有可改武器的车型档案。
         stations = RVP_WorkshopStation.collect(vehicle);
         paints = ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).stream()
@@ -681,6 +696,9 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
             default -> -1;
         };
         lastEquipped = active;
+        // 选装映射与工坊的装备栏一致。悬停只浏览说明，拒绝或超时则随选中项复原。
+        var exhibitOption = panel == Panel.WEAPON ? workshopOption(active) : null;
+        preview.selectPayload(exhibitOption == null ? null : ResourceLocation.tryParse(exhibitOption.id()));
         for (int i = 0; i < optionRows.size(); i++) {
             optionRows.get(i).setClassName(i == active ? "option active" : "option");
             optionRows.get(i).setAttribute("aria-pressed", Boolean.toString(i == active));
@@ -1314,19 +1332,30 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
-        if ((button == 0 || button == 1) && overScene(x, y)) { dragButton = button; return true; }
+        if ((button == 0 || button == 1) && overScene(x, y)) {
+            dragButton = button;
+            if (button == 0) camera().exhibit.press(x, y);
+            return true;
+        }
         return super.mouseClicked(x, y, button);
     }
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (dragButton == button) { camera().drag(button, dx, dy, width, height); return true; }
+        if (dragButton == button) {
+            if (button != 0 || !camera().exhibit.drag(dx)) camera().drag(button, dx, dy, width, height);
+            return true;
+        }
         return super.mouseDragged(x, y, button, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
-        if (dragButton == button) { dragButton = -1; return true; }
+        if (dragButton == button) {
+            camera().exhibit.release();
+            dragButton = -1;
+            return true;
+        }
         return super.mouseReleased(x, y, button);
     }
 
