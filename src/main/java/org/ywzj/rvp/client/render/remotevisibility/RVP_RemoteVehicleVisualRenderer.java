@@ -518,8 +518,9 @@ public final class RVP_RemoteVehicleVisualRenderer {
                 CandidateContext context = contexts.get(candidate.entityId());
                 if (context != null && renderVehicle(level, context, cameraPosition, cameraOrientation,
                         poseStack, REMOTE_BUFFERS, packedLightOverride) && packedLightOverride < 0) {
-                    // 本帧确实绘制时，允许 HUD 识别对应的已加载真实载具。
-                    RVP_ClientOpticalState.recordRenderedEntity(loadedHandoverEntities.get(candidate.entityId()));
+                    // 只记录本帧实际绘制的编号；火控仍按当前世界、快照授权和真实实体重新解析。
+                    RVP_ClientOpticalState.recordRenderedEntity(
+                            loadedHandoverEntities.getOrDefault(candidate.entityId(), context.entry.proxy()));
                 }
             }
         } finally {

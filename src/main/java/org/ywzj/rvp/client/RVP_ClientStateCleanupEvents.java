@@ -54,6 +54,8 @@ public final class RVP_ClientStateCleanupEvents {
     }
 
     private static void clearClientLevelCaches() {
+        // 载具实体编号可能在重连后复用，旧世界的告警和声音一并清除。
+        org.ywzj.rvp.client.state.RVP_ClientMissileTrackAlert.clear();
         // 地点和延迟减速板输入只属于原客户端世界。
         org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.clear();
         // 每次换世界或退出释放本车驾驶凭证和回环端口。

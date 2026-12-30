@@ -1,5 +1,6 @@
 package org.ywzj.rvp.client.state;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -7,9 +8,6 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.passenger.WarningReceiver;
 import org.ywzj.vehicle.vehicle.pojo.WarnType;
-
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * 客户端无钳制告警中继（由 {@code S2CRvpWarn} 经 DistExecutor 分发调用）。
@@ -24,14 +22,13 @@ import java.util.Map;
  * {@code WarningReceiverSearchWarnMixin} 截流，本类成为唯一播音点——仅当服务端
  * {@code audible=true}（首次接触 / 每轮扫描周期到点，由 {@code RVP_WarnRelayService}
  * 调度）时播一次性搜索音；{@code audible=false} 的轮询包只刷新 targets，
- * 保 RWR 图标与机型文字常亮不闪。另加 500ms/源防御间隔兜底防异常连发。</p>
+ * 保 RWR 图标与机型文字常亮不闪。所有来源共享 500ms 音效间隔。</p>
  */
 public final class RVP_ClientWarnRelay {
 
-    /** 各来源上次播搜索告警音的时间戳（毫秒）：audible 包防御间隔，防异常连发刷屏。 */
-    private static final Map<Integer, Long> LAST_SEARCH_SOUND_AT = new HashMap<>();
-
-    /** 同一来源两次搜索告警音的最小间隔（毫秒）：小于服务端最小响声周期（10 tick）。 */
+    /** 本机所有雷达搜索音共用播放窗口，方向和标签仍按来源独立刷新。 */
+    private static long nextSearchSoundAt = Long.MIN_VALUE;
+    /** 两次搜索音的最小间隔（毫秒），沿用原来的 10 tick 节奏。 */
     private static final long SEARCH_SOUND_MIN_INTERVAL_MS = 500L;
 
     private RVP_ClientWarnRelay() {}
@@ -65,8 +62,7 @@ public final class RVP_ClientWarnRelay {
                 new WarningReceiver.WarnTarget(warnType, info, System.currentTimeMillis()));
         // RADAR_SEARCH 一次性告警音本体在 handle 分支中播放、tick() 不负责循环音；
         // 本体通道已被截流，这里仅按服务端 audible 调度播报（首次接触/每轮扫描响一声）
-        if (warnType == WarnType.RADAR_SEARCH && audible && canPlaySearchSound(fromEntityId)) {
-            LAST_SEARCH_SOUND_AT.put(fromEntityId, System.currentTimeMillis());
+        if (warnType == WarnType.RADAR_SEARCH && audible && reserveSearchSound(Util.getMillis())) {
             new org.ywzj.vehicle.audio.VehicleSound(
                     org.ywzj.vehicle.all.AllSounds.RADAR_SEARCH_WARN.get(),
                     4f, 1f, 1f,
@@ -74,11 +70,11 @@ public final class RVP_ClientWarnRelay {
         }
     }
 
-    /** 同一来源 500ms 内不重复播音（服务端 10 tick 最小响声周期之下的兜底防御）。 */
-    private static boolean canPlaySearchSound(int fromEntityId) {
-        long now = System.currentTimeMillis();
-        Long last = LAST_SEARCH_SOUND_AT.get(fromEntityId);
-        return last == null || now - last >= SEARCH_SOUND_MIN_INTERVAL_MS;
+    /** 只对实际要求播音的搜索包占用一次窗口。 */
+    static boolean reserveSearchSound(long now) {
+        if (now < nextSearchSoundAt) return false;
+        nextSearchSoundAt = now + SEARCH_SOUND_MIN_INTERVAL_MS;
+        return true;
     }
 
     /** 目标载具是否就是本地玩家驾驶的载具（或本地玩家本身）。 */

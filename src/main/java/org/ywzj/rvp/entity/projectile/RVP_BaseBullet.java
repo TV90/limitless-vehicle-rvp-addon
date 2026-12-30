@@ -1533,7 +1533,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         if (this instanceof RVP_MissileEntity missile && missile.isOpticalMissile()) {
             if (rvpData.getGuidanceData().getGuidanceType() == RVP_EnumGuidanceType.TV) {
                 // 每发 TV 保存本站已确认的目标和识别模式；ATV 留到飞行中自主搜索。
-                missile.opticalTrack().designate(lock, point, RVP_OpticalLock.usesThermal(shooter, shooterWeaponUnit, rvpData));
+                missile.opticalTrack().designate(lock, point, RVP_OpticalLock.usesThermal(shooter, shooterWeaponUnit, rvpData),
+                        RVP_OpticalLock.magnification(shooter, shooterWeaponUnit, rvpData));
             }
         } else {
             // 普通锁按弹种写入目标、指定身份及发射快照。

@@ -13,7 +13,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.InputEvent;
@@ -29,7 +31,9 @@ import org.joml.Vector4f;
 import org.lwjgl.glfw.GLFW;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.RVP_Keys;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.resource.RVP_OpticalVehicleNames;
+import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteVehicleVisualState;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_OpticalTargeting;
@@ -216,9 +220,9 @@ public final class RVP_ClientOpticalState {
         if (inVehicle && action == GLFW.GLFW_PRESS && AllKeys.TOGGLE_SEEKER.isActiveAndMatches(key)
                 && canDesignate() && !RVP_ClientHitlState.isNoImage(mc.level)) {
             var aimed = aimedDetection;
-            if (aimed == null || !aimed.contact().entity().isAlive()) {
+            if (aimed == null || !currentTarget(mc.level, aimed.contact().entity())) {
                 // 查询当前武器站指向的方块；没有可用目标时仍清除上一次锁定。
-                Vec3 ground = LocalVehiclePlayer.instance.scopeAimPos();
+                Vec3 ground = groundHint(mc);
                 if (ground == null) {
                     mc.player.displayClientMessage(Component.translatable("ui.rvp.optical.lock_failed"), true);
                 }
@@ -229,6 +233,19 @@ public final class RVP_ClientOpticalState {
             return true;
         }
         return false;
+    }
+
+    /** 按当前观瞄准星选点，真实碰撞之前有缺块时才使用更近的远景表面。 */
+    private static Vec3 groundHint(Minecraft mc) {
+        if (!RVP_WorldMotion.active()) return LocalVehiclePlayer.instance.scopeAimPos();
+        var camera = mc.gameRenderer.getMainCamera();
+        Vec3 start = camera.getPosition();
+        Vec3 end = start.add(new Vec3(camera.getLookVector()).scale(RVP_WorldMotion.RANGE));
+        var hit = mc.level.clip(new ClipContext(start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
+        Vec3 block = hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : null;
+        Vec3 terrain = RVP_WorldMotion.terrainHit(start, block == null ? end : block);
+        return terrain != null && (block == null || start.distanceToSqr(terrain) < start.distanceToSqr(block))
+                ? terrain : block;
     }
 
     private static void requestLock(int target, Vec3 ground) {
@@ -336,11 +353,30 @@ public final class RVP_ClientOpticalState {
         return collectingFrame;
     }
 
-    /** 远距渲染器也使用真实已加载实体；未加载的绘制代理不会参与候选扫描。 */
+    /** 远距渲染器只记录本帧确实画出的服务端实体编号。 */
     public static void recordRenderedEntity(Entity entity) {
         if (collectingFrame && entity != null && entity.level() == frameLevel && !entity.isInvisible()) {
             RENDERED.add(entity.getId());
         }
+    }
+
+    /** 只给本帧画出的远车更新碰撞几何，实车接管、撤权及损毁后不再复用代理。 */
+    private static List<AbstractVehicle> renderedProxies(ClientLevel level) {
+        if (!RVP_WorldMotion.active()) return List.of();
+        var targets = new ArrayList<AbstractVehicle>();
+        for (var ids = RENDERED.iterator(); ids.hasNext();) {
+            int id = ids.nextInt();
+            if (level.getEntity(id) != null) continue;
+            var vehicle = RVP_ClientRemoteVehicleVisualState.resolveTarget(level, id);
+            if (vehicle != null) targets.add(vehicle);
+        }
+        return targets;
+    }
+
+    private static boolean currentTarget(ClientLevel level, Entity target) {
+        if (!target.isAlive() || target.level() != level) return false;
+        Entity local = level.getEntity(target.getId());
+        return local == target || local == null && RVP_ClientRemoteVehicleVisualState.isTargetProxy(target);
     }
 
     public static void render(GuiGraphics graphics) {
@@ -389,10 +425,10 @@ public final class RVP_ClientOpticalState {
                         double dx = (box.left() + box.right() - width) * 0.5;
                         double dy = (box.top() + box.bottom() - height) * 0.5;
                         return dx * dx + dy * dy;
-                    });
+                    }, renderedProxies(mc.level));
         }
         boolean zoomed = observing ? RVP_ClientHitlState.getHitlZoom() > 1.01f : scopeZoomed();
-        var detections = contacts.stream().filter(contact -> contact.entity().isAlive())
+        var detections = contacts.stream().filter(contact -> currentTarget(mc.level, contact.entity()))
                 .map(contact -> {
                     ProjectedBox projected = screenBox(contact.entity(), projection, width, height);
                     if (projected == null) return null;

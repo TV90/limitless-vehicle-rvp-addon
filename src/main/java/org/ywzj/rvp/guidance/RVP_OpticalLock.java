@@ -4,10 +4,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
@@ -51,20 +50,20 @@ public final class RVP_OpticalLock {
             return new Attempt(lock, false);
         }
         // 调用距离和遮挡检查，只有真实可见的方块才能报告光照不足。
-        if (groundHint == null || !RVP_OpticalTargeting.inView(view, groundHint, range, angle)
-                || !RVP_OpticalTargeting.groundVisible(gunner, view.origin(), groundHint)) {
+        if (!(gunner.level() instanceof ServerLevel level) || groundHint == null
+                || view.origin().distanceToSqr(groundHint) > 4096.0 * 4096.0
+                || !RVP_OpticalTargeting.inView(view, groundHint, range, angle)) {
             return new Attempt(null, false);
         }
-        // The client provides a hint; require a real block face at that position in the loaded world.
-        Vec3 direction = groundHint.subtract(view.origin()).normalize();
-        var hit = gunner.level().clip(new ClipContext(groundHint.subtract(direction.scale(0.12)),
-                groundHint.add(direction.scale(0.12)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, gunner));
-        if (hit.getType() != HitResult.Type.BLOCK) return new Attempt(null, false);
+        // 服务器从武器站重算地形交点，同时保留原有烟幕、视锥和弹种距离校验。
+        var point = RVP_OpticalTerrain.ground(level, gunner, view.origin(), groundHint);
+        if (point == null || !RVP_OpticalTargeting.inView(view, point, range, angle)
+                || RVP_CountermeasureState.findSightObstruction(gunner, view.origin(), point) != null) return new Attempt(null, false);
         // 用已校验的武器站观瞄模式在方块边缘采光。
-        if (RVP_OpticalTargeting.groundLightFactor(gunner.level(), view.origin(), groundHint, thermal)
+        if (RVP_OpticalTargeting.groundLightFactor(level, view.origin(), point, thermal)
                 < guidance.getRecognitionLockThreshold()) return new Attempt(null, true);
-        LOCKS.put(root, new Designation(gunner.getUUID(), data.getWeaponId(), null, hit.getLocation(), magnification, thermal));
-        return new Attempt(new Result(null, hit.getLocation(), 1f), false);
+        LOCKS.put(root, new Designation(gunner.getUUID(), data.getWeaponId(), null, point, magnification, thermal));
+        return new Attempt(new Result(null, point, 1f), false);
     }
 
     public static Result resolve(LivingEntity gunner, WeaponUnit root, RVP_WeaponData data) {
@@ -76,7 +75,8 @@ public final class RVP_OpticalLock {
         var range = RVP_OpticalTargeting.lockRange(guidance);
         if (lock.ground() != null) {
             return RVP_OpticalTargeting.inView(view, lock.ground(), range, 180.0)
-                    && RVP_OpticalTargeting.groundVisible(gunner, view.origin(), lock.ground())
+                    && RVP_OpticalTerrain.ground(level, gunner, view.origin(), lock.ground()) != null
+                    && RVP_CountermeasureState.findSightObstruction(gunner, view.origin(), lock.ground()) == null
                     && RVP_OpticalTargeting.groundLightFactor(gunner.level(), view.origin(), lock.ground(), lock.thermal())
                         >= guidance.getRecognitionLockThreshold()
                     ? new Result(null, lock.ground(), 1f) : null;
@@ -101,10 +101,22 @@ public final class RVP_OpticalLock {
 
     /** 新 TV 弹继承本次有效指示的观瞄模式，后续切换观察滤镜不改变它。 */
     public static boolean usesThermal(LivingEntity gunner, @Nullable WeaponUnit station, RVP_WeaponData data) {
-        if (station == null) return false;
+        var lock = designation(gunner, station, data);
+        return lock != null && lock.thermal();
+    }
+
+    /** 发射后保留服务器已核准的光学倍率，避免刚离架就以一倍重新判定远方目标。 */
+    public static float magnification(LivingEntity gunner, @Nullable WeaponUnit station, RVP_WeaponData data) {
+        var lock = designation(gunner, station, data);
+        return lock == null ? 1f : lock.magnification();
+    }
+
+    @Nullable
+    private static Designation designation(LivingEntity gunner, @Nullable WeaponUnit station, RVP_WeaponData data) {
+        if (station == null) return null;
         var lock = LOCKS.get(station.getRootParentWeaponUnit());
-        return lock != null && lock.thermal() && lock.owner().equals(gunner.getUUID())
-                && lock.weapon().equals(data.getWeaponId());
+        return lock != null && lock.owner().equals(gunner.getUUID())
+                && lock.weapon().equals(data.getWeaponId()) ? lock : null;
     }
 
     public static Vec3 groundPoint(LivingEntity gunner, WeaponUnit root, RVP_WeaponData data) {

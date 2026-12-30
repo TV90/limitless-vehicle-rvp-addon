@@ -117,10 +117,6 @@ public final class RVP_SbwThreatManager {
     }
 
     private static void handleMissile(ServerLevel level, Entity missile, AbstractVehicle vehicle) {
-        // 红外告警：发给追踪该载具的玩家（复用 RVP 现有 S2CMissileTrackAlert 链路与告警 UI）
-        RVP_Network.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> vehicle),
-                new S2CMissileTrackAlert(missile.getId(), vehicle.getId(), S2CMissileTrackAlert.TYPE_IR));
-
         // 烟雾致盲：目标处于 RVP 烟雾中 → 丢失锁定
         if (RVP_CountermeasureState.findSmokeContaining(vehicle) != null) {
             RVP_SuperbWarfareCompat.setTargetUuid(missile, "none");
@@ -132,7 +128,11 @@ public final class RVP_SbwThreatManager {
         if (decoy != null) {
             RVP_SuperbWarfareCompat.setDistracted(missile, true);
             RVP_SuperbWarfareCompat.setTargetUuid(missile, decoy.getStringUUID());
+            return;
         }
+        // 只对本次检查后仍被追踪的载具发包，避免恰好在脱锁扫描刻补响一次。
+        RVP_Network.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> vehicle),
+                new S2CMissileTrackAlert(missile.getId(), vehicle.getId(), S2CMissileTrackAlert.TYPE_IR));
     }
 
     /** gunner 被 SBW 红外导弹锁定时的自动抛洒：复用 RVP 干扰物齐射入口抛洒热焰弹 / 烟雾弹。 */
