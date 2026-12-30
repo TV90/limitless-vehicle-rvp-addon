@@ -2341,6 +2341,21 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 `round_robin_ammo_hide` 写在 `rvp_custom_mounts` 的挂架配置对象内，默认 `false`。开启时，按挂点轮射顺序交替隐藏挂载弹体。每条目恰有一根出弹骨时生效，其余配置按原有顺序隐藏。
 
+#### `rvp_moving_structure` 轮式载具上装与转向联动
+
+在载具数据顶层按需配置。省略时保持原有部件工厂。适用于共用底盘和驾驶室、两套上装由同一个多选槽切换的轮式载具。
+
+| 字段 | 读取方式 |
+| --- | --- |
+| `switch_part` | 承载联动的开关部件 ID，与部署配置的 `part_unit_id` 对应。 |
+| `owner`、`slot` | 持有多选槽的武器部件 ID 和从零开始的站内索引。 |
+| `unit` | 上装武器部件 ID。读取其结构骨和同名的 `_barrel` 俯仰子组。 |
+| `alternate` | 选项 1 使用的备用结构资源 ID。两份结构中对应组的盒数、顺序必须一致，只替换当前载具实例中有差异的局部碰撞箱。 |
+| `supports` | 支腿部件 ID 数组。上装或任一支腿损坏时，部署状态机按收回曲线处理。 |
+| `steering` | 转向绑定数组。`part` 指向悬挂部件，`multiplier` 为转角倍率，`limit` 为左右最大转角，单位为度。更新父级主销，车轮滚动与悬挂位移仍由本体处理。 |
+
+以上字段均需填写。没有支腿或转向绑定时，对应数组填 `[]`。PHL-191 的多选槽为 `seat` 的第 0 槽，实际发射部件为 `launcher`。
+
 ### 2.10 发射器部署（`rvp_launcher_deploy`）
 
 把武器站定义为“发射器部署”（可展开/收纳并带动俯仰）结构，支持单个对象或数组（多条配置），完整字段见源码 `RVP_LauncherDeployConfig`：
@@ -2352,7 +2367,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `part_unit_id` | 所属部件 id（与 `weapon_unit_ids` 至少填一个）。 | 空 |
 | `weapon_unit_ids` | 关联武器站 id 列表（字符串或数组）。 | `[]` |
 | `pitch_part_unit_id` | 俯仰部件 id；缺省取 `weapon_unit_ids[0]` 或 `part_unit_id`。 | — |
-| `free_aim_yaw_part_unit_id` | 展开到位后启用自由瞄准的水平转台部件 ID。水平转台和 `pitch_part_unit_id` 均为武器部件，俯仰组的结构父骨须为该转台。视线与炮兵地图共用两轴，限位和转速取各自 `rot_info`。收起时从当前角度回到运输姿态。启用时忽略 `obb_yaw_follow`，显示脚本直接读取两轴。留空继续锁定展开角。 | 空 |
+| `free_aim_yaw_part_unit_id` | 展开到位后启用自由瞄准的水平转台部件 ID。水平转台和 `pitch_part_unit_id` 可指向同一个武器部件，此时俯仰子组须直接挂在该部件的回转组下。使用两个部件时，俯仰部件的结构父骨须为该转台。视线与炮兵地图共用两轴，限位和转速取各自 `rot_info`。收起时从当前角度回到运输姿态。启用时忽略 `obb_yaw_follow`，显示脚本直接读取两轴。留空继续锁定展开角。 | 空 |
 | `pitch_group` | 俯仰分组：结构骨骼名（如 `launcher`）或 `<骨骼名>_barrel`（指向该部件的炮管 xTurn 分组）；不匹配任何骨骼时回退 xTurn 分组。缺省自动取部件 xTurn 分组。 | 空 |
 | `deploy_speed_max` | 展开最大速度。 | `2.0` |
 | `retract_speed_min` | 收纳最小速度（默认 `deploy_speed_max + 0.5`）。 | — |
@@ -2389,7 +2404,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 
 ### 2.11 载具显示配置（`display/vehicle`）
 
-载具模型/贴图与渲染行为配置文件：`assets/<namespace>/display/vehicle/<id>.json`。本体 `BaseDisplayPojo` 的字段（`model`、`texture`、`animations`、`special_bone_effects` 等）全部可用；RVP 通过 `RVP_BaseDisplayPojo` 扩展以下独有字段：
+载具模型/贴图与渲染行为配置文件：`assets/<namespace>/display/vehicle/<id>.json`。本体 `BaseDisplayPojo` 的字段（`model`、`texture`、`animations`、`special_bone_effects` 等）全部可用；RVP 通过 `RVP_BaseDisplayPojo` 及客户端资源读取逻辑支持下列扩展字段。
 
 | 字段 | 说明 | 默认值 |
 | --- | --- | --- |
@@ -2401,7 +2416,40 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 | `no_cull_bones` | 骨骼名列表：渲染时对这些骨骼**不做面剔除**（半透明/镂空模型防误剔）。 | `[]` |
 | `state_hidden_bones` | 状态机隐藏骨骼规则数组（见下）。 | `[]` |
 | `distance_hidden_bones` | 距离 LOD 隐藏骨骼规则数组（见下）。 | `[]` |
+| `workshop_payloads` | 改装工坊为选中的装备显示独立立式弹体，省略时沿用整车预览。 | `[]` |
+| `launch_cover_effects` | 客户端按发射出口生成端盖碎片，省略时关闭。由 `RVP_PodCoverLibrary` 在资源重载时读取。 | `[]` |
 | `lod_models` | 整模型 LOD 规则数组：距离/离地达到阈值时用低面数模型整体替换渲染（见下）。 | `[]` |
+
+#### `workshop_payloads[]` 工坊立式弹体展示
+
+在载具显示 JSON 中声明需要展示的装备。选中该项后，工坊在车辆左侧竖立一枚弹体，使用独立的烘焙实例、原有武器模型和贴图。未配置、缺少显示资源或切到其他面板时只绘制原有预览。此字段与破盖效果相互独立。
+
+```json
+{
+  "workshop_payloads": [
+    {"weapon": "rvp_asia:phl191_round_pair"},
+    {"weapon": "rvp_asia:phl191_sealed_pair"}
+  ]
+}
+```
+
+| 字段 | 说明 | 默认值 |
+| --- | --- | --- |
+| `weapon` | 工坊选项解包后的武器 ID，同一辆车每个 ID 登记一次。 | 必填 |
+| `display` | 武器显示资源 ID，指向 `assets/<namespace>/display/weapon/<id>.json`。 | 同 `weapon` |
+| `scale` | 相对原模型的正数倍率，车辆与弹体共用取景比例。 | `1` |
+| `rotation` | 竖立前的局部 XYZ 旋转修正，单位为度。默认将模型 +Z 轴转向上方。 | `[0, 0, 0]` |
+| `auto_rotate` | 是否绕竖轴自动旋转，每圈约 18 秒。关闭后仍可手动旋转。 | `true` |
+
+悬停只更新详情。左键拖动展品或底座可单独旋转，松开 1.5 秒后恢复自动旋转。其余场景区域保留车辆旋转和右键平移，滚轮同步缩放。复位视角同时恢复车辆与弹体朝向。窗口改尺寸时保留当前选项和已创建的菜单，只更新布局。9P157 的两个武器 ID 共用同一套弹体显示资源，展品外观相同。
+
+#### `launch_cover_effects[]` 程序化破盖
+
+每组填写实际发射部件的 `part_unit`、该部件 `bolts` 内从零开始的 `bolt_indices`、逐项对应的 `cover_bones` 和外形 `shape`（圆形用 `circle`，矩形用 `rectangle`）。两个数组须等长且非空，同一部件的出口下标不能重复。多选武器绑定到乘员席时，仍填写实际发射部件。武器配置的 `rvp_bolt_indices` 决定当前选装使用哪些出口。
+
+每个出口需要独立的 `poly_mesh` 盖骨。可选的 `front_axis` 指定 Bedrock 模型空间的出口方向，默认 `+z`，反向填 `-z`。前后盖共骨时，客户端沿该轴分离两端，只切割出口侧外表面并沿用主贴图 UV。固定口沿和筒壁应放在其他骨上。
+
+客户端根据弹体出生位置匹配出口，短暂遮挡对应盖骨。载具脚本继续负责空载与重装显隐。相机离出口超过 96 格时不新建碎片，生成数量还受客户端粒子预算限制。
 
 #### `radar_scan_gates` 雷达展开后的启转条件
 
@@ -2476,7 +2524,7 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 }
 ```
 
-`weapon_slots` 的键是实际武器站 ID，值是从零开始的物理站内武器索引，每站指定一个。灯具和弹量使用已有视觉快照的可选尾段，未启用时沿用原字节布局。代理仅表现画面，不生成额外实体。双端使用匹配版本验证包含尾段的快照。远距策略、可见性、地面目标高度限制及 Billboard 选择继续生效。
+`weapon_slots` 的键是实际武器站 ID，值是从零开始的物理站内武器索引，每站指定一个。多选槽即使余量为零也同步当前选中序号。客户端先恢复该车的选项和局部结构，再更新选中子项的余量。该扩展使用网络协议 89，客户端和服务端须配套更新。灯具和弹量使用已有视觉快照的可选尾段，未启用时沿用原字节布局。代理仅表现画面，不生成额外实体。双端使用匹配版本验证包含尾段的快照。远距策略、可见性、地面目标高度限制及 Billboard 选择继续生效。
 
 #### `special_bone_effects[]` 屏骨条目尺寸档位（`ywzj_rvp_screen_size`，2026-10-14 座舱屏）
 
