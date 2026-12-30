@@ -47,6 +47,20 @@ class RVP_RemoteVehicleRenderScopeTest {
     }
 
     @Test
+    void thermalReplaySkipsAirFogAndRestoresItWithoutBypassingRestrictedVisibility() {
+        FakeRenderState state = new FakeRenderState();
+        ProjectionPlan plan = extendedPlan();
+        try (var ignored = RVP_RemoteVehicleRenderScope.open(plan, false, true, state, true)) {
+            assertTrue(state.currentFog.start() > plan.requiredFarPlane());
+        }
+        assertEquals(state.originalFog, state.currentFog);
+        try (var ignored = RVP_RemoteVehicleRenderScope.open(plan, true, true, state, true)) {
+            assertEquals(state.originalFog, state.currentFog);
+        }
+        assertEquals(state.originalFog, state.currentFog);
+    }
+
+    @Test
     void normalCloseRestoresProjectionAndAllFogParameters() {
         FakeRenderState state = new FakeRenderState();
         ProjectionPlan plan = extendedPlan();

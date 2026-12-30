@@ -65,9 +65,11 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
                     || !event.getFrustum().isVisible(car.getBoundingBoxForCulling().inflate(0.5))) continue;
             Vec3 pos = car.getPosition(partial).subtract(camera);
             // 沿用本体模型、贴图、光照和世界深度测试，不创建代理实体。
-            // 实体配对可能先于地形。缺块时沿用远车中性光，避免读取空区块光照。
-            int light = mc.level.hasChunkAt(car.blockPosition()) ? dispatcher.getPackedLightCoords(car, partial)
-                    : net.minecraft.client.renderer.LightTexture.pack(8, 10);
+            // 实体配对可能先于地形，缺块时与远车共用天空光。
+            var probe = net.minecraft.core.BlockPos.containing(car.getLightProbePosition(partial));
+            int light = mc.level.getChunkSource().getChunkNow(probe.getX() >> 4, probe.getZ() >> 4) == null
+                    ? RVP_RemoteVehicleVisualRenderer.unloadedLight(mc.level)
+                    : dispatcher.getPackedLightCoords(car, partial);
             dispatcher.render(car, pos.x, pos.y, pos.z, car.getViewYRot(partial), partial,
                     event.getPoseStack(), mc.renderBuffers().bufferSource(), light);
             submitted = true;
