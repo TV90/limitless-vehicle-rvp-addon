@@ -81,7 +81,10 @@ public final class LauncherDeployStateMachine {
                     ignored -> initialState(vehicle, config, clientSide)
             );
 
-            advanceState(config, state, speedKph, hasPlayer);
+            // 本车任一支腿或上装失效时走已有的收回曲线，维修后按原条件恢复。
+            boolean ready = !(vehicle.getPartUnit(config.partUnitId()).orElse(null)
+                    instanceof RVP_MovingStructure assembly) || assembly.operational();
+            advanceState(config, state, speedKph, hasPlayer && ready);
             syncSwitchable(vehicle, config, state.state);
 
             float currentPitch = resolveCurrentPitch(config, state);
@@ -194,7 +197,9 @@ public final class LauncherDeployStateMachine {
         var pitchPart = vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null);
         if (!(yawPart instanceof WeaponUnit turn) || !(pitchPart instanceof WeaponUnit rack)
                 || turn.getStructureGroup() == null || rack.getStructureGroup() == null
-                || rack.getStructureGroup().parent != turn.getStructureGroup()) {
+                || !(rack == turn
+                ? rack.xTurnGroup != null && rack.xTurnGroup.parent == turn.getStructureGroup()
+                : rack.getStructureGroup().parent == turn.getStructureGroup())) {
             // 无法绑定独立转台时保留原有部署动作。
             driveLauncherPitch(vehicle, config, curvePitch);
             return curvePitch;

@@ -45,8 +45,13 @@ public final class LauncherDeployPoseHelper {
     /** 部署在本体部件更新后接管双轴。保留本刻插值起点，只刷新实际变化的组。 */
     public static void syncFreeAimPose(WeaponUnit turn, WeaponUnit rack, boolean yawChanged, boolean pitchChanged) {
         if (!yawChanged && !pitchChanged) return;
-        if (yawChanged) updateRotation(turn);
-        if (pitchChanged) updateRotation(rack);
+        // 同一部件的回转组和俯仰子组由本体在一次更新中同时写入。
+        if (turn == rack) {
+            updateRotation(rack);
+        } else {
+            if (yawChanged) updateRotation(turn);
+            if (pitchChanged) updateRotation(rack);
+        }
         // 俯仰组在水平组下，刷新父组即可同时更新两者。
         refreshSubtree(rack.getVehicle(), turn.getStructureGroup());
     }
