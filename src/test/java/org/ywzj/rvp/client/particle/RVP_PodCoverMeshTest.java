@@ -14,8 +14,10 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 用真实端盖几何检查裁切和配置映射，不启动游戏。 */
 class RVP_PodCoverMeshTest {
     private static JsonObject read(String ns, String relative) throws IOException {
-        Path root = Path.of("limitless_vehicle");
-        return JsonParser.parseString(Files.readString(root.resolve(ns + "/assets/" + ns + "/" + relative + ".json"))).getAsJsonObject();
+        // 赞助包目录带版本号，资源命名空间不带版本号。
+        String directory = ns.equals("rvp_sponsor") ? "rvp_sponsor-1.0.1" : ns;
+        Path root = Path.of("limitless_vehicle", directory, "assets", ns);
+        return JsonParser.parseString(Files.readString(root.resolve(relative + ".json"))).getAsJsonObject();
     }
 
     private static JsonObject geometry(String ns, String id) throws IOException {
@@ -49,7 +51,7 @@ class RVP_PodCoverMeshTest {
     }
 
     @Test void circleAndRectangleKeepFrontOnly() throws Exception {
-        var d = RVP_PodCoverLibrary.bake(read("rvp_asia", "display/vehicle/phl191"), geometry("rvp_asia","phl191"));
+        var d = RVP_PodCoverLibrary.bake(read("rvp_sponsor", "display/vehicle/phl191"), geometry("rvp_sponsor","phl191"));
         var map = d.stations().get("launcher");
         assertEquals(10, map.size());
         for (int i = 0; i < 10; i++) {

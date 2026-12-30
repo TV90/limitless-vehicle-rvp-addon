@@ -2427,8 +2427,8 @@ ERA 与全部骨骼模块统一写在 `bone_modules.<骨>` 条目（详见各模
 ```json
 {
   "workshop_payloads": [
-    {"weapon": "rvp_asia:phl191_round_pair"},
-    {"weapon": "rvp_asia:phl191_sealed_pair"}
+    {"weapon": "rvp_sponsor:phl191_fire_dragon_280_370mm"},
+    {"weapon": "rvp_sponsor:phl191_fire_dragon_480_750mm"}
   ]
 }
 ```
