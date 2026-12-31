@@ -54,12 +54,23 @@ public class LocalVehiclePlayerRocketAimMixin {
         LocalVehiclePlayer self = (LocalVehiclePlayer) (Object) this;
         WeaponUnit weaponUnit = self.getWeaponUnit();
         this.ywzj_rvp$weaponHitPosBeforeAim = weaponUnit != null ? weaponUnit.weaponHitPos : null;
-        // 全屏地图已有自己的落点和镜头。接管成功才跳过同刻的视线调炮及发包。
-        if (RVP_ArtilleryFireControlState.takeMapAim(self)) ci.cancel();
+        // 地图与 GPS 都只写一次目标角。关图跟随时保留本地镜头及火箭弹落点。
+        if (RVP_ArtilleryFireControlState.applyAutomaticAim(self)) {
+            if (net.minecraft.client.Minecraft.getInstance().screen == null) {
+                RVP_ArtilleryFireControlState.updateGPSView(self, weaponUnit);
+                ywzj_rvp$updateRocketAim();
+            }
+            ci.cancel();
+        }
     }
 
     @Inject(method = "tickAim", at = @At("TAIL"), remap = false)
     private void ywzj_rvp$applyRocketBallisticAim(CallbackInfo ci) {
+        ywzj_rvp$updateRocketAim();
+    }
+
+    @Unique
+    private void ywzj_rvp$updateRocketAim() {
         LocalVehiclePlayer self = (LocalVehiclePlayer) (Object) this;
         WeaponUnit weaponUnit = self.getWeaponUnit();
         if (RVP_ClientHitlState.isActive() && this.ywzj_rvp$weaponHitPosBeforeAim != null) {
@@ -150,11 +161,6 @@ public class LocalVehiclePlayerRocketAimMixin {
         this.ywzj_rvp$previousRocketCcipHit = hit;
         this.ywzj_rvp$previousRocketWeaponId = weaponId;
         this.ywzj_rvp$previousRocketVehicleId = vehicle.getId();
-    }
-
-    @Inject(method = "tickAim", at = @At("TAIL"), remap = false)
-    private void ywzj_rvp$applyArtilleryMapAim(CallbackInfo ci) {
-        RVP_ArtilleryFireControlState.applyAutomaticAim((LocalVehiclePlayer) (Object) this);
     }
 
     @Unique

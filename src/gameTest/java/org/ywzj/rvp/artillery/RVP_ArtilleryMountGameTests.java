@@ -58,12 +58,14 @@ public class RVP_ArtilleryMountGameTests {
                             new LauncherDeployRuntimeManager.Snapshot(LauncherDeployRuntimeManager.State.OPEN,
                                     rule.deployTimeTick(), rule.deployedPitch(), 0), false);
                     var c = RVP_ArtillerySolver.resolveContext(vehicle, seat);
-                    h.assertTrue(c != null && c.weapon() == weapon && c.launchUnit() == weapon.getWeaponUnit()
-                                    && c.yawUnit().getId().equals(rule.freeAimYawPartUnitId()),
+                    // 驾驶位可直接回转，也可代理独立转台。核对配置实际指向的部件实例。
+                    var turn = vehicle.getPartUnit(rule.freeAimYawPartUnitId()).orElseThrow();
+                    h.assertTrue(c != null && c.operatorUnit() == seat && c.weapon() == weapon
+                                    && c.launchUnit() == weapon.getWeaponUnit() && c.yawUnit() == turn,
                             path + " 未识别实际发射站 " + weapon.getData().getWeaponId());
                     var limits = RVP_ArtillerySolver.limits(c);
-                    h.assertTrue(c.yawUnit() != seat && limits.right() > limits.left()
-                                    && RVP_ArtillerySolver.flatRange(c, limits) > 0, "射程或水平射界为空");
+                    h.assertTrue(limits.right() > limits.left()
+                                    && RVP_ArtillerySolver.flatRange(c, limits) > 0, path + " 射程或水平射界为空 " + c.weaponId());
                     var ports = c.data().getLaunchBoltIndices();
                     if (ports.size() > 1) {
                         h.assertTrue(c.bolt() == c.launchUnit().getBolts().get(ports.get(0)), "首发出口错误");

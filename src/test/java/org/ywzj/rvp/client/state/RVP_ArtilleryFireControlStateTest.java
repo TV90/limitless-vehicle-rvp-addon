@@ -16,6 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_ArtilleryFireControlStateTest {
     @Test
+    void stationaryVehicleRecomputesOnPitchOrRollButNotJitterOrEulerWrap() {
+        var pose = new RVP_ArtilleryFireControlState.Attitude(2, 179.95F, -3);
+        assertFalse(pose.changed(2.004F, -179.96F, -2.996F));
+        assertTrue(pose.changed(2.05F, 179.95F, -3));
+        assertTrue(pose.changed(2, 179.95F, -2.95F));
+        assertTrue(pose.changed(2, -179.6F, -3));
+    }
+
+    @Test
     void distinguishesMissingMountDeploymentAndTarget() {
         var closed = new Sector(800, 0, -62, 62, 0, false);
         var open = new Sector(800, 0, -62, 62, 0, true);

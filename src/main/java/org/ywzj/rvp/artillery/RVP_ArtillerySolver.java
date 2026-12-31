@@ -49,14 +49,24 @@ public final class RVP_ArtillerySolver {
 
         public void cancel() { deadline = Integer.MIN_VALUE; }
 
+        /** 本车或遥控服务端在真实炮口连续对准四刻后消费。 */
         public boolean consume(int tick, boolean aligned) {
+            return consume(tick, aligned, 4);
+        }
+
+        /** 遥控客户端只确认一次最新预测，真实轴角的连续检查留给服务端。 */
+        public boolean forward(int tick, boolean aligned) {
+            return consume(tick, aligned, 1);
+        }
+
+        private boolean consume(int tick, boolean aligned, int requiredTicks) {
             if (!active()) return false;
             if (tick >= deadline) {
                 cancel();
                 return false;
             }
             alignedTicks = aligned ? alignedTicks + 1 : 0;
-            if (alignedTicks < 4) return false;
+            if (alignedTicks < requiredTicks) return false;
             // 先消费再调用发射，避免事件取消或弹药不足后自动重试。
             cancel();
             return true;

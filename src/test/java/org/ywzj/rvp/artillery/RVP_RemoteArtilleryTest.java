@@ -29,6 +29,25 @@ class RVP_RemoteArtilleryTest {
         assertFalse(fire.active());
     }
 
+    @Test void remoteForwardsFirstValidPredictionOnlyOnceAndServerOwnsTheWait() {
+        var client = new RVP_ArtillerySolver.PendingFire();
+        var server = new RVP_ArtillerySolver.PendingFire();
+        client.request(1);
+        assertFalse(client.forward(1, false));
+        assertTrue(client.forward(2, true));
+        assertFalse(client.forward(3, true));
+        // 服务器到位计数不受客户端已观察的预演帧影响。
+        server.request(2);
+        for (int tick = 2; tick < 5; tick++) assertFalse(server.consume(tick, true));
+        assertTrue(server.consume(5, true));
+        assertFalse(server.consume(6, true));
+        client.request(10);
+        client.cancel();
+        assertFalse(client.forward(11, true));
+        client.request(20);
+        assertFalse(client.forward(140, true));
+    }
+
     @Test void mapMessagesRoundTrip() {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
