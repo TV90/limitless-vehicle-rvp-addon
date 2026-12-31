@@ -33,6 +33,8 @@ public final class RVP_ArtilleryFireControlState {
 
     @Nullable
     private static Vec3 designatedTarget;
+    /** 仅当当前指定点来自个人 GPS 时屏蔽悬停和鼠标改炮。 */
+    private static boolean followingGPS;
     @Nullable
     private static Solution solution;
     @Nullable
@@ -187,7 +189,7 @@ public final class RVP_ArtilleryFireControlState {
     }
 
     public static void designate(Vec3 target) {
-        if (target == null) {
+        if (followingGPS || target == null) {
             return;
         }
         if (designatedTarget != null && designatedTarget.distanceToSqr(target) <= 0.01D) {
@@ -199,6 +201,7 @@ public final class RVP_ArtilleryFireControlState {
 
     public static void clear() {
         updateSector(null);
+        followingGPS = false;
         designatedTarget = null;
         solution = null;
         currentImpact = null;
@@ -257,14 +260,34 @@ public final class RVP_ArtilleryFireControlState {
         FIRE.request(context.vehicle().tickCount);
     }
 
+    /** 地图和普通视角共用同一 GPS 来源，地图关闭不清除个人坐标。 */
+    @Nullable
+    public static Vec3 gpsTarget() {
+        var level = Minecraft.getInstance().level;
+        return level == null ? null : RVP_ClientGPSState.latestIn(level.dimension().location());
+    }
+
     public static void tick(Minecraft mc) {
-        if (!(mc.screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode()) {
-            currentImpact = null;
-            updateSector(null);
-            return;
+        boolean map = mc.screen instanceof RVP_TacticalMapScreen screen && screen.isArtilleryMode();
+        Vec3 gps = gpsTarget();
+        Context context = map || gps != null ? inspectMount(LocalVehiclePlayer.instance) : null;
+        if (context == null) gps = null;
+        // 新点和清空都取消旧请求，禁止把上次点击转给新坐标。
+        if (followingGPS && gps == null) clear();
+        if (gps != null && (!followingGPS || !gps.equals(designatedTarget))) {
+            cancelPendingFire();
+            followingGPS = true;
+            designatedTarget = gps;
+            targetRevision++;
+            lastResolveTick = Integer.MIN_VALUE;
         }
-        Context context = inspectMount(LocalVehiclePlayer.instance);
-        updateSector(context);
+        // 关图后跳过射界预览及实际落点绘制，仅保留 GPS 逆解。
+        updateSector(map ? context : null);
+        if (!map) {
+            currentImpact = null;
+            cancelPendingFire();
+            if (!followingGPS) return;
+        }
         if (context == null || !context.deployed()) {
             // 无有效上下文时重置缓存，防止切回炮兵载具时 contextChanged 误判为 false
             solution = null;
@@ -281,6 +304,7 @@ public final class RVP_ArtilleryFireControlState {
         }
         if (designatedTarget == null) return;
         refreshSolution(context);
+        if (!map) return;
         // 用本体当前炮口复核落点，避免把预期姿态当成已经调炮完成。
         currentImpact = RVP_ArtillerySolver.impactForAim(context, context.currentAim(), designatedTarget.y);
         fireWhenAligned(context);
@@ -291,7 +315,7 @@ public final class RVP_ArtilleryFireControlState {
         Solution current = solution;
         // 使用与远程地图相同的实际落点和连续对准判定，只向本地武器提交一次。
         boolean ready = current != null && current.targetRevision() == targetRevision
-                && RVP_ArtillerySolver.aligned(context, current, designatedTarget, currentImpact);
+                && RVP_ArtillerySolver.aligned(context, current, designatedTarget, currentImpact, followingGPS);
         if (FIRE.consume(context.vehicle().tickCount, ready)) RVP_ClientEvents.fireCurrentWeaponClient();
     }
 
@@ -345,7 +369,7 @@ public final class RVP_ArtilleryFireControlState {
 
     public static boolean applyAutomaticAim(LocalVehiclePlayer player) {
         Minecraft mc = Minecraft.getInstance();
-        if (!(mc.screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode()) {
+        if (!followingGPS && (!(mc.screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode())) {
             resetAimGate();
             return false;
         }
@@ -372,6 +396,13 @@ public final class RVP_ArtilleryFireControlState {
                 && current.targetRevision() == targetRevision
                 && context.vehicle().getId() == current.vehicleId()
                 && context.weaponId().equals(current.weaponId());
+        // GPS 暂无有效落点时停在当前角度，不能向直瞄方向转动。
+        if (followingGPS && (!latestSolution || current.predictedImpact() == null)) {
+            forEachAimUnit(context.operatorUnit(), unit -> {
+                if (unit.rotByAim) RVP_ArtillerySolver.applyUnitAim(unit, unit.getXRot(), unit.getYRot());
+            });
+            return true;
+        }
         Vec3 yawAimPoint = latestSolution ? current.aimPoint() : target;
         // 先让水平转台到位。锁俯仰时仍从原操作站遍历，覆盖同属驾驶席的两个子部件。
         var turn = context.yawUnit();

@@ -22,6 +22,8 @@ public final class RVP_RemoteArtilleryClient {
     private final Consumer<C2SRemoteArtillery> sender;
     /** 最新鼠标指向的地图坐标，空格和左键共用。 */
     @Nullable private Vec3 target;
+    /** 记录 GPS 接管，清空时一并丢弃空格键的旧目标。 */
+    private boolean followingGPS;
     /** 每客户端刻只发送一次最后的悬停位置或弹道变更。 */
     private boolean aimChanged;
     /** 当前页面的弹道选择，随下一次选点或开火一同发送。 */
@@ -70,6 +72,13 @@ public final class RVP_RemoteArtilleryClient {
 
     public boolean tick() {
         // 当前乘员和服务器授权必须指向同一次遥控。
+        // 服务端自行读取 GPS，此处只更新空格与弹道切换使用的坐标。
+        Vec3 gps = RVP_ArtilleryFireControlState.gpsTarget();
+        if (gps != null || followingGPS) {
+            if (!java.util.Objects.equals(target, gps)) aimChanged = false;
+            target = gps;
+            followingGPS = gps != null;
+        }
         return available() && tick(latest);
     }
 

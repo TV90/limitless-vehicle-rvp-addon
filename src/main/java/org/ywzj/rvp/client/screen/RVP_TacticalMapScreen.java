@@ -690,6 +690,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         int foot=height-pad-row;
         place(centerButton,right-row*2-3,foot,row,row,RVP_MapGlyph.CENTER);
         place(followButton,right-row,foot,row,row,RVP_MapGlyph.FOLLOW);
+        // 炮兵地图没有 GPS 侧栏，复用清空按钮让本地和无人机驾驶员都能释放调炮。
+        if (mapMode == MapMode.ARTILLERY) {
+            place(gpsClearAllButton, right-76, pad+row+3, 76, row, null);
+            gpsClearAllButton.setMessage(Component.literal("GPS ").append(Component.translatable("gui.ywzj_rvp.tactical_map.btn.gps_clear")));
+            return;
+        }
         if (sideLeft == sideRight) return;
         int x=sidePanelContentX(), w=sidePanelContentWidth(), gap=3;
         boolean sheet=sideLeft==pad && mapTool==null;
@@ -737,8 +743,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             radarPanelButton.active = false;
             gpsModeButton.visible = false;
             gpsModeButton.active = false;
-            gpsClearAllButton.visible = false;
-            gpsClearAllButton.active = false;
+            gpsClearAllButton.visible = gpsClearAllButton.active = RVP_ClientGPSState.isActive();
             gpsQuickMarkButton.visible = false;
             gpsQuickMarkButton.active = false;
             radarHideFriendlyButton.visible = false;
@@ -930,6 +935,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     @Override
     public void tick() {
         super.tick();
+        if (mapMode == MapMode.ARTILLERY) {
+            // 吊舱或服务端可能在页面打开期间同步新的 GPS 点。
+            gpsClearAllButton.visible = gpsClearAllButton.active = RVP_ClientGPSState.isActive();
+        }
         // 失去窗口焦点后旧确认不再有效。
         if (extensionMenu != null && !Minecraft.getInstance().isWindowActive()) closeTransientMenus();
         // 更新母车状态并合并悬停选点。关系失效时结束此次地图，不转送给子机。
@@ -1008,7 +1017,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
             // 空格按下沿对最后悬停目标请求一次开火，按住不会重复提交。
-            if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(null);
+            if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(RVP_ArtilleryFireControlState.gpsTarget());
             remoteSpaceDown = true;
             return true;
         }
@@ -1057,7 +1066,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             }
             if (isOverMap(mouseX, mouseY) && button == 0) {
                 // 炮兵地图恢复左键开火（工具栏按钮已在上方分流，普通战术地图走另一分支）。
-                Vec3 target = pickMapPoint(mouseX, mouseY);
+                Vec3 target = RVP_ArtilleryFireControlState.gpsTarget();
+                if (target == null) target = pickMapPoint(mouseX, mouseY);
                 if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
                 else if (target != null) remote.fire(target);
                 draggingMap = false;
@@ -1439,7 +1449,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void updateArtilleryHoverTarget(int mouseX, int mouseY) {
-        if (mapMode != MapMode.ARTILLERY || draggingMap || weaponDropdownOpen
+        if (mapMode != MapMode.ARTILLERY || RVP_ArtilleryFireControlState.gpsTarget() != null
+                || draggingMap || weaponDropdownOpen
                 || (remote == null && RVP_ArtilleryFireControlState.hasPendingFire())
                 || !isOverMap(mouseX, mouseY)) {
             return;

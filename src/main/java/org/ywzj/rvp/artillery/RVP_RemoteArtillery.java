@@ -13,6 +13,7 @@ import org.ywzj.rvp.network.S2CRemoteArtillery;
 import org.ywzj.rvp.uav.RVP_DeployableUavService;
 import org.ywzj.rvp.weapon.RVP_RocketBallistics;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
+import org.ywzj.rvp.weapon.gps.GPSTargetManager;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -31,13 +32,15 @@ public final class RVP_RemoteArtillery {
     private final List<Component> names = new ArrayList<>();
     /** 单次点击的对准等待状态。 */
     private final RVP_ArtillerySolver.PendingFire fire = new RVP_ArtillerySolver.PendingFire();
-    /** 仅在地图打开时执行解算和调炮。 */
+    /** 仅地图打开时接受选点和人工发射，关图后仍可跟随 GPS。 */
     private boolean open;
     /** 当前弹道偏好。 */
     private boolean high = true;
     /** 已处理的最后一条地图操作。 */
     private long revision;
-    /** 地图指示的地面点。 */
+    /** 服务端确认的驾驶员 GPS 点，独立于页面开关和悬停。 */
+    private Vec3 gps;
+    /** 当前调炮使用的原始坐标。 */
     private Vec3 target;
     /** 实际炮口当前预测落点。 */
     private Vec3 impact;
@@ -129,8 +132,11 @@ public final class RVP_RemoteArtillery {
                 || msg.revision() <= map.revision) return;
         // 每条操作重新验证当前驾驶关系，不信任过期的上刻快照。
         var c = resolve(player);
-        if (c != null && player.getVehicle().getId() == map.child && c.vehicle().getId() == map.parent)
+        if (c != null && player.getVehicle().getId() == map.child && c.vehicle().getId() == map.parent) {
+            // 同一刻可能先清空或替换 GPS，再收到地图操作。
+            map.syncGPS(player, c);
             map.accept(c, msg);
+        }
     }
 
     void accept(Context c, C2SRemoteArtillery msg) {
@@ -149,11 +155,13 @@ public final class RVP_RemoteArtillery {
             return;
         }
         Vec3 point = msg.target();
+        // 不允许悬停或旧页面的点击偏离当前 GPS。
+        if (gps != null && !gps.equals(point)) return;
         if (fire.active() || slot != c.launchUnit().getCurrentWeaponIndex() || point == null
                 || !Double.isFinite(point.y) || point.y < c.vehicle().level().getMinBuildHeight()
                 || point.y > c.vehicle().level().getMaxBuildHeight()
                 || !c.vehicle().level().getWorldBorder().isWithinBounds(point.x, point.z)) return;
-        reset();
+        if (!point.equals(target) || high != msg.high()) reset();
         target = point;
         high = msg.high();
         // 悬停只更新瞄准，必须收到显式开火操作才进入待发。
@@ -162,30 +170,40 @@ public final class RVP_RemoteArtillery {
 
     private void reset() {
         fire.cancel();
-        target = impact = null;
+        target = gps;
+        impact = null;
         solution = null;
     }
 
+    private void syncGPS(ServerPlayer player, Context c) {
+        // 只读驾驶员自己的点，保持武器轮射队列和侦察标记独立。
+        Vec3 latest = GPSTargetManager.latestIn(player, c.vehicle().level().dimension().location());
+        if (Objects.equals(gps, latest)) return;
+        gps = latest;
+        reset();
+    }
+
     S2CRemoteArtillery advance(ServerPlayer player, Context c) {
+        syncGPS(player, c);
         if (selected != c.weapon()) {
             reset();
             selected = c.weapon();
         }
         int tick = c.vehicle().tickCount;
-        if (open && target != null) {
+        if (target != null && (open || gps != null)) {
             // 复用地图逆解节奏，拖动时合并目标，稳定后定期校正母车姿态。
-            if (tick - lastSolve >= (solution == null ? 2 : 8)
+            if ((gps != null && solution == null || tick - lastSolve >= (solution == null ? 2 : 8))
                     && (solution == null || !solution.exact() || !solvedPose.equals(Pose.of(c)))) {
                 solution = RVP_ArtillerySolver.solve(c, target, revision, high);
                 solvedPose = Pose.of(c);
                 lastSolve = tick;
             }
-            if (solution != null) {
+            if (solution != null && (gps == null || solution.predictedImpact() != null)) {
                 RVP_ArtillerySolver.applySolvedAim(c, solution);
-                impact = RVP_ArtillerySolver.impactForAim(c, c.currentAim(), target.y);
+                if (open) impact = RVP_ArtillerySolver.impactForAim(c, c.currentAim(), target.y);
             }
             // 只有实际炮口连续对准才消费一次请求，仍经过本体事件和 RVP 射击门控。
-            if (fire.consume(tick, RVP_ArtillerySolver.aligned(c, solution, target, impact))) {
+            if (open && fire.consume(tick, RVP_ArtillerySolver.aligned(c, solution, target, impact, gps != null))) {
                 var launcher = c.launchUnit();
                 var aims = launcher.getFiringMode() == WeaponUnitData.FiringMode.RIPPLE
                         ? List.of(launcher.aimContext()) : launcher.aimContexts();

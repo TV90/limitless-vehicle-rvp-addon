@@ -161,10 +161,15 @@ public final class RVP_ArtillerySolver {
         return new Context(vehicle, operatorUnit, yawUnit, launchUnit, weapon, data, kind, weaponId, terrain, deployed, bolt);
     }
 
-    /** 两端都按实际炮口正推落点检查水平误差，调用方负责校验目标版本。 */
-    public static boolean aligned(Context context, @Nullable Solution solution, Vec3 target, @Nullable Vec3 impact) {
-        return solution != null && solution.exact() && impact != null
-                && Math.hypot(impact.x - target.x, impact.z - target.z)
+    /** GPS 可人工确认最近预测落点。普通地图维持精确命中门槛。 */
+    public static boolean aligned(Context context, @Nullable Solution solution, Vec3 target,
+                                  @Nullable Vec3 impact, boolean gps) {
+        if (solution == null || impact == null) return false;
+        if (!solution.exact()) {
+            if (!gps || solution.predictedImpact() == null) return false;
+            target = solution.predictedImpact();
+        }
+        return Math.hypot(impact.x - target.x, impact.z - target.z)
                 <= solutionTolerance(target.distanceTo(context.vehicle().position()));
     }
 
@@ -279,6 +284,18 @@ public final class RVP_ArtillerySolver {
         }
 
         Sample selected = selectPreferred(candidates, targetDistance, yawReachable, high);
+        // 粗采样未命中时只细化最佳仰角附近，避免在整个射界做二维搜索。
+        if (selected != null && selected.missDistance() > solutionTolerance(targetDistance)) {
+            for (double step = COARSE_ELEVATION_STEP_DEG / 2; step >= 0.0625D; step /= 2) {
+                double center = selected.elevationDeg();
+                for (int sign = -1; sign <= 1; sign += 2) {
+                    double angle = center + sign * step;
+                    if (angle < minElevation || angle > maxElevation) continue;
+                    Sample nearby = evaluate(context, target, muzzle, targetDirection, targetDistance, reachableLocalYaw, angle);
+                    if (nearby != null && nearby.missDistance() < selected.missDistance()) selected = nearby;
+                }
+            }
+        }
         if (selected == null) {
             double directElevation = Math.toDegrees(Math.atan2(target.y - muzzle.y, targetDistance));
             double clampedElevation = Mth.clamp(directElevation, minElevation, maxElevation);
@@ -425,23 +442,8 @@ public final class RVP_ArtillerySolver {
                 return anyExact;
             }
         }
-        boolean allShort = candidates.stream().allMatch(sample -> sample.rangeResidual() < 0.0D);
-        if (allShort) {
-            return candidates.stream()
-                    .max(Comparator.comparingDouble(Sample::rangeResidual)
-                            .thenComparingDouble(Sample::elevationDeg))
-                    .orElse(null);
-        }
-        boolean allLong = candidates.stream().allMatch(sample -> sample.rangeResidual() > 0.0D);
-        if (allLong) {
-            return candidates.stream()
-                    .min(Comparator.comparingDouble(Sample::rangeResidual)
-                            .thenComparing(high
-                                    ? Comparator.comparingDouble(Sample::elevationDeg).reversed()
-                                    : Comparator.comparingDouble(Sample::elevationDeg)))
-                    .orElse(null);
-        }
-        return candidates.stream().min(byMissThenHigher).orElse(null);
+        // 射界外存在横向偏差，沿目标方向投影最远的落点未必最近。
+        return candidates.stream().min(high ? byMissThenHigher : byMissThenLower).orElse(null);
     }
 
     private static boolean signsDiffer(double a, double b) {

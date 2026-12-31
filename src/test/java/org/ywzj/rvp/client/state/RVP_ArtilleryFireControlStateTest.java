@@ -109,6 +109,14 @@ class RVP_ArtilleryFireControlStateTest {
     }
 
     @Test
+    void outsideSectorUsesClosestImpactInsteadOfLongestProjection() {
+        // 射界外最远弹的纵向误差更小，但横向偏差更大。
+        var closest = sample(25, -120, 150);
+        var longest = sample(45, -30, 210);
+        assertEquals(closest, RVP_ArtillerySolver.selectPreferred(List.of(longest, closest), 500, false));
+    }
+
+    @Test
     void firingToleranceMatchesOriginalMapAtNearMediumAndLongRange() {
         // 本地及遥控均沿用 0.5% 水平容差，最小 2.5 格，最大 8 格。
         assertEquals(2.5D, RVP_ArtillerySolver.solutionTolerance(100));
