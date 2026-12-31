@@ -43,8 +43,8 @@ public final class RVP_ClientAircraftViewReset {
         }
         if (!leftChild || local == null || local.vehicle != riding || local.seat == null) return;
         childId = null;
-        InputHandler.controlXRotO = childPitch;
-        InputHandler.controlYRotO = childYaw;
+        local.vehicle.getDriverControlUnit().xRot = childPitch;
+        local.vehicle.getDriverControlUnit().yRot = childYaw;
         // 旋翼机的飞行输入从相机扣除默认抬角，复用已有两帧相机同步。
         applyView(local, player, new RVP_OpticalSightMath.Angles(
                 childPitch + LocalVehiclePlayer.CAMERA_UPWARD_ANGLE, childYaw, 0), 0);

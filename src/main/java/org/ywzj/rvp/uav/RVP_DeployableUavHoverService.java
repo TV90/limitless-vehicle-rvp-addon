@@ -39,8 +39,8 @@ public final class RVP_DeployableUavHoverService {
         vehicle.setYRot(pose.getFloat("yaw"));
         vehicle.setZRot(pose.getFloat("roll"));
         vehicle.xRotSpeed = vehicle.yRotSpeed = vehicle.zRotSpeed = 0;
-        vehicle.controlUnit.xRot = vehicle.getXRot();
-        vehicle.controlUnit.yRot = vehicle.getYRot();
+        vehicle.getDriverControlUnit().xRot = vehicle.getXRot();
+        vehicle.getDriverControlUnit().yRot = vehicle.getYRot();
         var modes = RVP_RotaryFlightMode.values();
         int mode = pose.getInt("mode");
         // 调用现有模式同步，不额外发送姿态包。
