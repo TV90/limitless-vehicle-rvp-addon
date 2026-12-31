@@ -5,6 +5,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.event.ScreenEvent;
@@ -21,6 +22,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 乘坐本体载具时，载具接管输入和准星，TACZ 枪械操作在下车后恢复。 */
@@ -47,6 +49,36 @@ public final class RVP_TaczClientCompat {
     private static boolean aimReleaseFailed;
 
     private RVP_TaczClientCompat() {}
+
+    /** 枪栈的冒险模式方块检查会持有旧世界。仅解绑已经加载的模型和动画，不卸载资源。 */
+    public static void clearRenderedStacks() {
+        if (!ModList.get().isLoaded(MOD_ID)) return;
+        try {
+            Class<?> index = Class.forName("com.tacz.guns.client.resource.ClientIndexManager");
+            Map<?, ?> displays = (Map<?, ?>) index.getField("GUN_DISPLAY").get(null);
+            // 公共 getter 会触发懒加载，换图时只读已有实例。
+            Class<?> display = Class.forName("com.tacz.guns.client.resource.GunDisplayInstance");
+            var model = display.getDeclaredField("gunModel");
+            var animation = display.getDeclaredField("animationStateMachine");
+            var stack = model.getType().getDeclaredField("currentGunItem");
+            model.setAccessible(true);
+            animation.setAccessible(true);
+            stack.setAccessible(true);
+            Method context = animation.getType().getMethod("getContext");
+            Method setStack = Class.forName("com.tacz.guns.client.animation.statemachine.GunAnimationStateContext")
+                    .getMethod("setCurrentGunItem", ItemStack.class);
+            for (Object entry : displays.values()) {
+                Object loadedModel = model.get(entry);
+                if (loadedModel != null) stack.set(loadedModel, ItemStack.EMPTY);
+                Object machine = animation.get(entry);
+                if (machine == null) continue;
+                Object state = context.invoke(machine);
+                if (state != null) setStack.invoke(state, ItemStack.EMPTY);
+            }
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            LOGGER.warn("[RVP] 无法释放 TACZ 旧世界枪栈", e);
+        }
+    }
 
     public static boolean suppressHandheldGun() {
         return mountedGunApi(Minecraft.getInstance().player) != null;

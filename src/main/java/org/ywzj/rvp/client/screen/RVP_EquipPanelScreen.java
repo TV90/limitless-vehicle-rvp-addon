@@ -73,6 +73,14 @@ public class RVP_EquipPanelScreen extends ApricityScreen {
     }
 
     @Override
+    public void removed() {
+        super.removed();
+        // 维修队列的监听器持有本车，只释放刚关闭的面板。
+        RVP_AuiVariantScreen.releaseDocument(document);
+        document = null;
+    }
+
+    @Override
     protected void init() {
         super.init();
         document = getLinkedDocument();

@@ -251,7 +251,7 @@ public final class RVP_ScopeViewSyncClient {
      * 世界方向两端在 tick 边界严格连续，插值路径与相机（本体 CameraMixin 对世界朝向做
      * slerp）一致，转车体/转炮塔都不会再出现台阶。</p>
      */
-    private static final Map<WeaponUnit, Vec3[]> INTENT_AIM_DIR = new java.util.IdentityHashMap<>();
+    private static final Map<WeaponUnit, Vec3[]> INTENT_AIM_DIR = new java.util.WeakHashMap<>();
 
     private static WeaponUnit lastIntentStation;
 
@@ -341,7 +341,12 @@ public final class RVP_ScopeViewSyncClient {
                 ? data : null;
     }
 
-    private static void reset() {
+    /** 切换维度不一定经过空世界，显式释放武器站和本局准星采样。 */
+    public static void reset() {
+        INTENT_AIM_DIR.clear();
+        lastIntentStation = null;
+        LAST_CROSSHAIR_HIT.clear();
+        lastAdaptedKey = Long.MIN_VALUE;
         lastInScope = false;
         lastVehicleId = -1;
         lastPartUnitIndex = -1;

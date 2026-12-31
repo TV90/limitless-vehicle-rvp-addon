@@ -5,6 +5,7 @@ import com.sighs.apricityui.element.Canvas;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Box;
+import com.sighs.apricityui.registry.ApricityUIRegistry;
 import com.sighs.apricityui.style.Text;
 import com.sighs.apricityui.screen.ApricityScreen;
 import net.minecraft.Util;
@@ -168,6 +169,14 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
         dragButton = -1;
         camera().exhibit.release();
         updateWorkshopSize();
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        // 断开旧改装页和预览载具的回调。
+        releaseDocument(doc);
+        doc = null;
     }
 
     private void updateWorkshopSize() {
@@ -1382,5 +1391,12 @@ public class RVP_AuiVariantScreen extends ApricityScreen {
     public void onClose() {
         super.onClose();
         if (parent != null) Minecraft.getInstance().setScreen(parent);
+    }
+
+    /** Apricity 全局表还登记着已脱离文档树的元素，它们的监听器会保留整辆车。 */
+    static void releaseDocument(Document closed) {
+        if (closed != null) {
+            ApricityUIRegistry.ELEMENTS.removeIf(element -> element.getOwnerDocument() == closed);
+        }
     }
 }
