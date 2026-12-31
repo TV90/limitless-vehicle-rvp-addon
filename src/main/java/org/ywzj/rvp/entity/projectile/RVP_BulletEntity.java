@@ -80,7 +80,6 @@ public class RVP_BulletEntity extends RVP_BaseBullet {
                                org.ywzj.vehicle.entity.vehicle.AbstractVehicle vehicle,
                                LivingEntity shooter, Vec3 spawnPos, AimRot aim, Vec3 initialMotion) {
         super.initFromWeapon(data, kind, vehicle, shooter, spawnPos, aim, initialMotion);
-        // keepChunkLoaded 保持基类 RVP_BaseBullet 构造器的 false。
         this.startPos = spawnPos;
         RVP_EffectsData effects = data.getEffectsData();
         this.caliber = effects.getCaliber();

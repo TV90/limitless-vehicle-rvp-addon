@@ -719,7 +719,6 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
 
     public RVP_BaseBullet(EntityType<? extends Projectile> type, Level level, ResourceLocation weaponId) {
         super(type, level, weaponId);
-        this.keepChunkLoaded = false;
     }
 
     public RVP_BaseBullet(EntityType<? extends Projectile> type, Level level) {
@@ -4367,40 +4366,19 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
         return false;
     }
 
-    /**
-     * ARM 近炸可由活跃辐射源或已接管的末段导引头锁定的载具触发。
-     * 辐射源包括：开机且雷达骨完好的常规雷达，或开启且至少有一个完好探测器的 APS。
-     */
+    /** 仅近炸识别雷达硬件。关机不取消引信资格，锁定和跟踪仍由原辐射源逻辑判断。 */
     private boolean acceptsArmProximityTarget(Entity entity) {
         if (!rvpData.isAntiRadiationMissile()) return true;
         if (!(entity instanceof AbstractVehicle vehicle) || vehicle.isDestroyed()
                 || !org.ywzj.rvp.weapon.RVP_ArmIff.allowsTarget(this, vehicle)) return false;
-        return hasActiveRadar(vehicle) || tracksSilentArmTarget(vehicle);
+        return hasArmFuseHardware(vehicle);
     }
 
-    boolean tracksSilentArmTarget(Entity entity) {
-        // 末段接管后只放宽当前锁定目标，附近其他静默车辆不能触发近炸。
-        if (entity == null || entity != targetEntity || !guidancePhaseState.isTerminal()) return false;
-        return switch (resolveEffectiveGuidanceType()) {
-            case ARM, NONE, IOG, GPS -> false;
-            case ARH, AIR -> isAutonomousSeekerOn();
-            default -> true;
-        };
-    }
-
-    private static boolean hasActiveRadar(Entity entity) {
-        if (!(entity instanceof AbstractVehicle vehicle) || vehicle.isDestroyed()) {
-            return false;
-        }
+    static boolean hasArmFuseHardware(AbstractVehicle vehicle) {
         for (PartUnit<?> part : vehicle.getPartUnits()) {
-            if (part instanceof RadarUnit radar && radar.isOn()
-                    && org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable.isModuleActive(
-                            vehicle.getUUID(), radar.getId(), org.ywzj.rvp.vehicle.BoneModuleType.RADAR)) {
-                return true;
-            }
+            if (part instanceof RadarUnit) return true;
         }
-        // 调用 APS 运行时辐射状态：APS 开启且存在完好探测器时，同样属于可被反辐射近炸命中的辐射源。
-        return org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager.hasEmittingAps(vehicle);
+        return org.ywzj.rvp.vehicle.RVP_ApsRuntimeManager.hasApsDevices(vehicle);
     }
 
     protected void tickSubmunition() {
@@ -4485,9 +4463,8 @@ public abstract class RVP_BaseBullet extends AmmoEntity implements RemoteTickEnt
     }
 
     /**
-     * Same detection order as {@link AmmoEntity#tickHit()}: entity → proximity fuze → block.
+     * RVP 自行执行命中检测，顺序为实体、近炸引信、方块。移动由各弹种的 tickMotion 负责。
      */
-    @Override
     protected void tickHit() {
         performAmmoEntityTickHit(collisionSegmentStart(), collisionSegmentEnd());
     }

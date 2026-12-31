@@ -380,7 +380,7 @@ public final class RVP_DriveClient {
                 | (AllKeys.LEFT_YAW.isDown() ? 64 : 0) | (AllKeys.RIGHT_YAW.isDown() ? 128 : 0);
         int flags = edgeFlags(base.flags(), keys);
         if (flags == base.flags() || !driver.motion.current()
-                || driver.observed.controlUnit.getOperator() != game.player
+                || driver.observed.getDriverControlUnit().getOperator() != game.player
                 || driver.clock.estimate(System.nanoTime()) - base.sentMs() >= 50) return;
         driver.write(flags, base.pitch(), base.yaw());
         driver.edgeBase = null;

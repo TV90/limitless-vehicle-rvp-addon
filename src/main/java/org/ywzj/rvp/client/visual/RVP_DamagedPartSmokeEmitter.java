@@ -32,7 +32,7 @@ import java.util.Set;
 /**
  * [RVP] 部件损坏冒烟（客户端本地粒子，2026-09-28 用户需求）。
  *
- * <p>语义（用户定版）：<b>除 ERA 外</b>的骨骼模块失效后（雷达/APS/ECM/干扰机/DIRCM/
+ * <p>语义（用户定版）：<b>除含 ERA 的骨（包括设备共用骨）外</b>的骨骼模块失效后（雷达/APS/ECM/干扰机/DIRCM/
  * 干扰物/维修等），在失效部件骨对应的<b>实时命中 OBB</b>（不含具名子骨骼的 OBB）内
  * 随机取样冒黑烟；OBB 体积越大每轮取样越多。引擎骨特殊：重创（档位 1）使用通用近处烟、
  * 瘫痪（档位 2）使用橙色引擎烟并保留火星火焰粒子。修复后状态侧表回落 → 自动停烟。</p>
@@ -117,7 +117,8 @@ public final class RVP_DamagedPartSmokeEmitter {
         for (Map.Entry<String, Set<BoneModuleType>> entry : moduleByBone.entrySet()) {
             String bone = entry.getKey();
             Set<BoneModuleType> types = entry.getValue();
-            if (types == null || types.isEmpty()) {
+            // 爆反脱落后连同附着的设备一起消失。整根骨都不留持续黑烟，爆反瞬时爆炸另行处理。
+            if (types == null || types.isEmpty() || types.contains(BoneModuleType.ERA)) {
                 continue;
             }
             if (types.contains(BoneModuleType.TURRET_TRAVERSE)
@@ -159,13 +160,9 @@ public final class RVP_DamagedPartSmokeEmitter {
                 }
                 continue;
             }
-            // 其余部件（雷达/APS/ECM/干扰机/DIRCM/干扰物/维修）：任一非 ERA 类型失效即冒烟；
-            // 纯 ERA 骨排除（用户定版：ERA 损坏不冒烟）
+            // 不依附爆反的其余设备沿用各自的失效冒烟规则。
             boolean destroyed = false;
             for (BoneModuleType type : types) {
-                if (type == BoneModuleType.ERA) {
-                    continue;
-                }
                 if (!RVP_ClientBoneModuleState.isModuleActive(entityId, bone, type)) {
                     destroyed = true;
                     break;

@@ -7,14 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class RVP_NuclearExplosionParticleTest {
 
     @Test
-    void keepsIntroTimingAndTriplesTotalDuration() {
+    void keepsFlashAndSpreadsCloudThroughShockwaveFade() {
         assertEquals(72.0F, RVP_NuclearExplosionParticle.DURATION_SECONDS, 0.001F);
         assertEquals(0.0F, RVP_NuclearExplosionParticle.baseTime(0.0F), 0.001F);
-        assertEquals(3.0F, RVP_NuclearExplosionParticle.baseTime(3.0F), 0.001F);
-        // 前 6 秒（起爆段）与本体完全同速。
-        assertEquals(6.0F, RVP_NuclearExplosionParticle.baseTime(6.0F), 0.001F);
-        // 6 秒后线性放慢，真实 72 秒走完本体 24 秒时间轴。
-        assertEquals(6.0F + 18.0F * 18.0F / 66.0F, RVP_NuclearExplosionParticle.baseTime(24.0F), 0.001F);
+        assertEquals(0.55F, RVP_NuclearExplosionParticle.baseTime(0.55F), 0.001F);
+        assertEquals(3.275F, RVP_NuclearExplosionParticle.baseTime(4.775F), 0.001F);
+        assertEquals(6.0F, RVP_NuclearExplosionParticle.baseTime(9.0F), 0.001F);
+        assertEquals(15.0F, RVP_NuclearExplosionParticle.baseTime(40.5F), 0.001F);
         assertEquals(24.0F, RVP_NuclearExplosionParticle.baseTime(72.0F), 0.001F);
         assertEquals(24.0F, RVP_NuclearExplosionParticle.baseTime(96.0F), 0.001F);
     }

@@ -482,7 +482,7 @@ public final class RVP_DeployableUavService {
             // 失联瞬间：关盘旋 + 清 controlUnit（防最后一次制导的油门/航向锁存直飞）
             RVP_UavLoiterManager.pauseForSignal(uavUuid);
             RVP_UavLoiterManager.persist(uav);
-            uav.controlUnit.reset();
+            uav.getDriverControlUnit().reset();
             messageEntity(uav.getDriver(), "message.ywzj_rvp.uav.signal_lost");
             notifyParentOperator(uav, "message.ywzj_rvp.uav.signal_lost");
         }
@@ -579,7 +579,7 @@ public final class RVP_DeployableUavService {
         if (commandVehicle != targetUav) {
             return isDeployableControlOperator(commandVehicle, player);
         }
-        return commandVehicle.getDriver() == player || commandVehicle.controlUnit.getOperator() == player;
+        return commandVehicle.getDriver() == player;
     }
 
     /** 纯座位策略：索引必须真实存在；空配置只允许驾驶位0。 */

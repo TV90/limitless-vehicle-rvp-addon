@@ -57,8 +57,8 @@ public final class RVP_DeployableUavHoverService {
         }
         if (!managedHover || !vehicle.hoverMode) {
             // 清空离机时锁存的总距/俯仰/滚转/偏航输入，再交给本体回平和垂直速度阻尼。
-            vehicle.controlUnit.reset();
-            vehicle.controlUnit.yRot = vehicle.getYRot();
+            vehicle.getDriverControlUnit().reset();
+            vehicle.getDriverControlUnit().yRot = vehicle.getYRot();
             // 自动进入悬停不补燃油、不改速度、不瞬移；发动机正常爬升出力。
             vehicle.toggleEngine(true);
             RVP_AutoCollectiveHandler.setHoverMode(vehicle, true);

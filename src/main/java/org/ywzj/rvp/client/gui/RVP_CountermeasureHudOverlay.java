@@ -431,8 +431,7 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
 
     /**
      * [RVP] 干扰物系统发射器是否全部损坏（2026-09-28）：系统启用且配置了 bone_modules、
-     * 绑定骨的 COUNTERMEASURE 模块全部失效。读服务端侧表（与 isEcmAvailable 同款——
-     * 单机直读；专用服客户端表空则不显示损坏行，服务端 gate 仍生效）。
+     * 绑定骨的 COUNTERMEASURE 模块全部失效。读取服务端同步到客户端的状态，单机和联机一致。
      */
     private static boolean isTypeDestroyed(AbstractVehicle vehicle, RVP_EnumCountermeasureType type) {
         var data = org.ywzj.rvp.countermeasure.RVP_CountermeasureConfigManager.INSTANCE.resolve(vehicle.getVehicleId());
@@ -453,7 +452,7 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
             return false; // 未绑定发射器骨：无模块化损伤
         }
         for (String bone : bones) {
-            if (RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.COUNTERMEASURE)) {
+            if (RVP_ClientBoneModuleState.isModuleActive(vehicle.getId(), bone, BoneModuleType.COUNTERMEASURE)) {
                 return false;
             }
         }
@@ -486,7 +485,7 @@ public class RVP_CountermeasureHudOverlay implements IGuiOverlay {
         boolean anyAlive = false;
         boolean anyDead = false;
         for (String bone : bones) {
-            if (RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.COUNTERMEASURE)) {
+            if (RVP_ClientBoneModuleState.isModuleActive(vehicle.getId(), bone, BoneModuleType.COUNTERMEASURE)) {
                 anyAlive = true;
             } else {
                 anyDead = true;

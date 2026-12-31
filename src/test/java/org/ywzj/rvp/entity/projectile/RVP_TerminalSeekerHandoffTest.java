@@ -434,19 +434,16 @@ class RVP_TerminalSeekerHandoffTest {
         }
     }
 
-    @Test void armFuseTracksOnlyTheSilentVehicleCapturedByTheTerminalSeeker() {
+    @Test void armFuseRequiresHardwareEvenAfterSeekerCapture() {
         Fixture f = new Fixture("ARM", "ARH", ",\"retain_main_guidance_until_capture\":true");
         var target = f.vehicle(0, 80);
         f.m.setTargetEntity(target);
-        assertFalse(f.m.tracksSilentArmTarget(target));
         f.m.getGuidancePhaseState().restore(RVP_GuidancePhase.TERMINAL);
         f.m.setAutonomousSeekerOn(true);
-        assertFalse(f.m.tracksSilentArmTarget(target));
         f.m.markTerminalSeekerCaptured();
-        assertTrue(f.m.tracksSilentArmTarget(target));
-        assertFalse(f.m.tracksSilentArmTarget(f.vehicle(1, 80)));
-        f.m.setAutonomousSeekerOn(false);
-        assertFalse(f.m.tracksSilentArmTarget(target));
+        assertFalse(RVP_BaseBullet.hasArmFuseHardware(target));
+        target.radar = RVP_ProjectileSimulationBootstrap.environment(org.ywzj.vehicle.vehicle.part.RadarUnit.class);
+        assertTrue(RVP_BaseBullet.hasArmFuseHardware(target));
     }
 
     private static final class Fixture {
@@ -537,7 +534,10 @@ class RVP_TerminalSeekerHandoffTest {
         @Override public boolean isAlive() { return true; }
         @Override public boolean isDestroyed() { return destroyed; }
         @Override public ResourceLocation getVehicleId() { return ResourceLocation.tryParse("rvp:terminal_vehicle_probe"); }
-        @Override public java.util.List<org.ywzj.vehicle.vehicle.part.PartUnit<?>> getPartUnits() { return java.util.List.of(); }
+        org.ywzj.vehicle.vehicle.part.RadarUnit radar;
+        @Override public java.util.List<org.ywzj.vehicle.vehicle.part.PartUnit<?>> getPartUnits() {
+            return radar == null ? java.util.List.of() : java.util.List.of(radar);
+        }
         @Override public java.util.List<org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB> getVehicleCubeOBBs() { return java.util.List.of(); }
     }
     /** 光学遮挡环境边界；直接复用本体的遮挡接口和生产射线检测。 */

@@ -23,6 +23,7 @@ import org.ywzj.rvp.debug.RVP_DebugFlags;
 import org.ywzj.rvp.countermeasure.RVP_SmokeEntity;
 import org.ywzj.rvp.countermeasure.network.S2CCountermeasureHudSync;
 import org.ywzj.rvp.vehicle.BoneModuleType;
+import org.ywzj.rvp.weapon.damage.RVP_VehicleHitboxFactorManager;
 import org.ywzj.rvp.vehicle.RVP_BoneModuleStateTable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.network.Channel;
@@ -428,8 +429,9 @@ public final class RVP_CountermeasureRuntimeManager {
         for (String partId : launcherParts) {
             PartUnit<?> part = vehicle.getPartUnit(partId).orElse(null);
             String structureBone = part != null && part.getData() != null ? part.getData().getStructureBone() : null;
-            // 部件骨不在失效集合（或部件无骨数据）＝存活
-            if (structureBone == null || !deadBones.contains(structureBone)) {
+            // 发射位置仍取原发射筒；设备随爆反脱落时，按关联主骨逐侧禁用，另一侧继续工作。
+            String owner = RVP_VehicleHitboxFactorManager.INSTANCE.resolveModuleBoneName(vehicle, structureBone);
+            if (owner == null || !deadBones.contains(owner)) {
                 active.add(partId);
             }
         }

@@ -84,12 +84,13 @@ public final class RVP_NuclearExplosionEffect implements RVP_ClientVisualEffect 
         if (event.baseExplosionRadius() <= 0.0F) {
             return Optional.empty();
         }
+        RVP_NuclearExplosionEffect effect = new RVP_NuclearExplosionEffect(level, event);
         if (USE_BASE_NUCLEAR_PARTICLE) {
             Vec3 pos = event.position();
             Minecraft.getInstance().particleEngine.add(new RVP_NuclearExplosionParticle(
-                    level, pos.x, pos.y, pos.z, event.baseExplosionRadius()));
+                    level, pos.x, pos.y, pos.z, event.baseExplosionRadius(), effect.age));
         }
-        return Optional.of(new RVP_NuclearExplosionEffect(level, event));
+        return Optional.of(effect);
     }
 
     @Override

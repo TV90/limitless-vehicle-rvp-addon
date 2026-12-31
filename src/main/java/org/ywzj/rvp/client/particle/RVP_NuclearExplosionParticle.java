@@ -25,15 +25,18 @@ import java.util.List;
 
 /**
  * 本体 1.0.0 {@code NuclearExplosionParticle} 的 RVP 三倍时长版本。
- * 前 {@link #INTRO_SECONDS} 秒按本体原速播放起爆段，之后线性放慢，总时长 {@link #DURATION_SECONDS} 秒（本体 24 秒的三倍）。
+ * 闪光按原速播放，云盖在冲击波的淡出阶段形成，总时长仍为 {@link #DURATION_SECONDS} 秒。
  */
 @OnlyIn(Dist.CLIENT)
 public final class RVP_NuclearExplosionParticle extends Particle {
 
     /** 本体原版总时长，单位秒。 */
     static final float BASE_DURATION_SECONDS = 24F;
-    /** 起爆段保持本体原速的时长，单位秒。 */
-    static final float INTRO_SECONDS = 6F;
+    /** 云盖开始展开前，闪光与冲击波仍按原时间轴启动。 */
+    static final float FLASH_SECONDS = 0.55F;
+    /** 原动画的第 6 秒延至第 9 秒，位于冲击波开始淡出和消失之间。 */
+    static final float BASE_INTRO_SECONDS = 6F;
+    static final float INTRO_SECONDS = 9F;
     /** 总时长相对本体的倍率。 */
     static final float DURATION_MULTIPLIER = 3F;
     /** RVP 版本总时长，单位秒；动画在 {@link #BASE_DURATION_SECONDS} 秒时间轴上走完。 */
@@ -62,7 +65,13 @@ public final class RVP_NuclearExplosionParticle extends Particle {
     }
 
     public RVP_NuclearExplosionParticle(ClientLevel level, double x, double y, double z, float radius) {
+        this(level, x, y, z, radius, 0);
+    }
+
+    /** 与球壳使用相同的事件年龄，避免延迟收到事件时从零重播闪光。 */
+    public RVP_NuclearExplosionParticle(ClientLevel level, double x, double y, double z, float radius, int initialAge) {
         super(level, x, y, z);
+        age = initialAge;
         lifetime = Math.round(DURATION_SECONDS * 20F);
         scale = cloudScale(radius);
         // 裁剪范围包含远离爆心的冲击环和升高后的云顶。
@@ -90,14 +99,18 @@ public final class RVP_NuclearExplosionParticle extends Particle {
         addLayer(Layer.COLLAR, Math.round(44 * density), clouds);
     }
 
-    /** 把真实秒数映射到本体 24 秒时间轴：前 6 秒原样，之后线性放慢，72 秒走完 24 秒内容。 */
+    /** 云柱、火球、云盖和粒子寿命共用同一时间轴，末帧仍在第 72 秒。 */
     static float baseTime(float realSeconds) {
         float clamped = Mth.clamp(realSeconds, 0.0F, DURATION_SECONDS);
-        if (clamped <= INTRO_SECONDS) {
+        if (clamped <= FLASH_SECONDS) {
             return clamped;
         }
-        return INTRO_SECONDS + (clamped - INTRO_SECONDS)
-                * (BASE_DURATION_SECONDS - INTRO_SECONDS) / (DURATION_SECONDS - INTRO_SECONDS);
+        if (clamped <= INTRO_SECONDS) {
+            return FLASH_SECONDS + (clamped - FLASH_SECONDS)
+                    * (BASE_INTRO_SECONDS - FLASH_SECONDS) / (INTRO_SECONDS - FLASH_SECONDS);
+        }
+        return BASE_INTRO_SECONDS + (clamped - INTRO_SECONDS)
+                * (BASE_DURATION_SECONDS - BASE_INTRO_SECONDS) / (DURATION_SECONDS - INTRO_SECONDS);
     }
 
     /** 核爆云缩放：半径 200 格封顶，系数 0.6。 */

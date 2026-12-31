@@ -1,7 +1,5 @@
 package org.ywzj.rvp.mixin;
 
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
 import net.minecraftforge.network.NetworkEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -31,26 +29,25 @@ public abstract class ControlUnitMixin {
                                                      Supplier<NetworkEvent.Context> ctxSupplier,
                                                      CallbackInfo ci) {
         NetworkEvent.Context ctx = ctxSupplier.get();
-        if (ctx.getSender() == null) {
-            return;
-        }
-        // 驾驶试验开始后只允许统一序号校验通过的输入。
-        if (RVP_DriveServer.discardOriginal(ctx)) {
+        var sender = ctx.getSender();
+        // 原始包与驾驶试验重放都必须经过同一套车辆和实际乘位校验。
+        if (sender == null || RVP_DriveServer.discardOriginal(ctx)
+                || !(sender.getVehicle() instanceof AbstractVehicle vehicle)
+                || vehicle.getId() != message.vehicleEntityId) {
+            ctx.setPacketHandled(true);
             ci.cancel();
             return;
         }
-        Level level = ctx.getSender().level();
-        Entity entity = level.getEntity(message.vehicleEntityId);
-        if (!(entity instanceof AbstractVehicle vehicle)) {
+        var part = vehicle.getOwnOperatorUnit(sender);
+        if (part == null || part.getPassenger() != sender) {
+            ctx.setPacketHandled(true);
+            ci.cancel();
             return;
         }
-        // 保持本体 onClientMessageReceived 的操作者校验；旁观乘客的伪造包不能改功能杆量。
-        if (vehicle.controlUnit.getOperator() != ctx.getSender()) {
-            return;
-        }
+        var control = part.controlUnit;
         // 调用 UAV 干扰状态：干扰期间部署式车载无人机拒绝运动与功能输入，并清空已锁存输入。
         if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) {
-            vehicle.controlUnit.reset();
+            control.reset();
             ctx.setPacketHandled(true);
             ci.cancel();
             return;
@@ -62,10 +59,10 @@ public abstract class ControlUnitMixin {
             return;
         }
         // 盘旋时只保留 functional 输入（武器操作），屏蔽运动输入
-        vehicle.controlUnit.functionalUp = message.functionalUp;
-        vehicle.controlUnit.functionalDown = message.functionalDown;
-        vehicle.controlUnit.functionalLeft = message.functionalLeft;
-        vehicle.controlUnit.functionalRight = message.functionalRight;
+        control.functionalUp = message.functionalUp;
+        control.functionalDown = message.functionalDown;
+        control.functionalLeft = message.functionalLeft;
+        control.functionalRight = message.functionalRight;
         ctx.setPacketHandled(true);
         ci.cancel();
     }

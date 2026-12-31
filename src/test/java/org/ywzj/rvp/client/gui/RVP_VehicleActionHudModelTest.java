@@ -11,6 +11,22 @@ import static org.ywzj.rvp.uav.RVP_AuxiliaryHudSnapshot.Role.*;
 
 /** 覆盖配置缺失的部署子机、普通车、母车与不同 GUI scale 下真实像素大小/居中不变量。 */
 class RVP_VehicleActionHudModelTest {
+    @Test void radarStatesKeepTheirOwnNumbersAcrossDamageAndSwitching() {
+        // 同键不能合并条目。即使刚损坏的雷达仍有上一帧的开机快照，也必须标红。
+        Card first = radarCard(1, true, true);
+        Card second = radarCard(2, false, false);
+        Card third = radarCard(3, true, false);
+        List<Card> row = sortForDisplay(List.of(new Card(Action.APS_TOGGLE, Phase.READY, true, 0),
+                first, second, third));
+        assertEquals(List.of(1, 2, 3, 0), row.stream().map(Card::radarNumber).toList());
+        assertEquals(List.of(Phase.DAMAGED, Phase.READY, Phase.ACTIVE, Phase.READY),
+                row.stream().map(Card::phase).toList());
+        assertFalse(first.enabled());
+        assertTrue(second.enabled());
+        assertEquals(row, markFcsDamaged(row, true, true));
+        assertEquals(Phase.ACTIVE, radarCard(1, true, false).phase());
+    }
+
     @Test void hitlCardsMatchActualControlsWithoutMotherVehicleActions() {
         assertEquals(List.of(Action.HITL_EXIT), hitlCards(false, false, false, false).stream().map(Card::action).toList());
         var tv = hitlCards(true, false, false, false);

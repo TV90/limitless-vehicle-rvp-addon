@@ -253,14 +253,13 @@ public class RVP_ClientEvents {
                 : java.util.List.of()));
         // APS 与雷达开关同步：同一按键把整车 APS 收敛到雷达主控的同一期望方向。
         ywzj_rvp$syncClientApsState(vehicle, masterOn);
-        // [RVP] §44：损坏提示仅在真有被击毁雷达时弹——恒武装后全部完好时按 3 也会走到这里，
-        // 不能误弹"雷达损坏"
+        // 此处至少一部雷达完好，不能把部分损坏提示为整车无法开机。
         if (brokenCount > 0) {
             long now = System.currentTimeMillis();
             if (now - ywzj_rvp$radarBrokenNoticeAt > 10_000L) {
                 ywzj_rvp$radarBrokenNoticeAt = now;
                 player.displayClientMessage(
-                        Component.translatable("message.ywzj_rvp.radar_broken"), true);
+                        Component.translatable("message.ywzj_rvp.radar_partial"), true);
             }
         }
     }
@@ -1365,7 +1364,9 @@ public class RVP_ClientEvents {
                     || org.ywzj.rvp.helidock.RVP_HeliDockManager.isControlLocked(vehicle.getUUID()));
         if (player.getVehicle() instanceof AbstractVehicle vehicle
                 && (RVP_ClientLoiterState.isVehicleLoitering(vehicle.getId()) || heliDockLocked)) {
-            var cu = vehicle.controlUnit;
+            var part = vehicle.getOwnOperatorUnit(player);
+            if (part == null || part.getPassenger() != player) return;
+            var cu = part.controlUnit;
             cu.forward = false;
             cu.backward = false;
             cu.left = false;

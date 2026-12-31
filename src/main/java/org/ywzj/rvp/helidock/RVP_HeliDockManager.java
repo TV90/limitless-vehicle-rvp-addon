@@ -232,7 +232,7 @@ public final class RVP_HeliDockManager {
      * 吸附门：下降段内水平 ≤8 格 ∧ 高度到目标面 [−2, +2.5]。
      */
     private static void tickApproach(RotaryWingVehicle heli, Vec3 padCenter) {
-        var cu = heli.controlUnit;
+        var cu = heli.getDriverControlUnit();
         cu.reset();
         double horizontalDist = Math.sqrt(
                 Math.pow(padCenter.x - heli.getX(), 2) + Math.pow(padCenter.z - heli.getZ(), 2));
@@ -330,13 +330,13 @@ public final class RVP_HeliDockManager {
         heli.zRotO = 0.0f;
         heli.setDeltaMovement(Vec3.ZERO);
         heli.fallDistance = 0.0f;
-        heli.controlUnit.reset();
+        heli.getDriverControlUnit().reset();
     }
 
     /** 起飞（gunner 起飞同款：悬停模式自稳 + 总距上升 + 保持姿态），相对甲板 15 格解锁。 */
     private static void tickTakeoff(RotaryWingVehicle heli, Vec3 padCenter) {
         double relHeight = heli.getY() - padCenter.y;
-        var cu = heli.controlUnit;
+        var cu = heli.getDriverControlUnit();
         cu.reset();
         heli.hoverMode = true;
         cu.up = true;
@@ -354,7 +354,7 @@ public final class RVP_HeliDockManager {
         STATES.remove(heli.getUUID());
         SHIP_MISSING_TICKS.remove(heli.getUUID());
         heli.collision = true;
-        heli.controlUnit.reset();
+        heli.getDriverControlUnit().reset();
         if (heli.getDriver() instanceof ServerPlayer player) {
             syncClient(player, false);
         }

@@ -148,7 +148,7 @@ public final class RVP_AutoCollectiveHandler {
             return;
         }
         // 玩家正在手动打总距：本 tick 让位（手动优先，松开自动接管）
-        if (vehicle.controlUnit.up || vehicle.controlUnit.down) {
+        if (vehicle.getDriverControlUnit().up || vehicle.getDriverControlUnit().down) {
             return;
         }
         ResourceLocation vehicleId = vehicle.getVehicleId();

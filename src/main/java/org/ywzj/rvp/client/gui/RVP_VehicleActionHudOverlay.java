@@ -12,6 +12,9 @@ import org.ywzj.rvp.client.RVP_Keys;
 import org.ywzj.rvp.client.firecontrol.RVP_LaserRangefinderClient;
 import org.ywzj.rvp.client.lead.RVP_MachinegunLeadSolver;
 import org.ywzj.rvp.client.state.RVP_ClientApsPowerState;
+import org.ywzj.rvp.client.state.RVP_ClientBoneModuleState;
+import org.ywzj.rvp.vehicle.BoneModuleType;
+import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
 import org.ywzj.rvp.client.state.RVP_ClientAtv;
@@ -63,7 +66,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             texture("focus_lock"), texture("switch_auxiliary"), texture("airburst"), texture("switch_auxiliary"),
             texture("switch_auxiliary"), texture("focus_lock"), texture("laser_rangefinder"), texture("vision_thermal"),
             texture("radar_friendly_filter"), texture("focus_lock"), texture("aps_toggle"),
-            texture("coincidence_rangefinder")};
+            texture("coincidence_rangefinder"), texture("radar_toggle")};
     private static final ResourceLocation DEPLOYED_TEXTURE = texture("deployed_auxiliary");
     private static final String[] LABELS = {"deploy_auxiliary", "switch_auxiliary", "tactical_map", "vehicle_status",
             "seeker", "fire_control_stable", "fire_control_semi_auto", "fire_control_off", "quick_lock",
@@ -72,7 +75,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             "vision_white", "vision_night", "vision_thermal", "fire_support_bind", "artillery_map", "focus_lock",
             "hitl_redesignate", "hitl_exit", "hitl_detonate", "hitl_view", "optical_exit", "optical_lock",
             "laser_rangefinder", "vision_eodas", "radar_friendly_filter", "atv_models", "aps_toggle",
-            "coincidence_rangefinder"};
+            "coincidence_rangefinder", "radar_toggle"};
     private static final KeyMapping[] BINDINGS = {RVP_Keys.DEPLOY_DEPLOYABLE_UAV, RVP_Keys.SWITCH_DEPLOYABLE_UAV,
             RVP_Keys.OPEN_GPS_PANEL, RVP_Keys.OPEN_EQUIP_PANEL, AllKeys.TOGGLE_SEEKER,
             RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER, RVP_Keys.FIRE_CONTROL_STABILIZER,
@@ -92,7 +95,7 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             RVP_Keys.OPTICAL_MISSILE_VIEW, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_SEEKER,
             AllKeys.TOGGLE_THERMAL_IMAGING, RVP_Keys.RADAR_FRIENDLY_FILTER, AllKeys.TOGGLE_SEEKER,
             // APS 总开关沿用本体雷达开关键（默认 3）。
-            AllKeys.TOGGLE_RADAR, AllKeys.TOGGLE_SEEKER};
+            AllKeys.TOGGLE_RADAR, AllKeys.TOGGLE_SEEKER, AllKeys.TOGGLE_RADAR};
     private static ResourceLocation texture(String name) {
         return new ResourceLocation("ywzj_rvp", "textures/gui/actions/" + name + ".png");
     }
@@ -247,20 +250,27 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
             if (opticalView) cards.add(new Card(Action.HITL_VIEW,
                     opticalViewReady ? Phase.READY : Phase.DISABLED, opticalViewReady, 0));
         }
+        // 和 RVP 雷达总开关使用同一整车部件列表。只枚举本机雷达，外部共享航迹不占开关位。
+        List<Card> row = new ArrayList<>(cards);
+        int radarNumber = 0;
+        for (var part : vehicle.getPartUnits()) {
+            if (part instanceof RadarUnit radar) {
+                // 本体零耐久或 RVP 雷达模块失效都要显示损坏，关机状态不能覆盖损坏提示。
+                boolean damaged = radar.isDestroyed() || !RVP_ClientBoneModuleState.isModuleActive(
+                        vehicle.getId(), radar.getId(), BoneModuleType.RADAR);
+                row.add(radarCard(++radarNumber, radar.isOn(), damaged));
+            }
+        }
+        // 保留滤友军和 APS 的独立提示，所有追加卡片只需一次稳定排序。
         if (RVP_ClientRadarFriendlyFilter.isAvailable(vehicle)) {
-            cards = new ArrayList<>(cards);
-            cards.add(new Card(Action.RADAR_FRIENDLY_FILTER, RVP_ClientRadarFriendlyFilter.isEnabled()
+            row.add(new Card(Action.RADAR_FRIENDLY_FILTER, RVP_ClientRadarFriendlyFilter.isEnabled()
                     ? Phase.ACTIVE : Phase.READY, true, 0));
-            cards = sortForDisplay(cards);
         }
-        // 调用 APS 整车设备判定：配置有 APS 的载具显示开关卡片，状态与雷达开关键联动。
         if (RVP_ApsRuntimeManager.hasApsDevices(vehicle)) {
-            cards = new ArrayList<>(cards);
-            // 调用客户端 APS 开关镜像：开启常亮，关闭回到待命外观但保留按键提示。
-            cards.add(new Card(Action.APS_TOGGLE, RVP_ClientApsPowerState.isEnabled(vehicle)
+            row.add(new Card(Action.APS_TOGGLE, RVP_ClientApsPowerState.isEnabled(vehicle)
                     ? Phase.ACTIVE : Phase.READY, true, 0));
-            cards = sortForDisplay(cards);
         }
+        if (row.size() != cards.size()) cards = sortForDisplay(row);
         drawBoundRow(graphics, cards);
     }
 
@@ -377,7 +387,11 @@ public final class RVP_VehicleActionHudOverlay implements IGuiOverlay {
         pose.popPose(); graphics.setColor(1F, 1F, 1F, 1F);
         if (card.phase() == Phase.COOLING)
             text(graphics, card.cooldownSeconds() + "s", CARD_WIDTH / 2F, 49, 2F, 0xFFFF6060, CARD_WIDTH - 6);
-        String label = actionLabel(deployed ? "deployed_auxiliary"
+        // 编号和状态均在同一张卡内，顶端按键沿用 keyHint 对改键及鼠标键的处理。
+        String label = card.action() == Action.RADAR_TOGGLE
+                ? Component.translatable("hud.ywzj_rvp.action.radar_toggle."
+                        + (damaged ? "damaged" : active ? "on" : "off"), card.radarNumber()).getString()
+                : actionLabel(deployed ? "deployed_auxiliary"
                 : active && card.action() == Action.LOITER ? "loiter_active"
                 : LABELS[card.action().ordinal()]);
         text(graphics, label, CARD_WIDTH / 2F, 84F, 2.1F,

@@ -197,9 +197,20 @@ public final class RVP_MaintenanceRuntimeManager {
         UUID vehicleId = vehicle.getUUID();
         // [RVP] 本次真正修复（命中恢复配额）的骨：累计结算时只有这些骨回满（2026-11-06 用户定版）
         Set<String> repairedBones = new java.util.HashSet<>();
+        // 固定翼开启部件回血且设备全修时，尚未彻底失效的受损设备也应在本次维修结束后回满。
+        // 仅加入可维修设备的骨名，实际失效、雷达复机及同步仍交给下面的统一恢复流程。
+        if (vehicle instanceof org.ywzj.vehicle.entity.vehicle.FixedWingVehicle
+                && config.healParts() && cfg.deviceRecoverChance >= 1f) {
+            RVP_VehicleHitboxFactorManager.INSTANCE.resolveBoneModules(vehicle).forEach((bone, types) -> {
+                if (!types.contains(BoneModuleType.ERA) && types.stream().anyMatch(
+                        type -> type != BoneModuleType.MAINTENANCE && cfg.isRepairable(type))) {
+                    repairedBones.add(bone);
+                }
+            });
+        }
         Map<String, Set<BoneModuleType>> inactive = RVP_BoneModuleStateTable.getInactiveModules(vehicleId);
         if (inactive.isEmpty()) {
-            // 无失效模块也执行累计结算：其余受损部件按 1/3 阈值回血
+            // 没有完全失效的模块时，也结算全修设备和其余受损部件的累计伤害。
             applyResidualDamageRecovery(vehicle, repairedBones);
             RVP_VehicleHitboxFactorManager.syncBoneModuleState(vehicle);
             return;

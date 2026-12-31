@@ -262,6 +262,14 @@ public class RVP_BombEntity extends RVP_BaseBullet {
         }
     }
 
+    /** 部署态绕过 AmmoEntity.tick，需让 AmmoManager 知道本刻已由世界推进。 */
+    private void tickDeployedOnce() {
+        if (level() instanceof ServerLevel serverLevel) {
+            lastServerTick = serverLevel.getServer().getTickCount();
+        }
+        tickDeployed();
+    }
+
     @Override
     public void tick() {
         if (rvp$isDeployed()) {
@@ -273,7 +281,7 @@ public class RVP_BombEntity extends RVP_BaseBullet {
                 stopFlightSounds();
             } else {
                 // 服务端已部署：只跑部署逻辑并返回，不调用 super.tick()（跳过运动、制导、碰撞、引信、区块路径、射手校验与默认重力）。
-                tickDeployed();
+                tickDeployedOnce();
             }
             return;
         }
@@ -282,7 +290,7 @@ public class RVP_BombEntity extends RVP_BaseBullet {
             if (deployment != null && deployment.isDeployOnSpawn()) {
                 // 出生即部署：服务端首个 Tick 直接停在原位置进入已部署态，不依赖落地命中与 tickMotion 默认重力。
                 enterDeployed(null, position());
-                tickDeployed();
+                tickDeployedOnce();
                 return;
             }
         }

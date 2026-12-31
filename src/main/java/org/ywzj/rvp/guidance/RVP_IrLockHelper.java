@@ -203,7 +203,24 @@ public final class RVP_IrLockHelper {
                 }
             }
         }
-        return hasClearLineOfSight(weaponUnit, target, checkStart, checkEnd);
+        if (hasClearLineOfSight(weaponUnit, target, checkStart, checkEnd)) return true;
+        // 对地红外锁定允许只露出炮塔。优先检查上部实际受击盒，沿用原有遮挡、视场和距离限制。
+        if (altitudeRange == null || !altitudeRange.contains(0f)
+                || !(target instanceof org.ywzj.vehicle.entity.vehicle.AbstractVehicle vehicle)) return false;
+        var boxes = org.ywzj.rvp.util.RVP_NamedVehicleObbs.collect(vehicle);
+        if (boxes.isEmpty()) return false;
+        var upper = boxes.stream().filter(box -> box.volume() > 0.025 && box.center().y > checkEnd.y)
+                .sorted(java.util.Comparator.comparingDouble(
+                        org.ywzj.rvp.util.RVP_NamedVehicleObbs.Box::volume).reversed()).limit(8).toList();
+        for (var box : upper) {
+            Vec3 point = box.center();
+            Vec3 ray = point.subtract(checkStart);
+            if (distanceRange != null && !distanceRange.contains((float) ray.length())) continue;
+            if (aim.lengthSqr() > 1.0E-6 && aim.normalize().dot(ray.normalize())
+                    < Math.cos(Math.toRadians(Math.max(0f, maxAngleDeg)))) continue;
+            if (hasClearLineOfSight(weaponUnit, target, checkStart, point)) return true;
+        }
+        return false;
     }
 
     /** 调用统一归属过滤，搜索、HMD候选、授权复核与保锁不得套上己方弹药。 */

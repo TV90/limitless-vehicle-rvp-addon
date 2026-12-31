@@ -71,7 +71,7 @@ public final class RVP_GunnerMovementActions {
         }
         // 调用 UAV 干扰状态：受干扰的部署式车载无人机拒绝运动响应。
         if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle)) {
-            vehicle.controlUnit.reset();
+            vehicle.getDriverControlUnit().reset();
             return RVP_GunnerActionResult.GATED;
         }
         if (RVP_GunnerFlightAdapter.enabled(gunner, vehicle) && vehicle instanceof FixedWingVehicle fixedWing) {
@@ -79,7 +79,7 @@ public final class RVP_GunnerMovementActions {
             return command.flightDirective == null ? RVP_GunnerActionResult.GATED
                     : RVP_GunnerFlightAdapter.apply(gunner, fixedWing, command.flightDirective);
         }
-        ControlUnit control = vehicle.controlUnit;
+        ControlUnit control = vehicle.getDriverControlUnit();
         // 调用本体 ControlUnit.reset，保证每 tick 只在动作边界统一清理旧输入。
         control.reset();
         control.forward = command.forward;

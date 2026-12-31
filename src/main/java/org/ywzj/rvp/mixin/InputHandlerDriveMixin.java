@@ -6,8 +6,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
-import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
-import org.ywzj.vehicle.vehicle.control.ControlUnit;
+import org.ywzj.vehicle.network.message.ClientVehicleMoveControl;
+import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.control.InputHandler;
 
 /** 本体唯一的连续输入发包点为私有静态方法，事件和键位监听都无法取消重复发送。 */
@@ -19,10 +19,14 @@ public abstract class InputHandlerDriveMixin {
         if (org.ywzj.rvp.client.state.RVP_AircraftMark.INSTANCE.handle(key, scanCode, action)) ci.cancel();
     }
 
-    @Inject(method = "sendControl", at = @At("HEAD"), cancellable = true)
-    private static void rvp$sendDrive(AbstractVehicle vehicle, ControlUnit input, CallbackInfo ci) {
-        // 仅在本次输入已由驾驶通道发送时取消本体包。
-        if (RVP_ClientActionsAccess.sendDrive(vehicle, input)) ci.cancel();
+    @Inject(method = "sendControl", cancellable = true,
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraftforge/network/simple/SimpleChannel;sendToServer(Ljava/lang/Object;)V"))
+    private static void rvp$sendDrive(PartUnit<?> part, ClientVehicleMoveControl input, CallbackInfo ci) {
+        // 本体已更新当前乘位。只替代驾驶位的发送，其他乘位仍走原通道。
+        var vehicle = part.getVehicle();
+        if (part.controlUnit == vehicle.getDriverControlUnit()
+                && RVP_ClientActionsAccess.sendDrive(vehicle, part.controlUnit)) ci.cancel();
     }
 
     /** handleVehicleAction 首个发送点为手动换挡。其余四个方法各只有一个驾驶操作。 */

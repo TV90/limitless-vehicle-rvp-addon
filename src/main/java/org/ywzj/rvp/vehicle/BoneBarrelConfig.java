@@ -68,7 +68,7 @@ public record BoneBarrelConfig(
     }
 
     /** 解析 {@code linked_bones}：忽略非字符串、空白与重复项；去重保留首次出现顺序。 */
-    private static List<String> parseLinkedBones(@Nullable JsonElement element) {
+    public static List<String> parseLinkedBones(@Nullable JsonElement element) {
         if (element == null || !element.isJsonArray()) {
             return List.of();
         }

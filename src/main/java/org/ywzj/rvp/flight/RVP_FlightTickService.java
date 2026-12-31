@@ -204,7 +204,7 @@ public final class RVP_FlightTickService {
             if (currentServer == null || current == null || !lease.valid()) { close(); return; }
             // 调用 UAV 干扰状态：受干扰的部署式子车不接收自动飞行控制输出。
             if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(current)) {
-                current.controlUnit.reset();
+                current.getDriverControlUnit().reset();
                 return;
             }
             long tick = currentServer.getTickCount();

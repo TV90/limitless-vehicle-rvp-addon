@@ -25,7 +25,7 @@ final class RVP_FlightVehicleAdapter implements RVP_FlightExecutor.Port {
     @Override public java.util.UUID vehicleId() { return vehicle.getUUID(); }
     @Override public String dimension() { return vehicle.level().dimension().location().toString(); }
     @Override public long tick() { return tick; }
-    @Override public boolean available() { return vehicle.isAlive() && !vehicle.isRemoved() && !vehicle.isDestroyed() && vehicle.controlUnit != null; }
+    @Override public boolean available() { return vehicle.isAlive() && !vehicle.isRemoved() && !vehicle.isDestroyed() && !vehicle.seats.isEmpty(); }
     @Override public boolean owns(long generation) { return ownership.test(generation); }
     @Override public boolean onGround() {
         try { return vehicle.level().getBlockState(vehicle.blockPosition().below()).isSolid(); }
@@ -90,7 +90,7 @@ final class RVP_FlightVehicleAdapter implements RVP_FlightExecutor.Port {
 
     /** 按本体约定一次写入运动字段，完整保留功能/武器字段。 */
     @Override public void write(RVP_FlightExecutor.Frame frame) {
-        ControlUnit control = vehicle.controlUnit;
+        ControlUnit control = vehicle.getDriverControlUnit();
         control.forward = false; control.backward = false;
         control.up = true; control.down = false;
         control.left = true; control.right = false;
@@ -109,7 +109,7 @@ final class RVP_FlightVehicleAdapter implements RVP_FlightExecutor.Port {
 
     /** 交还时清连续杆量和方向键，不把目标角度归零，也不重置功能输入或油门。 */
     @Override public void clear() {
-        ControlUnit control = vehicle.controlUnit;
+        ControlUnit control = vehicle.getDriverControlUnit();
         control.forward = false; control.backward = false; control.up = false; control.down = false;
         control.left = false; control.right = false; control.leftYaw = false; control.rightYaw = false;
         // 调用公共修正，致命数值状态的清理过程同样不能把NaN扩散到控制字段。

@@ -82,7 +82,7 @@ public final class RVP_UavLoiterTickService {
             }
             // 调用 UAV 干扰状态：干扰期间暂停盘旋制导并清输入，计划保留到干扰结束后继续。
             if (org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(uav)) {
-                uav.controlUnit.reset();
+                uav.getDriverControlUnit().reset();
                 continue;
             }
             if (RVP_UavFlightOptions.USE_SHARED_FIXED_WING_FLIGHT && uav instanceof FixedWingVehicle) {
@@ -127,7 +127,7 @@ public final class RVP_UavLoiterTickService {
             // 调用公共代次检查释放本UAV会话，保留武器功能键，不清其他业务持有者。
             RVP_FlightTickService.release(fixedWing, fixedWing.getUUID());
         } else {
-            uav.controlUnit.reset();
+            uav.getDriverControlUnit().reset();
         }
         RVP_UavLoiterManager.persist(uav);
     }
@@ -166,7 +166,7 @@ public final class RVP_UavLoiterTickService {
                 state.sharedFlightSession.close();
                 state.sharedFlightSession = null;
             }
-            vehicle.controlUnit.reset();
+            vehicle.getDriverControlUnit().reset();
             return;
         }
         // Gunner司机拥有自己的驾驶业务；停用自动计划但保留几何信息，避免两个旧/新写入者争抢。
@@ -375,25 +375,26 @@ public final class RVP_UavLoiterTickService {
 
     /** 写入 ControlUnit。 */
     private static void applyControlUnit(AbstractVehicle uav, GuidanceOutput out) {
-        boolean functionalUp = uav.controlUnit.functionalUp;
-        boolean functionalDown = uav.controlUnit.functionalDown;
-        boolean functionalLeft = uav.controlUnit.functionalLeft;
-        boolean functionalRight = uav.controlUnit.functionalRight;
-        uav.controlUnit.reset();
-        uav.controlUnit.functionalUp = functionalUp;
-        uav.controlUnit.functionalDown = functionalDown;
-        uav.controlUnit.functionalLeft = functionalLeft;
-        uav.controlUnit.functionalRight = functionalRight;
-        uav.controlUnit.forward = out.forward();
-        uav.controlUnit.backward = out.backward();
-        uav.controlUnit.up = out.up();
-        uav.controlUnit.down = out.down();
-        uav.controlUnit.left = out.left();
-        uav.controlUnit.right = out.right();
+        var control = uav.getDriverControlUnit();
+        boolean functionalUp = control.functionalUp;
+        boolean functionalDown = control.functionalDown;
+        boolean functionalLeft = control.functionalLeft;
+        boolean functionalRight = control.functionalRight;
+        control.reset();
+        control.functionalUp = functionalUp;
+        control.functionalDown = functionalDown;
+        control.functionalLeft = functionalLeft;
+        control.functionalRight = functionalRight;
+        control.forward = out.forward();
+        control.backward = out.backward();
+        control.up = out.up();
+        control.down = out.down();
+        control.left = out.left();
+        control.right = out.right();
         if (out.useAnalogYaw()) {
             // 旋翼机：设置目标偏航角，物理引擎自动平滑追踪（yawAimControl 无 driver 检查，无人可用）
-            uav.controlUnit.yRot = out.targetYRot();
-            uav.controlUnit.yRotKeep = false;
+            control.yRot = out.targetYRot();
+            control.yRotKeep = false;
         } else if (uav instanceof FixedWingVehicle fixedWing) {
             // 每个轴都持续指定正向键并在 setter 预减 inputStep；tickMove 消费后得到目标杆量。
             // up/leftYaw/left 非空挡输入阻断本体自动俯仰/偏航/滚转控制；零yaw仍保留气动尾舵回正。
@@ -402,19 +403,19 @@ public final class RVP_UavLoiterTickService {
             float zStep = fixedWing.zRotInputStep;
             float pitchTarget = out.pitchInput();
             float rollTarget = out.rollInput();
-            uav.controlUnit.up = true;
-            uav.controlUnit.leftYaw = true;
-            uav.controlUnit.left = true;
+            control.up = true;
+            control.leftYaw = true;
+            control.left = true;
             fixedWing.setPitchInput(RVP_UavLoiterGuidance.compensateInput(pitchTarget, -xStep).setterValue());
             fixedWing.setYawInput(RVP_UavLoiterGuidance.compensateInput(out.yawInput(), yStep).setterValue());
             fixedWing.setRollInput(RVP_UavLoiterGuidance.compensateInput(rollTarget, -zStep).setterValue());
-            uav.controlUnit.yRot = out.targetYRot();
-            uav.controlUnit.yRotKeep = false;
+            control.yRot = out.targetYRot();
+            control.yRotKeep = false;
         } else {
-            uav.controlUnit.leftYaw = out.leftYaw();
-            uav.controlUnit.rightYaw = out.rightYaw();
-            uav.controlUnit.yRot = out.targetYRot();
-            uav.controlUnit.yRotKeep = false;
+            control.leftYaw = out.leftYaw();
+            control.rightYaw = out.rightYaw();
+            control.yRot = out.targetYRot();
+            control.yRotKeep = false;
         }
     }
 

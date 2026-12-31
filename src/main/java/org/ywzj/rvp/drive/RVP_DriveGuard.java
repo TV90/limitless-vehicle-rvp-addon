@@ -42,7 +42,7 @@ public final class RVP_DriveGuard {
     }
 
     private void neutralize(AbstractVehicle vehicle) {
-        var input = vehicle.controlUnit;
+        var input = vehicle.getDriverControlUnit();
         // 本体 reset 还会取消手动定挡。菜单停发连续输入时只释放按键。
         input.forward = input.backward = input.left = input.right = false;
         input.up = input.down = input.leftYaw = input.rightYaw = false;

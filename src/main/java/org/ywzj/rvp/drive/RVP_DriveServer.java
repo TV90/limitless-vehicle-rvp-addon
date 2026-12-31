@@ -241,7 +241,7 @@ public final class RVP_DriveServer {
         var session = SESSIONS.get(player);
         return session != null && session.bound && session.binding.uplink() && session.binding.driving() == driving
                 && (link == null || session.link == link) && session.current(player)
-                && session.vehicle.controlUnit.getOperator() == player ? session : null;
+                && session.vehicle.getDriverControlUnit().getOperator() == player ? session : null;
     }
 
     static boolean input(ServerPlayer player, RVP_DriveLink link, RVP_DriveDatagram.Command command) {
@@ -453,10 +453,7 @@ public final class RVP_DriveServer {
             // 即使首个授权赶上积压，也允许后续采样恢复，不要求重新上车。
             sync(player, now);
         }
-        if (input != null && input.fresh(now) && context.getSender() == player && vehicle.controlUnit.getOperator() == player
-                && player.connection.connection == context.getNetworkManager()) {
-            // 复用本体驾驶员、换挡及 RVP 自动飞行校验，不复制物理控制逻辑。
-            ControlUnit.onClientMessageReceived(message(input), () -> context);
+        if (replayInput(player, vehicle, context, input, now)) {
             if (!locked) applied = input.sequence();
             // 已在主路排队的时间必须计入超时，不能因旧消息刚到而再延长一个完整窗口。
             if (!locked) guard.accepted(System.nanoTime() - (now - input.sentMs()) * 1_000_000L);
@@ -472,7 +469,7 @@ public final class RVP_DriveServer {
             }
         } else if (!locked && guard.tick(vehicle, System.nanoTime())) {
             if (TRACE) LOGGER.info("RVP_DRIVE timeout seq={} at={} entity={} neutral={}", latest, now, vehicle.getId(),
-                    !vehicle.controlUnit.forward && !vehicle.controlUnit.backward && !vehicle.controlUnit.left && !vehicle.controlUnit.right);
+                    !vehicle.getDriverControlUnit().forward && !vehicle.getDriverControlUnit().backward && !vehicle.getDriverControlUnit().left && !vehicle.getDriverControlUnit().right);
         }
     }
 
@@ -484,7 +481,19 @@ public final class RVP_DriveServer {
                 || org.ywzj.rvp.ecm.RVP_UavJamManager.isJammed(vehicle);
     }
 
-    private ClientVehicleMoveControl message(RVP_DriveWire.Input input) {
+    /** 仅在服务端已认领的连接及原驾驶乘位仍然有效时，经本体按现乘位重放。 */
+    private static boolean replayInput(ServerPlayer player, AbstractVehicle vehicle, NetworkEvent.Context context,
+                                       RVP_DriveWire.Input input, long now) {
+        if (input == null || !input.fresh(now) || context == null || context.getSender() != player
+                || player.getVehicle() != vehicle || vehicle.getDriverControlUnit().getOperator() != player
+                || player.connection.connection != context.getNetworkManager() || discardOriginal(context)) {
+            return false;
+        }
+        ControlUnit.onClientMessageReceived(message(vehicle, input), () -> context);
+        return true;
+    }
+
+    private static ClientVehicleMoveControl message(AbstractVehicle vehicle, RVP_DriveWire.Input input) {
         var packet = new ClientVehicleMoveControl();
         packet.vehicleEntityId = vehicle.getId();
         int f = input.flags();

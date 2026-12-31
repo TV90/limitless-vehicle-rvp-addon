@@ -35,18 +35,18 @@ public final class RVP_AircraftPlumeRenderer {
                 double t = x / 191.0;
                 double phase = 2 * Math.PI * (7.2 * t + 1.7 * t * t);
                 double wave = Math.cos(phase);
-                // 前段保留激波纹理，后段逐渐收束到中心线，末列完全透明。
-                double tail = Math.max(0, (t - .36) / .64);
-                double radius = (0.69 + 0.035 * wave * (1 - tail)) * (1 - 0.42 * t)
-                        * Math.max(.001, 1 - tail * tail);
+                double radius = (0.69 + 0.035 * wave) * (1 - 0.42 * t);
                 double r = v / radius;
                 double edge = Math.min(1, (1 - Math.abs(v)) * 5);
-                double fade = Math.pow(1 - t, .76) * edge;
+                // 侧焰从收敛片以内渐入。首列为黑、亮芯先于外缘起亮，斜视也没有整条发光切边。
+                double inlet = ramp((float) (t / (.074 + .026 * r * r)));
+                edge *= inlet;
+                double fade = Math.pow(1 - t, .96) * edge;
                 double envelope = Math.exp(-1.55 * r * r) * fade;
                 double core = .55 * Math.exp(-4 * r * r - 8 * t) * edge;
                 double cell = Math.exp(-2.2 * (1 + Math.cos(phase - 1.35 * r * r))) * fade;
                 double rim = Math.exp(-34 * Math.pow(Math.abs(r) - 0.81, 2)) * fade;
-                double pink = cell * Math.exp(-1.15 * r * r) * (1 - tail * tail);
+                double pink = cell * Math.exp(-1.15 * r * r);
                 double hot = .48 * Math.exp(-11 * t - 2.35 * r * r) * edge;
                 image.setPixelRGBA(x, y, rgb(hot + core + .53 * envelope + .92 * pink + .20 * rim,
                         hot + core + .48 * envelope + .53 * pink + .20 * rim,
@@ -75,11 +75,6 @@ public final class RVP_AircraftPlumeRenderer {
     private static float ramp(float t) {
         t = Mth.clamp(t, 0f, 1f);
         return t * t * (3 - 2 * t);
-    }
-
-    /** 外焰和局部热折射共用的点火进度。 */
-    public static float jetProgress(float power) {
-        return ramp((power - .40f) / .60f);
     }
 
     /**
@@ -142,7 +137,7 @@ public final class RVP_AircraftPlumeRenderer {
         float transverse = x * x + y * y;
         float z = m.m20() * m.m30() + m.m21() * m.m31() + m.m22() * m.m32();
         // 喷口定位点略靠外。+Z 指向发动机内部。先在管底点火，热芯向出口扩展，再拉长外焰。
-        float jet = jetProgress(power);
+        float jet = ramp((power - .40f) / .60f);
         float view = z > 0 ? z * z / (transverse + z * z) : 0;
         if (view > .02f) {
             // 管底、喉部、出口均保留机体深度测试。斜视时收敛片遮住管内光，不向镜头偏移。
@@ -150,13 +145,15 @@ public final class RVP_AircraftPlumeRenderer {
             float near = Mth.clamp((4096f - (float) distanceSq) / 1600f, 0f, 1f);
             if (near > 0) {
                 disc(out, m, heightRatio, 1.31f, .55f, (int) (core * near));
-                disc(out, m, heightRatio, .72f, .53f, (int) (core * near * .65f * ramp((power - .13f) * 3f)));
+                disc(out, m, heightRatio, .81f, .53f, (int) (core * near * .65f * ramp((power - .13f) * 3f)));
             }
-            disc(out, m, heightRatio, .20f, .51f, (int) (core * (1f - .49f * near)
+            disc(out, m, heightRatio, .39f, .48f, (int) (core * (1f - .49f * near)
                     * ramp((power - .26f * near) * 3.6f)));
-            if (near > 0 && jet > 0) disc(out, m, heightRatio, -.16f * jet, .55f, (int) (core * near * jet * .36f));
+            if (near > 0 && jet > 0) disc(out, m, heightRatio, .24f, .46f, (int) (core * near * jet * .22f));
         }
         if (jet <= 0 || transverse <= 1e-6f) return;
+        // 喷口局部 +Z 向机内。将喷流根部埋进管内，点火时只露出与功率相应的长度。
+        float root = .68f;
         float length = (6.2f + .08f * flicker) * jet;
         int sideLight = (int) (light * ramp(jet * 3f) * Math.min(1f, 8f * (1f - view)));
         if (sideLight == 0) return;
@@ -165,8 +162,8 @@ public final class RVP_AircraftPlumeRenderer {
         float width = .78f / Mth.sqrt(y * y + h2 * x * x);
         float dx = -y * width, dy = x * h2 * width;
         // 根部收窄并接入管内，避免宽贴片切穿瓣片。加色混合不写深度，两个喷口互不遮挡。
-        vertex(out, m, -.72f * dx, -.72f * dy, .20f, .002f, .008f, sideLight);
-        vertex(out, m, .72f * dx, .72f * dy, .20f, .002f, .992f, sideLight);
+        vertex(out, m, -.64f * dx, -.64f * dy, root, .5f / 256f, .008f, sideLight);
+        vertex(out, m, .64f * dx, .64f * dy, root, .5f / 256f, .992f, sideLight);
         vertex(out, m, dx, dy, -length, .748f, .992f, sideLight);
         vertex(out, m, -dx, -dy, -length, .748f, .008f, sideLight);
     }

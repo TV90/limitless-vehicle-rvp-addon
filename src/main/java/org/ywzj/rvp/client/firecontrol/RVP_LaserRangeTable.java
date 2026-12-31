@@ -66,6 +66,10 @@ final class RVP_LaserRangeTable {
         return Double.isFinite(result.distance());
     }
 
+    double measuredDistance() {
+        return result.distance();
+    }
+
     String rangeText() {
         return hasMeasurement() ? Math.round(result.distance()) + " m" : NO_RANGE;
     }

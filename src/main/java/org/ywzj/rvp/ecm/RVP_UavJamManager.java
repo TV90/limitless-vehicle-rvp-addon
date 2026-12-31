@@ -170,7 +170,7 @@ public final class RVP_UavJamManager {
         ServerJam jam = new ServerJam(uuid, uav.getId(), uav.level().dimension(), durationTicks);
         SERVER_JAMS.put(uuid, jam);
         // 立即清空已锁存的运动/功能输入，配合输入入口与开火门阻断干扰期响应。
-        uav.controlUnit.reset();
+        uav.getDriverControlUnit().reset();
         syncToTracking(uav, durationTicks);
         return true;
     }
@@ -210,7 +210,7 @@ public final class RVP_UavJamManager {
             }
             if (uav != null) {
                 // 每刻开始前清零控制输入，防止其它来源在干扰期写入运动字段。
-                uav.controlUnit.reset();
+                uav.getDriverControlUnit().reset();
                 jam.entityId = uav.getId();
                 jam.dimension = uav.level().dimension();
                 jam.syncCounter++;

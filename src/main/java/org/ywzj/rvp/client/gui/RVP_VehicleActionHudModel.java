@@ -68,10 +68,23 @@ public final class RVP_VehicleActionHudModel {
         ATV_MODELS,
         /** APS 总开关（沿用本体雷达开关键）。 */
         APS_TOGGLE,
-        COINCIDENCE_RANGEFINDER
+        COINCIDENCE_RANGEFINDER,
+        /** 本车每部雷达各占一张卡，均指向现有雷达总开关。 */
+        RADAR_TOGGLE
     }
     public enum Phase { READY, DISABLED, COOLING, DEPLOYED, ACTIVE, DAMAGED, ALERT }
-    public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {}
+    /** radarNumber 是按整车部件顺序从 1 起算的雷达编号，非雷达动作固定为 0。 */
+    public record Card(Action action, Phase phase, boolean enabled, int cooldownSeconds, int radarNumber) {
+        public Card(Action action, Phase phase, boolean enabled, int cooldownSeconds) {
+            this(action, phase, enabled, cooldownSeconds, 0);
+        }
+    }
+
+    /** 损坏优先于开关快照，关机和损坏都不移除卡片，保证维修前后序号不变。 */
+    public static Card radarCard(int number, boolean on, boolean damaged) {
+        return new Card(Action.RADAR_TOGGLE, damaged ? Phase.DAMAGED : on ? Phase.ACTIVE : Phase.READY,
+                !damaged, 0, number);
+    }
 
     /**
      * 武器类提示。导引头键按当前武器显示导引头或激光测距，active 表示常亮。
@@ -188,6 +201,7 @@ public final class RVP_VehicleActionHudModel {
             case DEPLOY -> 40;
             case SWITCH -> 50;
             case FIRE_CONTROL_STABLE, FIRE_CONTROL_SEMI_AUTO, FIRE_CONTROL_OFF -> 60;
+            case RADAR_TOGGLE -> 64;
             case APS_TOGGLE -> 65;
             case GPS_MARK, GPS_SINGLE, GPS_MULTI, GPS_FAST, GPS_RADAR -> 70;
             case AIRBURST -> 80;

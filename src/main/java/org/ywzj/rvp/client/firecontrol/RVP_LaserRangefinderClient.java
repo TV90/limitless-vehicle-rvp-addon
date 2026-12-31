@@ -160,6 +160,10 @@ public final class RVP_LaserRangefinderClient {
         }
         // 测距类型只决定等待时间和告警，结果到达后共用视线分离、俯仰限位及炮管随动。
         boolean resultArrived = active.table.advance(station.getVehicle().level().getGameTime(), fcsAvailable);
+        // 复用刚完成的测距，避免等待期间转动炮塔后再次取样。
+        if (resultArrived && !RVP_LaserRangefinder.isCoincidence(station)) {
+            org.ywzj.rvp.client.state.RVP_AirburstInput.onLaserResult(station, active.table.measuredDistance());
+        }
         if (resultArrived && active.table.hasMeasurement()) {
             station.setFocusLockPos(null);
         }
