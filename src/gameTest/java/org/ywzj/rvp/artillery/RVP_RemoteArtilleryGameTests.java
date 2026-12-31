@@ -165,35 +165,47 @@ public class RVP_RemoteArtilleryGameTests {
                 .toList();
         int selected = options.indexOf(c.weapon());
         h.assertTrue(selected >= 0 && options.size() > 1, "切弹场景需要至少两种炮兵武器");
-        // 不开地图也要调炮，GPS 更新不能隐式请求射击。
+        // 用正式解算器生成本车的可达角度。关图时只有当前个人 GPS 能授权遥控调炮。
         var dim = h.getLevel().dimension().location();
-        GPSTargetManager.set(pilot, dim, target.add(range * 0.1, 0, 0));
-        var gps = map.advance(pilot, c);
-        h.assertTrue(!gps.pending() && gps.ammo() == capacity && Math.abs(c.yawUnit().getYAimRot()) > 1,
-                "关图后未跟随 GPS 或发生误射 " + gps);
+        var side = target.add(range * 0.1, 0, 0);
+        GPSTargetManager.set(pilot, dim, side);
+        var initial = map.advance(pilot, c);
+        h.assertTrue(initial.mount().names().size() == options.size() && initial.selected() == selected,
+                "首次授权未提供当前弹种和完整列表");
+        var sideAim = RVP_ArtillerySolver.solve(c, side, 1, false);
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.AIM, selected, 1,
+                sideAim.localYaw(), (float) -sideAim.elevationDeg(), side));
+        map.advance(pilot, c);
+        h.assertTrue(c.weapon().getRemainAmmo() == capacity && Math.abs(c.yawUnit().getYAimRot()) > 1,
+                "关图后未跟随 GPS 或发生误射");
         GPSTargetManager.set(pilot, dim, target);
         map.advance(pilot, c);
+        var solution = RVP_ArtillerySolver.solve(c, target, 2, false);
+        float yaw = solution.localYaw(), pitch = (float) -solution.elevationDeg();
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.AIM, selected, 2, yaw, pitch, target));
+        map.advance(pilot, c);
         h.assertTrue(Math.abs(c.yawUnit().getYAimRot()) < 1, "未跟随新 GPS");
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.OPEN, selected, null, false, 1));
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, target, false, 2));
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.OPEN, selected, 3, 0, 0, null));
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, 4, yaw, pitch, target));
         h.assertTrue(map.advance(pilot, c).pending(), "GPS 人工请求未进入待发");
         GPSTargetManager.clear(pilot);
         var cleared = map.advance(pilot, c);
-        h.assertTrue(!cleared.pending() && cleared.target() == null && cleared.ammo() == capacity, "清点未取消待发");
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, target, false, 2));
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.CLOSE, selected, null, false, 3));
+        h.assertTrue(!cleared.pending() && cleared.ammo() == capacity, "清点未取消待发");
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, 5, yaw, pitch, null));
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.CLOSE, selected, 6, 0, 0, null));
         var state = map.advance(pilot, c);
-        h.assertTrue(!state.pending() && state.target() == null && state.weapons().size() == options.size(), "关闭未清除待发或列表不完整");
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.OPEN, selected, null, false, 4));
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.AIM, selected, target, false, 5));
-        // 固定母车位置，仅驱动真实部件逐刻旋转，避免测试平台下落干扰对照。
+        h.assertTrue(!state.pending(), "关闭未清除待发");
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.OPEN, selected, 7, 0, 0, null));
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.AIM, selected, 8, yaw, pitch, null));
+        // 固定母车位置，仅驱动真实部件逐刻旋转。静止时没有重复回包。
         for (int i = 0; i < 120 && c.weapon().getRemainAmmo() == capacity; i++) {
             parent.tickCount++;
             parent.getPartUnits().forEach(unit -> unit.tick());
-            state = map.advance(pilot, c);
+            var update = map.advance(pilot, c);
+            if (update != null) state = update;
             if (i == 15) {
                 h.assertTrue(!state.pending() && state.ammo() == capacity, "仅悬停发生射击");
-                map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, target, false, 6));
+                map.accept(c, new C2SRemoteArtillery(u, p, Action.FIRE, selected, 9, yaw, pitch, null));
             }
         }
         var shots = h.getLevel().getEntitiesOfClass(RVP_BaseBullet.class, parent.getBoundingBox().inflate(24),
@@ -207,7 +219,7 @@ public class RVP_RemoteArtilleryGameTests {
         }
         // 切弹作用于发射站，不能改动子机。
         int next = (selected + 1) % options.size();
-        map.accept(c, new C2SRemoteArtillery(u, p, Action.SWITCH, next, null, false, 7));
+        map.accept(c, new C2SRemoteArtillery(u, p, Action.SWITCH, next, 10, 0, 0, null));
         h.assertTrue(c.launchUnit().getCurrentWeapon().orElseThrow() == options.get(next), "未切换母车发射站");
     }
 

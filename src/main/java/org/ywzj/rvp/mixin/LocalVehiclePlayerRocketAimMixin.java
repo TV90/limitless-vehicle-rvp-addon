@@ -49,11 +49,13 @@ public class LocalVehiclePlayerRocketAimMixin {
     @Unique
     private ResourceLocation ywzj_rvp$lastArtilleryWeaponId;
 
-    @Inject(method = "tickAim", at = @At("HEAD"), remap = false)
+    @Inject(method = "tickAim", at = @At("HEAD"), cancellable = true, remap = false)
     private void ywzj_rvp$capturePreviousRocketAim(CallbackInfo ci) {
         LocalVehiclePlayer self = (LocalVehiclePlayer) (Object) this;
         WeaponUnit weaponUnit = self.getWeaponUnit();
         this.ywzj_rvp$weaponHitPosBeforeAim = weaponUnit != null ? weaponUnit.weaponHitPos : null;
+        // 全屏地图已有自己的落点和镜头。接管成功才跳过同刻的视线调炮及发包。
+        if (RVP_ArtilleryFireControlState.takeMapAim(self)) ci.cancel();
     }
 
     @Inject(method = "tickAim", at = @At("TAIL"), remap = false)

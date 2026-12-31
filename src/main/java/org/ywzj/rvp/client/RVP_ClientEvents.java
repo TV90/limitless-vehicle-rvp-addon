@@ -656,10 +656,13 @@ public class RVP_ClientEvents {
 
         boolean artilleryMapPassthrough = mc.screen instanceof RVP_TacticalMapScreen screen
                 && screen.allowsVehicleInputPassthrough();
+        // 遥控界面也要推进客户端预测。子机操控仍受原界面输入门控保护。
+        if (mc.screen == null || artilleryMapPassthrough || RVP_RemoteArtilleryClient.current() != null) {
+            RVP_ArtilleryFireControlState.tick(mc);
+        }
         if (mc.screen != null && !artilleryMapPassthrough) {
             return;
         }
-        RVP_ArtilleryFireControlState.tick(mc);
         boolean artilleryFireKeyDown = mc.screen instanceof RVP_TacticalMapScreen artilleryScreen
                 && artilleryScreen.isArtilleryMode()
                 && InputConstants.isKeyDown(mc.getWindow().getWindow(), GLFW.GLFW_KEY_SPACE);

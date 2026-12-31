@@ -412,7 +412,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return isArtilleryMode();
     }
 
-    /** 只允许本地炮兵火控驱动实际乘坐载具，远程地图由服务端调炮。 */
+    /** 本车地图允许驾驶输入穿透，遥控地图须隔离母车与子机输入。 */
     public boolean isArtilleryMode() {
         return remote == null && mapMode == MapMode.ARTILLERY;
     }
@@ -629,7 +629,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private Component weaponName(int index) {
         // 远程列表由服务端过滤，改装专用变体不会在客户端拆开。
         if (airDefense != null) return airDefense.state().weapons().get(index);
-        if (remote != null) return remote.state().weapons().get(index);
+        if (remote != null) return remote.weapons().get(index);
         return localWeaponUnit().weapons.get(index).getDisplayName();
     }
 
@@ -749,7 +749,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             radarHideFriendlyButton.visible = false;
             radarHideFriendlyButton.active = false;
             weaponDropdownButton.visible = remote != null;
-            weaponDropdownButton.active = remote != null && !remote.state().weapons().isEmpty();
+            weaponDropdownButton.active = remote != null && !remote.weapons().isEmpty();
             centerButton.visible = true;
             centerButton.active = true;
             followButton.visible = true;
@@ -972,7 +972,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (remote != null) {
             // 远程地图只使用地图点击和空格开火。
             fireButton.active = false;
-            weaponDropdownButton.active = !remote.state().weapons().isEmpty();
+            weaponDropdownButton.active = !remote.weapons().isEmpty();
             return;
         }
         if (airDefense != null) {
@@ -2317,25 +2317,22 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(buf.end());
     }
 
-    /** 远程地图沿用本地标记和状态栏的同一种显示数据，不在子机上重新解算。 */
+    /** 两种模式共用客户端计算结果。 */
     private RVP_ArtilleryFireControlState.Snapshot artillerySnapshot() {
-        if (remote == null) return RVP_ArtilleryFireControlState.snapshot();
-        var state = remote.state();
-        return new RVP_ArtilleryFireControlState.Snapshot(state.target(), Double.isFinite(state.elevation()),
-                state.exact(), state.elevation(), Double.NaN);
+        return RVP_ArtilleryFireControlState.snapshot();
     }
 
     @Nullable
     private Vec3 artilleryPosition() {
         // 距离和炮口至落点的连线都从开火载具算起。
-        if (remote != null) return remote.state().position();
+        if (remote != null) return remote.state().pose().position();
         var player = Minecraft.getInstance().player;
         return player != null && player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle.position() : null;
     }
 
     /** 在地图裁剪区内先画静止平地包络，再画载具和落点。远程母车不可套用本地子机的射界。 */
     private void renderArtillerySector(GuiGraphics g) {
-        if (!isArtilleryMode() || remote != null) return;
+        if (mapMode != MapMode.ARTILLERY) return;
         var area = RVP_ArtilleryFireControlState.sector();
         Vec3 origin = artilleryPosition();
         if (area == null || origin == null || !(area.range() > 0)) return;
@@ -2378,7 +2375,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 统一读取当前控制方的目标和预测落点。
         RVP_ArtilleryFireControlState.Snapshot snapshot = artillerySnapshot();
         Vec3 target = snapshot.target();
-        Vec3 hitPos = remote != null ? remote.state().impact() : RVP_ArtilleryFireControlState.getCurrentImpact();
+        Vec3 hitPos = RVP_ArtilleryFireControlState.getCurrentImpact();
 
         int targetX = target != null ? Mth.floor(worldToScreenX(target.x)) : Integer.MIN_VALUE;
         int targetY = target != null ? Mth.floor(worldToScreenY(target.z)) : Integer.MIN_VALUE;
@@ -2501,8 +2498,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 ? String.format(Locale.ROOT, "%.0fm", distance) : "--";
         // [RVP] i18n（2026-09-28）：仰角/落点/解算/残弹文案走 lang；布局测量用本地化后的串
         String line1 = I18n.get("gui.ywzj_rvp.tactical_map.artillery.elevation", elevationText, distanceText);
-        var status = remote == null ? RVP_ArtilleryFireControlState.status(distance)
-                : snapshot.exact() ? RVP_ArtilleryFireControlState.Status.HIT : RVP_ArtilleryFireControlState.Status.NO_SOLUTION;
+        var status = RVP_ArtilleryFireControlState.status(distance);
         String hitText = I18n.get("gui.ywzj_rvp.tactical_map.artillery." + status.name().toLowerCase(Locale.ROOT));
         int hitColor = switch (status) {
             case HIT -> 0xFF72FF96;
@@ -2518,10 +2514,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         int x = mapLeft + layout.margin();
         int y = mapTop + layout.buttonHeight();
         int right = mapRight - layout.margin();
-        var area = remote == null ? RVP_ArtilleryFireControlState.sector() : null;
+        var area = RVP_ArtilleryFireControlState.sector();
         int row = RVP_MapChrome.textHeight(font) + 3;
         if (area != null) {
-            String title = weapon != null ? weapon.getDisplayName().getString() : "";
+            String title = remote != null && remote.state().selected() >= 0
+                    ? remote.weapons().get(remote.state().selected()).getString()
+                    : weapon != null ? weapon.getDisplayName().getString() : "";
             int width = Math.min(right - x, Math.max(158, Math.max(font.width(title), font.width(line1))) + 14);
             guiGraphics.fill(x, y, x + width, y + 3 * row + 8, 0xCA10201F);
             guiGraphics.fill(x, y, x + 1, y + 3 * row + 8, hitColor);
@@ -4752,7 +4750,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private int weaponCount() {
         // 同一数量用于绘制、滚动与选中判定。
         if (airDefense != null) return airDefense.state().weapons().size();
-        if (remote != null) return remote.state().weapons().size();
+        if (remote != null) return remote.weapons().size();
         WeaponUnit station = localWeaponUnit();
         return station == null ? 0 : station.weapons.size();
     }

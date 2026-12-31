@@ -10,6 +10,10 @@ import org.ywzj.rvp.artillery.RVP_ArtillerySolver.Context;
 import org.ywzj.rvp.network.C2SRemoteArtillery;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CRemoteArtillery;
+import org.ywzj.rvp.network.S2CRemoteArtillery.Mount;
+import org.ywzj.rvp.network.S2CRemoteArtillery.Pose;
+import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.uav.RVP_DeployableUavService;
 import org.ywzj.rvp.weapon.RVP_RocketBallistics;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
@@ -34,34 +38,19 @@ public final class RVP_RemoteArtillery {
     private final RVP_ArtillerySolver.PendingFire fire = new RVP_ArtillerySolver.PendingFire();
     /** 仅地图打开时接受选点和人工发射，关图后仍可跟随 GPS。 */
     private boolean open;
-    /** 当前弹道偏好。 */
-    private boolean high = true;
-    /** 已处理的最后一条地图操作。 */
+    /** 已收操作序号。悬停指令不需要逐次回执。 */
     private long revision;
-    /** 服务端确认的驾驶员 GPS 点，独立于页面开关和悬停。 */
+    /** 需明确回执的操作序号，防止误解除换弹和开火锁。 */
+    private long acknowledged;
+    /** 最新的本服个人 GPS 点，用于拒绝过期的跟随、开火指令。 */
     private Vec3 gps;
-    /** 当前调炮使用的原始坐标。 */
-    private Vec3 target;
-    /** 实际炮口当前预测落点。 */
-    private Vec3 impact;
-    /** 当前目标的候选解。 */
-    private RVP_ArtillerySolver.Solution solution;
-    /** 上次逆解的母车刻，用于合并连续悬停。 */
-    private int lastSolve = -8;
-    /** 最后一次逆解的车体姿态和炮管，静止且已有精确解时只正推当前落点。 */
-    private Pose solvedPose;
-    /** 位置、继承速度和车体欧拉角以母车为准，炮管轮换也会改变发射原点。 */
-    private record Pose(Vec3 position, Vec3 velocity, float pitch, float yaw, float roll,
-                        org.ywzj.vehicle.vehicle.pojo.Bolt bolt) {
-        static Pose of(Context c) {
-            // 调用本体取得当前真实姿态。
-            var v = c.vehicle();
-            return new Pose(v.position(), v.getDeltaMovement(), v.getXRot(), v.getYRot(), v.getZRot(),
-                    c.bolt());
-        }
-    }
-    /** 上一次下发的状态，抑制静止时的重复包。 */
+    /** 已通过本服限位检查的目标角，跟随时只驱动部件，不做弹道预演。 */
+    private C2SRemoteArtillery aim;
+    /** 上次实际下发的状态和炮口。 */
     private S2CRemoteArtillery last;
+    private Mount binding;
+    /** 连续运动期间每四刻至多下发一帧姿态，操作回执和弹药变化立即同步。 */
+    private int nextPoseTick;
     /** 当前实际武器，外部换弹时清除旧目标。 */
     private RVP_WeaponBase selected;
 
@@ -100,8 +89,7 @@ public final class RVP_RemoteArtillery {
             var map = MAPS.get(id);
             Context c = resolve(player);
             if (c == null) {
-                if (MAPS.remove(id) != null) send(player, new S2CRemoteArtillery(-1, -1, Vec3.ZERO,
-                        List.of(), -1, 0, 0, null, null, Double.NaN, false, false, true, 0));
+                if (MAPS.remove(id) != null) send(player, S2CRemoteArtillery.revoke());
                 continue;
             }
             int child = player.getVehicle().getId();
@@ -111,10 +99,7 @@ public final class RVP_RemoteArtillery {
             }
             // 同一刻先更新实际调炮和发射结果，再生成回执。
             var state = map.advance(player, c);
-            if (!state.equals(map.last)) {
-                send(player, state);
-                map.last = state;
-            }
+            if (state != null) send(player, state);
         }
     }
 
@@ -140,39 +125,44 @@ public final class RVP_RemoteArtillery {
     }
 
     void accept(Context c, C2SRemoteArtillery msg) {
+        if (msg.revision() <= revision || msg.childId() != child || msg.parentId() != parent) return;
         revision = msg.revision();
-        if (msg.action() == C2SRemoteArtillery.Action.OPEN || msg.action() == C2SRemoteArtillery.Action.CLOSE) {
-            reset();
-            open = msg.action() == C2SRemoteArtillery.Action.OPEN;
-            return;
+        if (msg.action() != C2SRemoteArtillery.Action.AIM) acknowledged = revision;
+        switch (msg.action()) {
+            case OPEN, CLOSE -> {
+                open = msg.action() == C2SRemoteArtillery.Action.OPEN;
+                fire.cancel();
+                if (gps == null) aim = null;
+            }
+            case SWITCH -> {
+                if (!open || msg.selected() < 0 || msg.selected() >= slots.size()) return;
+                reset();
+                int slot = slots.get(msg.selected());
+                // 使用本体的切换入口以保留装填、切入切出及音效。
+                if (slot != c.launchUnit().getCurrentWeaponIndex()) c.launchUnit().selectWeaponIndex(false, slot, false);
+            }
+            case AIM, FIRE -> {
+                boolean shoot = msg.action() == C2SRemoteArtillery.Action.FIRE;
+                if ((!open && (shoot || gps == null)) || !Objects.equals(gps, msg.gps())
+                        || fire.active() || selected != c.weapon() || msg.selected() < 0
+                        || msg.selected() >= slots.size() || slots.get(msg.selected()) != c.launchUnit().getCurrentWeaponIndex()
+                        || !withinLimits(RVP_ArtillerySolver.limits(c), msg.yaw(), msg.pitch())) return;
+                aim = msg;
+                if (shoot) fire.request(c.vehicle().tickCount);
+            }
         }
-        if (!open || msg.selected() < 0 || msg.selected() >= slots.size() || selected != c.weapon()) return;
-        int slot = slots.get(msg.selected());
-        if (msg.action() == C2SRemoteArtillery.Action.SWITCH) {
-            reset();
-            // 通过本体切换以保留卸弹、切入切出和音效。
-            if (slot != c.launchUnit().getCurrentWeaponIndex()) c.launchUnit().selectWeaponIndex(false, slot, false);
-            return;
-        }
-        Vec3 point = msg.target();
-        // 不允许悬停或旧页面的点击偏离当前 GPS。
-        if (gps != null && !gps.equals(point)) return;
-        if (fire.active() || slot != c.launchUnit().getCurrentWeaponIndex() || point == null
-                || !Double.isFinite(point.y) || point.y < c.vehicle().level().getMinBuildHeight()
-                || point.y > c.vehicle().level().getMaxBuildHeight()
-                || !c.vehicle().level().getWorldBorder().isWithinBounds(point.x, point.z)) return;
-        if (!point.equals(target) || high != msg.high()) reset();
-        target = point;
-        high = msg.high();
-        // 悬停只更新瞄准，必须收到显式开火操作才进入待发。
-        if (msg.action() == C2SRemoteArtillery.Action.FIRE) fire.request(c.vehicle().tickCount);
+    }
+
+    /** 地图仰角向上为正，本体俯仰角向下为正。非有限值不可写入武器站。 */
+    static boolean withinLimits(RVP_ArtillerySolver.Limits limits, float yaw, float pitch) {
+        return Float.isFinite(yaw) && Float.isFinite(pitch)
+                && yaw >= limits.left() && yaw <= limits.right()
+                && -pitch >= limits.minimum() && -pitch <= limits.maximum();
     }
 
     private void reset() {
         fire.cancel();
-        target = gps;
-        impact = null;
-        solution = null;
+        aim = null;
     }
 
     private void syncGPS(ServerPlayer player, Context c) {
@@ -183,39 +173,60 @@ public final class RVP_RemoteArtillery {
         reset();
     }
 
+    /** 仅驱动真实轴角，保留本体的旋转速度、供电、装填和单发事件。 */
+    @Nullable
     S2CRemoteArtillery advance(ServerPlayer player, Context c) {
         syncGPS(player, c);
         if (selected != c.weapon()) {
             reset();
             selected = c.weapon();
         }
-        int tick = c.vehicle().tickCount;
-        if (target != null && (open || gps != null)) {
-            // 复用地图逆解节奏，拖动时合并目标，稳定后定期校正母车姿态。
-            if ((gps != null && solution == null || tick - lastSolve >= (solution == null ? 2 : 8))
-                    && (solution == null || !solution.exact() || !solvedPose.equals(Pose.of(c)))) {
-                solution = RVP_ArtillerySolver.solve(c, target, revision, high);
-                solvedPose = Pose.of(c);
-                lastSolve = tick;
-            }
-            if (solution != null && (gps == null || solution.predictedImpact() != null)) {
-                RVP_ArtillerySolver.applySolvedAim(c, solution);
-                if (open) impact = RVP_ArtillerySolver.impactForAim(c, c.currentAim(), target.y);
-            }
-            // 只有实际炮口连续对准才消费一次请求，仍经过本体事件和 RVP 射击门控。
-            if (open && fire.consume(tick, RVP_ArtillerySolver.aligned(c, solution, target, impact, gps != null))) {
-                var launcher = c.launchUnit();
-                var aims = launcher.getFiringMode() == WeaponUnitData.FiringMode.RIPPLE
-                        ? List.of(launcher.aimContext()) : launcher.aimContexts();
-                launcher.shoot(selected.getIndex(), aims, player);
+        var turn = c.yawUnit();
+        var launcher = c.launchUnit();
+        var vehicle = c.vehicle();
+        int tick = vehicle.tickCount;
+        if (aim != null) {
+            // 射界变化或武器重新收放后不继承旧角度。
+            if (!withinLimits(RVP_ArtillerySolver.limits(c), aim.yaw(), aim.pitch())) reset();
+            else {
+                RVP_ArtillerySolver.applyAngles(c, aim.yaw(), aim.pitch());
+                boolean aligned = Math.abs(Mth.wrapDegrees(turn.getYRot() - aim.yaw())) <= 0.05F
+                        && Math.abs(launcher.getXRot() - aim.pitch()) <= 0.05F;
+                if (open && fire.consume(tick, aligned)) {
+                    // 从本服真实炮口出射，客户端不能指定弹体位置、落点或剩余弹量。
+                    var aims = launcher.getFiringMode() == WeaponUnitData.FiringMode.RIPPLE
+                            ? List.of(launcher.aimContext()) : launcher.aimContexts();
+                    launcher.shoot(selected.getIndex(), aims, player);
+                }
             }
         }
-        // 未打开时保持资格快照不变，避免移动或装填期间持续传输。
-        if (!open && last != null && last.revision() == revision
-                && last.selected() == slots.indexOf(c.launchUnit().getCurrentWeaponIndex())) return last;
-        return new S2CRemoteArtillery(child, parent, c.vehicle().position(), names,
-                slots.indexOf(c.launchUnit().getCurrentWeaponIndex()), selected.getRemainAmmo(), selected.getReloadTime(),
-                target, impact, solution == null ? Double.NaN : solution.elevationDeg(),
-                solution != null && solution.exact(), fire.active(), high, revision);
+        int index = slots.indexOf(launcher.getCurrentWeaponIndex());
+        int ammo = selected.getRemainAmmo(), reload = selected.getReloadTime();
+        boolean urgent = last == null || acknowledged != last.revision() || last.selected() != index
+                || last.pending() != fire.active() || last.ammo() != ammo || binding == null
+                || !binding.weapon().equals(c.weaponId()) || (last.reload() == 0) != (reload == 0);
+        if (!urgent && ((!open && gps == null) || tick < nextPoseTick)) return null;
+        nextPoseTick = tick + 4;
+        // 母车可完全离开子机的实体跟踪范围。仅在实际武器或出膛口变化时发配置引用。
+        int bolt = launcher.getBolts().indexOf(c.bolt());
+        boolean rebind = binding == null || binding.bolt() != bolt || !binding.weapon().equals(c.weaponId())
+                || binding.turn() != turn.getIndex() || binding.launcher() != launcher.getIndex();
+        if (rebind) binding = new Mount(vehicle.getVehicleId(), c.weaponId(), turn.getIndex(), launcher.getIndex(), bolt, names);
+        var pose = new Pose(vehicle.position(), vehicle.getDeltaMovement(), vehicle.getXRot(), vehicle.getYRot(),
+                vehicle.getZRot(), turn.getXRot(), turn.getYRot(), launcher.getXRot(), launcher.getYRot());
+        if (!urgent && !rebind && reload == last.reload() && !moved(last.pose(), pose)) return null;
+        last = new S2CRemoteArtillery(child, parent, rebind ? binding : null, pose, index, ammo, reload,
+                fire.active(), acknowledged);
+        return last;
+    }
+
+    /** 与上一次已发送值比较，小幅连续移动会累积，静置时的物理抖动不产生回包。 */
+    static boolean moved(Pose a, Pose b) {
+        return a.position().distanceToSqr(b.position()) >= 0.0004D
+                || a.velocity().distanceToSqr(b.velocity()) >= 0.0001D
+                || Math.abs(a.x() - b.x()) >= 0.01F || Math.abs(a.y() - b.y()) >= 0.01F
+                || Math.abs(a.z() - b.z()) >= 0.01F
+                || Math.abs(a.turnX() - b.turnX()) >= 0.005F || Math.abs(a.turnY() - b.turnY()) >= 0.005F
+                || Math.abs(a.launchX() - b.launchX()) >= 0.005F || Math.abs(a.launchY() - b.launchY()) >= 0.005F;
     }
 }

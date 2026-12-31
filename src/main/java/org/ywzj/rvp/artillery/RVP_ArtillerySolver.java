@@ -173,23 +173,22 @@ public final class RVP_ArtillerySolver {
                 <= solutionTolerance(target.distanceTo(context.vehicle().position()));
     }
 
-    /** 用同一个解驱动实际转台偏航与发射站俯仰。 */
-    public static void applySolvedAim(Context context, Solution current) {
+    /** 只设置最终轴角。调用本体递归 aim 会先向子站发送一次中间角。 */
+    public static void applyAngles(Context context, float yaw, float pitch) {
         WeaponUnit turn = context.yawUnit();
         WeaponUnit launcher = context.launchUnit();
-        float pitch = (float) -current.elevationDeg();
         if (turn == launcher) {
-            applyUnitAim(launcher, pitch, current.localYaw());
+            applyUnitAim(launcher, pitch, yaw);
         } else {
-            // 调用本体递归瞄准，保留子站自身的局部偏航。
-            context.operatorUnit().aim(current.aimPoint());
-            applyUnitAim(turn, turn.getXAimRot(), current.localYaw());
+            // 共用骨骼的代理站也要保持同一俯仰，独立摇架不改变转台自身的俯仰。
+            applyUnitAim(turn, turn.xTurnGroup == launcher.xTurnGroup ? pitch : turn.getXAimRot(), yaw);
             applyUnitAim(launcher, pitch, launcher.getYAimRot());
         }
     }
 
     public static void applyUnitAim(WeaponUnit unit, float pitch, float yaw) {
-        if (Float.compare(unit.getXAimRot(), pitch) == 0 && Float.compare(unit.getYAimRot(), yaw) == 0) {
+        // 稳定器的浮点回写不应触发相同目标角的重复同步。
+        if (Math.abs(unit.getXAimRot() - pitch) < 0.001F && Math.abs(unit.getYAimRot() - yaw) < 0.001F) {
             return;
         }
         // 调用本体旋转 setter，只改瞄准目标角，实际部件仍按 JSON 配置速度平滑转动。
@@ -217,7 +216,13 @@ public final class RVP_ArtillerySolver {
         WeaponUnit pitch = context.launchUnit();
         double a = pitch.xSelfRot - pitch.getXRotMax();
         double b = pitch.xSelfRot - pitch.getXRotMin();
-        return new Limits(yaw.getYRotMin() - yaw.ySelfRot, yaw.getYRotMax() - yaw.ySelfRot,
+        // 本体用正负 Float.MAX_VALUE 表示全向。先归一化，否则扇形顶点会因浮点精度重合。
+        float left = yaw.getYRotMin() - yaw.ySelfRot, right = yaw.getYRotMax() - yaw.ySelfRot;
+        if (left <= -180 && right >= 180) {
+            left = -180;
+            right = 180;
+        }
+        return new Limits(left, right,
                 Mth.clamp(Math.min(a, b), -89.0D, 89.0D), Mth.clamp(Math.max(a, b), -89.0D, 89.0D));
     }
 
