@@ -31,7 +31,6 @@ import org.ywzj.vehicle.client.render.ModRenderTypes;
 import org.ywzj.vehicle.client.resource.vehicle.SpecialBoneEffect;
 import org.ywzj.vehicle.client.resource.vehicle.VehicleBedrockModel;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
-import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.List;
 
@@ -71,13 +70,16 @@ public abstract class VehicleBedrockModelCockpitRenderMixin {
         VehicleBedrockModel self = (VehicleBedrockModel) (Object) this;
         boolean rvpBackend = RVP_DisplayBackendUtil.isRvpBackend(self);
         boolean hasCockpitDepthFix = rvpBackend && RVP_DisplayTransparentModeManager.INSTANCE.hasCockpitDepthFix(self);
-        LocalVehiclePlayer localPlayer = LocalVehiclePlayer.instance;
-        // 使用本体当前操作站倍率。车外炮口火花面片在本车高倍镜中会放大到盖住整个瞄准画面。
-        boolean hideMuzzleFlashInScope = rvpBackend && isLocalPlayerVehicle
-                && localPlayer != null && localPlayer.vehicle != null
-                && localPlayer.viewType == LocalVehiclePlayer.ViewType.SCOPE
-                && localPlayer.vehicle.getOwnOperatorUnit(localPlayer.getPlayer()) instanceof WeaponUnit station
-                && station.getZoom() > 1.0F;
+        // 高倍镜会放大叠加发光面片。只衰减本车镜内的亮度，保留炮口骨骼原有动画和位置。
+        float muzzleBrightness = 1.0F;
+        LocalVehiclePlayer local = LocalVehiclePlayer.instance;
+        if (rvpBackend && isLocalPlayerVehicle && local != null
+                && local.viewType == LocalVehiclePlayer.ViewType.SCOPE && local.getPlayer() != null) {
+            var station = local.getWeaponUnit();
+            if (station != null && station.getZoom() > 1.0F) {
+                muzzleBrightness = Math.max(0.32F, 1.0F / (float) Math.sqrt(station.getZoom()));
+            }
+        }
         for (VehicleBedrockModel.BakedSpecialBoneEntry entry : bakedSpecialBoneEntries) {
             BoneState bone = instance.getBone(entry.boneIndex());
             if (bone != null) {
@@ -103,9 +105,6 @@ public abstract class VehicleBedrockModelCockpitRenderMixin {
             // 改用不透明材质渲染——既遮挡座舱丢失造成的难看，又去掉半透明排序开销。
             boolean distanceHidden = RVP_DistanceBoneHider.isBoneIndexHidden(instance, entry.boneIndex());
             SpecialBoneEffect effect = entry.effect();
-            if (hideMuzzleFlashInScope && effect.type == SpecialBoneEffect.SpecialBoneEffectType.MUZZLE_FLASH) {
-                continue;
-            }
             if (diagNow) {
                 diagLine.append(effect.bone).append("[type=").append(effect.type)
                         .append(" idx=").append(entry.boneIndex());
@@ -164,8 +163,10 @@ public abstract class VehicleBedrockModelCockpitRenderMixin {
             }
             boolean screenBone = RVP_CockpitScreenManager.isCockpitScreenTexture(effect.texture);
             if (!screenBone) {
+                float light = effect.type == SpecialBoneEffect.SpecialBoneEffectType.MUZZLE_FLASH
+                        ? muzzleBrightness : 1.0F;
                 instance.renderSingleBone(poseStack, entry.boneIndex(), source, quadType, meshType, packedLight,
-                        packedOverlay, 1.0F, 1.0F, 1.0F, 1.0F, false);
+                        packedOverlay, light, light, light, 1.0F, false);
             }
             // 座舱屏骨双保险直画（2026-10-14 用户实验实锤：删除 display 条目后屏骨作为普通骨
             // 渲染完全正常=主通道 renderBoneTree→renderBone→translateAndRotateAndScale 路径

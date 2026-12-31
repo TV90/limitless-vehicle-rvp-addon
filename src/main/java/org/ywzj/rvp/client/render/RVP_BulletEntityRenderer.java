@@ -27,15 +27,9 @@ public class RVP_BulletEntityRenderer extends EntityRenderer<RVP_BulletEntity> {
         if (bullet.isParticleProjectileVisual()) {
             return;
         }
-        var local = org.ywzj.vehicle.vehicle.LocalVehiclePlayer.instance;
-        // 偏置机炮的炮口可处于瞄具后方。射手开镜时直接看真实弹道，旁观者仍看炮口出弹和合流。
-        boolean ownSight = local != null && local.viewType == org.ywzj.vehicle.vehicle.LocalVehiclePlayer.ViewType.SCOPE
-                && local.vehicle != null && local.vehicle == bullet.getShooterVehicle()
-                && bullet.getOwner() == local.getPlayer();
-        Vec3 visualOffset = bullet.getClientRenderCorrection(partialTicks);
-        if (!ownSight) {
-            visualOffset = visualOffset.add(RVP_SightFireDisguiseRender.renderOffset(bullet, partialTicks));
-        }
+        // 射手和旁观者共用炮口到真实弹道的过渡，网络位置修正只叠加一次。
+        Vec3 visualOffset = RVP_SightFireDisguiseRender.renderOffset(bullet, partialTicks)
+                .add(bullet.getClientRenderCorrection(partialTicks));
         poseStack.translate(visualOffset.x, visualOffset.y, visualOffset.z);
         // 调用本项目通用 Bullet 绘制逻辑：非粒子模式继续绘制既有曳光弹体。
         VehicleProjectileRenderLogic.renderBullet(bullet, partialTicks, poseStack, bufferSource, packedLight);
