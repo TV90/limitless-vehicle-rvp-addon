@@ -86,6 +86,12 @@ public final class RVP_ArtillerySolver {
                            RVP_WeaponBase weapon, RVP_WeaponData data, RVP_EnumWeaponKind kind,
                            ResourceLocation weaponId, @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain,
                            boolean deployed, Bolt bolt) {
+        /** 轮换发射口时保留同一辆预览车、两轴和地形查询。 */
+        public Context withBolt(Bolt next) {
+            return new Context(vehicle, operatorUnit, yawUnit, launchUnit, weapon, data, kind, weaponId,
+                    terrain, deployed, next);
+        }
+
         /** 按当前选装与余弹选择实际出口，不能直接套用武器站默认炮闩。 */
         public AimContext currentAim() {
             return launchUnit.aimContext(bolt);

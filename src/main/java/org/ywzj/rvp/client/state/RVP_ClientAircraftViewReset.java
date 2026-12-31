@@ -17,6 +17,42 @@ import org.ywzj.vehicle.vehicle.control.InputHandler;
 
 /** 飞机离开观瞄时恢复座位默认前方，不沿用吊舱当前瞄准点。 */
 public final class RVP_ClientAircraftViewReset {
+    /** 仅记住本次连接中上次主动交还的旋翼子机，母车视角不能接管它的飞行输入。 */
+    private static java.util.UUID childId;
+    private static float childPitch, childYaw;
+    private static boolean leftChild;
+
+    /** 按切换键时记录机身方向，观瞄镜头可能正指向完全不同的地面目标。 */
+    public static void rememberChild(LocalVehiclePlayer local) {
+        if (!(local.vehicle instanceof RotaryWingVehicle vehicle)) return;
+        var hud = RVP_ClientAuxiliaryHudState.get(vehicle.getUUID(), vehicle.level().getGameTime());
+        if (hud == null || hud.role() != org.ywzj.rvp.uav.RVP_AuxiliaryHudSnapshot.Role.CHILD) return;
+        childId = vehicle.getUUID();
+        childPitch = vehicle.getXRot();
+        childYaw = vehicle.getYRot();
+        leftChild = false;
+    }
+
+    /** 待本体座位同步后只对同一架子机执行一次，取消母车遗留的八刻转向插值。 */
+    public static void resumeChild(LocalVehiclePlayer local, Player player) {
+        if (childId == null) return;
+        var riding = player.getVehicle();
+        if (riding == null || !childId.equals(riding.getUUID())) {
+            leftChild = true;
+            return;
+        }
+        if (!leftChild || local == null || local.vehicle != riding || local.seat == null) return;
+        childId = null;
+        InputHandler.controlXRotO = childPitch;
+        InputHandler.controlYRotO = childYaw;
+        // 旋翼机的飞行输入从相机扣除默认抬角，复用已有两帧相机同步。
+        applyView(local, player, new RVP_OpticalSightMath.Angles(
+                childPitch + LocalVehiclePlayer.CAMERA_UPWARD_ANGLE, childYaw, 0), 0);
+    }
+
+    /** 断开连接后不继承旧世界的驾驶方向。 */
+    public static void clearChild() { childId = null; }
+
     /** 工具类不允许实例化。 */
     private RVP_ClientAircraftViewReset() {}
 
@@ -52,6 +88,17 @@ public final class RVP_ClientAircraftViewReset {
                     Mth.wrapDegrees(nose.x + LocalVehiclePlayer.CAMERA_UPWARD_ANGLE), Mth.wrapDegrees(nose.y), 0);
         }
 
+        applyView(local, player, defaults, seatYaw);
+        // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
+        RVP_ClientFocusLock.clear();
+        // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
+        org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
+                toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());
+        return true;
+    }
+
+    private static void applyView(LocalVehiclePlayer local, Player player,
+                                  RVP_OpticalSightMath.Angles defaults, float seatYaw) {
         // 同时重置两帧相机与玩家角度，下一帧不能再从旧的吊舱方向插值回来。
         local.cameraAimRotX = local.cameraAimRotXO = defaults.pitch();
         local.cameraAimRotY = local.cameraAimRotYO = defaults.yaw();
@@ -74,11 +121,5 @@ public final class RVP_ClientAircraftViewReset {
         local.playerLocalYRot = seatYaw;
         local.mouseTurnedAfterScope = false;
         FirstPersonHandler.zRot = defaults.roll();
-        // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
-        RVP_ClientFocusLock.clear();
-        // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
-        org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
-                toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());
-        return true;
     }
 }

@@ -14,6 +14,10 @@ import net.minecraft.world.damagesource.DamageSource;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.ywzj.rvp.config.RVP_DeployableUavConfig;
+import org.ywzj.rvp.config.RVP_CommonConfig;
+import org.ywzj.rvp.util.RVP_ChunkPathLoader;
+import org.ywzj.rvp.util.RVP_ChunkPathLoadManager;
+import org.ywzj.vehicle.util.EntityUtil;
 import org.ywzj.rvp.config.RVP_DeployableUavConfigCache;
 import org.ywzj.rvp.config.RVP_DeployableUavCatalog;
 import org.ywzj.rvp.config.RVP_LoiterConfig;
@@ -178,29 +182,62 @@ public final class RVP_DeployableUavService {
         return DeployResult.SUCCESS;
     }
 
+    /** 仅有资格切入子机的母车乘员续租。复用远距载具路径预算，同一实体每刻去重。 */
+    public static void keepLinkedChildLoaded(ServerPlayer player) {
+        if (!(player.getVehicle() instanceof AbstractVehicle parent) || parent.isDestroyed()
+                || RVP_LinkedUavStateTable.getLinkedChildVehicleUuid(parent) == null
+                || !isDeployableControlOperator(parent, player)) return;
+        var child = getLinkedChild(parent).orElse(null);
+        if (child == null) {
+            // 读档时子机可能尚未加载。只请求已记录的区块，恢复后仍按 UUID 校验。
+            var chunk = RVP_LinkedUavStateTable.childChunk(parent);
+            if (chunk != null && parent.tickCount % 40 == 0
+                    && !player.serverLevel().hasChunk(chunk.x, chunk.z)) {
+                EntityUtil.keepChunkLoaded(parent, Vec3.atCenterOf(chunk.getMiddleBlockPosition(0)));
+            }
+            return;
+        }
+        if (child.level() != parent.level() || child.isDestroyed() || !child.isAlive()
+                || !child.getPassengers().isEmpty() || !RVP_LinkedUavStateTable.isDeployableUavInstance(child)
+                || !parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child))
+                || !RVP_LinkedUavStateTable.isDeployableUavControlSwitchAllowed(child)
+                || isUavOutOfSignalRange(child)) return;
+        // 使用现有路径预取和临时票，离座后不再提交，固定翼也可随飞行位置续租。
+        RVP_ChunkPathLoader.requestProjectedPath(child, child.position(), child.getDeltaMovement(),
+                Math.max(1, RVP_CommonConfig.getRemoteVehicleChunkLookAheadTicks()),
+                RVP_ChunkPathLoadManager.RequestPriority.REMOTE_VEHICLE);
+    }
+
+    private static boolean switchFailed(ServerPlayer player, String reason) {
+        if (RVP_DebugFlags.UAV.isEnabled()) {
+            LOGGER.info("[RVP-UAV] 切入失败 reason={} vehicle={}", reason, player.getVehicle());
+        }
+        return false;
+    }
+
     public static boolean switchToLinkedUav(ServerPlayer player) {
         if (!(player.getVehicle() instanceof AbstractVehicle parent)) {
-            return false;
+            return switchFailed(player, "not_mounted");
         }
         if (!isDeployableControlOperator(parent, player)) {
-            return false;
+            return switchFailed(player, "seat_not_allowed");
         }
         AbstractVehicle child = getLinkedChild(parent).orElse(null);
         if (child == null || child.isRemoved() || !child.isAlive() || child.isDestroyed()) {
-            return false;
+            return switchFailed(player, "child_unavailable");
         }
         // 信号范围守卫（2026-10-06）：失联的无人机不可切入驾驶
         if (isUavOutOfSignalRange(child)) {
             player.displayClientMessage(net.minecraft.network.chat.Component.translatable(
                     "message.ywzj_rvp.uav.signal_lost"), true);
-            return false;
+            return switchFailed(player, "signal_lost");
         }
         if (!RVP_LinkedUavStateTable.isDeployableUavControlSwitchAllowed(child)) {
-            return false;
+            return switchFailed(player, "switch_disabled");
         }
         int returnSeatIndex = findOccupiedSeatIndex(parent, player);
         if (returnSeatIndex < 0) {
-            return false;
+            return switchFailed(player, "seat_missing");
         }
         // 更新放飞座位与母车旁回传锚点快照；之后即使母车实体卸载也无需猜测位置。
         if (parent.getMainCubeOBB() != null) {
@@ -211,7 +248,7 @@ public final class RVP_DeployableUavService {
         if (TRANSFER.get() != null || !child.getPassengers().isEmpty()
                 || !RVP_LinkedUavStateTable.isDeployableUavInstance(child)
                 || !parent.getUUID().equals(RVP_LinkedUavStateTable.getLinkedParentVehicleUuid(child))) {
-            return false;
+            return switchFailed(player, "invalid_link_or_occupied");
         }
         boolean riding;
         TRANSFER.set(new Transfer(player, child));
@@ -221,7 +258,7 @@ public final class RVP_DeployableUavService {
             TRANSFER.remove();
         }
         if (!riding) {
-            return false;
+            return switchFailed(player, "ride_rejected");
         }
         RVP_LinkedUavStateTable.setReturnSeatIndex(child, returnSeatIndex);
         if (!child.seats.isEmpty() && child.seats.get(0).passengerId != player.getId()) {
@@ -268,7 +305,7 @@ public final class RVP_DeployableUavService {
                 player.stopRiding();
             }
             // 母车暂卸载时也先稳定无人旋翼机，回传事务继续由原队列执行。
-            RVP_DeployableUavHoverService.tick(child);
+            RVP_DeployableUavHoverService.handOff(child);
             return true;
         }
         if (!RVP_LinkedUavStateTable.isDeployableUavControlSwitchAllowed(child)) {
@@ -280,7 +317,7 @@ public final class RVP_DeployableUavService {
         if (parent.level() != player.level()) {
             // 跨维 stopRiding/teleport/startRiding 由 dismount 请求队列在关系清空后分两 tick 完成。
             player.stopRiding();
-            RVP_DeployableUavHoverService.tick(child);
+            RVP_DeployableUavHoverService.handOff(child);
             return true;
         }
         boolean riding = player.startRiding(parent);
@@ -302,7 +339,7 @@ public final class RVP_DeployableUavService {
         // 不再执行，因此这里必须显式解锁，避免座位锁残留导致他人无法占用母车。
         clearSeatLock(parent, player);
         // 调用旋翼无人值守服务：完成回乘后进入悬停；地面子车不接管飞控。
-        RVP_DeployableUavHoverService.tick(child);
+        RVP_DeployableUavHoverService.handOff(child);
         // 切回母车仅对固定翼自动激活盘旋。
         RVP_DeployableUavConfig uavConfig = resolveInstanceConfig(child, parent);
         if (RVP_UavLoiterManager.supportsLoiter(child)

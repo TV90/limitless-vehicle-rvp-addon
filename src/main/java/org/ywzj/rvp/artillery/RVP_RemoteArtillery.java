@@ -15,12 +15,18 @@ import org.ywzj.rvp.network.S2CRemoteArtillery.Pose;
 import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.uav.RVP_DeployableUavService;
+import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
+import org.ywzj.rvp.vehicle.RVP_ModdingWeaponPresentation;
+import org.ywzj.rvp.vehicle.RVP_VehicleMultiWeapons;
 import org.ywzj.rvp.weapon.RVP_RocketBallistics;
 import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.rvp.weapon.gps.GPSTargetManager;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
+import org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons;
+import org.ywzj.vehicle.vehicle.weapon.VehicleWeaponAgent;
 
 /** 服务端每个有效驾驶员只保留一个母车地图。关闭页面后仅推送资格变化。 */
 public final class RVP_RemoteArtillery {
@@ -30,10 +36,12 @@ public final class RVP_RemoteArtillery {
     private final int child;
     /** 本次授权的母车实体号。 */
     private final int parent;
-    /** 地图下拉框到实际发射站主武器槽的映射。 */
-    private final List<Integer> slots = new ArrayList<>();
-    /** 仅显示能使用炮兵地图的弹种。 */
-    private final List<Component> names = new ArrayList<>();
+    /** 地图行对应宿主主槽和允许战斗切换的最外层弹种序号，-1 表示整槽。 */
+    private record Slot(int primary, int variant, RVP_WeaponBase weapon) {}
+    /** 持有武器列表的站，可能与实际炮口所在站不同。 */
+    private WeaponUnit host;
+    /** 仅保存可用于炮兵地图的行，名称和选中下标都从这里取得。 */
+    private final List<Slot> slots = new ArrayList<>();
     /** 单次点击的对准等待状态。 */
     private final RVP_ArtillerySolver.PendingFire fire = new RVP_ArtillerySolver.PendingFire();
     /** 仅地图打开时接受选点和人工发射，关图后仍可跟随 GPS。 */
@@ -57,26 +65,70 @@ public final class RVP_RemoteArtillery {
     RVP_RemoteArtillery(int child, Context c) {
         this.child = child;
         this.parent = c.vehicle().getId();
+        bindWeapons(c);
+    }
+
+    /** 只沿本体代理前进。组合槽即使借用子站炮口，也仍由存放组合槽的站负责发射。 */
+    private void bindWeapons(Context c) {
         selected = c.weapon();
-        // 代理操作站可能只有一个入口，切换必须使用实际发射站上的列表。
-        var weapons = c.launchUnit().weapons;
-        for (int i = 0; i < weapons.size(); i++) {
-            var weapon = weapons.get(i);
-            if (weapon instanceof RVP_WeaponBase w && RVP_RocketBallistics.supportsArtilleryMap(w.getData())
-                    || weapon == c.launchUnit().getCurrentWeapon().orElse(null)) {
-                slots.add(i);
-                names.add(weapon.getDisplayName());
+        host = c.operatorUnit();
+        while (host.weapons.get(host.getCurrentWeaponIndex()) instanceof VehicleWeaponAgent agent) {
+            host = agent.getWeaponUnit();
+        }
+        slots.clear();
+        for (int i = 0; i < host.weapons.size(); i++) {
+            // 复用改装展示规则：改装专用槽仅暴露已装弹种，嵌套组只允许切换外层。
+            var entry = RVP_ModdingWeaponPresentation.collapse(host, host.weapons.get(i));
+            if (entry instanceof VehicleMultiWeapons multi) {
+                var variants = multi.getSubWeapons();
+                for (int j = 0; j < variants.size(); j++) addSlot(i, j, variants.get(j));
+            } else {
+                addSlot(i, -1, entry);
             }
+        }
+        // 配装改变后通过既有挂载快照重发列表，即使武器 ID 相同也要更新。
+        binding = null;
+    }
+
+    private void addSlot(int primary, int variant, AbstractVehicleWeapon<?> entry) {
+        // 展开代理及内层已装弹种，非炮兵弹种不占地图下标。
+        if (RVP_WeaponResolveHelper.unwrap(entry) instanceof RVP_WeaponBase weapon
+                && RVP_RocketBallistics.supportsArtilleryMap(weapon.getData())) {
+            slots.add(new Slot(primary, variant, weapon));
         }
     }
 
+    private int selectedRow() {
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
+            if (slot.primary() == host.getCurrentWeaponIndex() && slot.weapon() == selected) return i;
+        }
+        return -1;
+    }
+
+    /** 仅供母车判断是否有人操作。收起时也能取得展开资格，不能据此调炮或开火。 */
+    public static boolean operating(AbstractVehicle parent) {
+        // 没有原座位锁时无需查找子机，保留锁本身不能证明玩家仍在驾驶。
+        if (RVP_DeployableUavService.getSeatLock(parent) == null) return false;
+        var child = RVP_DeployableUavService.getLinkedChild(parent).orElse(null);
+        if (child == null || !(child.getDriver() instanceof ServerPlayer player)) return false;
+        Context c = inspectStation(player);
+        return c != null && c.vehicle() == parent;
+    }
+
     static Context resolve(ServerPlayer player) {
+        // 地图授权和操作仍要求发射架完全展开。
+        Context c = inspectStation(player);
+        return c != null && c.deployed() ? c : null;
+    }
+
+    private static Context inspectStation(ServerPlayer player) {
         // 以服务器上的当前驾驶员、座位和双向关系为准，包中的编号只用于拒绝过期操作。
         WeaponUnit unit = RVP_DeployableUavService.remoteStation(player);
         if (unit == null) return null;
         AbstractVehicle vehicle = unit.getVehicle();
         // 与本地炮兵地图共用叶子武器解析。
-        Context c = RVP_ArtillerySolver.resolveContext(vehicle, unit);
+        Context c = RVP_ArtillerySolver.inspectMount(vehicle, unit, null);
         return c == null || c.launchUnit().isDestroyed() ? null : c;
     }
 
@@ -135,17 +187,20 @@ public final class RVP_RemoteArtillery {
                 if (gps == null) aim = null;
             }
             case SWITCH -> {
-                if (!open || msg.selected() < 0 || msg.selected() >= slots.size()) return;
+                if (!open || selected != c.weapon() || msg.selected() < 0 || msg.selected() >= slots.size()) return;
                 reset();
-                int slot = slots.get(msg.selected());
-                // 使用本体的切换入口以保留装填、切入切出及音效。
-                if (slot != c.launchUnit().getCurrentWeaponIndex()) c.launchUnit().selectWeaponIndex(false, slot, false);
+                Slot slot = slots.get(msg.selected());
+                // 先切本体主槽，再按战斗列表切组合槽，不直接写内部弹种索引。
+                if (slot.primary() != host.getCurrentWeaponIndex()) host.selectWeaponIndex(false, slot.primary(), false);
+                if (slot.variant() >= 0 && host.weapons.get(slot.primary()) instanceof VehicleMultiWeapons multi) {
+                    RVP_VehicleMultiWeapons.selectVariant(multi, slot.variant());
+                }
             }
             case AIM, FIRE -> {
                 boolean shoot = msg.action() == C2SRemoteArtillery.Action.FIRE;
                 if ((!open && (shoot || gps == null)) || !Objects.equals(gps, msg.gps())
                         || fire.active() || selected != c.weapon() || msg.selected() < 0
-                        || msg.selected() >= slots.size() || slots.get(msg.selected()) != c.launchUnit().getCurrentWeaponIndex()
+                        || msg.selected() != selectedRow()
                         || !withinLimits(RVP_ArtillerySolver.limits(c), msg.yaw(), msg.pitch())) return;
                 aim = msg;
                 if (shoot) fire.request(c.vehicle().tickCount);
@@ -179,7 +234,7 @@ public final class RVP_RemoteArtillery {
         syncGPS(player, c);
         if (selected != c.weapon()) {
             reset();
-            selected = c.weapon();
+            bindWeapons(c);
         }
         var turn = c.yawUnit();
         var launcher = c.launchUnit();
@@ -195,12 +250,14 @@ public final class RVP_RemoteArtillery {
                 if (open && fire.consume(tick, aligned)) {
                     // 从本服真实炮口出射，客户端不能指定弹体位置、落点或剩余弹量。
                     var aims = launcher.getFiringMode() == WeaponUnitData.FiringMode.RIPPLE
-                            ? List.of(launcher.aimContext()) : launcher.aimContexts();
-                    launcher.shoot(selected.getIndex(), aims, player);
+                            ? List.of(c.currentAim()) : launcher.aimContexts();
+                    // 本体 shoot 查宿主 indexedWeapons，组合槽自行转发给当前弹种。
+                    var outer = host.weapons.get(host.getCurrentWeaponIndex());
+                    host.shoot(outer.getIndex(), aims, player);
                 }
             }
         }
-        int index = slots.indexOf(launcher.getCurrentWeaponIndex());
+        int index = selectedRow();
         int ammo = selected.getRemainAmmo(), reload = selected.getReloadTime();
         boolean urgent = last == null || acknowledged != last.revision() || last.selected() != index
                 || last.pending() != fire.active() || last.ammo() != ammo || binding == null
@@ -211,7 +268,10 @@ public final class RVP_RemoteArtillery {
         int bolt = launcher.getBolts().indexOf(c.bolt());
         boolean rebind = binding == null || binding.bolt() != bolt || !binding.weapon().equals(c.weaponId())
                 || binding.turn() != turn.getIndex() || binding.launcher() != launcher.getIndex();
-        if (rebind) binding = new Mount(vehicle.getVehicleId(), c.weaponId(), turn.getIndex(), launcher.getIndex(), bolt, names);
+        if (rebind) {
+            List<Component> names = slots.stream().map(slot -> slot.weapon().getDisplayName()).toList();
+            binding = new Mount(vehicle.getVehicleId(), c.weaponId(), turn.getIndex(), launcher.getIndex(), bolt, names);
+        }
         var pose = new Pose(vehicle.position(), vehicle.getDeltaMovement(), vehicle.getXRot(), vehicle.getYRot(),
                 vehicle.getZRot(), turn.getXRot(), turn.getYRot(), launcher.getXRot(), launcher.getYRot());
         if (!urgent && !rebind && reload == last.reload() && !moved(last.pose(), pose)) return null;

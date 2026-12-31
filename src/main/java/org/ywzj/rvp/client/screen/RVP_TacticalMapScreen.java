@@ -404,7 +404,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 仅普通战术地图显示母车武器，终端工具和炮兵地图保留原有行为。
         boolean tactical = this.mapMode == MapMode.TACTICAL && mapTool == null;
         this.airDefense = tactical ? RVP_RemoteAirDefenseClient.current() : null;
-        this.gpsQuickMarkMode = tactical;
+        this.gpsQuickMarkMode = tactical || this.mapMode == MapMode.ARTILLERY;
     }
 
     public boolean allowsVehicleInputPassthrough() {
@@ -1054,43 +1054,21 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             followPlayer = false;
             return true;
         }
-        if (mapMode == MapMode.ARTILLERY) {
-            // 下拉框展开时点击外侧只收起，不能把关闭菜单的点击转成射击。
-            if (weaponDropdownOpen) {
-                weaponDropdownOpen = false;
-                return true;
-            }
-            if (isOverToolbarButton(mouseX, mouseY)) {
-                closeTransientMenus();
-                return super.mouseClicked(mouseX, mouseY, button);
-            }
-            if (isOverMap(mouseX, mouseY) && button == 0) {
-                // 炮兵地图恢复左键开火（工具栏按钮已在上方分流，普通战术地图走另一分支）。
-                Vec3 target = RVP_ArtilleryFireControlState.gpsTarget();
-                if (target == null) target = pickMapPoint(mouseX, mouseY);
-                if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
-                else if (target != null) remote.fire(target);
-                draggingMap = false;
-                closeTransientMenus();
-                return true;
-            }
-            if (isOverMap(mouseX, mouseY) && (button == 1 || button == 2)) {
-                draggingMap = true;
-                followPlayer = false;
-                closeTransientMenus();
-                return true;
-            }
-            return super.mouseClicked(mouseX, mouseY, button);
+        boolean artillery = mapMode == MapMode.ARTILLERY;
+        // 炮兵弹种下拉框外的第一次点击只收起列表，避免误射。
+        if (artillery && weaponDropdownOpen) {
+            weaponDropdownOpen = false;
+            return true;
         }
         if (isOverToolbarButton(mouseX, mouseY)) {
             closeTransientMenus();
             return super.mouseClicked(mouseX, mouseY, button);
         }
-        if (handleWeaponDropdownClick(mouseX, mouseY, button)) {
+        if (!artillery && handleWeaponDropdownClick(mouseX, mouseY, button)) {
             closeTransientMenus();
             return true;
         }
-        if (handleRadarPanelClick(mouseX, mouseY, button)) {
+        if (!artillery && handleRadarPanelClick(mouseX, mouseY, button)) {
             closeTransientMenus();
             return true;
         }
@@ -1102,6 +1080,16 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         if (isOverMap(mouseX, mouseY)) {
             if (button == 0) {
+                if (artillery) {
+                    // 仅左键区分炮兵开火和战术选中，右键菜单与中键装订共用。
+                    Vec3 target = RVP_ArtilleryFireControlState.gpsTarget();
+                    if (target == null) target = pickMapPoint(mouseX, mouseY);
+                    if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
+                    else if (target != null) remote.fire(target);
+                    draggingMap = false;
+                    closeTransientMenus();
+                    return true;
+                }
                 closeTransientMenus();
                 MarkerHit markerHit = hitTestMarker(mouseX, mouseY);
                 if (markerHit != null) {
@@ -1160,7 +1148,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 右键短按只处理目标选择和菜单。
             return handleRightClickRelease(mouseX, mouseY);
         }
-        if ((button == 1 || button == 2) && draggingMap) {
+        if (button == 1 && draggingMap) {
             draggingMap = false;
             return true;
         }
@@ -1212,10 +1200,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (mapTool != null && mapTool.mouseDragged(this, mouseX, mouseY, button, dragX, dragY)) {
             return true;
         }
-        if (draggingMap && (button == 1 || button == 2) && isOverMap(mouseX, mouseY)) {
-            if (button == 1) {
-                rightButtonDragged = true;
-            }
+        if (draggingMap && button == 1 && isOverMap(mouseX, mouseY)) {
+            rightButtonDragged = true;
             closeTransientMenus();
             viewWorldX -= dragX * blocksPerPixel;
             viewWorldZ -= dragY * blocksPerPixel;
@@ -1450,7 +1436,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     private void updateArtilleryHoverTarget(int mouseX, int mouseY) {
         if (mapMode != MapMode.ARTILLERY || RVP_ArtilleryFireControlState.gpsTarget() != null
-                || draggingMap || weaponDropdownOpen
+                || draggingMap || weaponDropdownOpen || mapContextMenuVisible || entityContextMenuVisible
                 || (remote == null && RVP_ArtilleryFireControlState.hasPendingFire())
                 || !isOverMap(mouseX, mouseY)) {
             return;
@@ -2715,17 +2701,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private List<Action> nativeActions(boolean entity) {
         var rows = new ArrayList<Action>();
         // 保持原生 GPS、导弹目标、盘旋、个人标记的顺序，动作不依赖显示序号。
+        // 炮兵地图隐藏侧栏，保留直接装订和清除操作。
+        boolean hasGpsPanel = mapMode != MapMode.ARTILLERY;
         if (entity) {
             rows.add(nativeAction("center_target"));
-            rows.add(nativeAction("open_entity_gps_panel"));
+            if (hasGpsPanel) rows.add(nativeAction("open_entity_gps_panel"));
             rows.add(nativeAction("bind_entity_pos"));
             if (entityContextTarget.targetPos != null) {
-                rows.add(nativeAction("open_missile_target_panel"));
+                if (hasGpsPanel) rows.add(nativeAction("open_missile_target_panel"));
                 rows.add(nativeAction("bind_missile_target"));
             }
         } else {
             rows.add(nativeAction("bind_here"));
-            rows.add(nativeAction("open_gps_panel"));
+            if (hasGpsPanel) rows.add(nativeAction("open_gps_panel"));
             if (RVP_ClientGPSState.isActive()) rows.add(nativeAction("clear_gps"));
             var player = Minecraft.getInstance().player;
             if (player != null && player.getVehicle() != null) rows.add(nativeAction("set_loiter_center"));

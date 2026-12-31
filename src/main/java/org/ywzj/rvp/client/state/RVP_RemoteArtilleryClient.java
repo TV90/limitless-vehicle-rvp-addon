@@ -93,11 +93,24 @@ public final class RVP_RemoteArtilleryClient {
     boolean update(S2CRemoteArtillery update) {
         if (state.childId() != update.childId() || state.parentId() != update.parentId()) return false;
         if (update.mount() != null) {
-            // 切换弹种或发射口后不继承旧解、旧请求和角度缓存。
-            mount = update.mount();
-            preview = null;
+            var next = update.mount();
+            // 同一挂载轮换炮口时复用预览车，火控会根据新炮口重算射界和落点。
+            boolean rotateBolt = next.bolt() != mount.bolt() && next.weapon().equals(mount.weapon())
+                    && next.vehicle().equals(mount.vehicle()) && next.turn() == mount.turn()
+                    && next.launcher() == mount.launcher();
+            mount = next;
             lastAim = null;
-            RVP_ArtilleryFireControlState.clear();
+            if (rotateBolt) {
+                if (preview != null) {
+                    var bolts = preview.launchUnit().getBolts();
+                    preview = next.bolt() >= 0 && next.bolt() < bolts.size()
+                            ? preview.withBolt(bolts.get(next.bolt())) : null;
+                }
+            } else {
+                // 换装仍需丢弃旧目标和待发请求。
+                preview = null;
+                RVP_ArtilleryFireControlState.clear();
+            }
         }
         state = update;
         if (preview != null) applyPose();

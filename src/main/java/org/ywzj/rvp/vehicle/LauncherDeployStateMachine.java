@@ -71,9 +71,10 @@ public final class LauncherDeployStateMachine {
         boolean hasPlayer = driver instanceof Player || driver instanceof GunnerEntity
                 || vehicle.getPassengers().stream()
                 .anyMatch(p -> p instanceof Player || p instanceof GunnerEntity)
-                // 雷达车驾驶员仍在使用母车原座位。展开速度、车速限制和发射门控保持不变。
+                // 雷达中继或炮兵无人机的驾驶员仍在使用母车原座位，只计入在位判定。
                 || (clientSide ? org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.operatingLauncher(vehicle.getId())
-                        : org.ywzj.rvp.radar.RVP_RemoteAirDefense.operating(vehicle));
+                        : org.ywzj.rvp.radar.RVP_RemoteAirDefense.operating(vehicle)
+                        || org.ywzj.rvp.artillery.RVP_RemoteArtillery.operating(vehicle));
 
         for (RVP_LauncherDeployConfig config : configs) {
             LauncherDeployLocalState state = localStates.computeIfAbsent(

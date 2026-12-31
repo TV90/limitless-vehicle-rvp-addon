@@ -58,8 +58,19 @@ public final class RVP_AutoCollectiveHandler {
 
     /** 程序设置悬停时同步三态快照，避免被按键检测误转换成自动总距；不改变玩家的 Z 键循环。 */
     public static void setHoverMode(RotaryWingVehicle vehicle, boolean enabled) {
-        vehicle.hoverMode = enabled;
-        FLIGHT_MODES.put(vehicle.getUUID(), enabled ? RVP_RotaryFlightMode.HOVER : RVP_RotaryFlightMode.NORMAL);
+        setFlightMode(vehicle, enabled ? RVP_RotaryFlightMode.HOVER : RVP_RotaryFlightMode.NORMAL);
+    }
+
+    /** 交接前读取真实三态，保留自动总距与普通飞行的区别。 */
+    public static RVP_RotaryFlightMode flightMode(RotaryWingVehicle vehicle) {
+        return FLIGHT_MODES.getOrDefault(vehicle.getUUID(),
+                vehicle.hoverMode ? RVP_RotaryFlightMode.HOVER : RVP_RotaryFlightMode.NORMAL);
+    }
+
+    /** 无人机交还控制权时同步恢复模式与本体悬停标志。 */
+    public static void setFlightMode(RotaryWingVehicle vehicle, RVP_RotaryFlightMode mode) {
+        vehicle.hoverMode = mode == RVP_RotaryFlightMode.HOVER;
+        FLIGHT_MODES.put(vehicle.getUUID(), mode);
         // 调用同步入口，让同车玩家的动作条立即切到悬停/常规图标
         syncModeToTracking(vehicle);
     }
@@ -69,8 +80,7 @@ public final class RVP_AutoCollectiveHandler {
         if (vehicle.level().isClientSide()) {
             return;
         }
-        RVP_RotaryFlightMode mode = FLIGHT_MODES.getOrDefault(vehicle.getUUID(),
-                vehicle.hoverMode ? RVP_RotaryFlightMode.HOVER : RVP_RotaryFlightMode.NORMAL);
+        RVP_RotaryFlightMode mode = flightMode(vehicle);
         RVP_Network.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> vehicle),
                 new S2CRotaryFlightModeSync(vehicle.getId(), mode.ordinal()));
     }
@@ -98,8 +108,7 @@ public final class RVP_AutoCollectiveHandler {
     }
 
     private static void sendModeToPlayer(ServerPlayer player, RotaryWingVehicle vehicle) {
-        RVP_RotaryFlightMode mode = FLIGHT_MODES.getOrDefault(vehicle.getUUID(),
-                vehicle.hoverMode ? RVP_RotaryFlightMode.HOVER : RVP_RotaryFlightMode.NORMAL);
+        RVP_RotaryFlightMode mode = flightMode(vehicle);
         RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new S2CRotaryFlightModeSync(vehicle.getId(), mode.ordinal()));
     }

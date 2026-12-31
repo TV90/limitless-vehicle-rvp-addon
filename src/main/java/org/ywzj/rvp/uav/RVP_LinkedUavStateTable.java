@@ -1,6 +1,7 @@
 package org.ywzj.rvp.uav;
 
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
@@ -22,6 +23,8 @@ public final class RVP_LinkedUavStateTable {
     private static final class State {
         UUID linkedParentVehicleUuid;
         UUID linkedChildVehicleUuid;
+        /** 同维度直属子机最后所在区块，仅供重新加载，不能代替双向身份校验。 */
+        ChunkPos childChunk;
         UUID linkedLauncherVehicleUuid;
         String linkedParentDimension = "";
         boolean deployableUavInstance;
@@ -58,7 +61,10 @@ public final class RVP_LinkedUavStateTable {
         if (s == null) return;
         CompoundTag tag = new CompoundTag();
         if (s.linkedParentVehicleUuid != null) tag.putUUID("parent", s.linkedParentVehicleUuid);
-        if (s.linkedChildVehicleUuid != null) tag.putUUID("child", s.linkedChildVehicleUuid);
+        if (s.linkedChildVehicleUuid != null) {
+            tag.putUUID("child", s.linkedChildVehicleUuid);
+            if (s.childChunk != null) tag.putLong("childChunk", s.childChunk.toLong());
+        }
         if (s.linkedLauncherVehicleUuid != null) tag.putUUID("launcher", s.linkedLauncherVehicleUuid);
         if (!s.linkedParentDimension.isBlank()) tag.putString("parentDimension", s.linkedParentDimension);
         tag.putBoolean("deployable", s.deployableUavInstance);
@@ -113,6 +119,7 @@ public final class RVP_LinkedUavStateTable {
         State s = STATES.computeIfAbsent(vehicle.getUUID(), ignored -> new State());
         s.linkedParentVehicleUuid = tag.hasUUID("parent") ? tag.getUUID("parent") : null;
         s.linkedChildVehicleUuid = tag.hasUUID("child") ? tag.getUUID("child") : null;
+        s.childChunk = tag.contains("childChunk") ? new ChunkPos(tag.getLong("childChunk")) : null;
         s.linkedLauncherVehicleUuid = tag.hasUUID("launcher") ? tag.getUUID("launcher") : null;
         s.linkedParentDimension = tag.getString("parentDimension");
         s.deployableUavInstance = tag.getBoolean("deployable");
@@ -154,6 +161,7 @@ public final class RVP_LinkedUavStateTable {
         if (s == null) return;
         s.linkedParentVehicleUuid = null;
         s.linkedChildVehicleUuid = null;
+        s.childChunk = null;
         s.linkedLauncherVehicleUuid = null;
         s.linkedParentDimension = "";
         s.deployableUavInstance = false;
@@ -208,9 +216,24 @@ public final class RVP_LinkedUavStateTable {
     public static void setLinkedChildVehicleUuid(AbstractVehicle vehicle, UUID uuid) {
         State state = of(vehicle);
         if (state != null) {
+            if (!java.util.Objects.equals(state.linkedChildVehicleUuid, uuid)) state.childChunk = null;
             state.linkedChildVehicleUuid = uuid;
             persist(vehicle);
         }
+    }
+
+    /** 仅在直属子机跨区块时更新母车存档。 */
+    public static void rememberChildChunk(AbstractVehicle parent, AbstractVehicle child) {
+        State state = STATES.get(parent.getUUID());
+        if (state == null || !child.getUUID().equals(state.linkedChildVehicleUuid)
+                || child.chunkPosition().equals(state.childChunk)) return;
+        state.childChunk = child.chunkPosition();
+        persist(parent);
+    }
+
+    static ChunkPos childChunk(AbstractVehicle parent) {
+        State state = STATES.get(parent.getUUID());
+        return state == null ? null : state.childChunk;
     }
 
     public static UUID getLinkedLauncherVehicleUuid(AbstractVehicle vehicle) {

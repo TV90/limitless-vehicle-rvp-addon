@@ -97,6 +97,10 @@ public class RVP_LinkedUavEventHandler {
             tickVehicles(level);
             RVP_DeployableUavService.enforceSeatLocks(level);
         }
+        // 切回母车后由实际操作员续租子机，不依赖远距视觉授权或子机是否仍在视距内。
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            RVP_DeployableUavService.keepLinkedChildLoaded(player);
+        }
         // 在全部维度的座位和信号状态确定后，每个操作者只推进一次火控。
         org.ywzj.rvp.artillery.RVP_RemoteArtillery.tick(server);
         // 关图后仍保持有效的手动照射，失联时清除待发。
@@ -129,7 +133,7 @@ public class RVP_LinkedUavEventHandler {
                 RVP_DeployableUavService.restoreActivePilotSeatLock(vehicle);
                 Vec3 fakePos = RVP_LinkedUavStateTable.getFakeOperatorPosition(vehicle);
                 if (fakePos != null) {
-                    // 调用本体临时 Ticket，仅保护 UAV 假操作员位置；UAV 自身路径由 RVP 远距载具租约服务统一负责。
+                    // 调用本体临时 Ticket，仅保护 UAV 假操作员位置；子机自身使用独立的操控保活。
                     EntityUtil.keepChunkLoaded(vehicle, fakePos);
                 }
                 refreshParentPosition(vehicle);
@@ -214,6 +218,8 @@ public class RVP_LinkedUavEventHandler {
         Entity parent = serverLevel.getEntity(parentUuid);
         if (parent instanceof AbstractVehicle parentVehicle) {
             RVP_DeployableUavService.setLinkedParentLastPosition(uav.getUUID(), parentVehicle.position());
+            // 记录同维度子机位置，供母车在读档后重新请求其区块。
+            RVP_LinkedUavStateTable.rememberChildChunk(parentVehicle, uav);
             // 真人仍占用母车座位时，跨越回收距离后也让母车正常执行武器和库存 Tick。
             if (isWithinChunkDistance(uav, parentVehicle.position())
                     || uav.getDriver() instanceof ServerPlayer pilot

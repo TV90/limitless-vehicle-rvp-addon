@@ -1,6 +1,8 @@
 package org.ywzj.rvp.uav;
 
+import net.minecraft.nbt.CompoundTag;
 import org.ywzj.rvp.event.RVP_AutoCollectiveHandler;
+import org.ywzj.rvp.event.RVP_RotaryFlightMode;
 import org.ywzj.rvp.helidock.RVP_HeliDockManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
@@ -11,7 +13,40 @@ public final class RVP_DeployableUavHoverService {
     /** 自动悬停的所有权标记；随实体 NBT 保存，用于卸载/重启后恢复及区分玩家手动悬停。 */
     private static final String AUTO_HOVER_KEY = "rvpDeployableAutoHover";
 
+    /** 只在主动切回母车后保存，跟随本架子机卸载与重载。 */
+    private static final String ATTITUDE_KEY = "rvpUavReturnAttitude";
+
     private RVP_DeployableUavHoverService() {}
+
+    /** 乘员已成功离机，在自动悬停回平前记录机身三轴和驾驶模式。 */
+    static void handOff(AbstractVehicle child) {
+        if (child instanceof RotaryWingVehicle vehicle && !RVP_HeliDockManager.isControlLocked(vehicle.getUUID())
+                && !vehicle.getPersistentData().getBoolean(AUTO_HOVER_KEY)) {
+            CompoundTag pose = new CompoundTag();
+            pose.putFloat("pitch", vehicle.getXRot());
+            pose.putFloat("yaw", vehicle.getYRot());
+            pose.putFloat("roll", vehicle.getZRot());
+            // 复用三态管理器，不能把自动总距当作手动飞行。
+            pose.putInt("mode", RVP_AutoCollectiveHandler.flightMode(vehicle).ordinal());
+            vehicle.getPersistentData().put(ATTITUDE_KEY, pose);
+        }
+        tick(child);
+    }
+
+    /** 仅恢复姿态和模式，保留悬停后的实际位置与速度，不重放旧按键或角速度。 */
+    private static void resume(RotaryWingVehicle vehicle, CompoundTag pose) {
+        vehicle.setXRot(pose.getFloat("pitch"));
+        vehicle.setYRot(pose.getFloat("yaw"));
+        vehicle.setZRot(pose.getFloat("roll"));
+        vehicle.xRotSpeed = vehicle.yRotSpeed = vehicle.zRotSpeed = 0;
+        vehicle.controlUnit.xRot = vehicle.getXRot();
+        vehicle.controlUnit.yRot = vehicle.getYRot();
+        var modes = RVP_RotaryFlightMode.values();
+        int mode = pose.getInt("mode");
+        // 调用现有模式同步，不额外发送姿态包。
+        RVP_AutoCollectiveHandler.setFlightMode(vehicle,
+                mode >= 0 && mode < modes.length ? modes[mode] : RVP_RotaryFlightMode.NORMAL);
+    }
 
     /** 新部署旋翼机在首个物理 tick 前启动旋翼并设置平衡总距，避免空中等待接管时自由落体。 */
     public static void initializeDeployment(RotaryWingVehicle vehicle) {
@@ -49,9 +84,15 @@ public final class RVP_DeployableUavHoverService {
         boolean piloted = operator != null && operator.isAlive() && operator.getVehicle() == vehicle;
         if (reserved || piloted) {
             if (managedHover) {
-                // 同步三态检测快照，防程序切换被误认成玩家按 Z。
-                RVP_AutoCollectiveHandler.setHoverMode(vehicle, false);
-                vehicle.getPersistentData().remove(AUTO_HOVER_KEY);
+                var data = vehicle.getPersistentData();
+                if (piloted && !reserved && data.contains(ATTITUDE_KEY)) {
+                    resume(vehicle, data.getCompound(ATTITUDE_KEY));
+                } else {
+                    // 首次登机或着舰接管仅释放程序悬停。
+                    RVP_AutoCollectiveHandler.setHoverMode(vehicle, false);
+                }
+                data.remove(ATTITUDE_KEY);
+                data.remove(AUTO_HOVER_KEY);
             }
             return;
         }

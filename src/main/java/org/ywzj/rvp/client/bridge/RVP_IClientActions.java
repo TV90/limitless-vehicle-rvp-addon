@@ -8,7 +8,7 @@ import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 
 /** 公共弹体可安全调用的客户端动作接口；服务端实现不引用任何纯客户端类型。 */
 public interface RVP_IClientActions {
-    /** 当前雷达车驾驶员是否仍在遥控指定发射车。 */
+    /** 当前雷达中继或炮兵无人机驾驶员是否仍在遥控指定发射车。 */
     default boolean operatingLauncher(int parentId) { return false; }
     /** 雷达车战术地图的母车状态。 */
     default void remoteAirDefense(org.ywzj.rvp.network.S2CRemoteAirDefense state) {}
