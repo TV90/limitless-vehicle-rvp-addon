@@ -81,17 +81,15 @@ public final class RVP_TrackAlertGameTests {
                     if (type == RVP_EnumGuidanceType.IR) RVP_MissileAlertGameTests.restoreOneWaitedTick(helper, missile);
                 })
                 .thenExecuteAfter(1, () -> {
-                    // 断言本刻结束已经捕获，但通知点在父类制导之前，AIR 此刻仍未发提示。
+                    // 制导完成后按当前目标发送，AIR 在首次捕获刻也应收到提示。
                     helper.assertTrue(missile.getTargetEntity() == target, "首次发送刻目标有误 " + type
                             + " entityTick=" + missile.tickCount + " alive=" + missile.isAlive()
                             + " missile=" + missile.position() + " target=" + target.position()
                             + " actual=" + missile.getTargetEntity() + " smoke=" + missile.hasSmokeBreakLock());
                     if (air) {
                         helper.assertTrue(missile.hasAutonomousSeekerCatch(), "本刻未捕获 AIR 目标");
-                        observer.expect(helper, missile, target);
-                    } else {
-                        observer.expect(helper, missile, target, type.name());
                     }
+                    observer.expect(helper, missile, target, type.name());
                 })
                 .thenExecuteAfter(3, () -> observer.expect(helper, missile, target))
                 .thenExecuteAfter(1, () -> observer.expect(helper, missile, target, type.name()))

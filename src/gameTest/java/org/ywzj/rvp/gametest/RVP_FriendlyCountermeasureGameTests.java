@@ -80,7 +80,9 @@ public class RVP_FriendlyCountermeasureGameTests {
     public static void topAttackArmsOnlyOverNonFriendlyVehicle(GameTestHelper helper) {
         var level = helper.getLevel();
         var friendly = newTeam(level);
-        Vec3 origin = helper.absoluteVec(new Vec3(1, 14, 4));
+        // 攻顶下视范围内只放本场景目标，避开其他批次在模板周围遗留的车辆。
+        Vec3 column = helper.absoluteVec(new Vec3(1, 0, 4));
+        Vec3 origin = new Vec3(column.x, level.getMaxBuildHeight() - 40, column.z);
         var launcher = RVP_MissileAlertGameTests.spawnTargetVehicle(level, origin.add(0, 0, -20));
         var ally = RVP_MissileAlertGameTests.spawnTargetVehicle(level, origin.add(0, -4, 0));
         var mob = EntityType.PIG.create(level);
@@ -199,10 +201,11 @@ public class RVP_FriendlyCountermeasureGameTests {
 
     /** 使用生产弹体初始化和真实实体查询。 */
     private static TestMissile missile(ServerLevel level, AbstractVehicle launcher, Vec3 origin, String json) {
-        var shot = new TestMissile(level);
         var data = GsonUtil.GSON.fromJson(json, RVP_WeaponData.class);
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
         data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "gametest_friendly_countermeasures"));
+        // 玩家跟踪时本体从弹体自身读取武器 ID 编码生成包，必须在入世前传入。
+        var shot = new TestMissile(level, data.getWeaponId());
         shot.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, launcher, launcher == null ? null : launcher.getDriver(), origin,
                 new TestMissile.AimRot(0, 0), new Vec3(0, 0, 1));
         level.addFreshEntity(shot);
@@ -237,8 +240,8 @@ public class RVP_FriendlyCountermeasureGameTests {
 
     /** 通过生产引信执行一次飞越检测并读取它接管的实体。 */
     private static final class TestMissile extends RVP_MissileEntity {
-        private TestMissile(ServerLevel level) {
-            super(RVP_Entities.RVP_MISSILE.get(), level);
+        private TestMissile(ServerLevel level, ResourceLocation weaponId) {
+            super(RVP_Entities.RVP_MISSILE.get(), level, weaponId);
         }
 
         private void tickFlyoverFuse() {

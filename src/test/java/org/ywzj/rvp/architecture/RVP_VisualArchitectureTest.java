@@ -129,7 +129,9 @@ class RVP_VisualArchitectureTest {
 
         assertFalse(stateText.contains(".addEntity("),
                 "remote vehicle proxies must never join ClientLevel");
-        assertFalse(rendererText.contains("EntityRenderDispatcher")
+        // 本地实体可提供光照，远车模型仍须走独立静态渲染路径。
+        assertFalse(rendererText.replace("getEntityRenderDispatcher().getPackedLightCoords(", "")
+                        .contains("EntityRenderDispatcher")
                         || rendererText.contains("LocalVehiclePlayer")
                         || rendererText.contains("applyMotionFacing")
                         || rendererText.contains("FULL_BRIGHT"),
