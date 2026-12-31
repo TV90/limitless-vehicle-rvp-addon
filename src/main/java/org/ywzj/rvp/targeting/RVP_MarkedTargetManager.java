@@ -88,14 +88,35 @@ public final class RVP_MarkedTargetManager {
 
     /** 为本次扫描的实体追加标记，同一共享范围重复标记时更新有效期。 */
     public static void markEntity(ServerPlayer owner, Entity entity, long expireTick, boolean teamShare) {
+        markOrRefresh(owner, entity, expireTick, teamShare);
+    }
+
+    /** 仅新发现返回本轮标记。局内共享刷新延长时间，保留首位发现者。 */
+    public static @Nullable SharedMark markOrRefresh(ServerPlayer owner, Entity entity, long expireTick, boolean teamShare) {
         Entity target = markerTarget(entity);
         // 跨局来源不可借助新的共享标记恢复可见。
-        if (target.level() != owner.level() || !RVP_IffApi.allowsContact(RVP_IffApi.findMatch(owner.serverLevel()), target)) return;
+        if (target.level() != owner.level() || !RVP_IffApi.allowsContact(RVP_IffApi.findMatch(owner.serverLevel()), target)) return null;
         Audience audience = Audience.from(owner, teamShare);
-        if (audience == null) return;
+        if (audience == null) return null;
         LevelMarks marks = LEVEL_MARKS.computeIfAbsent(owner.serverLevel(), level -> new LevelMarks());
-        marks.entities.put(new EntityMarkKey(audience.scope(), target.getUUID()),
-                new MarkedEntity(audience, expireTick));
+        var key = new EntityMarkKey(audience.scope(), target.getUUID());
+        var existing = marks.entities.get(key);
+        if (teamShare && audience.scope().matchId() != null && existing != null
+                && existing.expireTick > owner.serverLevel().getGameTime()) {
+            existing.expireTick = Math.max(existing.expireTick, expireTick);
+            return null;
+        }
+        var mark = new SharedMark(audience, expireTick);
+        marks.entities.put(key, mark);
+        return mark;
+    }
+
+    /** 击毁结算时按原对局和目标查询，死亡清理由刻末完成。 */
+    public static @Nullable SharedMark sharedMark(ServerLevel level, UUID matchId, String faction, UUID targetId) {
+        var marks = LEVEL_MARKS.get(level);
+        if (marks == null) return null;
+        var mark = marks.entities.get(new EntityMarkKey(new AudienceScope(matchId, faction, null), targetId));
+        return mark != null && mark.expireTick > level.getGameTime() ? mark : null;
     }
 
     /** 每个共享范围保留最新的方块标记，其他阵营的标记各自独立。 */
@@ -114,7 +135,10 @@ public final class RVP_MarkedTargetManager {
             return;
         }
         long gameTime = level.getGameTime();
-        marks.entities.values().removeIf(mark -> mark.expireTick() <= gameTime);
+        marks.entities.entrySet().removeIf(entry -> {
+            Entity target = level.getEntity(entry.getKey().targetId());
+            return entry.getValue().expireTick <= gameTime || target != null && !target.isAlive();
+        });
         marks.blocks.values().removeIf(mark -> mark.expireTick() <= gameTime);
         if (marks.entities.isEmpty() && marks.blocks.isEmpty()) {
             LEVEL_MARKS.remove(level);
@@ -135,8 +159,8 @@ public final class RVP_MarkedTargetManager {
         var match = RVP_IffApi.findMatch(level);
         var identity = RVP_IffApi.identityOf(match, viewer);
         for (var entry : marks.entities.entrySet()) {
-            MarkedEntity mark = entry.getValue();
-            if (mark.expireTick() <= gameTime || !mark.audience().includes(viewer, identity)) {
+            SharedMark mark = entry.getValue();
+            if (mark.expireTick <= gameTime || !mark.audience.includes(viewer, identity)) {
                 continue;
             }
             Entity markedEntity = level.getEntity(entry.getKey().targetId());
@@ -176,11 +200,11 @@ public final class RVP_MarkedTargetManager {
         return latest == null ? null : new MarkedBlockEntry(latest.pos(), latest.audience().ownerName());
     }
 
-    /** 换边、离局和断线时清除最后由此人写入的局内记录。阵亡不执行此操作。 */
+    /** 换边、离局和断线时清除归属于此人的局内记录。阵亡不执行此操作。 */
     public static void removeOwner(ServerLevel level, UUID owner) {
         LevelMarks marks = LEVEL_MARKS.get(level);
         if (marks == null) return;
-        marks.entities.values().removeIf(mark -> mark.audience().createdInMatchBy(owner));
+        marks.entities.values().removeIf(mark -> mark.audience.createdInMatchBy(owner));
         marks.blocks.values().removeIf(mark -> mark.audience().createdInMatchBy(owner));
     }
 
@@ -194,7 +218,7 @@ public final class RVP_MarkedTargetManager {
 
     private static final class LevelMarks {
         /** 实体标记按共享范围与目标 UUID 记录。 */
-        private final Map<EntityMarkKey, MarkedEntity> entities = new LinkedHashMap<>();
+        private final Map<EntityMarkKey, SharedMark> entities = new LinkedHashMap<>();
         /** 方块标记按共享范围保存，迭代顺序保持从旧到新。 */
         private final Map<AudienceScope, MarkedBlock> blocks = new LinkedHashMap<>();
     }
@@ -250,7 +274,19 @@ public final class RVP_MarkedTargetManager {
     private record EntityMarkKey(AudienceScope scope, UUID targetId) {}
 
     /** 实体标记的共享范围和维度内到期刻。 */
-    private record MarkedEntity(Audience audience, long expireTick) {}
+    public static final class SharedMark {
+        /** 本次连续标记的首位发现者与可见范围。 */
+        private final Audience audience;
+        /** 刷新只延长当前周期，实例身份用于区分再次发现。 */
+        private long expireTick;
+
+        private SharedMark(Audience audience, long expireTick) {
+            this.audience = audience;
+            this.expireTick = expireTick;
+        }
+
+        public UUID owner() { return audience.ownerId(); }
+    }
 
     /** 方块标记的共享范围、坐标和维度内到期刻。 */
     private record MarkedBlock(Audience audience, Vec3 pos, long expireTick) {}

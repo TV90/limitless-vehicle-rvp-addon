@@ -228,7 +228,14 @@ public class RVP_TargetingPodMarkersGameTests {
             // 未追踪、未揭示的敌车没有位置和敌方编号。
             var before = RVP_TacticalRevealSyncService.buildSnapshot(ally);
             helper.assertTrue(before.hostileEntityIds.isEmpty() && !RVP_TacticalVisibility.canSee(ally, target), "未授权敌车泄漏");
-            RVP_MarkedTargetManager.markEntity(owner, target, until, true);
+            var first = RVP_MarkedTargetManager.markOrRefresh(owner, target, until, true);
+            helper.assertTrue(first != null && first.owner().equals(owner.getUUID()), "首次发现未记录");
+            helper.assertTrue(RVP_MarkedTargetManager.markOrRefresh(ally, target, until + 10, true) == null,
+                    "延长标记被当成新发现");
+            RVP_MarkedTargetManager.markEntity(ally, target, level.getGameTime(), true);
+            helper.assertTrue(RVP_MarkedTargetManager.sharedMark(level, iff.matchId(), "A", target.getUUID()) == first
+                    && RVP_MarkedTargetManager.sharedMark(level, iff.matchId(), "B", target.getUUID()) == null,
+                    "短时刷新覆盖了原标记或跨阵营可读");
             RVP_MarkedTargetManager.markBlock(owner, pos, until, true);
             var shown = RVP_TacticalRevealSyncService.buildSnapshot(ally);
             helper.assertTrue(shown.scope.matchId().equals(iff.matchId()) && shown.markedEntries.size() == 1
