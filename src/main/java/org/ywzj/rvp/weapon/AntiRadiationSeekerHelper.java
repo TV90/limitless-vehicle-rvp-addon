@@ -1,5 +1,8 @@
 package org.ywzj.rvp.weapon;
 
+import org.ywzj.rvp.radar.RVP_RadarOcclusion;
+import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -42,6 +45,22 @@ public final class AntiRadiationSeekerHelper {
     }
 
     private AntiRadiationSeekerHelper() {}
+
+    /** 预选、丢失复核和出弹前使用同一个起点。真实雷达优先取实时位置，不信任过期的坐标快照。 */
+    public static boolean isPreselectionBlocked(WeaponUnit root, AbstractVehicle target, int index, @Nullable Vec3 lastPos) {
+        Vec3 end = lastPos;
+        if (index >= 0) {
+            for (PartUnit<?> part : target.getPartUnits()) {
+                if (part instanceof RadarUnit radar && radar.getIndex() == index) {
+                    end = radar.worldRadarPosition();
+                    break;
+                }
+            }
+        }
+        if (end == null) end = target.getBoundingBox().getCenter();
+        // 与预选列表、弹上接收器共用雷达方块过滤及两端 128 格范围。
+        return RVP_RadarOcclusion.isBlockedBetweenCenters(root.getVehicle().level(), root.worldPivotPosition(), end, target);
+    }
 
     @Nullable
     public static AntiRadiationTarget findBestRadiationSource(MissileEntity missile, float seekerFov, float seekRange, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, float lockedBonus) {
@@ -113,7 +132,8 @@ public final class AntiRadiationSeekerHelper {
             if (angle > seekerFov) {
                 continue;
             }
-            // 强辐射伪脉冲（锁定级，始终可见）
+            // 主动干扰机的伪脉冲同样不能穿过地形。
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, seekerPos, jamPos, ecmVehicle)) continue;
             double rcs = Math.max(ecmVehicle.physicsEngine.physicsInfo.radarCrossSection, 0.1f);
             double amplitude = 4.0 * rcs / (Math.max(dist, 1.0) * Math.max(dist, 1.0));
             out.add(new RVP_RadarPulseDescriptor(
@@ -157,26 +177,19 @@ public final class AntiRadiationSeekerHelper {
                 }
 
                 boolean locked = radarUnit.getLockedEntity() != null;
-                boolean visible;
-                if (locked) {
-                    visible = true;
-                } else {
-                    long key = emitterKey(vehicle.getId(), radarUnit.getIndex());
-                    if (isScanRadiatingToSeeker(radarUnit, seekerPos)) {
-                        pulseTickMap.put(key, tickCount);
-                        visible = true;
-                    } else if (pulseMemoryTick > 0) {
-                        Integer last = pulseTickMap.get(key);
-                        visible = last != null && tickCount - last <= pulseMemoryTick;
-                    } else {
-                        visible = false;
-                    }
+                long key = AntiRadiationSeekerHelper.emitterKey(vehicle.getId(), radarUnit.getIndex());
+                // 先判定波束和短时脉冲记忆。遮挡时连锁定波束也不能刷新辐射源位置。
+                boolean sweep = !locked && isScanRadiatingToSeeker(radarUnit, seekerPos);
+                if (!locked && !sweep) {
+                    Integer last = pulseTickMap.get(key);
+                    if (pulseMemoryTick <= 0 || last == null || tickCount - last > pulseMemoryTick) continue;
                 }
-
-                if (!visible) {
+                // 跳过透明方块，保留弹上独立的最后已知位置记忆。
+                if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, seekerPos, radarPos, vehicle)) {
+                    pulseTickMap.remove(key);
                     continue;
                 }
-
+                if (sweep) pulseTickMap.put(key, tickCount);
                 out.add(createPdw(seekerPos, seekerLook, tickCount, vehicle, radarUnit, radarPos, locked));
             }
         }
@@ -242,6 +255,8 @@ public final class AntiRadiationSeekerHelper {
                 continue;
             }
             Vec3 apsPos = source.position();
+            // 弱辐射按实际探测器所在位置做遮挡检查。
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(serverLevel, seekerPos, apsPos, vehicle)) continue;
             double distance = Math.max(apsPos.distanceTo(seekerPos), 1.0);
             double angle = Math.toDegrees(VectorUtil.angleBetween(seekerLook, apsPos.subtract(seekerPos)));
             double rcs = Math.max(vehicle.physicsEngine.physicsInfo.radarCrossSection, 0.1f);

@@ -65,7 +65,9 @@ public final class RVP_RadarHeightSync {
                                                  Iterable<AbstractVehicle> candidates, Map<Integer, Float> samples) {
         Map<Integer, Float> heights = new HashMap<>();
         for (AbstractVehicle target : candidates) {
-            if (target == observer || target.level() != level || target.distanceToSqr(observer) > rangeSquared
+            // 高度样本须覆盖水平范围内的隐身机，仍以真实高度检查扫描上下限。
+            if (target == observer || target.level() != level
+                    || RVP_AspectRcs.radarDistanceSqr(target, observer.position(), target.position()) > rangeSquared
                     || !target.isAlive() || target.isDestroyed()) {
                 continue;
             }

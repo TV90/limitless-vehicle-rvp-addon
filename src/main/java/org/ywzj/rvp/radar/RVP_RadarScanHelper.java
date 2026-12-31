@@ -94,9 +94,8 @@ public final class RVP_RadarScanHelper {
             // 载具目标：aspect 隐身缩减（与导引头开机判定同款因子）
             maxDistance *= RVP_AspectRcs.detectionFactor(targetVehicle, radarPos);
         }
-        double dx = targetPos.x - radarPos.x;
-        double dz = targetPos.z - radarPos.z;
-        if (dx * dx + dz * dz > maxDistance * maxDistance) {
+        // 照射原本就按水平半径判定，与隐身扫描共用投影算法。
+        if (RVP_AspectRcs.horizontalDistanceSqr(radarPos, targetPos) > maxDistance * maxDistance) {
             return false;
         }
         if (!isWithinScanHeight(radar, target, targetPos)) {
@@ -281,7 +280,7 @@ public final class RVP_RadarScanHelper {
     /**
      * 按已加载实体列表做雷达区域扫描（O(实体)）。替代本体 {@code Radar.scanTargets} 的
      * ±maxScanDistance 立方体 {@code getEntities}（O(箱子截面)，长程雷达 1024+ 单次数百万截面，
-     * 服务端/客户端严重掉 TPS）。过滤规则与本体的 `scanTargets` 保持一致。
+     * 服务端/客户端严重掉 TPS）。隐身机从雷达原点计算水平距离，其他目标沿用本体筛选。
      *
      * @param allEntities 已加载实体清单（调用方从 ServerLevel / ClientLevel 的 getEntities().getAll() 取）
      */
@@ -296,7 +295,9 @@ public final class RVP_RadarScanHelper {
                     || !entity.isAlive()
                     || entity instanceof net.minecraftforge.entity.PartEntity<?>
                     || entity.getBoundingBox().getSize() < 1
-                    || entity.distanceToSqr(radarOwner) > maxSqr) {
+                    || (RVP_AspectRcs.usesHorizontalRange(entity)
+                    ? RVP_AspectRcs.horizontalDistanceSqr(radarPos, entity.position())
+                    : entity.distanceToSqr(radarOwner)) > maxSqr) {
                 continue;
             }
             if (Boolean.TRUE.equals(check.apply(entity, entity.getBoundingBox().getCenter()))) {

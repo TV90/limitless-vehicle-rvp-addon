@@ -590,7 +590,7 @@ public final class RVP_CountermeasureState {
 
     /** 把射线终点回退到最后一个已加载区块内；起点即未加载时返回 null（不做方块遮挡判定）。 */
     @Nullable
-    private static Vec3 clampRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {
+    public static Vec3 clampRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {
         if (level instanceof ServerLevel server) {
             return clampRayToLoadedChunks(start, end, (x, z) -> server.getChunkSource().getChunkNow(x, z) != null);
         }

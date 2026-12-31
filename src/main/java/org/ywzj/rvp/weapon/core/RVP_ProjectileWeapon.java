@@ -18,6 +18,7 @@ import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CEnterHitlView;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.weapon.RVP_ArmIff;
+import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadProgrammer;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
 import org.ywzj.rvp.weapon.data.RVP_EnumSpreadShape;
@@ -487,13 +488,21 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             // 发射前按 ARM 敌我识别复核预选目标：已确认友方/己方/对局非敌对则清锁且不带入弹体。
             if (armPreselectVehicleId >= 0) {
                 Entity targetEntity = getVehicle().level().getEntity(armPreselectVehicleId);
-                if (targetEntity != null && !(targetEntity instanceof AbstractVehicle targetVehicle
-                        && RVP_ArmIff.allowsTarget(shooter, getVehicle(), targetVehicle))) {
+                // 射击前再次检查预选视线，避免预选后移入掩体仍按原目标发射。
+                if (!(targetEntity instanceof AbstractVehicle targetVehicle)
+                        || !RVP_ArmIff.allowsTarget(shooter, getVehicle(), targetVehicle)
+                        || AntiRadiationSeekerHelper.isPreselectionBlocked(rootUnit, targetVehicle,
+                                armPreselectRadarIndex, armPreselectPos)) {
                     RVP_WeaponLockStateTable.setArmPreselected(rootUnit, -1, -1, null);
                     armPreselectVehicleId = -1;
                     armPreselectRadarIndex = -1;
                     armPreselectPos = null;
                 }
+            }
+            // 需要预锁的反辐射弹遇遮挡时拒射，不扣弹。允许自主搜索的弹药仍可无预选起飞。
+            if (armPreselectVehicleId < 0 && data.isRequireLock() && shooter instanceof net.minecraft.server.level.ServerPlayer) {
+                noteLaunchResult("SHOT_REJECTED", "ARM_NO_VISIBLE_SOURCE", 0);
+                return false;
             }
         }
 

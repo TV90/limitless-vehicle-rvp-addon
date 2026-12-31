@@ -16,6 +16,7 @@ import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.entity.gunner.behavior.runtime.RVP_GunnerObservationService;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
+import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.uav.RVP_DeployableUavService;
@@ -242,9 +243,10 @@ public final class GunnerExternalRadarController {
             if (!isHostileRelayTarget(launcher, entity, gunner, observations)) {
                 continue;
             }
-            double effectiveRange = maxRange * org.ywzj.rvp.radar.RVP_AspectRcs.detectionFactor(vehicle, radarPos);
+            double effectiveRange = maxRange * RVP_AspectRcs.detectionFactor(vehicle, radarPos);
             Vec3 center = entity.getBoundingBox().getCenter();
-            double distSqr = center.distanceToSqr(radarPos);
+            // 外接雷达的目标范围与本机雷达一致。
+            double distSqr = RVP_AspectRcs.radarDistanceSqr(entity, radarPos, center);
             if (distSqr > effectiveRange * effectiveRange) {
                 continue;
             }
@@ -277,7 +279,8 @@ public final class GunnerExternalRadarController {
         Vec3 radarPos = radarUnit.worldRadarPosition();
         Vec3 targetPos = target.getBoundingBox().getCenter();
         double maxRange = radarUnit.getMaxScanDistance();
-        if (targetPos.distanceToSqr(radarPos) > maxRange * maxRange) {
+        // 保持搜索与锁定阶段的距离判定一致。
+        if (RVP_AspectRcs.radarDistanceSqr(target, radarPos, targetPos) > maxRange * maxRange) {
             return false;
         }
         if (!isWithinScanHeight(radarUnit, target, targetPos)) {
@@ -306,9 +309,10 @@ public final class GunnerExternalRadarController {
         Vec3 radarPos = radarUnit.worldRadarPosition();
         Vec3 targetPos = target.getBoundingBox().getCenter();
         double maxRange = radarUnit.getMaxScanDistance();
-        double effectiveRange = maxRange * org.ywzj.rvp.radar.RVP_AspectRcs.detectionFactor(
+        double effectiveRange = maxRange * RVP_AspectRcs.detectionFactor(
                 target instanceof AbstractVehicle targetVehicle ? targetVehicle : null, radarPos);
-        if (targetPos.distanceToSqr(radarPos) > effectiveRange * effectiveRange) {
+        // 保持搜索与锁定阶段的距离判定一致。
+        if (RVP_AspectRcs.radarDistanceSqr(target, radarPos, targetPos) > effectiveRange * effectiveRange) {
             return false;
         }
         if (!isWithinScanHeight(radarUnit, target, targetPos)) {

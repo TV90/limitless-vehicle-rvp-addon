@@ -58,7 +58,13 @@ public final class RVP_GuidanceRuntimeMath {
             return applyPresetBallistic(context, target, targetMotion,
                     RVP_PresetBallisticProfile.of(context.data().getGuidanceData()));
         }
-        boolean trackEnvelopePassed = RVP_GuidanceRuntimeGeometry.passesTrackEnvelope(projectile, target, context.active());
+        // 只为雷达制导补充隐身目标身份，不改变其他制导的目标坐标与高度判定。
+        Entity radarTarget = switch (context.active().guidanceType()) {
+            case ARH, SARH -> entity;
+            default -> null;
+        };
+        boolean trackEnvelopePassed = RVP_GuidanceRuntimeGeometry.passesTrackEnvelope(
+                projectile, target, context.active(), radarTarget);
         boolean irGrace = entity != null
                 && context.active().guidanceType() == RVP_EnumGuidanceType.IR
                 && projectile.hasIrSeekerGrace();

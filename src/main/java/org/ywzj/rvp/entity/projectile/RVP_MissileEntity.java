@@ -30,6 +30,7 @@ import org.ywzj.rvp.guidance.RVP_TvVideoModeMask;
 import org.ywzj.rvp.guidance.runtime.RVP_ActiveSeekerRelayPolicy;
 import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.guidance.RVP_ArhRange;
+import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.radar.RVP_ExternalRadarLinkHelper;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.radar.RVP_RadarScanHelper;
@@ -410,8 +411,9 @@ public class RVP_MissileEntity extends RVP_BaseBullet {
                 setAutonomousSeekerOn(true);
                 notifyActiveSeekerOnline(type);
             } else {
-                double distToRef = activationReference.distanceTo(position());
                 Entity rcsReference = targetEntity != null ? targetEntity : designated;
+                // 只将开机距离换算到隐身目标的水平平面，制导仍飞向真实三维参考点。
+                double distToRef = Math.sqrt(RVP_AspectRcs.radarDistanceSqr(rcsReference, position(), activationReference));
                 double effectiveActivation = activeRadarActivationRange * RVP_ArhRange.factor(rcsReference, position());
                 // 干扰判定段：进入原定开机距离、尚未到有效开机距离
                 countermeasurePhaseActive = distToRef <= activeRadarActivationRange;

@@ -125,13 +125,20 @@ public final class RVP_RadarScanService {
                 it.remove();
                 continue;
             }
+            // 未锁定的旧接触在关舱或转向后也必须经过分向探测距离校验。
+            if (!RVP_RadarRoleHelper.entityMatches(radar.getLockedEntity(), targetEntity.getId())
+                    && RVP_AspectRcs.outsideDetectionRange(targetEntity, radarPos, radar.getMaxScanDistance())) {
+                it.remove();
+                continue;
+            }
             detectedObject.detectedPosition = targetEntity.getBoundingBox().getCenter();
             if (!RVP_RadarScanHelper.isWithinScanHeight(radar, targetEntity, detectedObject.detectedPosition)) {
                 it.remove();
                 continue;
             }
             // 超出最大扫描距离：移除（防飞出雷达范围的敌机持续显示/保持锁定）
-            if (detectedObject.detectedPosition.distanceToSqr(radarPos) > maxDistSq) {
+            // 保活的标称量程与首次发现按同一种距离判断，避免高空目标反复消失。
+            if (RVP_AspectRcs.radarDistanceSqr(targetEntity, radarPos, detectedObject.detectedPosition) > maxDistSq) {
                 it.remove();
                 continue;
             }
@@ -222,6 +229,9 @@ public final class RVP_RadarScanService {
         float yMin = radar.getYRotMin();
         float yMax = radar.getYRotMax();
         List<Entity> targets = RVP_RadarScanHelper.scanRadarArea(allEntities, vehicle, radarPos, radar.getMaxScanDistance(), (entity, entityPos) -> {
+            // 补扫不可绕过隐身发现距离。已锁定的目标仍由原有失锁计时控制。
+            if (!RVP_RadarRoleHelper.entityMatches(radar.getLockedEntity(), entity.getId())
+                    && RVP_AspectRcs.outsideDetectionRange(entity, radarPos, radar.getMaxScanDistance())) return false;
             if (!RVP_RadarScanHelper.isWithinScanHeight(radar, entity, entityPos)) {
                 return false;
             }

@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkEvent;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.weapon.RVP_ArmIff;
+import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
@@ -86,16 +87,17 @@ public class C2SSetArmPreselect {
                 }
                 WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
                 if (root != null) {
-                    // 服务端复核 ARM 敌我识别：目标已加载且为友方/己方/对局非敌对时拒绝预选并清锁。
+                    // 在服务端核对辐射源身份和遮挡，客户端远端区块可能未加载。
+                    Vec3 pos = msg.hasTargetPos ? new Vec3(msg.targetPosX, msg.targetPosY, msg.targetPosZ) : null;
                     if (msg.targetVehicleId >= 0) {
                         Entity targetEntity = player.level().getEntity(msg.targetVehicleId);
-                        if (targetEntity != null && !(targetEntity instanceof AbstractVehicle targetVehicle
-                                && RVP_ArmIff.allowsTarget(player, vehicle, targetVehicle))) {
+                        if (!(targetEntity instanceof AbstractVehicle targetVehicle)
+                                || !RVP_ArmIff.allowsTarget(player, vehicle, targetVehicle)
+                                || AntiRadiationSeekerHelper.isPreselectionBlocked(root, targetVehicle, msg.targetRadarIndex, pos)) {
                             RVP_WeaponLockStateTable.setArmPreselected(root, -1, -1, null);
                             return;
                         }
                     }
-                    @Nullable Vec3 pos = msg.hasTargetPos ? new Vec3(msg.targetPosX, msg.targetPosY, msg.targetPosZ) : null;
                     RVP_WeaponLockStateTable.setArmPreselected(root, msg.targetVehicleId, msg.targetRadarIndex, pos);
                 }
                 return;

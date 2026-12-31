@@ -1,6 +1,7 @@
 package org.ywzj.rvp.guidance.runtime;
 
 import net.minecraft.world.entity.Entity;
+import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.*;
@@ -72,7 +73,8 @@ public final class RVP_RuntimeTerminalSeekerHandoff {
                 range = Math.min(range, context.active().activeRadarActivationRange());
             }
             range *= RVP_ArhRange.factor(candidate, projectile.position());
-            if (candidate.distanceToSqr(projectile) > range * range) return null;
+            // 末段交接与主动雷达自主搜索使用相同的隐身距离。
+            if (RVP_AspectRcs.radarDistanceSqr(candidate, projectile.position(), candidate.position()) > range * range) return null;
         }
         // 调用既有截获判定，继续执行烟雾、遮挡、诱饵及反制规则。
         return RVP_RuntimeSeekerSupport.acquireEntity(projectile, candidate, type, context.active());

@@ -15,11 +15,60 @@ import org.ywzj.rvp.event.RVP_TurretTraverseHandler;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.vehicle.vehicle.control.InputHandler;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeGroup;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
+import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
+import java.util.IdentityHashMap;
 
 /** 受损方向机的观瞄跟随实际炮口；输入仍然驱动炮塔，不能用相机反向绕过转速限制。 */
 @Mod.EventBusSubscriber(modid = RVP_MOD.MOD_ID, value = Dist.CLIENT)
 public final class RVP_ClientTurretTraverseSight {
     private RVP_ClientTurretTraverseSight() {}
+
+    // 只在本机乘员镜头渲染期间替换父站旧姿态，逻辑帧、服务器和其他载具不受影响。
+    private static final IdentityHashMap<VehicleCubeGroup, Quaternionf> previous = new IdentityHashMap<>();
+
+    private static WeaponUnit passengerStation() {
+        var mc = Minecraft.getInstance();
+        var local = LocalVehiclePlayer.instance;
+        if (mc.player == null || mc.getCameraEntity() != mc.player || local.vehicle == null
+                || mc.player.getVehicle() != local.vehicle || local.vehicle.getDriver() == mc.player
+                || local.vehicle instanceof FixedWingVehicle || !mc.options.getCameraType().isFirstPerson()
+                || InputHandler.freeCamera || RVP_ClientHitlState.isActive()
+                || (local.viewType != LocalVehiclePlayer.ViewType.SCOPE
+                    && local.viewType != LocalVehiclePlayer.ViewType.OPERATOR)) return null;
+        if (local.vehicle.getOwnOperatorUnit(mc.player) instanceof WeaponUnit unit && !unit.isDestroyed()
+                && !RVP_OrdinaryOpticalSight.supports(unit)) return unit;
+        return null;
+    }
+
+    /** 稳定器会在同一刻两次更新骨骼，直接用父站上刻的轴角恢复渲染起点。 */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onPassengerFrame(TickEvent.RenderTickEvent event) {
+        if (!previous.isEmpty()) {
+            previous.forEach((group, old) -> group.rotationO = old);
+            previous.clear();
+        }
+        if (event.phase != TickEvent.Phase.START) return;
+        WeaponUnit unit = passengerStation();
+        if (unit == null) return;
+        VehicleCubeGroup root = unit.getStructureGroup() != null ? unit.getStructureGroup() : unit.xTurnGroup;
+        if (root == null) return;
+        for (var group = root.parent; group != null; group = group.parent) {
+            for (var part : unit.getVehicle().getPartUnits()) {
+                if (!(part instanceof WeaponUnit parent) || parent == unit) continue;
+                boolean yaw = group == parent.getStructureGroup();
+                boolean pitch = group == parent.xTurnGroup;
+                if (!yaw && !pitch) continue;
+                previous.put(group, group.rotationO);
+                var start = new Quaternionf(group.baseRotation);
+                if (yaw) start.rotateY(-parent.getViewYRot(0) * Mth.DEG_TO_RAD);
+                if (pitch) start.rotateX(parent.getViewXRot(0) * Mth.DEG_TO_RAD);
+                group.rotationO = start;
+                break;
+            }
+        }
+    }
 
     private static WeaponUnit constrainedSight() {
         var mc = Minecraft.getInstance();
@@ -78,9 +127,14 @@ public final class RVP_ClientTurretTraverseSight {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onCamera(ViewportEvent.ComputeCameraAngles event) {
         WeaponUnit unit = constrainedSight();
+        // 二号位开镜时以镜头位置使用的同一帧车体、父炮塔和本站角度重建视线。
+        // 非开镜乘员保留自由观察方向，只修正上面的父级位移。
+        if (unit == null && LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE) {
+            unit = passengerStation();
+        }
         if (unit == null) return;
         float partial = (float) event.getPartialTick();
-        // 调用受损方向机的实际姿态；普通过极点观瞄随后由普通相机修正拆角。
+        // 调用武器站的实际姿态；普通过极点观瞄随后由普通相机修正拆角。
         Quaternionf rotation = RVP_TurretTraverseHandler.sightRotation(unit, partial);
         Vector3f euler = rotation.getEulerAnglesYXZ(new Vector3f());
         event.setYaw((float) Math.toDegrees(-euler.y));

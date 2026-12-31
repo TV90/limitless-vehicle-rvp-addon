@@ -63,6 +63,7 @@ import org.ywzj.rvp.client.state.RVP_ClientRadarFriendlyFilter;
 import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState;
 import org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient;
 import org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient;
+import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.client.state.RVP_ClientRemoteAmmoState;
 import org.ywzj.rvp.client.RVP_ClientEvents;
@@ -3337,7 +3338,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         Vec3 origin = rootWeaponUnit.aimContext().from;
         Vec3 targetCenter = target.getBoundingBox().getCenter();
         double maxRange = Math.max(1.0, data.resolveLaunchLockRange());
-        if (origin.distanceToSqr(targetCenter) > maxRange * maxRange) {
+        if (RVP_GuidanceRuntimeGeometry.rangeDistance(
+                origin, targetCenter, data.getGuidanceData().getGuidanceType()) > maxRange) {
             return false;
         }
         Vec3 look = VectorUtil.rotToVec(rootWeaponUnit.aimContext().direction.x, rootWeaponUnit.aimContext().direction.y);

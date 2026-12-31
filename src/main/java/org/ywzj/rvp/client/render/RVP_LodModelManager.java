@@ -279,6 +279,8 @@ public final class RVP_LodModelManager {
      * 未激活时返回 null（渲染方继续使用原模型/实例/贴图/动画）。
      */
     public static VehicleLodState resolve(AbstractVehicle vehicle) {
+        // 改装界面使用独立相机，不能拿玩家到实体的世界距离选低模，也不能改掉世界渲染缓存。
+        if (RVP_WorkshopAmmo.isRendering(vehicle)) return null;
         if (!isEnabled()) {
             return null;
         }
@@ -313,6 +315,8 @@ public final class RVP_LodModelManager {
 
     /** 状态骨隐藏在本体渲染提交前执行，使用刚选中的动态实例，不再触发选级。 */
     public static BakedModelInstance visibilityInstance(AbstractVehicle vehicle) {
+        // 预览的武器显隐也必须作用在完整骨架上。
+        if (RVP_WorkshopAmmo.isRendering(vehicle)) return vehicle.getVehicleModelInstance();
         var state = VEHICLE_STATES.get(vehicle);
         return state != null && state.pose != null ? state.instance : vehicle.getVehicleModelInstance();
     }

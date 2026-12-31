@@ -44,6 +44,9 @@ public final class RVP_RadarSelfFilter {
         if (!passesPhaseHeight(radar, target)) {
             return;
         }
+        // 本体先上报的接触也要经过分向距离门，不能将本地已排除的目标重新写回。
+        if (!RVP_RadarRoleHelper.entityMatches(radar.getLockedEntity(), target.getId())
+                && RVP_AspectRcs.outsideDetectionRange(target, radar.worldRadarPosition(), radar.getMaxScanDistance())) return;
         if (RVP_RadarOcclusion.isOccluded(radar, target)) {
             return;
         }

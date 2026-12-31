@@ -66,7 +66,7 @@ public final class GunnerTargeting {
         Team gunnerTeam = observations == null ? gunner.getTeam() : observations.team(gunner);
         boolean launcher = GunnerBrain.hasLauncherDeployConfig(vehicle);
         // O(实体) 遍历已加载实体，替代 ±radius（带雷达时可达数千格）立方体 getEntities（服务端掉 TPS）
-        List<Entity> entities = collectTargetEntities(observations, vehicle, radius,
+        List<Entity> entities = collectTargetEntities(observations, vehicle, radius, true,
                 entity -> passesTargetCollectionGates(gunner, vehicle, weaponUnit,
                         vehicleTeam, gunnerTeam, entity, profile, radius, observations));
         // 目的：限位窗口（硬禁）——被其它同 faction gunner 交战后 60t 内本 gunner 完全不可选
@@ -202,7 +202,8 @@ public final class GunnerTargeting {
         }
         double factor = RVP_AspectRcs.detectionFactor(effectiveVehicle, observer.position());
         double effective = radius * factor;
-        double distSqr = observer.position().distanceToSqr(entity.position());
+        // 玩家与座机共用同一种隐身距离，避免换座时改变感知范围。
+        double distSqr = RVP_AspectRcs.radarDistanceSqr(effectiveVehicle, observer.position(), entity.position());
         if (distSqr > effective * effective) {
             if (FMLEnvironment.dist == Dist.CLIENT) {
                 RVP_GunnerLockDebug.logPerceptionReject(observer, effectiveVehicle,
@@ -761,22 +762,36 @@ public final class GunnerTargeting {
         return (AmmoEntity) best;
     }
 
-    /** O(实体) 索敌：遍历已加载实体并保留原 getEntities(±radius 立方体) 的 bbox 交集语义，
-     *  但避免超大立方体 section 索引遍历（服务端掉 TPS）。 */
+    /** 弹药、防御等空间查询保留原有包围盒，避免隐身规则干扰其他用途。 */
     public static List<Entity> collectTargetEntities(AbstractVehicle vehicle, double radius, java.util.function.Predicate<Entity> filter) {
+        return collectTargetEntities(null, vehicle, radius, false, filter);
+    }
+
+    /** 复用已加载实体，不建立贯穿世界高度的扫描盒。只有雷达感知需要补回被高度裁掉的隐身机。 */
+    private static List<Entity> collectTargetEntities(@Nullable RVP_GunnerObservationService observations,
+                                                     AbstractVehicle vehicle, double radius, boolean radarPerception,
+                                                     java.util.function.Predicate<Entity> filter) {
         List<Entity> result = new java.util.ArrayList<>();
         if (radius <= 0 || !(vehicle.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
             return result;
         }
+        // 优先使用同一刻的实体快照，未提供时保留真实和虚拟目标。
+        Iterable<Entity> candidates = observations == null
+                ? org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.allEntities(serverLevel)
+                : observations.loadedEntities();
         AABB box = vehicle.getBoundingBox().inflate(radius);
-        // 调用真实/虚拟目标源，无共享观察对象的兼容入口也能发现虚拟来袭弹。
-        for (Entity entity : org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets.allEntities(serverLevel)) {
-            if (entity == vehicle || !entity.isAlive() || !entity.getBoundingBox().intersects(box)) {
-                continue;
+        for (Entity entity : candidates) {
+            if (entity == vehicle || !entity.isAlive()) continue;
+            if (!entity.getBoundingBox().intersects(box)) {
+                if (!radarPerception) continue;
+                Entity subject = entity.getVehicle() instanceof AbstractVehicle mount ? mount : entity;
+                // 乘员和座机都按隐身剖面预筛，后续再检查实际朝向与开舱状态。
+                if (!RVP_AspectRcs.usesHorizontalRange(subject)
+                        || RVP_AspectRcs.radarDistanceSqr(subject, vehicle.position(), entity.position()) > radius * radius) {
+                    continue;
+                }
             }
-            if (filter.test(entity)) {
-                result.add(entity);
-            }
+            if (filter.test(entity)) result.add(entity);
         }
         return result;
     }

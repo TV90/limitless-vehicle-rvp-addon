@@ -365,7 +365,9 @@ public final class RVP_ClientRadarTickHandler {
             }
             double factor = RVP_AspectRcs.detectionFactor(targetVehicle, radarPos);
             double effectiveRange = maxScan * factor;
-            boolean withinBurnThrough = radarPos.distanceToSqr(target.position()) <= effectiveRange * effectiveRange;
+            // 新目标与锁定宽限共用实时隐身距离。
+            boolean withinBurnThrough = RVP_AspectRcs.radarDistanceSqr(target, radarPos, target.position())
+                    <= effectiveRange * effectiveRange;
             boolean isLockedTarget = locked != null && target.getId() == locked.getId();
             if (!isLockedTarget) {
                 // 非锁定目标：出烧穿范围（综合隐身因子压缩后的有效发现距离）即移除
@@ -467,7 +469,8 @@ public final class RVP_ClientRadarTickHandler {
                 continue;
             }
             // 超出最大扫描距离：移除（否则保活会令飞出雷达范围的敌机持续显示/保持锁定）
-            if (detectedObject.detectedPosition.distanceToSqr(radarPos) > maxDistSq) {
+            // 保活的标称量程与首次发现按同一种距离判断，避免高空目标反复消失。
+            if (RVP_AspectRcs.radarDistanceSqr(targetEntity, radarPos, detectedObject.detectedPosition) > maxDistSq) {
                 it.remove();
                 continue;
             }

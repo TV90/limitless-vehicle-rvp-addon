@@ -260,8 +260,8 @@ public final class RVP_GunnerDebugMonitor {
                         if (data != null && data.isHomingProjectile()) {
                             Vec3 origin = weaponUnit.worldPivotPosition();
                             Vec3 tgtCenter = target.getBoundingBox().getCenter();
-                            double dist = origin.distanceTo(tgtCenter);
                             RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
+                            double dist = RVP_GuidanceRuntimeGeometry.rangeDistance(origin, tgtCenter, launch.guidanceType());
                             // distance envelope
                             RVP_Range<Float> dRange = launch.targetDistanceRange();
                             if (dRange != null && !dRange.intervals().isEmpty()) {

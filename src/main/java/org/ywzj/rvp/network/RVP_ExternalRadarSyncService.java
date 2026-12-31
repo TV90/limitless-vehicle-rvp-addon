@@ -289,6 +289,10 @@ public final class RVP_ExternalRadarSyncService {
             RVP_RadarScanHelper.filterRadarInvisibleDecoys(targets);
             RVP_RadarScanHelper.appendRadarVisibleChaffDecoys(radarUnit, targets, allEntities);
         }
+        // 相控阵和常规外接雷达都按当前方位和开舱状态筛选新目标。
+        Vec3 origin = radarUnit.worldRadarPosition();
+        targets.removeIf(e -> !org.ywzj.rvp.radar.RVP_RadarRoleHelper.entityMatches(radarUnit.getLockedEntity(), e.getId())
+                && org.ywzj.rvp.radar.RVP_AspectRcs.outsideDetectionRange(e, origin, radarUnit.getMaxScanDistance()));
         RVP_RadarOcclusion.filterOccluded(radarUnit, targets);
         return targets;
     }

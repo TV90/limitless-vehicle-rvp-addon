@@ -116,7 +116,7 @@ public final class RVP_IrLockHelper {
             return true;
         }
 
-        if (maxRange > 0f && toTarget.lengthSqr() > maxRange * maxRange) {
+        if (maxRange > 0f && toTarget.horizontalDistanceSqr() > maxRange * maxRange) {
             return false;
         }
 
@@ -181,7 +181,8 @@ public final class RVP_IrLockHelper {
         if (toTarget.lengthSqr() <= 1.0E-6) {
             return containsAltitude(altitudeRange, target);
         }
-        double distance = toTarget.length();
+        // 距离按水平半径检查，近零向量、离轴角和遮挡保留实际高度。
+        double distance = toTarget.horizontalDistance();
         if (distanceRange != null && !distanceRange.contains((float) distance)) {
             return false;
         }
@@ -215,7 +216,7 @@ public final class RVP_IrLockHelper {
         for (var box : upper) {
             Vec3 point = box.center();
             Vec3 ray = point.subtract(checkStart);
-            if (distanceRange != null && !distanceRange.contains((float) ray.length())) continue;
+            if (distanceRange != null && !distanceRange.contains((float) ray.horizontalDistance())) continue;
             if (aim.lengthSqr() > 1.0E-6 && aim.normalize().dot(ray.normalize())
                     < Math.cos(Math.toRadians(Math.max(0f, maxAngleDeg)))) continue;
             if (hasClearLineOfSight(weaponUnit, target, checkStart, point)) return true;

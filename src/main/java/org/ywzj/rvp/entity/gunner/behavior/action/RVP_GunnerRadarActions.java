@@ -88,7 +88,9 @@ public final class RVP_GunnerRadarActions {
             return RVP_GunnerActionResult.INVALID;
         }
         double maxRange = radar.getMaxScanDistance();
-        double dist = radar.worldRadarPosition().distanceTo(lockTarget.position());
+        // 标称量程和隐身烧穿距离共用同一个雷达原点。
+        var radarPos = radar.worldRadarPosition();
+        double dist = Math.sqrt(RVP_AspectRcs.radarDistanceSqr(lockTarget, radarPos, lockTarget.position()));
         if (dist > maxRange) {
             BURN_THROUGH_GRACE.remove(vehicle.getId() + ":" + lockTarget.getId());
             clearLocalLock(weaponUnit, radar);
@@ -106,7 +108,7 @@ public final class RVP_GunnerRadarActions {
         // 避免在烧穿边界反复闪烁。非隐身目标（因子 1.0）行为与旧裸距离门一致。
         double burnThroughRange = maxRange * RVP_AspectRcs.detectionFactor(
                 lockTarget instanceof AbstractVehicle targetVehicle ? targetVehicle : null,
-                radar.worldRadarPosition());
+                radarPos);
         long now = vehicle.level().getGameTime();
         String graceKey = vehicle.getId() + ":" + lockTarget.getId();
         if (dist <= burnThroughRange) {

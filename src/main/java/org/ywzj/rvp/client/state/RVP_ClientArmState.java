@@ -1,5 +1,7 @@
 package org.ywzj.rvp.client.state;
 
+import org.ywzj.rvp.radar.RVP_RadarOcclusion;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.Vec2;
@@ -156,8 +158,19 @@ public class RVP_ClientArmState {
                 ensureLocked(contacts.get(0), root);
             }
         } else {
-            // 无 contact 时不清理预设——脉冲间歇期保持目标，等下次脉冲回来继续用
-            // 除非 rvp 明确告知 seeker 关闭
+            // 间歇性脉冲继续保留。地形挡住原辐射源时清理旧预选并通知服务端。
+            if (lockedVehicleId >= 0) {
+                var target = player.level().getEntity(lockedVehicleId);
+                if (target == null) {
+                    var remote = LocalVehiclePlayer.instance.serverEntities.get(lockedVehicleId);
+                    if (remote != null) target = remote.entity;
+                }
+                if (target instanceof AbstractVehicle emitter && AntiRadiationSeekerHelper.isPreselectionBlocked(
+                        root, emitter, lockedRadarIndex, RVP_WeaponLockStateTable.getArmPreselectedPos(root))) {
+                    pulseTickMap.remove(AntiRadiationSeekerHelper.emitterKey(lockedVehicleId, lockedRadarIndex));
+                    clear();
+                }
+            }
         }
     }
 
@@ -272,24 +285,19 @@ public class RVP_ClientArmState {
                 if (angle > seekerFov) continue;
 
                 boolean locked = radarUnit.getLockedEntity() != null;
-                boolean visible;
-                if (locked) {
-                    visible = true;
-                } else {
-                    long key = AntiRadiationSeekerHelper.emitterKey(vehicle.getId(), radarUnit.getIndex());
-                    if (isScanRadiatingToSeekerClient(radarUnit, seekerPos, tickCount)) {
-                        INSTANCE.pulseTickMap.put(key, tickCount);
-                        visible = true;
-                    } else if (pulseMemoryTick > 0) {
-                        Integer last = INSTANCE.pulseTickMap.get(key);
-                        visible = last != null && tickCount - last <= pulseMemoryTick;
-                    } else {
-                        visible = false;
-                    }
+                long key = AntiRadiationSeekerHelper.emitterKey(vehicle.getId(), radarUnit.getIndex());
+                // 先判定波束和短时脉冲记忆。遮挡时连锁定波束也不能刷新辐射源位置。
+                boolean sweep = !locked && isScanRadiatingToSeekerClient(radarUnit, seekerPos, tickCount);
+                if (!locked && !sweep) {
+                    Integer last = INSTANCE.pulseTickMap.get(key);
+                    if (pulseMemoryTick <= 0 || last == null || tickCount - last > pulseMemoryTick) continue;
                 }
-
-                if (!visible) continue;
-
+                // 跳过透明方块，保留弹上独立的最后已知位置记忆。
+                if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), seekerPos, radarPos, vehicle)) {
+                    INSTANCE.pulseTickMap.remove(key);
+                    continue;
+                }
+                if (sweep) INSTANCE.pulseTickMap.put(key, tickCount);
                 double score = AntiRadiationSeekerHelper.score(seekerPos, seekerLook, seekerFov, seekRange, radarPos, locked, lockedBonus);
                 radarContacts.add(new Contact(vehicle.getId(), radarUnit.getIndex(), radarPos, locked, score));
             }
@@ -319,6 +327,8 @@ public class RVP_ClientArmState {
                     excludeVehicle, seekerPos, seekerLook, seekerFov, seekRange);
             if (source == null) continue;
             Vec3 apsPos = source.position();
+            // APS 弱辐射沿用与服务端一致的视线过滤。
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), seekerPos, apsPos, vehicle)) continue;
             double score = AntiRadiationSeekerHelper.score(
                     seekerPos, seekerLook, seekerFov, seekRange, apsPos, false, lockedBonus);
             out.add(new Contact(vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX, apsPos, false, score));

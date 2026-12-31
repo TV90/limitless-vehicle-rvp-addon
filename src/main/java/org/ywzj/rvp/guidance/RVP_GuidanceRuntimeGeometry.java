@@ -5,6 +5,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
+import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.weapon.data.RVP_Range;
 
 public final class RVP_GuidanceRuntimeGeometry {
@@ -12,6 +13,19 @@ public final class RVP_GuidanceRuntimeGeometry {
     private static final double DEFAULT_SCAN_RADIUS = 512.0;
 
     private RVP_GuidanceRuntimeGeometry() {}
+
+    /**
+     * 红外与主动红外的距离区间按水平半径判定。视场、离轴角和地形遮挡仍使用三维向量。
+     * 其他制导方式保持原来的空间直线距离。
+     */
+    public static double rangeDistance(Vec3 origin, Vec3 target, RVP_EnumGuidanceType type) {
+        if (type == RVP_EnumGuidanceType.IR || type == RVP_EnumGuidanceType.AIR) {
+            double dx = target.x - origin.x;
+            double dz = target.z - origin.z;
+            return Math.sqrt(dx * dx + dz * dz);
+        }
+        return origin.distanceTo(target);
+    }
 
     public static boolean passesTrackLimits(
             RVP_BaseBullet projectile,
@@ -39,14 +53,23 @@ public final class RVP_GuidanceRuntimeGeometry {
         return passesTrackEnvelope(projectile, target, config, null);
     }
 
+    /** 雷达导引头的隐身捕获和后续距离检查必须一致。纯坐标和非雷达制导沿用原判定。 */
+    private static double seekerDistance(Vec3 origin, Vec3 point, RVP_EnumGuidanceType type,
+                                         @org.jetbrains.annotations.Nullable Entity entity) {
+        if (type == RVP_EnumGuidanceType.ARH || type == RVP_EnumGuidanceType.SARH) {
+            return Math.sqrt(RVP_AspectRcs.radarDistanceSqr(entity, origin, point));
+        }
+        return rangeDistance(origin, point, type);
+    }
+
     /** 实体与坐标共用距离门；虚拟实体额外提供不强制加载区块的地面高度。 */
-    private static boolean passesTrackEnvelope(RVP_BaseBullet projectile, Vec3 target,
-                                               RVP_GuidanceActiveConfig config,
-                                               @org.jetbrains.annotations.Nullable Entity targetEntity) {
+    static boolean passesTrackEnvelope(RVP_BaseBullet projectile, Vec3 target,
+                                       RVP_GuidanceActiveConfig config,
+                                       @org.jetbrains.annotations.Nullable Entity targetEntity) {
         if (projectile == null || target == null || config == null) {
             return false;
         }
-        double distance = projectile.position().distanceTo(target);
+        double distance = seekerDistance(projectile.position(), target, config.guidanceType(), targetEntity);
         if (!contains(config.targetDistanceRange(), distance)) {
             return false;
         }
@@ -93,7 +116,7 @@ public final class RVP_GuidanceRuntimeGeometry {
         }
         // [RVP] §46：截获门限与瞄准点同源（最大 OBB 中心）
         Vec3 center = org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(target);
-        double distance = projectile.position().distanceTo(center);
+        double distance = seekerDistance(projectile.position(), center, config.guidanceType(), target);
         if (!contains(resolveAcquireDistanceRange(projectile, config), distance)) {
             return false;
         }

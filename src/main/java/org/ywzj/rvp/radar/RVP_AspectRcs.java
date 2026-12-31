@@ -5,8 +5,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
+import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponBayUnit;
 
@@ -23,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *       载具 yRot 前向单位向量与"载具→观察者"水平连线向量的夹角，段内（0~90°、90~180°）
  *       按 sin³ 缓动插值（左右对称、无俯仰维度），单档钳 [0.01,10000]；</li>
  *   <li>弹舱部件条目 {@code open_radar_rcs_multiplier}：该弹舱<b>开启时</b>的 RCS 增幅倍率
- *       （逐弹舱独立，如隐身化侧弹舱小、主弹舱大），取所有开启弹舱倍率之和。</li>
+ *       （逐弹舱独立，如隐身化侧弹舱小、主弹舱大），取所有开启弹舱倍率之和，隐身固定翼将相对关舱的净增量翻倍。</li>
  * </ul>
  *
  * <p>{@link #combinedFactor} = 分角度因子 × 弹舱倍率之和，<b>2026-10-03 定版：综合值不封顶
@@ -38,7 +40,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RVP_AspectRcs {
 
     /** 单载具剖面：三档分角度因子 + 弹舱开启增幅表（弹舱部件 id → 倍率）。 */
-    private record Profile(float front, float side, float rear, Map<String, Float> bayMultipliers) {}
+    private record Profile(float front, float side, float rear, Map<String, Float> bayMultipliers) {
+        // 依据关舱剖面判断，避免开舱后因子达到 1 时突然切回斜距。
+        boolean hasStealthAspect() {
+            return front < 1 || side < 1 || rear < 1;
+        }
+    }
 
     private static final Map<ResourceLocation, Profile> PROFILES = new ConcurrentHashMap<>();
 
@@ -163,7 +170,46 @@ public final class RVP_AspectRcs {
         // 大型目标判定（≥ SCAN_SEA_RCS_THRESHOLD 绕过最低扫描高度门）等标识用途；
         // 与扫描距离相乘的距离类消费方必须改用 detectionFactor（封顶 1.0）。
         // 下限 0.01 防零/负。
-        return Math.max(aspect * (openBaySum > 0.0D ? openBaySum : 1.0D), 0.01D);
+        // 只调整有隐身剖面的固定翼。舰艇垂发等沿用原弹舱倍率。
+        boolean stealthJet = vehicle instanceof FixedWingVehicle && profile.hasStealthAspect();
+        return Math.max(aspect * bayFactor(openBaySum, stealthJet), 0.01D);
+    }
+
+    /** 先合并所有开舱，再把高于关舱基线的部分翻倍，避免双舱重复扣除基线。 */
+    static double bayFactor(double sum, boolean stealthJet) {
+        if (sum <= 0) return 1.0D;
+        return stealthJet && sum > 1.0D ? 1.0D + (sum - 1.0D) * 2.0D : sum;
+    }
+
+    /** 仅隐身固定翼采用水平距离。舰艇、弹药、箔条以及普通载具保持原有距离规则。 */
+    public static boolean usesHorizontalRange(Entity target) {
+        if (!(target instanceof FixedWingVehicle aircraft) || aircraft.getVehicleId() == null) return false;
+        Profile profile = PROFILES.get(aircraft.getVehicleId());
+        return profile != null && profile.hasStealthAspect();
+    }
+
+    /**
+     * 雷达搜索、航迹保持和弹载雷达统一按目标剖面选择距离。
+     * 实际观测点保留高度，方位、俯仰、遮挡和飞行解算不使用投影坐标。
+     */
+    public static double radarDistanceSqr(Entity target, Vec3 origin, Vec3 point) {
+        if (!usesHorizontalRange(target)) return origin.distanceToSqr(point);
+        return horizontalDistanceSqr(origin, point);
+    }
+
+    /** 直接求水平距离平方，避免扫描循环分配临时向量。 */
+    static double horizontalDistanceSqr(Vec3 origin, Vec3 point) {
+        double dx = origin.x - point.x;
+        double dz = origin.z - point.z;
+        return dx * dx + dz * dz;
+    }
+
+    /** 服务端补扫、航迹保活和外接雷达共用客户端的新目标发现距离，不影响已锁定目标的跟踪宽限。 */
+    public static boolean outsideDetectionRange(Entity target, Vec3 origin, double range) {
+        if (!(target instanceof AbstractVehicle vehicle) || !hasProfile(vehicle)) return false;
+        // 复用朝向和实时弹舱状态，距离最多为该雷达标称量程。
+        double limit = range * detectionFactor(vehicle, origin);
+        return radarDistanceSqr(vehicle, origin, vehicle.position()) > limit * limit;
     }
 
     /**

@@ -16,6 +16,7 @@ import org.ywzj.rvp.guidance.RVP_IrHudProfile;
 import org.ywzj.rvp.guidance.RVP_HmdTargetingMath;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.mixin.PartUnitAccessorMixin;
+import org.ywzj.rvp.radar.RVP_AspectRcs;
 import org.ywzj.rvp.radar.RVP_RadarHmsMode;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
 import org.ywzj.rvp.util.RVP_WeaponResolveHelper;
@@ -915,8 +916,9 @@ public class RVP_ClientHmdState {
             // [RVP] §46：雷达头瞄捕获评分点与锁定框/制导点同源（最大 OBB 中心）
             Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
                     .resolveLargestObbCenter(entity).subtract(radarPos);
-            double dist = toTarget.length();
-            if (dist > maxRange || dist < 1.0) {
+            // 雷达头瞄使用与航迹相同的量程，正上方的目标仍有有效视线向量。
+            double dist = RVP_AspectRcs.usesHorizontalRange(entity) ? toTarget.horizontalDistance() : toTarget.length();
+            if (dist > maxRange || toTarget.lengthSqr() < 1.0) {
                 continue;
             }
             Vec3 dir = toTarget.normalize();
@@ -1005,8 +1007,8 @@ public class RVP_ClientHmdState {
             // [RVP] §46：IR 保持锁距离与瞄准点同源（最大 OBB 中心）
             Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
                     .resolveLargestObbCenter(tracked).subtract(seekerPos);
-            double dist = toTarget.length();
-            if (dist > maxRange || dist < 1.0) {
+            double dist = toTarget.horizontalDistance();
+            if (dist > maxRange || toTarget.lengthSqr() < 1.0) {
                 RVP_DebugStateLogs.logIrHms("drop range target=" + tracked.getId() + " dist=" + formatAngle(dist));
                 // 超距同样属于目标离开包线，交给同一宽限逻辑清零 dwell。
                 RVP_IrSeekerTracker.feedHmdCandidate(weaponUnit, irLaunchWeapon, null, 0);
@@ -1072,8 +1074,8 @@ public class RVP_ClientHmdState {
             // [RVP] §46：IR HMS 捕获评分点与锁定框/制导点同源（最大 OBB 中心，非载具回退）
             Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
                     .resolveLargestObbCenter(entity).subtract(seekerPos);
-            double dist = toTarget.length();
-            if (dist > maxRange || dist < 1.0) {
+            double dist = toTarget.horizontalDistance();
+            if (dist > maxRange || toTarget.lengthSqr() < 1.0) {
                 continue;
             }
             // 调用本项目头瞄轮廓角算法：准线命中目标包围盒外接轮廓时按 0° 计，

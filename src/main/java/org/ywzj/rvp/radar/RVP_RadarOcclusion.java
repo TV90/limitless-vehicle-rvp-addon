@@ -1,5 +1,19 @@
 package org.ywzj.rvp.radar;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess;
+
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -29,9 +43,12 @@ import java.util.WeakHashMap;
 /**
  * 雷达方块遮挡：服务端取雷达结构骨 OBB 中心与目标最大 OBB 中心连线，
  * 两端各只检查最多 128 格已加载区块内的碰撞方块，判定结果按弹目对缓存。
- * 客户端不执行地形射线，使用服务端下发的遮挡目标名单。
+ * 雷达显示使用服务端遮挡名单。反辐射预选还在本地已加载区块中即时过滤。
  */
 public final class RVP_RadarOcclusion {
+    /** 只在射频查询中忽略的方块。使用数据包标签，允许整合包补充自己的玻璃和栅格。 */
+    private static final TagKey<Block> TRANSPARENT =
+            BlockTags.create(new ResourceLocation("ywzj_rvp", "radar_transparent"));
     static final double LOCAL_CLIP_RANGE = 128.0;
     static final int RECHECK_INTERVAL_TICKS = 10;
     private static final int CACHE_EXPIRE_TICKS = 200;
@@ -146,9 +163,24 @@ public final class RVP_RadarOcclusion {
         return List.of(new Segment(radarCenter, radarEnd), new Segment(targetCenter, targetEnd));
     }
 
-    static boolean isBlockedBetweenCenters(ServerLevel level, Vec3 radarCenter, Vec3 targetCenter, Entity context) {
+    /** 雷达与反辐射信号共用同一条射线规则。遇到透明方块仍继续，不能漏掉它背后的墙。 */
+    public static boolean isBlockedBetweenCenters(Level level, Vec3 radarCenter, Vec3 targetCenter, Entity context) {
+        // 服务端仅用 getChunkNow 视图，客户端预选也只读本地已加载部分。
+        BlockGetter terrain = level instanceof ServerLevel server
+                ? RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
         for (Segment segment : probeSegments(radarCenter, targetCenter)) {
-            if (RVP_CountermeasureState.isBlockedByLoadedTerrain(level, segment.start(), segment.end(), context)) {
+            // 沿用首个未加载区块处截断的行为，不为探测创建新区块。
+            Vec3 end = RVP_CountermeasureState.clampRayToLoadedChunks(level, segment.start(), segment.end());
+            if (end == null) continue;
+            ClipContext query = new ClipContext(segment.start(), end, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, context) {
+                @Override
+                public VoxelShape getBlockShape(BlockState state, BlockGetter world, BlockPos pos) {
+                    // 不改变炮弹、光学或其他射线的碰撞形状。
+                    return state.isAir() || state.is(TRANSPARENT) ? Shapes.empty() : super.getBlockShape(state, world, pos);
+                }
+            };
+            if (terrain.clip(query).getType() != HitResult.Type.MISS) {
                 return true;
             }
         }

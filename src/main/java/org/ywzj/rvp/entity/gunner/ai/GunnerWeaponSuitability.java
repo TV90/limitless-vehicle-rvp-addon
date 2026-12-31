@@ -191,7 +191,7 @@ public final class GunnerWeaponSuitability {
         RVP_GuidanceLaunchConfig launch = RVP_GuidanceModelResolver.resolveLaunch(data);
         Vec3 origin = weaponUnit.worldPivotPosition();
         Vec3 targetCenter = target.getBoundingBox().getCenter();
-        double distance = origin.distanceTo(targetCenter);
+        double distance = RVP_GuidanceRuntimeGeometry.rangeDistance(origin, targetCenter, launch.guidanceType());
         if (!contains(launch.targetDistanceRange(), distance)) {
             return false;
         }
@@ -211,7 +211,7 @@ public final class GunnerWeaponSuitability {
         RVP_GuidanceActiveConfig active = RVP_GuidanceModelResolver.resolveActive(data, RVP_GuidancePhase.MAIN);
         Vec3 origin = weaponUnit.worldPivotPosition();
         Vec3 targetCenter = target.getBoundingBox().getCenter();
-        double distance = origin.distanceTo(targetCenter);
+        double distance = RVP_GuidanceRuntimeGeometry.rangeDistance(origin, targetCenter, launch.guidanceType());
         double altitude = altitudeAgl(target);
         RVP_Range<Float> distanceRange = launch.targetDistanceRange() != null
                 ? launch.targetDistanceRange()

@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:leaves",
+    "#minecraft:fences",
+    "#minecraft:fence_gates",
+    "#minecraft:rails",
+    "#forge:glass",
+    "#forge:glass_panes",
+    "minecraft:tinted_glass",
+    "minecraft:iron_bars",
+    "minecraft:chain",
+    "minecraft:ladder",
+    "minecraft:scaffolding",
+    "minecraft:bamboo",
+    "minecraft:cobweb",
+    "minecraft:vine",
+    "minecraft:end_rod",
+    "minecraft:lightning_rod"
+  ]
+}

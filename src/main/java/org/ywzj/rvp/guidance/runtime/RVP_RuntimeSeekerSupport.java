@@ -195,7 +195,8 @@ final class RVP_RuntimeSeekerSupport {
                 // 调用实体弹体的分角度信号计算；虚拟对象也按迎头/侧向/尾向缩放截获距离。
                 effectiveRange *= bullet.getRadarSignatureTowards(pos);
             }
-            if (entity.distanceToSqr(projectile) > effectiveRange * effectiveRange) {
+            // 只有雷达隐身固定翼按水平距离捕获，弹药和干扰物仍使用原距离。
+            if (RVP_AspectRcs.radarDistanceSqr(entity, pos, entity.position()) > effectiveRange * effectiveRange) {
                 continue;
             }
             if (!RVP_GuidanceRuntimeGeometry.passesAcquireLimits(projectile, entity, config)) {
@@ -251,10 +252,9 @@ final class RVP_RuntimeSeekerSupport {
     }
 
     private static Entity scanInfraredTarget(RVP_BaseBullet projectile, RVP_GuidanceActiveConfig config, boolean active) {
-        // 已加载实体遍历不申请区块；AIR 的配置范围不再被雷达重捕获用的256格上限截断。
-        double range = active ? RVP_GuidanceRuntimeGeometry.resolveScanRadius(
-                RVP_GuidanceRuntimeGeometry.resolveAcquireDistanceRange(projectile, config))
-                : acquireScanRadius(projectile, config);
+        // 只遍历已加载实体，两种红外导引头都以自己的搜索区间为水平半径。
+        double range = RVP_GuidanceRuntimeGeometry.resolveScanRadius(
+                RVP_GuidanceRuntimeGeometry.resolveAcquireDistanceRange(projectile, config));
         Iterable<Entity> all = allServerEntities(projectile);
         Entity best = null;
         double bestScore = Double.MAX_VALUE;
@@ -278,7 +278,10 @@ final class RVP_RuntimeSeekerSupport {
             if (!isTarget) {
                 continue;
             }
-            if (entity.distanceToSqr(projectile) > range * range) {
+            Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
+                    .resolveLargestObbCenter(entity).subtract(pos);
+            double radiusSq = toTarget.horizontalDistanceSqr();
+            if (radiusSq > range * range) {
                 continue;
             }
             if (!RVP_GuidanceRuntimeGeometry.passesAcquireLimits(projectile, entity, config)) {
@@ -287,12 +290,10 @@ final class RVP_RuntimeSeekerSupport {
             // 自主搜索先排除不可见目标再评分；否则锥心被遮挡的车会永远挡住旁边可见目标。
             if (!RVP_CountermeasureState.isOpticalTargetVisible(projectile, entity)) continue;
             // [RVP] §46：IR 评分点与瞄准点同源（最大 OBB 中心；热焰弹等非载具自动回退）
-            Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
-                    .resolveLargestObbCenter(entity).subtract(pos);
             double angle = RVP_GuidanceTargetUtil.angleBetween(look, toTarget);
             // 按实际搜索半角归一化评分，各候选与捕获门使用同一视场。
             double score = angle / Math.max(config.resolveSeekerSearchHalfAngle(), 1.0)
-                    + entity.distanceTo(projectile) / Math.max(range, 1.0);
+                    + Math.sqrt(radiusSq) / Math.max(range, 1.0);
             if (score < bestScore) {
                 bestScore = score;
                 best = entity;
