@@ -155,6 +155,11 @@ public final class RVP_MachinegunLeadState {
         return leadScreen != null && leadScreen.z >= 0;
     }
 
+    /** 解算结果包含目标实体，不能跨客户端世界复用。 */
+    public static void clearAll() {
+        STATES.clear();
+    }
+
     public static void clear(WeaponUnit weaponUnit) {
         STATES.remove(key(weaponUnit));
     }

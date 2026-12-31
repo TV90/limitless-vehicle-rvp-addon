@@ -1,6 +1,9 @@
 package org.ywzj.rvp.client;
 
+import com.mojang.logging.LogUtils;
+import com.sighs.apricityui.layout.LayoutMeasureCache;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -15,6 +18,7 @@ import org.ywzj.rvp.client.visual.vehicle.RVP_MuzzleSmokeEmitter;
 import org.ywzj.rvp.event.RVP_StateCleanupEvents;
 import org.ywzj.rvp.guidance.RVP_OpticalConfidenceFormula;
 import org.ywzj.rvp.guidance.RVP_OpticalConfidenceRuntime;
+import org.ywzj.vehicle.all.AllItems;
 
 /**
  * [RVP] 客户端运行期缓存清理入口。
@@ -53,6 +57,32 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_StateCleanupEvents.clearAll();
     }
 
+    /** 降落伞物品常驻注册表，其渲染器记住最后一个穿戴者，下次穿戴时由本体重新创建。 */
+    private static void releaseParachuteRenderer() {
+        if (!AllItems.PARACHUTE_PACK.isPresent()) return;
+        // 只处理降落伞扩展，避免调用盔甲模型接口触发构造。
+        var extension = IClientItemExtensions.of(AllItems.PARACHUTE_PACK.get());
+        try {
+            var renderer = extension.getClass().getDeclaredField("renderer");
+            renderer.setAccessible(true);
+            renderer.set(extension, null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LogUtils.getLogger().warn("[RVP] 无法释放降落伞渲染器", e);
+        }
+    }
+
+    /** 未登记到全局表的下拉框也会被渲染线程的测量结果保留。只丢弃闲置的尺寸缓存。 */
+    static void releaseLayoutCache() {
+        try {
+            if (LayoutMeasureCache.isActive()) return;
+            var state = LayoutMeasureCache.class.getDeclaredField("STATE");
+            state.setAccessible(true);
+            ((ThreadLocal<?>) state.get(null)).remove();
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            LogUtils.getLogger().warn("[RVP] 无法释放 Apricity 旧布局缓存", e);
+        }
+    }
+
     private static void clearClientLevelCaches() {
         // 载具实体编号可能在重连后复用，旧世界的告警和声音一并清除。
         org.ywzj.rvp.client.state.RVP_ClientMissileTrackAlert.clear();
@@ -66,6 +96,15 @@ public final class RVP_ClientStateCleanupEvents {
         RVP_EodasRenderer.clear();
         // 炮口烟节流表的 value 反向引用载具 key，必须显式清空。
         RVP_MuzzleSmokeEmitter.clearAll();
+        // 直接切换维度也要丢弃旧载具的待发烟、瞄准采样和提前量目标。
+        org.ywzj.rvp.client.visual.vehicle.RVP_DelayedMuzzleSmokeEmitter.clearPendingEmissions();
+        org.ywzj.rvp.client.state.RVP_ScopeViewSyncClient.reset();
+        org.ywzj.rvp.client.state.RVP_MachinegunLeadState.clearAll();
+        // 解除物品渲染缓存经穿戴者和枪械物品栈指向旧世界的引用。
+        releaseParachuteRenderer();
+        // 不干预当前文档与控件，留待下一次布局时重新测量。
+        releaseLayoutCache();
+        org.ywzj.rvp.client.compat.RVP_TaczClientCompat.clearRenderedStacks();
         // 挂架弹药预测按实体 id 记录，断线/换世界后无恢复意义。
         RVP_CustomMountRenderLogic.clearPredictedAmmo();
         // 雷达主控快照按实体 id 记录，旧 id 不应跨世界残留。

@@ -30,7 +30,6 @@ import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -209,7 +208,7 @@ public final class RVP_DelayedMuzzleSmokeEmitter {
     }
 
     /** 清理所有待发射的延迟烟。 */
-    static void clearPendingEmissions() {
+    public static void clearPendingEmissions() {
         PENDING_EMISSIONS.clear();
         synchronized (LAST_SCHEDULE_TICKS) {
             LAST_SCHEDULE_TICKS.clear();
@@ -358,7 +357,8 @@ public final class RVP_DelayedMuzzleSmokeEmitter {
                                                   int muzzleIndex, long gameTime) {
         synchronized (LAST_SCHEDULE_TICKS) {
             Map<WeaponUnit, Map<Integer, Long>> weaponTicks = LAST_SCHEDULE_TICKS.computeIfAbsent(
-                    vehicle, ignored -> new IdentityHashMap<>());
+                    // 武器站持有载具，内层也用弱键，避免值反向保活外层键。
+                    vehicle, ignored -> new WeakHashMap<>());
             Map<Integer, Long> muzzleTicks = weaponTicks.computeIfAbsent(weaponUnit,
                     ignored -> new HashMap<>());
             Long lastScheduleTick = muzzleTicks.get(muzzleIndex);
