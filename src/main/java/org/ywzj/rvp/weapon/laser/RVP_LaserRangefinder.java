@@ -40,6 +40,17 @@ public final class RVP_LaserRangefinder {
                 && data.getWeaponKind() == RVP_EnumWeaponKind.MACHINEGUN ? weapon : null;
     }
 
+    /** 同一激光观瞄下，子炮明确启用激光、继承主炮瞄准且结构挂在主炮俯仰组时，才按相对角装表。 */
+    public static boolean isRangedSecondary(WeaponUnit child) {
+        if (!child.isParentWeaponUnitAim() || !(child.getData() instanceof WeaponUnitDataExt ext)
+                || !ext.ywzj_rvp$usesLaserRangefinder()) return false;
+        WeaponUnit parent = child.getParentWeaponUnit();
+        return parent != null && parent.getData() instanceof WeaponUnitDataExt root
+                && root.ywzj_rvp$usesLaserRangefinder() && child.getData().getRawStructureGroup() != null
+                && parent.getData().getRawXTurnGroup() != null
+                && child.getData().getRawStructureGroup().parent == parent.getData().getRawXTurnGroup();
+    }
+
     @Nullable
     public static Measurement measure(Level level, AbstractVehicle vehicle, LivingEntity operator,
                                       Vec3 origin, Vec3 direction, double maxRange) {

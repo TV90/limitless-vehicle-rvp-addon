@@ -45,6 +45,14 @@ public final class RVP_FollowParentRotationHelper {
         }
         LAST_TICK.put(unit, tickCount);
 
+        // 这种子炮已经随父炮管俯仰，屏蔽本体逐刻从偏置炮口再瞄准一次的指令。只由测距写入差角。
+        if (org.ywzj.rvp.weapon.laser.RVP_LaserRangefinder.isRangedSecondary(unit)) {
+            unit.rotByAim = false;
+            if (!unit.getVehicle().level().isClientSide() && unit.getRootParentWeaponUnit().getOwner() == null) {
+                unit.setXAimRot(0f);
+            }
+        }
+
         // 本体每刻恢复父组转角。在本体合成整车 OBB 前按显示姿态重算指定的转台组。
         LauncherDeployPoseHelper.applyObbYaw(unit.getVehicle(), unit);
 

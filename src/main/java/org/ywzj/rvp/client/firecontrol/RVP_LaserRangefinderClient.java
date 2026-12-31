@@ -46,6 +46,10 @@ public final class RVP_LaserRangefinderClient {
         final RVP_LaserRangeTable table = new RVP_LaserRangeTable();
         /** 实际写入炮管的俯仰装表角。 */
         float appliedElevation;
+        /** 和主炮同次取样，等测距结果生效再一起换表，防止新旧距离混用。 */
+        @Nullable SecondaryOrder pendingSecondary;
+        /** 当前生效的机炮弹链及其绝对装表角。 */
+        @Nullable SecondaryOrder secondary;
         boolean controlsSight;
 
         Session(WeaponUnit station, AbstractVehicleWeapon<?> weapon) {
@@ -53,6 +57,9 @@ public final class RVP_LaserRangefinderClient {
             this.weapon = weapon;
         }
     }
+
+    /** 机炮武器实例用于识别换弹链。仰角与本体一致，向上为负。 */
+    private record SecondaryOrder(AbstractVehicleWeapon<?> weapon, float elevation) {}
 
     private RVP_LaserRangefinderClient() {}
 
@@ -139,12 +146,23 @@ public final class RVP_LaserRangefinderClient {
 
     /** 在本体更新观瞄和子武器站之后执行。 */
     public static void tick(@Nullable WeaponUnit station) {
+        // 子站只有可改装弹链时，不保证每个客户端都运行独立的武器 tick。
+        // 从本地观瞄站拦住本体按炮口位置重新瞄准的指令，未测距时沿用父炮管的方向。
+        if (station != null) {
+            for (WeaponUnit child : station.getSubWeaponUnits()) {
+                if (child.rotByAim && RVP_LaserRangefinder.isRangedSecondary(child)) {
+                    child.rotByAim = false;
+                    aimLocally(child, new Vec2(0f, 0f));
+                }
+            }
+        }
         Session active = session;
         if (active == null) {
             return;
         }
         if (active.station != station || !isActiveScope(station) || RVP_ManualRadarSelection.takesPriority(station)) {
-            // 此刻常规瞄准可能已经更新炮管指令，退出观瞄时只清装表会话。
+            // 常规瞄准可能已经更新主炮指令，退出时只归零子炮差角。
+            clearSecondary(active);
             session = null;
             return;
         }
@@ -154,8 +172,8 @@ public final class RVP_LaserRangefinderClient {
             return;
         }
         boolean fcsAvailable = !RVP_FcsState.isDestroyed(station);
-        if (!fcsAvailable && RVP_LaserRangefinder.isCoincidence(station)) {
-            // 合像仪损坏时撤销上次装表，同时取消尚未完成的测距。
+        if (!fcsAvailable && (RVP_LaserRangefinder.isCoincidence(station) || active.secondary != null || active.pendingSecondary != null)) {
+            // 合像仪或双炮火控损坏时撤回上次装表，同时取消尚未完成的测距。
             clear(active);
             session = null;
             return;
@@ -166,6 +184,14 @@ public final class RVP_LaserRangefinderClient {
         if (resultArrived && !RVP_LaserRangefinder.isCoincidence(station)) {
             org.ywzj.rvp.client.state.RVP_AirburstInput.onLaserResult(station, active.table.measuredDistance());
         }
+        if (resultArrived) {
+            if (active.pendingSecondary == null || active.secondary != null
+                    && active.secondary.weapon() != active.pendingSecondary.weapon()) {
+                clearSecondary(active);
+            }
+            active.secondary = active.pendingSecondary;
+            active.pendingSecondary = null;
+        }
         if (resultArrived && active.table.hasMeasurement()) {
             station.setFocusLockPos(null);
         }
@@ -173,6 +199,17 @@ public final class RVP_LaserRangefinderClient {
             applyOrder(active);
             if (resultArrived || active.table.hasMeasurement()) {
                 moveChild(station, active.weapon.getWeaponUnit());
+                // 父炮管已有主炮补偿，机炮只需叠加两个装表角之差，避免把主炮抬升计算两次。
+                if (active.secondary != null) {
+                    var secondary = active.secondary;
+                    if (secondary.weapon() != org.ywzj.rvp.util.RVP_WeaponResolveHelper.currentSecondary(station)) {
+                        clearSecondary(active);
+                    } else {
+                        WeaponUnit child = secondary.weapon().getWeaponUnit();
+                        float delta = secondary.elevation() - active.appliedElevation;
+                        aimLocally(child, limits(child).clamp(new Vec2(delta, 0f)));
+                    }
+                }
             }
         }
     }
@@ -224,6 +261,7 @@ public final class RVP_LaserRangefinderClient {
         boolean passive = RVP_LaserRangefinder.isCoincidence(station);
         long now = mc.level.getGameTime();
         var result = RVP_LaserRangeTable.Result.MISS;
+        active.pendingSecondary = null;
         if (hit != null) {
             // 仅激光测距向服务端报告照射。合像测距直接使用本地命中点。
             if (!passive && hit.targetVehicle() != null && !hit.targetVehicle().remote) {
@@ -234,6 +272,15 @@ public final class RVP_LaserRangefinderClient {
             // 按键时锁存当前弹种的单次补偿，等待期间不跟踪目标或改写瞄准角。
             result = new RVP_LaserRangeTable.Result(distance,
                     calculateElevation(station, weapon, sightOrigin, sightDirection, distance));
+            // 同一条激光射线，只发一次测距通知。副武器解包后按所装弹链自己的初速、重力和阻力解算。
+            var secondary = org.ywzj.rvp.util.RVP_WeaponResolveHelper.currentSecondary(station);
+            if (!passive && weapon.getWeaponUnit() == station && secondary != null
+                    && secondary.getData() instanceof RVP_WeaponData ammo
+                    && ammo.getWeaponKind() == RVP_EnumWeaponKind.MACHINEGUN
+                    && RVP_LaserRangefinder.isRangedSecondary(secondary.getWeaponUnit())) {
+                active.pendingSecondary = new SecondaryOrder(secondary,
+                        calculateElevation(station, secondary, sightOrigin, sightDirection, distance));
+            }
         }
         if (passive) {
             active.table.requestCoincidence(result, now);
@@ -268,7 +315,19 @@ public final class RVP_LaserRangefinderClient {
         return Mth.wrapDegrees(gun.x - line.x);
     }
 
+    /** 机炮未装表时恢复原有同轴随动，不改变主炮或观瞄方向。 */
+    private static void clearSecondary(Session active) {
+        if (active.secondary == null) return;
+        WeaponUnit child = active.secondary.weapon().getWeaponUnit();
+        if (Minecraft.getInstance().level == child.getVehicle().level() && !child.getVehicle().isRemoved()) {
+            aimLocally(child, new Vec2(0f, 0f));
+        }
+        active.secondary = null;
+    }
+
     private static void clear(Session active) {
+        active.pendingSecondary = null;
+        clearSecondary(active);
         active.table.clear();
         if (active.controlsSight) {
             applyOrder(active);
