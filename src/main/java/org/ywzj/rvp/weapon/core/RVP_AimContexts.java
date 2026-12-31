@@ -6,6 +6,7 @@ import org.jetbrains.annotations.Nullable;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
+import org.ywzj.vehicle.vehicle.pojo.Bolt;
 
 /**
  * {@link AimContext} helpers aligned with {@link org.ywzj.vehicle.vehicle.weapon.VehicleCannon} /
@@ -14,6 +15,17 @@ import org.ywzj.vehicle.vehicle.pojo.AimContext;
 public final class RVP_AimContexts {
 
     private RVP_AimContexts() {}
+
+    /** 地图预演和实弹按同一条槽位序列选取出口。offset 为本轮齐射中的序号，首发为 0。 */
+    @Nullable
+    public static Bolt launchBolt(RVP_WeaponBase weapon, WeaponUnit station, int offset) {
+        var indices = weapon.getData().getLaunchBoltIndices();
+        if (indices.isEmpty()) return station.getCurrentBolt();
+        int fired = Math.max(0, weapon.getMaxCapacity() - weapon.getRemainAmmo());
+        Integer index = indices.get((fired + offset) % indices.size());
+        var bolts = station.getBolts();
+        return index == null || index < 0 || index >= bolts.size() ? null : bolts.get(index);
+    }
 
     /** Muzzle world position; matches {@code aimContext.from} on official weapons. */
     public static Vec3 muzzle(AimContext aim) {

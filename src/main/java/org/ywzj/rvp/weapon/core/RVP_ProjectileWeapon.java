@@ -285,17 +285,15 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         if (indices.isEmpty() || station == null) {
             return aims;
         }
-        var bolts = station.getBolts();
-        int fired = Math.max(0, getMaxCapacity() - getRemainAmmo());
         int count = Math.min(aims.size(), indices.size());
         List<AimContext> resolved = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            Integer index = indices.get((fired + i) % indices.size());
-            if (index == null || index < 0 || index >= bolts.size()) {
+            var bolt = RVP_AimContexts.launchBolt(this, station, i);
+            if (bolt == null) {
                 return List.of();
             }
             // 调用本体炮闩世界变换，跟随本站俯仰和母炮塔旋转。
-            AimContext actual = station.aimContext(bolts.get(index));
+            AimContext actual = station.aimContext(bolt);
             actual.from = actual.from.add(getVehicle().getDeltaMovement());
             actual.position = aims.get(i).position;
             resolved.add(actual);

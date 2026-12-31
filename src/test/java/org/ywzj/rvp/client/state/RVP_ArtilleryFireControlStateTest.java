@@ -3,6 +3,10 @@ package org.ywzj.rvp.client.state;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.artillery.RVP_ArtillerySolver;
+import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState.Sector;
+import org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState.Status;
+
+import static org.ywzj.rvp.client.state.RVP_ArtilleryFireControlState.classify;
 
 import java.util.List;
 
@@ -11,6 +15,31 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RVP_ArtilleryFireControlStateTest {
+    @Test
+    void distinguishesMissingMountDeploymentAndTarget() {
+        var closed = new Sector(800, 0, -62, 62, 0, false);
+        var open = new Sector(800, 0, -62, 62, 0, true);
+        assertEquals(Status.UNAVAILABLE, classify(null, true, null, 378));
+        assertEquals(Status.DEPLOYING, classify(closed, true, null, 378));
+        assertEquals(Status.SELECT, classify(open, false, null, 0));
+        assertEquals(Status.CALCULATING, classify(open, true, null, 378));
+    }
+
+    @Test
+    void yawFailureAndRealTerrainTakePrecedenceOverFlatRange() {
+        var area = new Sector(800, 0, -62, 62, 0, true);
+        assertEquals(Status.OUTSIDE, classify(area, true, result(false, false), 1200));
+        assertEquals(Status.TOO_FAR, classify(area, true, result(false, true), 1200));
+        assertEquals(Status.HIT, classify(area, true, result(true, true), 840));
+        assertEquals(Status.NO_SOLUTION, classify(area, true, result(false, true), 378));
+        assertEquals(Status.NO_SOLUTION, classify(area, true, result(false, true), 802));
+    }
+
+    private static RVP_ArtillerySolver.Solution result(boolean exact, boolean reachable) {
+        return new RVP_ArtillerySolver.Solution(Vec3.ZERO, Vec3.ZERO, 45, exact ? 0 : 20, exact,
+                reachable, 0, 1, net.minecraft.resources.ResourceLocation.parse("test:round"), 1);
+    }
+
 
     @Test
     void exactHighAngleSolutionWinsOverMoreAccurateLowAngleSolution() {

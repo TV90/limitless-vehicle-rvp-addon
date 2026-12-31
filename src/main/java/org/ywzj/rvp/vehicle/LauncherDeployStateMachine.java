@@ -196,11 +196,8 @@ public final class LauncherDeployStateMachine {
         var yawPart = vehicle.getPartUnit(config.freeAimYawPartUnitId()).orElse(null);
         var pitchPart = vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null);
         if (!(yawPart instanceof WeaponUnit turn) || !(pitchPart instanceof WeaponUnit rack)
-                || turn.getStructureGroup() == null || rack.getStructureGroup() == null
-                || !(rack == turn
-                ? rack.xTurnGroup != null && rack.xTurnGroup.parent == turn.getStructureGroup()
-                : rack.getStructureGroup().parent == turn.getStructureGroup())) {
-            // 无法绑定独立转台时保留原有部署动作。
+                || !LauncherDeployPoseHelper.supportsFreeAim(turn, rack)) {
+            // 轴不匹配时保持原有部署动作。
             driveLauncherPitch(vehicle, config, curvePitch);
             return curvePitch;
         }

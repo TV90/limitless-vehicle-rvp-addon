@@ -54,7 +54,7 @@ public final class RVP_RemoteArtillery {
             // 调用本体取得当前真实姿态。
             var v = c.vehicle();
             return new Pose(v.position(), v.getDeltaMovement(), v.getXRot(), v.getYRot(), v.getZRot(),
-                    c.launchUnit().getCurrentBolt());
+                    c.bolt());
         }
     }
     /** 上一次下发的状态，抑制静止时的重复包。 */
@@ -182,7 +182,7 @@ public final class RVP_RemoteArtillery {
             }
             if (solution != null) {
                 RVP_ArtillerySolver.applySolvedAim(c, solution);
-                impact = RVP_ArtillerySolver.impactForAim(c, c.launchUnit().aimContext(), target.y);
+                impact = RVP_ArtillerySolver.impactForAim(c, c.currentAim(), target.y);
             }
             // 只有实际炮口连续对准才消费一次请求，仍经过本体事件和 RVP 射击门控。
             if (fire.consume(tick, RVP_ArtillerySolver.aligned(c, solution, target, impact))) {

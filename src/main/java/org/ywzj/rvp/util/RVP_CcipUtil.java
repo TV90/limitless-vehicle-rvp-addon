@@ -29,6 +29,18 @@ public final class RVP_CcipUtil {
         if (level == null || startPos == null || startVelocity == null || data == null) {
             return null;
         }
+        return bombImpact(level, startPos, startVelocity, data, 0);
+    }
+
+    /** 面积预览复用炸弹逐刻运动，仅以车底高度替代实际地形。 */
+    @Nullable
+    public static Vec3 flatBombImpact(Vec3 start, Vec3 velocity, RVP_WeaponData data, int groundY) {
+        return bombImpact(null, start, velocity, data, groundY);
+    }
+
+    @Nullable
+    private static Vec3 bombImpact(@Nullable Level level, Vec3 startPos, Vec3 startVelocity, RVP_WeaponData data,
+                                   int groundYOverride) {
         double x = startPos.x;
         double y = startPos.y;
         double z = startPos.z;
@@ -38,8 +50,8 @@ public final class RVP_CcipUtil {
         boolean bombDefaultGravity = data.getWeaponKind() == RVP_EnumWeaponKind.BOMB
                 && !usesPropulsion
                 && data.getGravity() == 0f;
-        int previousGroundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
-        var preview = RVP_PredictionTerrain.forLevel(level);
+        int previousGroundY = level == null ? groundYOverride : bombGroundY(level, Mth.floor(x), Mth.floor(z));
+        var preview = level == null ? null : RVP_PredictionTerrain.forLevel(level);
 
         for (int tick = 0; tick < MAX_TICKS; tick++) {
             if (usesPropulsion) {
@@ -56,7 +68,7 @@ public final class RVP_CcipUtil {
             y += velocity.y;
             z += velocity.z;
 
-            int groundY = bombGroundY(level, Mth.floor(x), Mth.floor(z));
+            int groundY = level == null ? groundYOverride : bombGroundY(level, Mth.floor(x), Mth.floor(z));
             Vec3 impact = null;
             if (y <= groundY && (preview == null || groundY > level.getMinBuildHeight())) {
                 // 从缺块飞入实景时，维度下界不是上一列的地面，不能拿来插值。

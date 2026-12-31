@@ -1529,7 +1529,7 @@ velocity = worldDown × cos(theta) × launch_speed
 | `missile_name_on_hud` | 导弹在 HUD 上显示的名称，按距目标距离区间映射（距离单位：米）。 | `Map<RVP_Range<Float>, String>` | `{"[[0,500]]":"MSL","[[500,inf]]":null}` |
 | `missile_name_on_radar` | 导弹在雷达上的显示名称，按距离区间映射。 | `Map<RVP_Range<Float>, String>` | `{"[[20,inf]]":"MSL"}` |
 | `ammo_radar_rcs_factor` | **弹药分角度雷达信号因子 `[迎头, 侧向, 尾向]`**（2026-09-17 取代旧 `signal_intensity_factor_on_radar` 均匀倍率，字段名含 ammo 与载具的 `rvp_radar_rcs_factor` 区分）：雷达探测该弹药的距程 = 雷达 `max_scan_distance` × 按弹体速度方向插值的方向因子（与战机同款 sin³ 曲线，迎头最小、侧掠居中、尾向最大，可 >1 增透）；未配置等效 `[1,1,1]`（与旧默认 1.0 行为一致），单档钳 `[0.01, 10]`。 | `float[3]` | `[0.08, 0.35, 0.18]`（隐身巡航弹）／`[1, 1, 1]`（默认） |
-| `artillery_map` | 是否作为火炮地图弹药（在战术地图上绘制弹道/落点）。 | `boolean` | `false` |
+| `artillery_map` | 启用炮兵地图。驾驶席地图从实际转台的水平限位绘制射界，亮线跟随炮向。弧顶距离按当前选装、发射口、俯仰限制及弹药运动配置估算，基准为水平车身和等高地面。距离只标在弧顶，选点能否命中仍由实际地形和姿态解算。 | `boolean` | `false` |
 
 武器 JSON 顶层对象片段（合并到对应武器文件）：
 

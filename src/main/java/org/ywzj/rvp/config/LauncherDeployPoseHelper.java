@@ -26,6 +26,13 @@ public final class LauncherDeployPoseHelper {
 
     private LauncherDeployPoseHelper() {}
 
+    /** 手动跟随和地图解算共用同一个结构约束。双轴同站时只有俯仰子组才应检查父级。 */
+    public static boolean supportsFreeAim(WeaponUnit turn, WeaponUnit rack) {
+        VehicleCubeGroup yaw = turn.getStructureGroup();
+        VehicleCubeGroup pitch = turn == rack ? rack.xTurnGroup : rack.getStructureGroup();
+        return yaw != null && pitch != null && pitch.parent == yaw;
+    }
+
     /**
      * 在部件更新结束后对齐结构盒。客户端的多弹种槽会跳过子项 tick，
      * 即使俯仰已经到达终点，父组仍会在下一刻恢复到逻辑偏航。

@@ -8,6 +8,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.ywzj.rvp.config.LauncherDeployPoseHelper;
 import org.ywzj.rvp.config.LauncherDeployRuntimeManager;
 import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
 import org.ywzj.rvp.util.RVP_CcipUtil;
@@ -70,10 +71,16 @@ public final class RVP_ArtillerySolver {
     /** 高低弹道分界仰角，单位度。 */
     private static final double HIGH_ANGLE_THRESHOLD_DEG = 45.0D;
 
-    /** 母车或本地载具、原座位操作站、实际偏航站与发射站、叶子武器及其数据、类型、标识与可选缓存地形。 */
+    /** 标明载具、操作站、两轴、叶子武器及地形来源。deployed 仅在无需收放或已完全展开时为真。 */
     public record Context(AbstractVehicle vehicle, WeaponUnit operatorUnit, WeaponUnit yawUnit, WeaponUnit launchUnit,
                            RVP_WeaponBase weapon, RVP_WeaponData data, RVP_EnumWeaponKind kind,
-                           ResourceLocation weaponId, @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain) {}
+                           ResourceLocation weaponId, @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain,
+                           boolean deployed, Bolt bolt) {
+        /** 按当前选装与余弹选择实际出口，不能直接套用武器站默认炮闩。 */
+        public AimContext currentAim() {
+            return launchUnit.aimContext(bolt);
+        }
+    }
 
     /** 候选仰角、方向、预测落点、沿射向的射程残差及水平偏差（格）。 */
     public record Sample(double elevationDeg, Vec3 direction, @Nullable Vec3 impact,
@@ -87,13 +94,14 @@ public final class RVP_ArtillerySolver {
      * @param elevationDeg 解算俯仰角，单位为度
      * @param missDistance 预测落点与地图目标的水平误差，单位为格
      * @param exact 是否已达到命中误差阈值
+     * @param yawReachable 目标方位是否落在实际转台的机械射界内
      * @param localYaw 操作站可达的局部偏航角，单位度
      * @param vehicleId 解算时使用的载具实体 ID
      * @param weaponId 解算时使用的武器 ID
      * @param targetRevision 解算对应的地图目标/弹道模式版本
      */
     public record Solution(Vec3 aimPoint, @Nullable Vec3 predictedImpact, double elevationDeg,
-                            double missDistance, boolean exact, float localYaw, int vehicleId,
+                            double missDistance, boolean exact, boolean yawReachable, float localYaw, int vehicleId,
                             ResourceLocation weaponId, long targetRevision) {}
 
     /** 服务端只读取已加载地形，不依赖客户端地图缓存。 */
@@ -106,6 +114,14 @@ public final class RVP_ArtillerySolver {
     @Nullable
     public static Context resolveContext(AbstractVehicle vehicle, WeaponUnit operatorUnit,
                                          @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain) {
+        Context mount = inspectMount(vehicle, operatorUnit, terrain);
+        return mount != null && mount.deployed() ? mount : null;
+    }
+
+    /** 地图在收放期间也能读取射界，实际调炮和发射仍需通过展开门控。 */
+    @Nullable
+    public static Context inspectMount(AbstractVehicle vehicle, WeaponUnit operatorUnit,
+                                       @Nullable RVP_RocketBallistics.TerrainHeightResolver terrain) {
         if (operatorUnit == null) {
             return null;
         }
@@ -125,21 +141,24 @@ public final class RVP_ArtillerySolver {
         if (launchUnit == null || launchUnit.getBolts().isEmpty() || weaponId == null) {
             return null;
         }
+        Bolt bolt = RVP_AimContexts.launchBolt(weapon, launchUnit, 0);
+        if (bolt == null) return null;
         // 普通炮车仍由操作站控制水平角。固定座位带独立转台时，解算和实际瞄准共用转台的轴心和射界。
         WeaponUnit yawUnit = operatorUnit;
+        boolean deployed = true;
         for (var rule : RVP_LauncherDeployConfigCache.get(vehicle.getVehicleId())) {
             if (rule.freeAimYawPartUnitId().isEmpty() || !rule.pitchPartUnitId().equals(launchUnit.getId())) continue;
             // 收放中不接受地图目标角或待发请求，防止下一刻覆盖收放姿态。
             var pose = LauncherDeployRuntimeManager.get(vehicle.getId(), rule.id(), vehicle.level().isClientSide());
-            if (pose == null || pose.state() != LauncherDeployRuntimeManager.State.OPEN) return null;
+            deployed = pose != null && pose.state() == LauncherDeployRuntimeManager.State.OPEN;
             var part = vehicle.getPartUnit(rule.freeAimYawPartUnitId()).orElse(null);
-            if (!(part instanceof WeaponUnit turn) || turn.getStructureGroup() == null
-                    || launchUnit.getStructureGroup() == null
-                    || launchUnit.getStructureGroup().parent != turn.getStructureGroup()) return null;
+            if (!(part instanceof WeaponUnit turn) || !LauncherDeployPoseHelper.supportsFreeAim(turn, launchUnit)) {
+                return null;
+            }
             yawUnit = turn;
             break;
         }
-        return new Context(vehicle, operatorUnit, yawUnit, launchUnit, weapon, data, kind, weaponId, terrain);
+        return new Context(vehicle, operatorUnit, yawUnit, launchUnit, weapon, data, kind, weaponId, terrain, deployed, bolt);
     }
 
     /** 两端都按实际炮口正推落点检查水平误差，调用方负责校验目标版本。 */
@@ -185,31 +204,59 @@ public final class RVP_ArtillerySolver {
         Channel.CHANNEL.sendToServer(control);
     }
 
+    /** 实际武器站的局部射界和仰角，单位度。已计入安装偏置，与本体转动限位一致。 */
+    public record Limits(float left, float right, double minimum, double maximum) {}
+
+    public static Limits limits(Context context) {
+        WeaponUnit yaw = context.yawUnit();
+        WeaponUnit pitch = context.launchUnit();
+        double a = pitch.xSelfRot - pitch.getXRotMax();
+        double b = pitch.xSelfRot - pitch.getXRotMin();
+        return new Limits(yaw.getYRotMin() - yaw.ySelfRot, yaw.getYRotMax() - yaw.ySelfRot,
+                Mth.clamp(Math.min(a, b), -89.0D, 89.0D), Mth.clamp(Math.max(a, b), -89.0D, 89.0D));
+    }
+
+    /** 静止、水平车身，以车底为地面，使用当前炮闩位置求最远落点。无落点时不显示虚构半径。 */
+    public static double flatRange(Context context, Limits limits) {
+        Vec3 base = context.vehicle().position();
+        double speed = context.data().resolveMuzzleSpeed(context.kind());
+        double best = 0;
+        // 与选点解算共用采样间隔，非整数限位也采到上端点。无需做地图地形查询。
+        int steps = Mth.ceil((limits.maximum() - limits.minimum()) / COARSE_ELEVATION_STEP_DEG);
+        for (int step = 0; step <= steps; step++) {
+            double angle = Math.min(limits.minimum() + step * COARSE_ELEVATION_STEP_DEG, limits.maximum());
+            AimContext shot = launchPose(context, angle, 0, new Quaternionf());
+            Vec3 dir = VectorUtil.rotToVec(shot.direction.x, shot.direction.y).normalize();
+            Vec3 velocity = dir.scale(speed);
+            Vec3 hit = context.kind() == RVP_EnumWeaponKind.BOMB
+                    ? RVP_CcipUtil.flatBombImpact(shot.from, velocity, context.data(), Mth.floor(base.y))
+                    : RVP_RocketBallistics.flatImpact(shot.from, velocity, dir, context.data(), base.y);
+            if (hit != null) best = Math.max(best, Math.hypot(hit.x - base.x, hit.z - base.z));
+        }
+        return best;
+    }
+
     /** 按指定弹道偏好反算可达射角，转换基准为当前发射站的实际炮口。 */
     public static Solution solve(Context context, Vec3 target, long revision, boolean high) {
         // 调用真实发射站与炮口修正，保持逆解和实弹的起算位置一致。
-        Vec3 muzzle = RVP_AimContexts.muzzle(context.launchUnit().aimContext());
+        Vec3 muzzle = RVP_AimContexts.muzzle(context.currentAim());
         Vec3 horizontalTarget = new Vec3(target.x - muzzle.x, 0.0D, target.z - muzzle.z);
         double targetDistance = horizontalTarget.length();
         if (targetDistance <= 1.0E-6D) {
             Vec3 aimPoint = muzzle.add(0.0D, 2048.0D, 0.0D);
-            return new Solution(aimPoint, null, 90.0D, targetDistance, false,
+            return new Solution(aimPoint, null, 90.0D, targetDistance, false, true,
                     context.yawUnit().getYRot(), context.vehicle().getId(), context.weaponId(), revision);
         }
 
         Vec3 targetDirection = horizontalTarget.scale(1.0D / targetDistance);
         // 调用本体世界坐标转局部角度，并按武器站射界判定偏航可达性。
         Vec2 rootAimRot = context.yawUnit().aimRot(target);
-        float yawMin = context.yawUnit().getYRotMin() - context.yawUnit().ySelfRot;
-        float yawMax = context.yawUnit().getYRotMax() - context.yawUnit().ySelfRot;
+        Limits limits = limits(context);
         float desiredLocalYaw = Mth.wrapDegrees(rootAimRot.y - context.yawUnit().yBarrelSelfRot);
-        float reachableLocalYaw = Mth.clamp(desiredLocalYaw, yawMin, yawMax);
+        float reachableLocalYaw = Mth.clamp(desiredLocalYaw, limits.left(), limits.right());
         boolean yawReachable = Math.abs(Mth.wrapDegrees(desiredLocalYaw - reachableLocalYaw)) <= 0.5F;
-
-        double localPitchMin = context.launchUnit().getXRotMin() - context.launchUnit().xSelfRot;
-        double localPitchMax = context.launchUnit().getXRotMax() - context.launchUnit().xSelfRot;
-        double minElevation = Mth.clamp(Math.min(-localPitchMax, -localPitchMin), -89.0D, 89.0D);
-        double maxElevation = Mth.clamp(Math.max(-localPitchMax, -localPitchMin), -89.0D, 89.0D);
+        double minElevation = limits.minimum();
+        double maxElevation = limits.maximum();
 
         List<Sample> candidates = new ArrayList<>();
         Sample previous = null;
@@ -238,13 +285,13 @@ public final class RVP_ArtillerySolver {
             AimContext pose = launchPose(context, clampedElevation, reachableLocalYaw);
             Vec3 direction = VectorUtil.rotToVec(pose.direction.x, pose.direction.y);
             return new Solution(pose.from.add(direction.scale(2048.0D)), null, clampedElevation,
-                    Double.POSITIVE_INFINITY, false, reachableLocalYaw, context.vehicle().getId(), context.weaponId(), revision);
+                    Double.POSITIVE_INFINITY, false, yawReachable, reachableLocalYaw, context.vehicle().getId(), context.weaponId(), revision);
         }
         double tolerance = solutionTolerance(targetDistance);
         boolean exact = yawReachable && selected.missDistance() <= tolerance;
         Vec3 solvedMuzzle = launchPose(context, selected.elevationDeg(), reachableLocalYaw).from;
         return new Solution(solvedMuzzle.add(selected.direction().scale(2048.0D)), selected.impact(),
-                selected.elevationDeg(), selected.missDistance(), exact, reachableLocalYaw,
+                selected.elevationDeg(), selected.missDistance(), exact, yawReachable, reachableLocalYaw,
                 context.vehicle().getId(), context.weaponId(), revision);
     }
 
@@ -291,9 +338,14 @@ public final class RVP_ArtillerySolver {
 
     /** 调用本体骨骼变换及当前炮管偏移，在候选角度下预演发射姿态。 */
     private static AimContext launchPose(Context context, double elevation, float localYaw) {
+        return launchPose(context, elevation, localYaw, context.vehicle().rotYXZ());
+    }
+
+    /** 真实解算使用当前车身姿态，平地预览使用水平姿态。两者均不写回部件。 */
+    private static AimContext launchPose(Context context, double elevation, float localYaw, Quaternionf vehicleRotation) {
         WeaponUnit turn = context.yawUnit();
         WeaponUnit launcher = context.launchUnit();
-        if (launcher.xTurnGroup == null) return launcher.aimContext();
+        if (launcher.xTurnGroup == null) return context.currentAim();
         var yawGroup = turn.getStructureGroup();
         var launcherGroup = launcher.getStructureGroup();
         var barrel = launcher.xTurnGroup;
@@ -309,10 +361,9 @@ public final class RVP_ArtillerySolver {
             return rotation;
         }, group -> group.offset);
 
-        Bolt bolt = launcher.getCurrentBolt();
+        Bolt bolt = context.bolt();
         AbstractVehicle vehicle = context.vehicle();
         Vec3 offset = transform.offset().add(new Vec3(transform.rotation().transform(bolt.offset.toVector3f())));
-        Quaternionf vehicleRotation = vehicle.rotYXZ();
         Vec3 muzzle = vehicle.position().add(vehicle.centerOffset)
                 .add(new Vec3(vehicleRotation.transform(offset.subtract(vehicle.centerOffset).toVector3f())));
         Vector3f angles = vehicleRotation.mul(transform.rotation()).getEulerAnglesYXZ(new Vector3f());
