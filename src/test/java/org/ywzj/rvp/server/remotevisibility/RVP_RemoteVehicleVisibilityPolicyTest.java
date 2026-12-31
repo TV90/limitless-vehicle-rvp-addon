@@ -16,6 +16,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RVP_RemoteVehicleVisibilityPolicyTest {
+    /** 未交付区块内先补画，配对后撤下近距代理，原有 128 格交接带仍保留备用。 */
+    @Test
+    void unpairedVehiclesFillGapsWithoutExpandingTheLeaseWindow() {
+        var ground = VehicleCategory.GROUND_VEHICLES;
+        var gap = new Candidate(1, ground, 250 * 250, false, 512, true);
+        var paired = new Candidate(1, ground, 250 * 250, false, 512, false);
+        var standby = new Candidate(2, ground, 384 * 384, false, 512, false);
+        var remote = new Candidate(3, ground, 600 * 600, false, 512, false);
+        // 调用实际筛选与租约边界检查，补画占用已有名额，不额外强加载近处区块。
+        assertEquals(List.of(1, 3), ids(select(VisibilityMode.ALL_PLAYERS, null, -1, Set.of(),
+                4096, 2, List.of(standby, remote, gap))));
+        assertEquals(List.of(3, 2), ids(select(VisibilityMode.ALL_PLAYERS, null, -1, Set.of(),
+                4096, 2, List.of(standby, remote, paired))));
+        assertTrue(!gap.inRemoteWindow() && standby.inRemoteWindow());
+    }
+
+    /** 配对缺口不能绕过自车、类型及最大距离过滤。 */
+    @Test
+    void unpairedVehiclesStillRequireAuthorization() {
+        var aircraft = VehicleCategory.AIRCRAFT;
+        var candidates = List.of(new Candidate(1, aircraft, 0, false, 512, true),
+                new Candidate(2, VehicleCategory.GROUND_VEHICLES, 16, false, 512, true),
+                new Candidate(3, aircraft, 200 * 200, false, 512, true),
+                new Candidate(4, aircraft, 300 * 300, false, 512, true));
+        // 调用观察者白名单，只有范围内的另一架飞机获准。
+        assertEquals(List.of(3), ids(select(VisibilityMode.VEHICLE_OCCUPANTS, aircraft, 1,
+                Set.of(aircraft), 250, 32, candidates)));
+    }
+
     @Test
     void fullOverlapRemainsAvailableUntilNativeRenderingTakesOver() {
         var outside = new Candidate(1, VehicleCategory.GROUND_VEHICLES, 127 * 127, false, 256);

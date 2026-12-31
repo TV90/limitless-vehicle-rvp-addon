@@ -1,5 +1,8 @@
 package org.ywzj.rvp.entity.projectile;
 
+import org.mockito.Mockito;
+import org.ywzj.rvp.server.warn.RVP_MissileWarnService;
+
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
@@ -318,7 +321,11 @@ class RVP_TerminalSeekerHandoffTest {
         Fixture f = new Fixture("GPS", "ARH", "");
         Marker t = f.target(0, 200); f.m.setTargetEntity(t); f.guide(40);
         assertFalse(f.m.hasTerminalSeekerCaptured());
-        t.setPos(0, 100, 50); f.guide(42);
+        t.setPos(0, 100, 50);
+        // 当前刻捕获即触发网络告警，L1 只隔离发包，保留真实制导和目标断言。
+        try (var warnings = Mockito.mockStatic(RVP_MissileWarnService.class)) {
+            f.guide(42);
+        }
         assertTrue(f.m.hasTerminalSeekerCaptured()); assertTrue(f.m.hasAutonomousSeekerCatch());
     }
 
@@ -339,7 +346,10 @@ class RVP_TerminalSeekerHandoffTest {
         assertNull(f.m.getTargetEntity());
 
         var low = f.vehicle(0, 20, 39);
-        f.guide(22);
+        // 当前刻捕获即触发网络告警，L1 只隔离发包，保留真实制导和目标断言。
+        try (var warnings = Mockito.mockStatic(RVP_MissileWarnService.class)) {
+            f.guide(22);
+        }
         assertSame(low, f.m.getTargetEntity());
         assertTrue(f.m.hasAutonomousSeekerCatch());
     }

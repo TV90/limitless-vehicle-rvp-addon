@@ -107,6 +107,16 @@ public class RVP_ClientGPSState {
         return point == null ? null : point.pos();
     }
 
+    /** 炮兵只读本维度最后追加的点，不推进制导弹药的轮射序号。 */
+    @Nullable
+    public static Vec3 latestIn(ResourceLocation dimension) {
+        for (int i = POINTS.size() - 1; i >= 0; i--) {
+            var point = POINTS.get(i);
+            if (dimension.equals(point.dimension())) return point.pos();
+        }
+        return null;
+    }
+
     public static List<Point> getPoints() {
         return List.copyOf(POINTS);
     }

@@ -8,6 +8,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
 import org.jetbrains.annotations.Nullable;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteVehicleVisualState;
 import org.ywzj.rvp.guidance.RVP_IrLockHelper;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
@@ -153,6 +154,7 @@ public final class RVP_ClientWeaponTargets {
         Vec3 end = start.add(direction.scale(RVP_ClientHmdState.EO_HMD_MAX_RANGE));
         EntityHitResult closest = VectorUtil.hitEntity(station.getVehicle(), start, end);
         double nearest = closest == null ? Double.POSITIVE_INFINITY : start.distanceToSqr(closest.getLocation());
+        Vec3 hitPoint = closest == null ? null : closest.getLocation();
         AbstractVehicle target = null;
         for (AbstractVehicle proxy : RVP_ClientRemoteVehicleVisualState.targetEntities(level)) {
             if (proxy.getId() == station.getVehicle().getId() || level.getEntity(proxy.getId()) != null) {
@@ -163,8 +165,19 @@ public final class RVP_ClientWeaponTargets {
             var hit = org.ywzj.rvp.util.RVP_NamedVehicleObbs.raycast(boxes, start, end);
             if (hit != null && hit.distanceSquared() < nearest) {
                 nearest = hit.distanceSquared();
+                hitPoint = hit.point();
                 target = proxy;
             }
+        }
+        Vec3 terrain = hitPoint == null ? null : RVP_WorldMotion.terrainHit(start, hitPoint);
+        if (terrain != null && terrain.distanceToSqr(hitPoint) > 0.35 * 0.35) {
+            // 本体回退会重新选中山后的已配对实体。无本地候选时仍交给本体切换焦点。
+            if (closest == null) return false;
+            if (station.withFocusLocker() && LocalVehiclePlayer.instance.viewType == LocalVehiclePlayer.ViewType.SCOPE) {
+                station.setFocusLockPos(station.getFocusLockPos() == null ? terrain : null);
+                RVP_ClientFocusLock.onFocusLockChanged(station);
+            }
+            return true;
         }
         if (target == null) {
             return false;

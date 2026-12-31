@@ -2,12 +2,15 @@ package org.ywzj.rvp.mixin;
 
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
+import org.ywzj.rvp.client.drive.RVP_DriveClient;
 
 /**
  * 本体载具的客户端行为接管点：
@@ -18,7 +21,17 @@ import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
  * 仅列入 mixin 配置的 client 数组，服务端不加载这些客户端行为。
  */
 @Mixin(AbstractVehicle.class)
-public abstract class AbstractVehicleClientMixin {
+public abstract class AbstractVehicleClientMixin implements RVP_DriveClient.MountInterpolation {
+
+    @Shadow(remap = false)
+    protected abstract void tickPosAndRot();
+
+    @Unique
+    @Override
+    public void ywzj_rvp$advanceMountPose() {
+        // 复用本体的有限步位置和三轴插值，避免在没有地形时执行完整 tick。
+        tickPosAndRot();
+    }
 
     /**
      * 已击毁整车进入本体 tickParticle 时，取消其烟云和残骸烟。

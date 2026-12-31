@@ -18,7 +18,7 @@ import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.ecm.RVP_EcmIff;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.physics.RVP_PhysicsOnlyCollisionHelper;
-import org.ywzj.rvp.server.hitl.RVP_HitlRadioPath;
+import org.ywzj.rvp.util.RVP_PredictionTerrain;
 import org.ywzj.rvp.weapon.data.RVP_GuidanceData;
 import org.ywzj.rvp.weapon.data.RVP_Range;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
@@ -30,6 +30,7 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.ToDoubleFunction;
+import java.util.stream.Stream;
 
 /** 游戏内图像置信度，用既有方块、烟幕和实体边界模拟导引头的有效视野。 */
 public final class RVP_OpticalTargeting {
@@ -97,31 +98,40 @@ public final class RVP_OpticalTargeting {
     public static List<Contact> scan(Entity seeker, @Nullable AbstractVehicle carrier, View view,
             RVP_Range<Float> distance, double angle, boolean automatic, java.util.function.Predicate<Entity> allowed) {
         return scan(seeker, carrier, view, distance, angle, automatic, allowed,
-                target -> -alignment(view, target.getBoundingBox().getCenter()), MAX_CANDIDATES, false, false);
+                target -> -alignment(view, target.getBoundingBox().getCenter()), MAX_CANDIDATES, false, false, List.of());
     }
 
     /** 画面候选按距屏幕准星的平方距离排序，无投影的实体返回正无穷并跳过。 */
     public static List<Contact> scanDisplayed(Entity seeker, @Nullable AbstractVehicle carrier, View view,
             RVP_Range<Float> distance, double angle, boolean thermal, ToDoubleFunction<Entity> screenDistance) {
-        return scan(seeker, carrier, view, distance, angle, false, entity -> true, screenDistance, MAX_DISPLAY_CANDIDATES, true, thermal);
+        return scanDisplayed(seeker, carrier, view, distance, angle, thermal, screenDistance, List.of());
+    }
+
+    /** 远车只作为本帧识别输入，与实车共用同一组射线和投影预算。 */
+    public static List<Contact> scanDisplayed(Entity seeker, @Nullable AbstractVehicle carrier, View view,
+            RVP_Range<Float> distance, double angle, boolean thermal, ToDoubleFunction<Entity> screenDistance,
+            List<AbstractVehicle> remote) {
+        return scan(seeker, carrier, view, distance, angle, false, entity -> true, screenDistance, MAX_DISPLAY_CANDIDATES, true, thermal, remote);
     }
 
     private static List<Contact> scan(Entity seeker, @Nullable AbstractVehicle carrier, View view,
             RVP_Range<Float> distance, double angle, boolean automatic, java.util.function.Predicate<Entity> allowed, ToDoubleFunction<Entity> priority,
-            int limit, boolean displayScan, boolean thermal) {
+            int limit, boolean displayScan, boolean thermal, List<AbstractVehicle> remote) {
         double radius = RVP_GuidanceRuntimeGeometry.resolveScanRadius(distance);
         Vec3 end = view.origin().add(view.forward().scale(radius));
         double width = radius * Math.sin(Math.toRadians(Math.min(90.0, angle)));
         AABB region = new AABB(view.origin(), end).inflate(Math.max(1.0, width));
         List<AbstractVehicle> foreground = displayScan
-                ? seeker.level().getEntities(seeker, region, entity -> entity instanceof AbstractVehicle
+                ? Stream.concat(seeker.level().getEntities(seeker, region, entity -> entity instanceof AbstractVehicle
                         && (isCandidate(seeker, carrier, entity, false)
                         || entity instanceof VehiclePart && entity.isAlive() && entity.isPickable()))
-                        .stream().map(AbstractVehicle.class::cast).toList()
+                        .stream().map(AbstractVehicle.class::cast), remote.stream()).toList()
                 : List.of();
         // 先按视场收窄并排序，仅给最靠近准星的有限候选计算可见度。
-        return seeker.level().getEntities(seeker, region, target -> allowed.test(target) && isCandidate(seeker, carrier, target, automatic))
-                .stream().filter(target -> inView(view, target.getBoundingBox().getCenter(), distance, angle))
+        var entities = seeker.level().getEntities(seeker, region,
+                target -> allowed.test(target) && isCandidate(seeker, carrier, target, automatic));
+        return Stream.concat(entities.stream(), remote.stream().filter(target -> isCandidate(seeker, carrier, target, false)))
+                .filter(target -> inView(view, target.getBoundingBox().getCenter(), distance, angle))
                 // 过小的目标不占用 ATV 的射线预算。
                 .filter(target -> !automatic || scopeApparentSize(target, view, 1f) >= MIN_APPARENT_SIZE)
                 .map(target -> new RankedCandidate(target, priority.applyAsDouble(target)))
@@ -200,9 +210,13 @@ public final class RVP_OpticalTargeting {
     public static float lightFactor(Level level, Vec3 point, boolean thermal) {
         if (thermal) return 1f;
         BlockPos pos = BlockPos.containing(point);
-        if (!level.hasChunkAt(pos)) return 0f;
-        int blockLight = level.getBrightness(LightLayer.BLOCK, pos);
-        int skyLight = level.getBrightness(LightLayer.SKY, pos);
+        // 远景不携带光照数组。只对已经过射线校验的缺块目标估算露天光，不虚构方块光。
+        boolean loaded = level instanceof ServerLevel server
+                ? server.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null
+                : level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        if (!loaded && level.isClientSide && RVP_PredictionTerrain.forLevel(level) == null) return 0f;
+        int blockLight = loaded ? level.getBrightness(LightLayer.BLOCK, pos) : 0;
+        int skyLight = loaded ? level.getBrightness(LightLayer.SKY, pos) : 15;
         // 客户端整数 skyDarken 可能还停在进世界时的亮度，两端改用当前天色与天气计算。
         float daylight = Mth.clamp(Mth.cos(level.getTimeOfDay(1f) * Mth.TWO_PI) * 2f + 0.5f, 0f, 1f);
         daylight *= 1f - level.getRainLevel(1f) * 0.3125f;
@@ -255,12 +269,16 @@ public final class RVP_OpticalTargeting {
     }
 
     public static boolean clear(Entity seeker, Vec3 start, Vec3 end) {
-        // 调用无加载射线读取地形，未知区块不可视；随后检查烟幕实体。
-        boolean clear = seeker.level() instanceof ServerLevel server
-                ? RVP_HitlRadioPath.check(server, seeker, start, end) == RVP_HitlRadioPath.Result.CLEAR
-                : seeker.level().clip(new ClipContext(start, end, ClipContext.Block.OUTLINE,
-                        ClipContext.Fluid.NONE, seeker)).getType() == HitResult.Type.MISS;
-        return clear && RVP_CountermeasureState.findSightObstruction(seeker, start, end) == null;
+        // 两端只让远景补测缺块部分，实景遮挡、烟幕判定不放宽。
+        if (seeker.level() instanceof ServerLevel server) {
+            if (!RVP_OpticalTerrain.clear(server, seeker, start, end)) return false;
+        } else {
+            if (seeker.level().clip(new ClipContext(start, end, ClipContext.Block.OUTLINE,
+                    ClipContext.Fluid.NONE, seeker)).getType() != HitResult.Type.MISS) return false;
+            var terrain = RVP_PredictionTerrain.forLevel(seeker.level());
+            if (terrain != null && terrain.impact(seeker.level(), start, end, null) != null) return false;
+        }
+        return RVP_CountermeasureState.findSightObstruction(seeker, start, end) == null;
     }
 
     /** 地面锁点在方块表面；往射线来源缩进一小段检查，避免目标方块挡住自己的锁。 */

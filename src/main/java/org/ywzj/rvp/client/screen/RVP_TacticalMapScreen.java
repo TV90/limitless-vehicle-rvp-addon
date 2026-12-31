@@ -34,6 +34,7 @@ import org.ywzj.rvp.entity.gunner.GunnerEntity;
 import org.ywzj.rvp.entity.gunner.ai.profile.RVP_EnumGunnerFaction;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi;
 import org.ywzj.rvp.client.map.api.RVP_TacticalMapApi.Action;
 import org.ywzj.rvp.client.screen.tool.RVP_TacticalMapHost;
@@ -403,7 +404,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 仅普通战术地图显示母车武器，终端工具和炮兵地图保留原有行为。
         boolean tactical = this.mapMode == MapMode.TACTICAL && mapTool == null;
         this.airDefense = tactical ? RVP_RemoteAirDefenseClient.current() : null;
-        this.gpsQuickMarkMode = tactical;
+        this.gpsQuickMarkMode = tactical || this.mapMode == MapMode.ARTILLERY;
     }
 
     public boolean allowsVehicleInputPassthrough() {
@@ -411,7 +412,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         return isArtilleryMode();
     }
 
-    /** 只允许本地炮兵火控驱动实际乘坐载具，远程地图由服务端调炮。 */
+    /** 本车地图允许驾驶输入穿透，遥控地图须隔离母车与子机输入。 */
     public boolean isArtilleryMode() {
         return remote == null && mapMode == MapMode.ARTILLERY;
     }
@@ -628,7 +629,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private Component weaponName(int index) {
         // 远程列表由服务端过滤，改装专用变体不会在客户端拆开。
         if (airDefense != null) return airDefense.state().weapons().get(index);
-        if (remote != null) return remote.state().weapons().get(index);
+        if (remote != null) return remote.weapons().get(index);
         return localWeaponUnit().weapons.get(index).getDisplayName();
     }
 
@@ -689,6 +690,12 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         int foot=height-pad-row;
         place(centerButton,right-row*2-3,foot,row,row,RVP_MapGlyph.CENTER);
         place(followButton,right-row,foot,row,row,RVP_MapGlyph.FOLLOW);
+        // 炮兵地图没有 GPS 侧栏，复用清空按钮让本地和无人机驾驶员都能释放调炮。
+        if (mapMode == MapMode.ARTILLERY) {
+            place(gpsClearAllButton, right-76, pad+row+3, 76, row, null);
+            gpsClearAllButton.setMessage(Component.literal("GPS ").append(Component.translatable("gui.ywzj_rvp.tactical_map.btn.gps_clear")));
+            return;
+        }
         if (sideLeft == sideRight) return;
         int x=sidePanelContentX(), w=sidePanelContentWidth(), gap=3;
         boolean sheet=sideLeft==pad && mapTool==null;
@@ -736,14 +743,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             radarPanelButton.active = false;
             gpsModeButton.visible = false;
             gpsModeButton.active = false;
-            gpsClearAllButton.visible = false;
-            gpsClearAllButton.active = false;
+            gpsClearAllButton.visible = gpsClearAllButton.active = RVP_ClientGPSState.isActive();
             gpsQuickMarkButton.visible = false;
             gpsQuickMarkButton.active = false;
             radarHideFriendlyButton.visible = false;
             radarHideFriendlyButton.active = false;
             weaponDropdownButton.visible = remote != null;
-            weaponDropdownButton.active = remote != null && !remote.state().weapons().isEmpty();
+            weaponDropdownButton.active = remote != null && !remote.weapons().isEmpty();
             centerButton.visible = true;
             centerButton.active = true;
             followButton.visible = true;
@@ -929,6 +935,10 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     @Override
     public void tick() {
         super.tick();
+        if (mapMode == MapMode.ARTILLERY) {
+            // 吊舱或服务端可能在页面打开期间同步新的 GPS 点。
+            gpsClearAllButton.visible = gpsClearAllButton.active = RVP_ClientGPSState.isActive();
+        }
         // 失去窗口焦点后旧确认不再有效。
         if (extensionMenu != null && !Minecraft.getInstance().isWindowActive()) closeTransientMenus();
         // 更新母车状态并合并悬停选点。关系失效时结束此次地图，不转送给子机。
@@ -962,7 +972,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (remote != null) {
             // 远程地图只使用地图点击和空格开火。
             fireButton.active = false;
-            weaponDropdownButton.active = !remote.state().weapons().isEmpty();
+            weaponDropdownButton.active = !remote.weapons().isEmpty();
             return;
         }
         if (airDefense != null) {
@@ -1007,7 +1017,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         if (remote != null && key == org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE) {
             // 空格按下沿对最后悬停目标请求一次开火，按住不会重复提交。
-            if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(null);
+            if (!remoteSpaceDown && !weaponDropdownOpen) remote.fire(RVP_ArtilleryFireControlState.gpsTarget());
             remoteSpaceDown = true;
             return true;
         }
@@ -1044,42 +1054,21 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             followPlayer = false;
             return true;
         }
-        if (mapMode == MapMode.ARTILLERY) {
-            // 下拉框展开时点击外侧只收起，不能把关闭菜单的点击转成射击。
-            if (weaponDropdownOpen) {
-                weaponDropdownOpen = false;
-                return true;
-            }
-            if (isOverToolbarButton(mouseX, mouseY)) {
-                closeTransientMenus();
-                return super.mouseClicked(mouseX, mouseY, button);
-            }
-            if (isOverMap(mouseX, mouseY) && button == 0) {
-                // 炮兵地图恢复左键开火（工具栏按钮已在上方分流，普通战术地图走另一分支）。
-                Vec3 target = pickMapPoint(mouseX, mouseY);
-                if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
-                else if (target != null) remote.fire(target);
-                draggingMap = false;
-                closeTransientMenus();
-                return true;
-            }
-            if (isOverMap(mouseX, mouseY) && (button == 1 || button == 2)) {
-                draggingMap = true;
-                followPlayer = false;
-                closeTransientMenus();
-                return true;
-            }
-            return super.mouseClicked(mouseX, mouseY, button);
+        boolean artillery = mapMode == MapMode.ARTILLERY;
+        // 炮兵弹种下拉框外的第一次点击只收起列表，避免误射。
+        if (artillery && weaponDropdownOpen) {
+            weaponDropdownOpen = false;
+            return true;
         }
         if (isOverToolbarButton(mouseX, mouseY)) {
             closeTransientMenus();
             return super.mouseClicked(mouseX, mouseY, button);
         }
-        if (handleWeaponDropdownClick(mouseX, mouseY, button)) {
+        if (!artillery && handleWeaponDropdownClick(mouseX, mouseY, button)) {
             closeTransientMenus();
             return true;
         }
-        if (handleRadarPanelClick(mouseX, mouseY, button)) {
+        if (!artillery && handleRadarPanelClick(mouseX, mouseY, button)) {
             closeTransientMenus();
             return true;
         }
@@ -1091,6 +1080,16 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         }
         if (isOverMap(mouseX, mouseY)) {
             if (button == 0) {
+                if (artillery) {
+                    // 仅左键区分炮兵开火和战术选中，右键菜单与中键装订共用。
+                    Vec3 target = RVP_ArtilleryFireControlState.gpsTarget();
+                    if (target == null) target = pickMapPoint(mouseX, mouseY);
+                    if (remote == null) RVP_ArtilleryFireControlState.requestFire(target);
+                    else if (target != null) remote.fire(target);
+                    draggingMap = false;
+                    closeTransientMenus();
+                    return true;
+                }
                 closeTransientMenus();
                 MarkerHit markerHit = hitTestMarker(mouseX, mouseY);
                 if (markerHit != null) {
@@ -1149,7 +1148,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             // 右键短按只处理目标选择和菜单。
             return handleRightClickRelease(mouseX, mouseY);
         }
-        if ((button == 1 || button == 2) && draggingMap) {
+        if (button == 1 && draggingMap) {
             draggingMap = false;
             return true;
         }
@@ -1201,10 +1200,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (mapTool != null && mapTool.mouseDragged(this, mouseX, mouseY, button, dragX, dragY)) {
             return true;
         }
-        if (draggingMap && (button == 1 || button == 2) && isOverMap(mouseX, mouseY)) {
-            if (button == 1) {
-                rightButtonDragged = true;
-            }
+        if (draggingMap && button == 1 && isOverMap(mouseX, mouseY)) {
+            rightButtonDragged = true;
             closeTransientMenus();
             viewWorldX -= dragX * blocksPerPixel;
             viewWorldZ -= dragY * blocksPerPixel;
@@ -1307,12 +1304,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (mc.level == null) {
             return -64;
         }
-        int y = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-        if (y > mc.level.getMinBuildHeight()) {
-            return y;
+        if (mc.level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+            return mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
         }
+        Integer surface = RVP_WorldMotion.surfaceY(x, z);
+        if (surface != null) return surface;
         Integer cachedHeight = RVP_TacticalMapCache.getCachedHeight(x, z);
-        return cachedHeight != null ? cachedHeight + 1 : y;
+        return cachedHeight != null ? cachedHeight + 1 : mc.level.getMinBuildHeight();
     }
 
     @Override
@@ -1437,7 +1435,8 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     }
 
     private void updateArtilleryHoverTarget(int mouseX, int mouseY) {
-        if (mapMode != MapMode.ARTILLERY || draggingMap || weaponDropdownOpen
+        if (mapMode != MapMode.ARTILLERY || RVP_ArtilleryFireControlState.gpsTarget() != null
+                || draggingMap || weaponDropdownOpen || mapContextMenuVisible || entityContextMenuVisible
                 || (remote == null && RVP_ArtilleryFireControlState.hasPendingFire())
                 || !isOverMap(mouseX, mouseY)) {
             return;
@@ -1505,6 +1504,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
 
     private void renderMap(GuiGraphics guiGraphics) {
         markerHits.clear();
+        renderArtillerySector(guiGraphics);
         beginTrackedAmmoFrame();
         renderLocalProjectiles(guiGraphics);
         renderRemoteAmmoCache(guiGraphics);
@@ -2008,7 +2008,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
             int relation=relationColorForVehicle(mc.player,radarUnit.getVehicle());
             int sectorColor=withAlpha(relation,36), lineColor=withAlpha(relation,195);
             int segments = Math.max(16, Mth.ceil(Math.abs(yRotMax - yRotMin) / 8.0f));
-            drawRadarSectorOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels, radarYaw, yRotMin, yRotMax,
+            drawSectorOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels, radarYaw, yRotMin, yRotMax,
                     segments, foreground ? withAlpha(relation,145) : sectorColor, foreground);
             if (!foreground) continue;
 
@@ -2020,7 +2020,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 drawWorldLine(guiGraphics, centerWorldX, centerWorldZ, screenToWorldX(confirmed.screenX), screenToWorldZ(confirmed.screenY), lineColor);
             } else if (airDefense != null || lockedEntity == null) {
                 float scanAngle = computeRadarScanAngle(radarUnit, partialTick, radarUnit.yRotO, radarUnit.getYRot());
-                drawRadarScanLineOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels, radarYaw, scanAngle, 1.0f, lineColor);
+                drawRadialLineOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels, radarYaw, scanAngle, 1.0f, lineColor);
             } else {
                 // 调用本项目地图显示位置，让锁定线准确连到目标图标。
                 Vec3 lockedPosition = mapRenderPosition(lockedEntity);
@@ -2044,7 +2044,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                     yRotMax = 360.0f;
                 }
                 int segments = Math.max(16, Mth.ceil(Math.abs(yRotMax - yRotMin) / 8.0f));
-                drawRadarSectorOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels,
+                drawSectorOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels,
                         sector.yaw(), yRotMin, yRotMax, segments, foreground ? withAlpha(FRIEND_ICON_COLOR,145) : sectorColor, foreground);
                 if (!foreground) continue;
                 Entity externalLocked = getExternalRadarLockedEntity();
@@ -2065,7 +2065,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                         drawWorldLine(guiGraphics, centerWorldX, centerWorldZ, lockedPos.x, lockedPos.z, lineColor);
                     } else {
                         float scanAngle = externalScanAngle(sector, partialTick, mc.player.tickCount);
-                        drawRadarScanLineOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels,
+                        drawRadialLineOnMap(guiGraphics, centerWorldX, centerWorldZ, radiusPixels,
                                 sector.yaw(), scanAngle, 1.0f, lineColor);
                     }
                 }
@@ -2303,20 +2303,55 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(buf.end());
     }
 
-    /** 远程地图沿用本地标记和状态栏的同一种显示数据，不在子机上重新解算。 */
+    /** 两种模式共用客户端计算结果。 */
     private RVP_ArtilleryFireControlState.Snapshot artillerySnapshot() {
-        if (remote == null) return RVP_ArtilleryFireControlState.snapshot();
-        var state = remote.state();
-        return new RVP_ArtilleryFireControlState.Snapshot(state.target(), Double.isFinite(state.elevation()),
-                state.exact(), state.elevation(), Double.NaN);
+        return RVP_ArtilleryFireControlState.snapshot();
     }
 
     @Nullable
     private Vec3 artilleryPosition() {
         // 距离和炮口至落点的连线都从开火载具算起。
-        if (remote != null) return remote.state().position();
+        if (remote != null) return remote.state().pose().position();
         var player = Minecraft.getInstance().player;
         return player != null && player.getVehicle() instanceof AbstractVehicle vehicle ? vehicle.position() : null;
+    }
+
+    /** 在地图裁剪区内先画静止平地包络，再画载具和落点。远程母车不可套用本地子机的射界。 */
+    private void renderArtillerySector(GuiGraphics g) {
+        if (mapMode != MapMode.ARTILLERY) return;
+        var area = RVP_ArtilleryFireControlState.sector();
+        Vec3 origin = artilleryPosition();
+        if (area == null || origin == null || !(area.range() > 0)) return;
+        float radius = (float) (area.range() / blocksPerPixel);
+        float span = Mth.clamp(area.right() - area.left(), 0, 360);
+        float left = area.left(), right = left + span;
+        int color = area.deployed() ? 0xFF80F5BE : 0xFFA9B2B1;
+        // 复用雷达扇形使用的世界坐标投影。放大时细分弧线，避免折线随缩放明显跳动。
+        int segments = Mth.clamp(Mth.ceil(Math.toRadians(span) * Math.sqrt(radius)), 16, 360);
+        g.flush();
+        if (span > 0) {
+            drawSectorOnMap(g, origin.x, origin.z, radius, area.heading(), left, right, segments, withAlpha(color, 30), false);
+            drawSectorOnMap(g, origin.x, origin.z, radius, area.heading(), left, right, segments, withAlpha(color, 218), true);
+            if (span < 360) {
+                drawRadialLineOnMap(g, origin.x, origin.z, radius, area.heading(), left, 1, withAlpha(color, 166));
+                drawRadialLineOnMap(g, origin.x, origin.z, radius, area.heading(), right, 1, withAlpha(color, 166));
+            }
+        }
+        // 实际炮向独立于待解算目标，不能使用鼠标方位代替。
+        drawRadialLineOnMap(g, origin.x, origin.z, radius, area.direction(), 0, 1.35F,
+                area.deployed() ? 0xEA72FF96 : 0x8DA9B2B1);
+        float mid = (float) Math.toRadians(mapIconYaw(area.heading() + (left + right) * 0.5F));
+        int x = Mth.floor(worldToScreenX(origin.x) + Mth.sin(mid) * radius);
+        int y = Mth.floor(worldToScreenY(origin.z) - Mth.cos(mid) * radius);
+        String label = Math.round(area.range()) + " m";
+        int half = font.width(label) / 2 + 4;
+        // 射程只在地图弧顶标注，避免遮挡目标指示圈。
+        Vec3 target = RVP_ArtilleryFireControlState.getDesignatedTarget();
+        if (radius > 40 && isMarkerVisible(x, y, half) && (target == null
+                || Math.hypot(worldToScreenX(target.x) - x, worldToScreenY(target.z) - y) > half + 8)) {
+            g.fill(x - half, y - 7, x + half, y + 7, 0xEF142924);
+            g.drawString(font, label, x - half + 4, y - 4, color, false);
+        }
     }
 
     private void renderArtilleryCcipMarker(GuiGraphics guiGraphics) {
@@ -2326,7 +2361,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         // 统一读取当前控制方的目标和预测落点。
         RVP_ArtilleryFireControlState.Snapshot snapshot = artillerySnapshot();
         Vec3 target = snapshot.target();
-        Vec3 hitPos = remote != null ? remote.state().impact() : RVP_ArtilleryFireControlState.getCurrentImpact();
+        Vec3 hitPos = RVP_ArtilleryFireControlState.getCurrentImpact();
 
         int targetX = target != null ? Mth.floor(worldToScreenX(target.x)) : Integer.MIN_VALUE;
         int targetY = target != null ? Mth.floor(worldToScreenY(target.z)) : Integer.MIN_VALUE;
@@ -2449,10 +2484,13 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
                 ? String.format(Locale.ROOT, "%.0fm", distance) : "--";
         // [RVP] i18n（2026-09-28）：仰角/落点/解算/残弹文案走 lang；布局测量用本地化后的串
         String line1 = I18n.get("gui.ywzj_rvp.tactical_map.artillery.elevation", elevationText, distanceText);
-        String hitText = snapshot.exact()
-                ? I18n.get("gui.ywzj_rvp.tactical_map.artillery.hit")
-                : I18n.get("gui.ywzj_rvp.tactical_map.artillery.no_solution");
-        int hitColor = snapshot.exact() ? 0xFF62F58A : 0xFFFF5B5B;
+        var status = RVP_ArtilleryFireControlState.status(distance);
+        String hitText = I18n.get("gui.ywzj_rvp.tactical_map.artillery." + status.name().toLowerCase(Locale.ROOT));
+        int hitColor = switch (status) {
+            case HIT -> 0xFF72FF96;
+            case DEPLOYING, SELECT, CALCULATING, NO_TERRAIN -> RVP_MapChrome.ACCENT;
+            default -> 0xFFFF7872;
+        };
         String ammoText = maxAmmo > 0 ? remainAmmo + "/" + maxAmmo : Integer.toString(remainAmmo);
         if (remote != null && remote.state().reload() > 0) {
             ammoText += "  " + I18n.get("gui.ywzj_rvp.hud.value_reload",
@@ -2462,6 +2500,21 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         int x = mapLeft + layout.margin();
         int y = mapTop + layout.buttonHeight();
         int right = mapRight - layout.margin();
+        var area = RVP_ArtilleryFireControlState.sector();
+        int row = RVP_MapChrome.textHeight(font) + 3;
+        if (area != null) {
+            String title = remote != null && remote.state().selected() >= 0
+                    ? remote.weapons().get(remote.state().selected()).getString()
+                    : weapon != null ? weapon.getDisplayName().getString() : "";
+            int width = Math.min(right - x, Math.max(158, Math.max(font.width(title), font.width(line1))) + 14);
+            guiGraphics.fill(x, y, x + width, y + 3 * row + 8, 0xCA10201F);
+            guiGraphics.fill(x, y, x + 1, y + 3 * row + 8, hitColor);
+            x += 7;
+            y += 6;
+            right = x + width - 12;
+            RVP_MapChrome.fitLine(guiGraphics, font, title, x, y, right - x, 0xFFF4F8F7);
+            y += row;
+        }
         RVP_MapChrome.line(guiGraphics, font, line1, x, y, right - x, 0xFFE5EDF6);
         y += RVP_MapChrome.textHeight(font) + 2;
         String solutionLabel = I18n.get("gui.ywzj_rvp.tactical_map.artillery.solution");
@@ -2648,17 +2701,19 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private List<Action> nativeActions(boolean entity) {
         var rows = new ArrayList<Action>();
         // 保持原生 GPS、导弹目标、盘旋、个人标记的顺序，动作不依赖显示序号。
+        // 炮兵地图隐藏侧栏，保留直接装订和清除操作。
+        boolean hasGpsPanel = mapMode != MapMode.ARTILLERY;
         if (entity) {
             rows.add(nativeAction("center_target"));
-            rows.add(nativeAction("open_entity_gps_panel"));
+            if (hasGpsPanel) rows.add(nativeAction("open_entity_gps_panel"));
             rows.add(nativeAction("bind_entity_pos"));
             if (entityContextTarget.targetPos != null) {
-                rows.add(nativeAction("open_missile_target_panel"));
+                if (hasGpsPanel) rows.add(nativeAction("open_missile_target_panel"));
                 rows.add(nativeAction("bind_missile_target"));
             }
         } else {
             rows.add(nativeAction("bind_here"));
-            rows.add(nativeAction("open_gps_panel"));
+            if (hasGpsPanel) rows.add(nativeAction("open_gps_panel"));
             if (RVP_ClientGPSState.isActive()) rows.add(nativeAction("clear_gps"));
             var player = Minecraft.getInstance().player;
             if (player != null && player.getVehicle() != null) rows.add(nativeAction("set_loiter_center"));
@@ -4683,7 +4738,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     private int weaponCount() {
         // 同一数量用于绘制、滚动与选中判定。
         if (airDefense != null) return airDefense.state().weapons().size();
-        if (remote != null) return remote.state().weapons().size();
+        if (remote != null) return remote.weapons().size();
         WeaponUnit station = localWeaponUnit();
         return station == null ? 0 : station.weapons.size();
     }
@@ -4741,7 +4796,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
     @Override public double blocksPerPixel() { return blocksPerPixel; }
     @Override public net.minecraft.client.gui.Font font() { return font; }
 
-    private void drawRadarSectorOnMap(GuiGraphics guiGraphics, double worldX, double worldZ, float radiusPixels,
+    private void drawSectorOnMap(GuiGraphics guiGraphics, double worldX, double worldZ, float radiusPixels,
                                       float vehicleYaw, float localStartDeg, float localEndDeg, int segments, int color,
                                       boolean outline) {
         RenderSystem.enableBlend();
@@ -4764,7 +4819,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         if (!outline) buffer.vertex(matrix, centerX, centerY, 0).color(r, g, b, a).endVertex();
         for (int i = 0; i <= segments; i++) {
             float localAngle = localStartDeg + (localEndDeg - localStartDeg) * (i / (float) segments);
-            float mapAngle = mapAngleForRadarLocal(vehicleYaw, localAngle);
+            float mapAngle = mapAngleForLocal(vehicleYaw, localAngle);
             float dx = Mth.sin((float) Math.toRadians(mapAngle)), dy = -Mth.cos((float) Math.toRadians(mapAngle));
             if (outline) {
                 float inner = Math.max(0, radiusPixels - 1.2f);
@@ -4777,7 +4832,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         RenderSystem.disableBlend();
     }
 
-    private void drawRadarScanLineOnMap(GuiGraphics guiGraphics, double worldX, double worldZ, float radiusPixels,
+    private void drawRadialLineOnMap(GuiGraphics guiGraphics, double worldX, double worldZ, float radiusPixels,
                                         float vehicleYaw, float localScanAngle, float thickness, int color) {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
@@ -4795,7 +4850,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         float g = green(color);
         float b = blue(color);
 
-        float mapAngle = mapAngleForRadarLocal(vehicleYaw, localScanAngle);
+        float mapAngle = mapAngleForLocal(vehicleYaw, localScanAngle);
         float rad = (float) Math.toRadians(mapAngle);
         float dirX = Mth.sin(rad);
         float dirY = -Mth.cos(rad);
@@ -4814,7 +4869,7 @@ public class RVP_TacticalMapScreen extends Screen implements RVP_TacticalMapHost
         RenderSystem.disableBlend();
     }
 
-    private float mapAngleForRadarLocal(float vehicleYaw, float localAngle) {
+    private float mapAngleForLocal(float vehicleYaw, float localAngle) {
         return mapIconYaw(vehicleYaw) + localAngle;
     }
 

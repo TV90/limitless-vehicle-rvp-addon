@@ -8,7 +8,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3f;
+import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
 import org.ywzj.rvp.client.RVP_ClientEvents;
+import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.rvp.client.screen.RVP_TacticalMapScreen;
 import org.ywzj.rvp.client.map.RVP_TacticalMapCache;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
@@ -17,7 +20,7 @@ import org.ywzj.vehicle.vehicle.pojo.Bolt;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
-/** 本地炮兵地图的目标、待发和分轴调炮状态。 */
+/** 共用本车和母车的本地解算，只有本车直接驱动玩家操作站。 */
 public final class RVP_ArtilleryFireControlState {
 
     public enum TrajectoryMode {
@@ -32,6 +35,10 @@ public final class RVP_ArtilleryFireControlState {
 
     @Nullable
     private static Vec3 designatedTarget;
+    /** 仅当当前指定点来自个人 GPS 时屏蔽悬停和鼠标改炮。 */
+    private static boolean followingGPS;
+    /** 绑定本次解算的母车，防止切回本车或换子机时沿用旧目标。 */
+    @Nullable private static RVP_RemoteArtilleryClient remote;
     @Nullable
     private static Solution solution;
     @Nullable
@@ -48,7 +55,7 @@ public final class RVP_ArtilleryFireControlState {
     private static Vec3 lastSolveVehiclePos;
     @Nullable
     private static Vec3 lastSolveVehicleVelocity;
-    /** 记录上次解算时独立转台实际使用的槽位。 */
+    /** 记录上次解算时实际使用的发射口。 */
     @Nullable
     private static Bolt lastSolveBolt;
     private static TrajectoryMode trajectoryMode = TrajectoryMode.HIGH;
@@ -67,6 +74,84 @@ public final class RVP_ArtilleryFireControlState {
     /** 当前门控所属实际发射武器站实例。 */
     @Nullable
     private static WeaponUnit aimLaunchUnit;
+
+    /** 仅保留当前地图的配置。用实际部件与炮闩区分换装、重载资源和同车不同出膛口。 */
+    private record RangeKey(WeaponUnit station, RVP_ArtillerySolver.Limits limits,
+                            RVP_WeaponData data, Bolt bolt, int altitude) {}
+    /** 当前射程使用的输入。退出地图或失去炮位时释放。 */
+    @Nullable private static RangeKey rangeKey;
+    /** 当前帧的射程和朝向，收放时保留灰色预览。 */
+    @Nullable private static Sector sector;
+    /** 与上次真正解算时的姿态比较，细小变化可累积，静止抖动不会反复重算。 */
+    @Nullable private static Attitude lastSolveRotation;
+
+    /** 车身三轴欧拉角，单位度。坡度变化使用母车姿态同步的精度。 */
+    record Attitude(float pitch, float yaw, float roll) {
+        boolean changed(float x, float y, float z) {
+            return Math.abs(Mth.wrapDegrees(x - pitch)) >= 0.01F
+                    || Math.abs(Mth.wrapDegrees(y - yaw)) > 0.25F
+                    || Math.abs(Mth.wrapDegrees(z - roll)) >= 0.01F;
+        }
+    }
+
+    /** 地图只读快照。米、世界偏航、局部左/右限位、发射架实际世界方向以及展开状态。 */
+    public record Sector(double range, float heading, float left, float right, float direction, boolean deployed) {}
+
+    @Nullable
+    public static Sector sector() {
+        return sector;
+    }
+
+    /** 仅在配置或炮口变化时重算平地半径。每刻从实际转台取朝向，不按地图缩放或鼠标位置重算。 */
+    private static void updateSector(@Nullable Context mount) {
+        if (mount == null) {
+            rangeKey = null;
+            sector = null;
+            return;
+        }
+        var limits = RVP_ArtillerySolver.limits(mount);
+        WeaponUnit turn = mount.yawUnit();
+        RangeKey key = new RangeKey(mount.launchUnit(), limits, mount.data(),
+                mount.bolt(), mount.vehicle().getBlockY());
+        boolean changed = !key.equals(rangeKey);
+        double radius = changed ? RVP_ArtillerySolver.flatRange(mount, limits) : sector.range();
+        if (changed) {
+            // 切换装备后不得向新装备转移上一项未完成的请求。
+            if (rangeKey != null && rangeKey.data() != key.data()) cancelPendingFire();
+            rangeKey = key;
+            lastResolveTick = Integer.MIN_VALUE;
+        }
+        float heading = turn.worldRot(0, turn.yBarrelSelfRot).y;
+        float direction = turn.worldRot(0, turn.getYRot() + turn.yBarrelSelfRot).y;
+        sector = new Sector(radius, heading, limits.left(), limits.right(), direction, mount.deployed());
+    }
+
+    /** 可用性与精确度独立。实际命中优先于平地参考距离，保留下坡超出参考弧的有效解。 */
+    public enum Status { UNAVAILABLE, DEPLOYING, SELECT, CALCULATING, OUTSIDE, TOO_FAR, NO_TERRAIN, NO_SOLUTION, HIT }
+
+    public static Status status(double distance) {
+        Status state = classify(sector, designatedTarget != null,
+                solution != null && solution.targetRevision() == targetRevision ? solution : null, distance);
+        // 地图在既无区块又无高度缓存时返回世界下界。不要把未知地形报成弹药不可达。
+        if (state == Status.NO_SOLUTION && designatedTarget != null && rangeKey != null
+                && designatedTarget.y <= rangeKey.station().getVehicle().level().getMinBuildHeight()) {
+            return Status.NO_TERRAIN;
+        }
+        return state;
+    }
+
+    static Status classify(@Nullable Sector area, boolean hasTarget, @Nullable Solution result, double distance) {
+        if (area == null) return Status.UNAVAILABLE;
+        if (!area.deployed()) return Status.DEPLOYING;
+        if (!hasTarget) return Status.SELECT;
+        if (result == null) return Status.CALCULATING;
+        if (result.exact()) return Status.HIT;
+        if (!result.yawReachable()) return Status.OUTSIDE;
+        if (area.range() > 0 && distance > area.range() + RVP_ArtillerySolver.solutionTolerance(distance)) {
+            return Status.TOO_FAR;
+        }
+        return Status.NO_SOLUTION;
+    }
 
     private RVP_ArtilleryFireControlState() {}
 
@@ -117,7 +202,7 @@ public final class RVP_ArtilleryFireControlState {
     }
 
     public static void designate(Vec3 target) {
-        if (target == null) {
+        if (followingGPS || target == null) {
             return;
         }
         if (designatedTarget != null && designatedTarget.distanceToSqr(target) <= 0.01D) {
@@ -127,7 +212,15 @@ public final class RVP_ArtilleryFireControlState {
         targetRevision++;
     }
 
+    /** 离开世界或服务端撤权时释放引用，避免结构副本持有旧的 ClientLevel。 */
+    static void disconnect() {
+        remote = null;
+        clear();
+    }
+
     public static void clear() {
+        updateSector(null);
+        followingGPS = false;
         designatedTarget = null;
         solution = null;
         currentImpact = null;
@@ -135,6 +228,7 @@ public final class RVP_ArtilleryFireControlState {
         designatedVehicleId = Integer.MIN_VALUE;
         designatedWeaponId = null;
         lastResolveTick = Integer.MIN_VALUE;
+        lastSolveRotation = null;
         lastSolveVehiclePos = null;
         lastSolveVehicleVelocity = null;
         lastSolveBolt = null;
@@ -162,6 +256,10 @@ public final class RVP_ArtilleryFireControlState {
         trajectoryMode = trajectoryMode == TrajectoryMode.HIGH
                 ? TrajectoryMode.LOW
                 : TrajectoryMode.HIGH;
+        invalidateSolution();
+    }
+
+    static void invalidateSolution() {
         targetRevision++;
         lastResolveTick = Integer.MIN_VALUE;
     }
@@ -181,21 +279,54 @@ public final class RVP_ArtilleryFireControlState {
 
     public static void requestFire(@Nullable Vec3 point) {
         Context context = resolveContext(LocalVehiclePlayer.instance);
-        if (point == null || context == null) return;
+        if (point == null || context == null || remote != null) return;
+        requestFire(context, point);
+    }
+
+    static void requestFire(Context context, Vec3 point) {
         designate(point);
         FIRE.request(context.vehicle().tickCount);
     }
 
+    /** 地图和普通视角共用同一 GPS 来源，地图关闭不清除个人坐标。 */
+    @Nullable
+    public static Vec3 gpsTarget() {
+        var level = Minecraft.getInstance().level;
+        return level == null ? null : RVP_ClientGPSState.latestIn(level.dimension().location());
+    }
+
     public static void tick(Minecraft mc) {
-        if (!(mc.screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode()) {
+        var controller = RVP_RemoteArtilleryClient.current();
+        if (controller != remote) {
+            clear();
+            remote = controller;
+        }
+        boolean map = remote != null ? remote.opened()
+                : mc.screen instanceof RVP_TacticalMapScreen screen && screen.isArtilleryMode();
+        Vec3 gps = gpsTarget();
+        Context context = !map && gps == null ? null
+                : remote != null ? remote.context() : inspectMount(LocalVehiclePlayer.instance);
+        if (context == null) gps = null;
+        // 新点和清空都取消旧请求，禁止把上次点击转给新坐标。
+        if (followingGPS && gps == null) {
+            clear();
+            if (remote != null) remote.clearAim();
+        }
+        if (gps != null && (!followingGPS || !gps.equals(designatedTarget))) {
+            cancelPendingFire();
+            followingGPS = true;
+            designatedTarget = gps;
+            targetRevision++;
+            lastResolveTick = Integer.MIN_VALUE;
+        }
+        // 关图后跳过射界预览及实际落点绘制，仅保留 GPS 逆解。
+        updateSector(map ? context : null);
+        if (!map) {
             currentImpact = null;
-            return;
+            cancelPendingFire();
+            if (!followingGPS) return;
         }
-        if (designatedTarget == null || LocalVehiclePlayer.instance == null) {
-            return;
-        }
-        Context context = resolveContext(LocalVehiclePlayer.instance);
-        if (context == null) {
+        if (context == null || !context.deployed()) {
             // 无有效上下文时重置缓存，防止切回炮兵载具时 contextChanged 误判为 false
             solution = null;
             currentImpact = null;
@@ -203,35 +334,45 @@ public final class RVP_ArtilleryFireControlState {
             designatedVehicleId = Integer.MIN_VALUE;
             designatedWeaponId = null;
             lastResolveTick = Integer.MIN_VALUE;
+            lastSolveRotation = null;
             lastSolveVehiclePos = null;
             lastSolveVehicleVelocity = null;
             lastSolveBolt = null;
             resetAimGate();
             return;
         }
+        if (designatedTarget == null) return;
         refreshSolution(context);
-        // 用本体当前炮口复核落点，避免把预期姿态当成已经调炮完成。
-        currentImpact = RVP_ArtillerySolver.impactForAim(context, context.launchUnit().aimContext(), designatedTarget.y);
-        fireWhenAligned(context);
-    }
-
-    private static void fireWhenAligned(Context context) {
-        if (!hasPendingFire()) return;
+        if (map) {
+            // 用同步的真实轴角预测当前落点，不能用目标角代替实际到位。
+            currentImpact = RVP_ArtillerySolver.impactForAim(context, context.currentAim(), designatedTarget.y);
+        }
         Solution current = solution;
-        // 使用与远程地图相同的实际落点和连续对准判定，只向本地武器提交一次。
-        boolean ready = current != null && current.targetRevision() == targetRevision
-                && RVP_ArtillerySolver.aligned(context, current, designatedTarget, currentImpact);
-        if (FIRE.consume(context.vehicle().tickCount, ready)) RVP_ClientEvents.fireCurrentWeaponClient();
+        boolean latest = current != null && current.targetRevision() == targetRevision;
+        boolean ready = hasPendingFire() && latest
+                && RVP_ArtillerySolver.aligned(context, current, designatedTarget, currentImpact, followingGPS);
+        int tick = context.vehicle().tickCount;
+        if (remote != null) {
+            // 快照会跨刻复用。客户端只核对预测落点，连续四刻到位由服务端按实际转台判断。
+            boolean shoot = map && FIRE.forward(tick, ready);
+            if (latest && current.predictedImpact() != null) {
+                remote.control(tick, current.localYaw(), (float) -current.elevationDeg(), gps, shoot);
+            }
+        } else if (map && FIRE.consume(tick, ready)) {
+            RVP_ClientEvents.fireCurrentWeaponClient();
+        }
     }
 
     private static void refreshSolution(Context context) {
-        // 逐槽发射后，原点会在车辆静止时改变。仅独立转台重新取槽，避免沿用上一槽的缓存。
-        Bolt bolt = context.yawUnit() == context.operatorUnit() ? null : context.launchUnit().getCurrentBolt();
+        // 逐槽发射后，车身静止时实际炮口也可能变化。
+        Bolt bolt = context.bolt();
         // 重新进入跟踪范围后，同一实体 ID 的客户端计时会从头开始，旧解不能再参与节流。
         boolean contextChanged = context.vehicle().tickCount < lastResolveTick
                 || context.vehicle().getId() != designatedVehicleId
                 || !context.weaponId().equals(designatedWeaponId) || bolt != lastSolveBolt;
-        boolean sourceMoved = lastSolveVehiclePos == null
+        var vehicle = context.vehicle();
+        boolean sourceMoved = lastSolveVehiclePos == null || lastSolveRotation == null
+                || lastSolveRotation.changed(vehicle.getXRot(), vehicle.getYRot(), vehicle.getZRot())
                 || lastSolveVehiclePos.distanceToSqr(context.vehicle().position()) > 0.0625D
                 || lastSolveVehicleVelocity == null
                 || lastSolveVehicleVelocity.distanceToSqr(context.vehicle().getDeltaMovement()) > 0.0025D;
@@ -261,7 +402,9 @@ public final class RVP_ArtilleryFireControlState {
             }
         }
         // 使用与远程母车相同的逆解，保留本地高低弹道偏好。
-        solution = RVP_ArtillerySolver.solve(context, designatedTarget, targetRevision, trajectoryMode == TrajectoryMode.HIGH);
+        boolean high = remote != null ? remote.high() : trajectoryMode == TrajectoryMode.HIGH;
+        solution = RVP_ArtillerySolver.solve(context, designatedTarget, targetRevision, high);
+        lastSolveRotation = new Attitude(vehicle.getXRot(), vehicle.getYRot(), vehicle.getZRot());
         designatedVehicleId = context.vehicle().getId();
         designatedWeaponId = context.weaponId();
         lastResolveTick = context.vehicle().tickCount;
@@ -270,9 +413,49 @@ public final class RVP_ArtilleryFireControlState {
         lastSolveBolt = bolt;
     }
 
+    /** 关图后只接管炮架，保留实际视角、测距及落点更新，不修改全局自由视角开关。 */
+    public static void updateGPSView(LocalVehiclePlayer local, WeaponUnit sight) {
+        for (var part : local.vehicle.getPartUnits()) {
+            if (part instanceof WeaponUnit unit) unit.tickHit();
+        }
+        float x = local.cameraAimRotX, y = local.cameraAimRotY, z = local.cameraAimRotZ;
+        if (local.viewType == LocalVehiclePlayer.ViewType.SCOPE
+                && sight.getOpticalSightType() != WeaponUnitData.OpticalSightType.NONE) {
+            // 调用本体观瞄、测距，不再把镜头方向发送给操作站及其子站。
+            local.cameraAimWith(sight);
+            local.rangeFinding(sight.aimHitPosition());
+        } else {
+            if (local.viewType == LocalVehiclePlayer.ViewType.SCOPE) {
+                local.switchViewType(LocalVehiclePlayer.ViewType.OPERATOR);
+            }
+            var player = local.getPlayer();
+            local.cameraAimRotX = player.getXRot();
+            local.cameraAimRotY = player.getYRot();
+            local.cameraAimRotZ = 0;
+            if (local.viewType == LocalVehiclePlayer.ViewType.OPERATOR) {
+                // 驾驶位保留车身横滚及玩家相对车身的视角，避免清点时镜头跳变。
+                var rotation = local.vehicle.rotYXZ();
+                var euler = rotation.invert(new org.joml.Quaternionf()).mul(local.cameraRotation())
+                        .getEulerAnglesYXZ(new Vector3f());
+                local.playerLocalXRot = (float) Math.toDegrees(euler.x);
+                local.playerLocalYRot = (float) Math.toDegrees(-euler.y);
+                rotation.rotateY(euler.y).rotateX(euler.x).getEulerAnglesYXZ(euler);
+                local.cameraAimRotX = (float) Math.toDegrees(euler.x);
+                local.cameraAimRotY = (float) Math.toDegrees(-euler.y);
+                local.cameraAimRotZ = (float) Math.toDegrees(euler.z);
+            }
+        }
+        // 按最短角度插值，跨越 ±180° 时保持镜头连续。
+        local.cameraAimRotXO = local.cameraAimRotX + Mth.wrapDegrees(x - local.cameraAimRotX);
+        local.cameraAimRotYO = local.cameraAimRotY + Mth.wrapDegrees(y - local.cameraAimRotY);
+        local.cameraAimRotZO = local.cameraAimRotZ + Mth.wrapDegrees(z - local.cameraAimRotZ);
+    }
+
+    /** 地图和关图 GPS 都在本体处理视线之前接管。清点后同刻即交回人工操作。 */
     public static boolean applyAutomaticAim(LocalVehiclePlayer player) {
-        Minecraft mc = Minecraft.getInstance();
-        if (!(mc.screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode()) {
+        if (remote != null) return false;
+        if (followingGPS && gpsTarget() == null) clear();
+        if (!followingGPS && (!(Minecraft.getInstance().screen instanceof RVP_TacticalMapScreen screen) || !screen.isArtilleryMode())) {
             resetAimGate();
             return false;
         }
@@ -299,6 +482,13 @@ public final class RVP_ArtilleryFireControlState {
                 && current.targetRevision() == targetRevision
                 && context.vehicle().getId() == current.vehicleId()
                 && context.weaponId().equals(current.weaponId());
+        // GPS 暂无有效落点时停在当前角度，不能向直瞄方向转动。
+        if (followingGPS && (!latestSolution || current.predictedImpact() == null)) {
+            forEachAimUnit(context.operatorUnit(), unit -> {
+                if (unit.rotByAim) RVP_ArtillerySolver.applyUnitAim(unit, unit.getXRot(), unit.getYRot());
+            });
+            return true;
+        }
         Vec3 yawAimPoint = latestSolution ? current.aimPoint() : target;
         // 先让水平转台到位。锁俯仰时仍从原操作站遍历，覆盖同属驾驶席的两个子部件。
         var turn = context.yawUnit();
@@ -315,8 +505,8 @@ public final class RVP_ArtilleryFireControlState {
                 // 固定挂架没有可等待的偏航轴；解算未完成时保留本体原有视线瞄准行为。
                 return false;
             }
-            // 调用本体递归瞄准，将最新完整解算角同步到操作武器站及其子武器站。
-            RVP_ArtillerySolver.applySolvedAim(context, current);
+            // 固定转台直接提交实际发射站的目标角。
+            RVP_ArtillerySolver.applyAngles(context, current.localYaw(), (float) -current.elevationDeg());
             return true;
         }
 
@@ -331,8 +521,8 @@ public final class RVP_ArtilleryFireControlState {
         if (!latestSolution) {
             return true;
         }
-        // 调用本体递归瞄准，在偏航到位后才释放各子武器站追踪最新俯仰解。
-        RVP_ArtillerySolver.applySolvedAim(context, current);
+        // 偏航到位后再提交发射站的目标俯仰。
+        RVP_ArtillerySolver.applyAngles(context, current.localYaw(), (float) -current.elevationDeg());
         return true;
     }
 
@@ -405,17 +595,25 @@ public final class RVP_ArtilleryFireControlState {
 
     @Nullable
     private static Context resolveContext(LocalVehiclePlayer player) {
+        Context mount = inspectMount(player);
+        return mount != null && mount.deployed() ? mount : null;
+    }
+
+    @Nullable
+    private static Context inspectMount(LocalVehiclePlayer player) {
         if (player == null || !player.onVehicle()) {
             return null;
         }
         WeaponUnit operatorUnit = player.getWeaponUnit();
-        // 本地额外提供地图缓存，服务端解算不引用客户端类。
-        var level = player.vehicle.level();
-        return RVP_ArtillerySolver.resolveContext(player.vehicle, operatorUnit, (x, z) -> {
-            // ClientLevel.hasChunk 恒为真，改从实际区块缓存判断是否需要地图高度。
-            if (level.getChunkSource().hasChunk(x >> 4, z >> 4)) return null;
-            Integer top = RVP_TacticalMapCache.getCachedHeight(x, z);
-            return top == null ? null : top + 1;
-        });
+        return RVP_ArtillerySolver.inspectMount(player.vehicle, operatorUnit, RVP_ArtilleryFireControlState::terrainHeight);
+    }
+
+    /** 本车和遥控母车共用当前维度的高度缓存。已加载区块交给真实碰撞查询。 */
+    @Nullable
+    static Integer terrainHeight(int x, int z) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || level.getChunkSource().hasChunk(x >> 4, z >> 4)) return null;
+        Integer top = RVP_TacticalMapCache.getCachedHeight(x, z);
+        return top == null ? null : top + 1;
     }
 }

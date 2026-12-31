@@ -32,9 +32,9 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
     }
 
     /** 保存状态，并应用计划中的扩展投影及环境允许的远距雾终点。 */
-    static RVP_RemoteVehicleRenderScope open(ProjectionPlan plan, Camera camera) {
+    static RVP_RemoteVehicleRenderScope openWorldPass(ProjectionPlan plan, Camera camera, boolean thermal) {
         RenderSystem.assertOnRenderThread();
-        return open(plan, hasRestrictedVisibility(camera), true, RENDER_SYSTEM_ACCESS);
+        return open(plan, hasRestrictedVisibility(camera), true, RENDER_SYSTEM_ACCESS, thermal);
     }
 
     /** 保存状态，并按调用方要求强制应用计划投影，供跨渲染阶段的离屏目标使用。 */
@@ -54,6 +54,11 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
     static RVP_RemoteVehicleRenderScope open(ProjectionPlan plan, boolean restrictedVisibility,
                                              boolean forceProjection,
                                              RenderStateAccess stateAccess) {
+        return open(plan, restrictedVisibility, forceProjection, stateAccess, false);
+    }
+
+    static RVP_RemoteVehicleRenderScope open(ProjectionPlan plan, boolean restrictedVisibility,
+                                             boolean forceProjection, RenderStateAccess stateAccess, boolean thermal) {
         FogParameters originalFog = stateAccess.captureFog();
         RVP_RemoteVehicleRenderScope scope =
                 new RVP_RemoteVehicleRenderScope(originalFog, stateAccess);
@@ -67,9 +72,11 @@ final class RVP_RemoteVehicleRenderScope implements AutoCloseable {
                         : plan.projection());
             }
 
-            // 调用 RVP 雾策略，只在普通空气环境中延长完全雾化距离。
-            FogParameters remoteFog = RVP_RemoteVehicleFog.forRemotePass(
-                    originalFog, plan.requiredFarPlane(), restrictedVisibility);
+            // 热源强度不混入远景雾色，普通画面与受限环境仍保留各自的雾。
+            FogParameters remoteFog = thermal && !restrictedVisibility
+                    ? new FogParameters(Float.MAX_VALUE, originalFog.end(), originalFog.red(), originalFog.green(),
+                            originalFog.blue(), originalFog.alpha(), originalFog.shape())
+                    : RVP_RemoteVehicleFog.forRemotePass(originalFog, plan.requiredFarPlane(), restrictedVisibility);
             if (!remoteFog.equals(originalFog)) {
                 scope.fogApplied = true;
                 stateAccess.applyFog(remoteFog);

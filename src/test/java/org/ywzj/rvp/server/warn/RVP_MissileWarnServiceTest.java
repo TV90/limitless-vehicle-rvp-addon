@@ -26,6 +26,16 @@ class RVP_MissileWarnServiceTest {
     }
 
     @Test
+    void interruptedTrackingDoesNotRefreshWarningsEvenWithRetainedTarget() {
+        for (var type : List.of(RVP_EnumGuidanceType.IR, RVP_EnumGuidanceType.AIR,
+                RVP_EnumGuidanceType.ARH, RVP_EnumGuidanceType.HITL_TV)) {
+            assertTrue(RVP_MissileWarnService.trackingAlertType(type, true, false) != 0, type.name());
+            assertEquals(0, RVP_MissileWarnService.trackingAlertType(type, true, true), type.name());
+        }
+        assertEquals(0, RVP_MissileWarnService.trackingAlertType(RVP_EnumGuidanceType.AIR, false, false));
+    }
+
+    @Test
     void activeRadarWarningNamesTheCorrectGuidanceInBothLanguages() throws Exception {
         assertArhTranslation("zh_cn", "主动雷达弹来袭");
         assertArhTranslation("en_us", "active radar missile inbound");

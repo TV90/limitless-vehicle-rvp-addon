@@ -44,6 +44,9 @@ public final class RVP_ClientAuxiliaryHudState {
         if (!Objects.equals(current, observedVehicle)) { clear(); observedVehicle = current; }
     }
     @SubscribeEvent public static void onUnload(LevelEvent.Unload event) { if (event.getLevel().isClientSide()) clear(); }
-    @SubscribeEvent public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) { clear(); }
+    @SubscribeEvent public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        clear();
+        RVP_ClientAircraftViewReset.clearChild();
+    }
     private static void clear() { snapshot = null; observedVehicle = null; receivedTick = 0; }
 }

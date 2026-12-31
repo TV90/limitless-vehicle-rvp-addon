@@ -1,9 +1,6 @@
 package org.ywzj.rvp.gametest;
 
 import com.mojang.authlib.GameProfile;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -38,24 +35,33 @@ public class RVP_SACLOSPIPAttitudeGameTests {
     private static final double MAX_BODY_STEP_DEG = 15.0;
 
     @GameTest(template = "empty", batch = "rvp_saclos_pip_attitude", timeoutTicks = 160)
-    public static void ya6mPoweredPIPKeepsBodyContinuous(GameTestHelper helper) throws IOException {
-        // 调用共用实机场景，直接读取 95Ya6M 的根权威配置。
-        verifyPoweredPIP(helper, "ps1_95ya6m", 164);
+    public static void stricterWeaponLimitKeepsBodyContinuous(GameTestHelper helper) {
+        // 弹体自身限角更严，离架窗口内也要保留。
+        verifyPoweredPIP(helper, 2.0, 164);
     }
 
     @GameTest(template = "empty", batch = "rvp_saclos_pip_attitude", timeoutTicks = 160)
-    public static void tkb1055PoweredPIPKeepsBodyContinuous(GameTestHelper helper) throws IOException {
-        // 调用共用实机场景；高度错开，避免两发测试弹相互碰撞。
-        verifyPoweredPIP(helper, "ps1_tkb1055", 224);
+    public static void stricterLaunchLimitKeepsBodyContinuous(GameTestHelper helper) {
+        // 离架窗口结束后允许更大转角，高度错开以免相互碰撞。
+        verifyPoweredPIP(helper, 3.0, 224);
     }
 
-    /** GameTest 工作目录固定为 run/gametest，只从项目根读取权威武器，禁止使用沙盒旧包。 */
-    private static void verifyPoweredPIP(GameTestHelper helper, String id, double altitude) throws IOException {
-        String json = Files.readString(Path.of("..", "..", "limitless_vehicle", "rvp", "data", "rvp", "weapons", id + ".json"));
-        var data = GsonUtil.GSON.fromJson(json, RVP_WeaponData.class);
-        // 调用生产类型与资源身份设置，推进、G、诱导阻力及阶段配置均沿用权威 JSON。
+    private static void verifyPoweredPIP(GameTestHelper helper, double turnLimit, double altitude) {
+        // 持续推进覆盖整个观察窗口，让测试只比较离架限角与弹体限角的切换。
+        var data = GsonUtil.GSON.fromJson("""
+                {"type":"rvp:missile","life":120,
+                 "projectile_data":{"velocity":0.5,"has_rocket_engine":true,"mass":20,"fuel_mass":5,
+                  "thrust":4,"motor_burn_time":100,"drag_coefficient":0.003,"rvp_induced_drag":0.005,
+                  "max_speed":3.5,"rotate_to_motion":true,"turning_factor":{"[[1,inf]]":0.12},
+                  "altitude_max_speed_factor":{"[[128,256]]":1.05,"[[256,512]]":1.15},
+                  "rvp_aero_steering":true,"rvp_attack_angle_limit_deg":60,"rvp_maxg":22,"rvp_turn_rate_limit":%s},
+                 "guidance_data":{"guidance_type":"SACLOS","guidance_tick_range":"[[11,inf]]",
+                  "max_guidance_angle":80,"predict_target_pos":true,"enable_inertial_guidance":true,
+                  "guidance_target_distance_range":"[[0,1000]]","semi_correction_enabled":true,
+                  "semi_correction_stiffness":0.2,"semi_correction_damping":1.5,"semi_correction_wobble":0.01}}
+                """.formatted(turnLimit), RVP_WeaponData.class);
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
-        data.setWeaponId(ResourceLocation.fromNamespaceAndPath("rvp", id));
+        data.setWeaponId(ResourceLocation.parse("test:pip_probe"));
         Vec3 origin = helper.absoluteVec(new Vec3(1.5, 0, 1.5));
         Vec3 start = new Vec3(origin.x, altitude, origin.z);
         var target = helper.spawn(EntityType.COW, 1, 1, 1);

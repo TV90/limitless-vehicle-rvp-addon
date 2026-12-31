@@ -466,6 +466,10 @@ public class RVP_ClientEvents {
         RVP_ClientGunnerProfileState.INSTANCE.clientTick();
 
         ywzj_rvp$syncLocalVehiclePlayerSeat();
+        // 只在重新接管原旋翼子机时同步视角与飞行输入。
+        org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.resumeChild(LocalVehiclePlayer.instance, player);
+        // 座位同步后核对本车身份，停掉已失锁或离车的告警声。
+        org.ywzj.rvp.client.state.RVP_ClientMissileTrackAlert.tick();
 
         RVP_ClientBulletHitDebugState.clientTick();
         RVP_ClientHitIndicatorState.clientTick();
@@ -653,10 +657,13 @@ public class RVP_ClientEvents {
 
         boolean artilleryMapPassthrough = mc.screen instanceof RVP_TacticalMapScreen screen
                 && screen.allowsVehicleInputPassthrough();
+        // 遥控界面也要推进客户端预测。子机操控仍受原界面输入门控保护。
+        if (mc.screen == null || artilleryMapPassthrough || RVP_RemoteArtilleryClient.current() != null) {
+            RVP_ArtilleryFireControlState.tick(mc);
+        }
         if (mc.screen != null && !artilleryMapPassthrough) {
             return;
         }
-        RVP_ArtilleryFireControlState.tick(mc);
         boolean artilleryFireKeyDown = mc.screen instanceof RVP_TacticalMapScreen artilleryScreen
                 && artilleryScreen.isArtilleryMode()
                 && InputConstants.isKeyDown(mc.getWindow().getWindow(), GLFW.GLFW_KEY_SPACE);
@@ -711,6 +718,8 @@ public class RVP_ClientEvents {
             // （RVP_LinkedUavStateTable 为服务端 UUID 表，无 S2C 同步），驾驶子机按 M 切回
             // 母车必须放行；"无子机可切"等不适用场景由服务端静默兜底。
             if (lvp != null && lvp.onVehicle()) {
+                // 先保存离机方向，等待真实换乘后再恢复。
+                org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.rememberChild(lvp);
                 RVP_Network.CHANNEL.sendToServer(new C2SSwitchDeployableUav());
             }
         }

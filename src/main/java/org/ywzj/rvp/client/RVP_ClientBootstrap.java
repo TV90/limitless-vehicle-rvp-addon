@@ -15,6 +15,8 @@ import org.ywzj.rvp.client.debug.RVP_SbmProbeDebug;
 import org.ywzj.rvp.client.firesupport.RVP_ClientFireSupportState;
 import org.ywzj.rvp.client.gunner.RVP_ClientGunnerProfileState;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DistantHorizonsCompatBootstrap;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
+import org.ywzj.rvp.util.RVP_PredictionTerrain;
 import org.ywzj.rvp.client.nuclear.RVP_ExplosionVisualManager;
 import org.ywzj.rvp.client.nuclear.RVP_NuclearVisualManager;
 import org.ywzj.rvp.client.render.GunnerRenderer;
@@ -59,6 +61,8 @@ public final class RVP_ClientBootstrap {
         // 调用通用调参工具的 Mods 配置入口注册；物理服务端不会加载此客户端类。
         org.ywzj.rvp.client.tuning.RVP_TuningClient.registerConfigScreen();
         event.enqueueWork(() -> {
+            RVP_PredictionTerrain.install(level -> Minecraft.getInstance().level == level && RVP_WorldMotion.active(),
+                    RVP_WorldMotion::terrainHit, RVP_WorldMotion::surfaceY);
             // 内存管理只处理客户端的按需显示对象，保留关闭试行功能的总开关。
             if (!Boolean.getBoolean("ywzj_rvp.disableLazyModels")) {
                 net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(

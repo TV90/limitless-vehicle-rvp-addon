@@ -69,14 +69,14 @@ final class RVP_DeferredVehicleModel {
     /** 取用与摘除共享短锁。后台构建不持此锁，前台无需等待预热结果。 */
     synchronized @Nullable VehicleBedrockModel get() {
         if (!loaded) {
-            load();
+            load(RVP_MatchVehicleAssets.ready(this));
         }
         lastUsed = System.nanoTime();
         return model;
     }
 
     /** 仅可从 RVP 原包重新读取的主模型参与预热或回收。 */
-    private boolean reloadable() {
+    boolean reloadable() {
         return modelSource.file != null && modelSource.resource != null
                 && RVP_ModelScan.bundled(modelSource.file.getNamespace(), modelSource.resource.sourcePackId());
     }
@@ -128,13 +128,26 @@ final class RVP_DeferredVehicleModel {
         if (loaded || loading) action.run();
     }
 
-    private void load() {
+    BaseDisplay display() {
+        return display;
+    }
+
+    boolean isLoaded() {
+        return loaded;
+    }
+
+    /** 仍有实体、预览或远景代理引用的旧车体，留给下一轮回收。 */
+    synchronized boolean retire() {
+        return !loaded || model == null || evict(lastUsed);
+    }
+
+    synchronized void load(@Nullable VehicleBedrockModel prepared) {
         if (loaded || loading) {
             return;
         }
         loading = true;
         try {
-            build();
+            build(prepared);
         } catch (RuntimeException error) {
             // 延迟后此入口也可能从渲染触发。坏的资源沿用无模型回退并只记一次错误。
             LOGGER.warn("按需构建载具模型失败：{}", display.getModelPath(), error);
@@ -147,9 +160,9 @@ final class RVP_DeferredVehicleModel {
         loaded = true;
     }
 
-    private void build() {
+    private void build(@Nullable VehicleBedrockModel prepared) {
         // 只接收同一显示对象已完成的任务。未完成时立即沿用同步路径，不等后台、不返回占位空模型。
-        model = RVP_VehicleModelMemory.takeReady(this);
+        model = prepared != null ? prepared : RVP_VehicleModelMemory.takeReady(this);
         if (model == null) {
             BedrockModelPOJO pojo = modelSource.read();
             if (pojo != null) {

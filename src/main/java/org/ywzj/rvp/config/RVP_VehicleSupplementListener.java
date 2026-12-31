@@ -200,6 +200,8 @@ public final class RVP_VehicleSupplementListener
         org.ywzj.rvp.vehicle.RVP_SuspensionSync.install(resources.keySet());
         // 标准武器站沿用服务端同步，允许空座接管的子站在双端使用相同工厂。
         org.ywzj.rvp.vehicle.RVP_AimSync.install(resources);
+        // 按车型数据安装独立的双箱和转向更新，保留原多选槽同步。
+        org.ywzj.rvp.vehicle.RVP_MovingStructure.install(resources);
         // 重载 UI 预设（配合 /ywzj_vehicle reload 热更新）；manager 为 null 时只回退 config 目录
         // 重载 UI 预设（配合 /ywzj_vehicle reload 热更新）。
         // 只在有真实资源仓库时调用：UIPresetManager.load(null) 会清空已加载的数据包预设（专用服 S2C 路径没有本地仓库）。

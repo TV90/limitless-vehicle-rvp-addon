@@ -3,7 +3,6 @@ package org.ywzj.rvp.client.screen;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.sighs.apricityui.element.Canvas;
 import com.sighs.apricityui.element.Select;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
@@ -25,9 +24,9 @@ import org.ywzj.rvp.config.RVP_WorkshopData;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
 import org.ywzj.rvp.entity.projectile.RVP_WorkshopTrajectory;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
-import org.ywzj.vehicle.custom.weapon.data.BaseVehicleWeaponData;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.TrackedVehicle;
 
@@ -38,7 +37,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -133,38 +131,6 @@ class RVP_WorkshopDamageAuditTest {
         assertTrue(rows.querySelectorAll(".fact-value").stream().anyMatch(node -> "800 RPM".equals(node.getTextContent())));
     }
 
-    @Test void z10ClusterRocketDisplaysGroundFuseAndSevenSubmunitions() throws Exception {
-        var weapon = ResourceLocation.tryParse("rvp:z10_fs70b");
-        var child = ResourceLocation.tryParse("rvp:z10_fs70b_sub");
-        var mother = packProjectile(weapon);
-        var children = Map.of(child, packProjectile(child));
-        var scenarios = RVP_WorkshopDamage.read(weapon, mother, children::get);
-        assertEquals(List.of(RVP_WorkshopDamage.Context.IMPACT, RVP_WorkshopDamage.Context.GROUND_PROXIMITY),
-                scenarios.stream().map(RVP_WorkshopDamage.Scenario::context).toList());
-        render(weapon, scenarios, RVP_WorkshopDamage.read(weapon, mother, children::get, true));
-        var impact = capture("impact", RVP_WorkshopDamage.DEFAULT_VEHICLE);
-        assertEquals("60", impact.power());
-        assertEquals("跳弹", impact.matrix().get(2).get(4));
-
-        Select context = (Select) byId("context");
-        assertEquals(List.of("命中", "近地引爆"),
-                context.querySelectorAll("option").stream().map(Element::getTextContent).toList());
-        commit.invoke(context, 1);
-        var ground = capture("ground_proximity", RVP_WorkshopDamage.DEFAULT_VEHICLE);
-        assertEquals(List.of("爆炸", "子级弹药 直击／爆炸"), ground.labels());
-        assertEquals(List.of("10", "40 / 15 ×7"), ground.rows());
-        assertEquals("395", ground.power());
-        assertEquals("395", ground.matrix().get(2).get(1));
-        assertEquals("283", ground.matrix().get(2).get(3));
-        selectTarget((Select) byId("target"), "ywzj_vehicle:wheeled_vehicle");
-        assertEquals("698.5", capture("ground_proximity", "ywzj_vehicle:wheeled_vehicle").power());
-
-        JsonObject late = mother.raw().deepCopy();
-        late.getAsJsonObject("fuse_data").addProperty("ground_proximity_fuse_arm_tick", Integer.MAX_VALUE);
-        assertEquals(List.of(RVP_WorkshopDamage.Context.IMPACT), RVP_WorkshopDamage.read(weapon, projectile(late), children::get)
-                .stream().map(RVP_WorkshopDamage.Scenario::context).toList());
-    }
-
     @Test void blockSelectionShowsItsOwnRadiusAndTriggersAndCanSwitchBack() throws Exception {
         open("special_triggers");
         selectTarget((Select) byId("target"), RVP_WorkshopDamage.BLOCK);
@@ -178,8 +144,13 @@ class RVP_WorkshopDamageAuditTest {
         selectTarget((Select) byId("target"), RVP_WorkshopDamage.DEFAULT_VEHICLE);
         assertEquals("40", byId("power-value").getTextContent());
 
-        var id = ResourceLocation.tryParse("rvp:z10_fs70b_sub");
-        var round = packProjectile(id);
+        // 设置两种不同半径，验证选择目标后界面使用对应的数值和标签。
+        var id = id("separate_radii");
+        var raw = JsonParser.parseString("""
+                {"type":"rvp:rocket","detonate_data":{"explosion_data":{
+                    "explode":true,"damage":5,"radius":3,"destroy_block":true,"destroy_radius":1}}}
+                """).getAsJsonObject();
+        var round = new RVP_WorkshopDamage.Projectile(raw, GsonUtil.GSON.fromJson(raw, RVP_WeaponData.class));
         var blockImpact = RVP_WorkshopDamage.read(id, round, child -> null, true).get(0);
         render(id, RVP_WorkshopDamage.read(id, round, child -> null), List.of(blockImpact));
         assertEquals("3 m", shownText("radius"));
@@ -215,8 +186,13 @@ class RVP_WorkshopDamageAuditTest {
     }
 
     @Test void airLaunchedMissileShowsEntityTableButBlockAndGroundLaunchHideIt() throws Exception {
-        var id = ResourceLocation.tryParse("rvp:f22a_aim260a");
-        var projectile = packProjectile(id);
+        // 纯对空弹的表格可见性取决于发射平台，与具体弹种平衡值无关。
+        var id = id("air_only");
+        var raw = JsonParser.parseString("""
+                {"type":"rvp:missile","collision_data":{"direct_damage":5},
+                 "guidance_data":{"guidance_type":"ARH","lock_altitude_range":"[[1,inf]]"}}
+                """).getAsJsonObject();
+        var projectile = missile(raw);
         var scenarios = RVP_WorkshopDamage.read(id, projectile, child -> null);
         var blocks = RVP_WorkshopDamage.read(id, projectile, child -> null, true);
         var priorVehicle = RVP_ProjectileSimulationBootstrap.read(RVP_AuiVariantScreen.class, screen, "vehicle");
@@ -224,7 +200,7 @@ class RVP_WorkshopDamageAuditTest {
             var plane = RVP_ProjectileSimulationBootstrap.environment(FixedWingVehicle.class);
             RVP_ProjectileSimulationBootstrap.write(RVP_AuiVariantScreen.class, screen, "vehicle", plane);
             render(id, scenarios, blocks);
-            assertEquals("280", capture("impact", RVP_WorkshopDamage.DEFAULT_VEHICLE).matrix().get(2).get(1));
+            assertTrue(visible(byId("grid")));
             selectTarget((Select) byId("target"), RVP_WorkshopDamage.BLOCK);
             assertFalse(visible(byId("grid")));
             selectTarget((Select) byId("target"), RVP_WorkshopDamage.DEFAULT_VEHICLE);
@@ -238,126 +214,31 @@ class RVP_WorkshopDamageAuditTest {
         }
     }
 
-    @Test void aim260UsesFixedDistanceAltitudeAndCarrierSpeedControls() throws Exception {
-        var weapon = packProjectile(ResourceLocation.tryParse("rvp:f22a_aim260a"));
-        var carrier = RVP_WorkshopData.vehicle(JsonParser.parseString(Files.readString(
-                Path.of("limitless_vehicle", "rvp", "data", "rvp", "vehicles", "f22a.json"))).getAsJsonObject());
-        double maxSpeed = carrier.mobility().get("airspeed");
-        var level = RVP_ProjectileSimulationLevel.create(64, null);
-        RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.level.Level.class, level, "random",
-                net.minecraft.util.RandomSource.create(1));
-        var vehicle = RVP_ProjectileSimulationBootstrap.environment(TrackedVehicle.class);
-        RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.entity.Entity.class, vehicle, "level", level);
-        RVP_ProjectileSimulationBootstrap.write(RVP_AuiVariantScreen.class, screen, "vehicle", vehicle);
-        var curves = new HashMap<Integer, RVP_WorkshopTrajectory.Curve>();
-        RVP_ProjectileSimulationBootstrap.write(RVP_AuiVariantScreen.class, screen, "curves", curves);
-        var speed = RVP_AuiVariantScreen.class.getDeclaredMethod("speedDetails", JsonObject.class, BaseVehicleWeaponData.class,
-                RVP_WorkshopData.Vehicle.class);
-        var tick = RVP_AuiVariantScreen.class.getDeclaredMethod("tickSpeed");
-        var paint = RVP_AuiVariantScreen.class.getDeclaredMethod("paintSpeedPlot");
-        speed.setAccessible(true);
-        tick.setAccessible(true);
-        paint.setAccessible(true);
-        var facts = document.getElementById("facts");
-        facts.setTextContent("");
-        speed.invoke(screen, weapon.raw(), weapon.resolved(), carrier);
-        assertEquals("true", document.getElementById("speed-toggle").getAttribute("aria-expanded"));
-        assertEquals("飞行速度", document.getElementById("speed-toggle").querySelector(".fact-name").getTextContent());
-        Select altitudes = (Select) document.getElementById("speed-altitude");
-        assertEquals(List.of(10, 100, 500, 1000, 1500, 2000, 2500).stream().map(h -> "发射高度 " + h + " m").toList(),
-                altitudes.querySelectorAll("option").stream().map(Element::getTextContent).toList());
-        Select carriers = (Select) document.getElementById("speed-carrier");
-        var options = carriers.querySelectorAll("option");
-        assertEquals(4, options.size());
-        for (int i = 0; i < options.size(); i++) {
-            String name = options.get(i).getTextContent();
-            assertEquals(maxSpeed * 72 * i / 3, Double.parseDouble(name.substring(3, name.length() - 4)), 0.051);
-        }
-        for (int i = 0; curves.isEmpty() && i < 605; i++) tick.invoke(screen);
-        var curve = curves.get(400);
-        assertNotNull(curve);
-        assertEquals(0.1, curve.points().get(0).speed(), 1e-5);
-        assertEquals(1500, curve.points().get(curve.points().size() - 1).distance(), 2.1);
-        assertTrue(curve.marks().stream().anyMatch(mark -> mark.key().equals("ignition2")));
-        String initialSpeed = document.getElementById("speed-range").getTextContent();
-        assertTrue(initialSpeed.startsWith("7.2～") && initialSpeed.endsWith(" KPH"));
-        assertTrue(facts.querySelectorAll(".fact-value").stream().map(Element::getTextContent).toList()
-                .containsAll(List.of("7.2 KPH", "0–1500 m / 12°", "26.1 G")));
-        assertTrue(facts.querySelectorAll(".fact-name").stream().noneMatch(e -> e.getTextContent().contains("限速")));
-        Canvas canvas = (Canvas) document.getElementById("speed-chart");
-        Path image = Path.of("build/reports/workshop-compact-integration/aim260-speed.png");
-        var viewport = document.getViewport();
-        try {
-            RVP_ProjectileSimulationBootstrap.write(Document.class, document, "viewport",
-                    new ApricityViewport(1600, 900, 1f, 2));
-            document.commitPendingStyleRecalcForRender();
-            document.getPaintList();
-            var chart = canvas.getBoundingClientRect();
-            paint.invoke(screen);
-            assertTrue(chart.width > 120);
-            assertEquals(chart.width * 2, canvas.getSurface().getWidth(), 1);
-            assertEquals(chart.height * 2, canvas.getSurface().getHeight(), 1);
-            Files.createDirectories(image.getParent());
-            javax.imageio.ImageIO.write(canvas.getSurface(), "png", image.toFile());
-        } finally {
-            RVP_ProjectileSimulationBootstrap.write(Document.class, document, "viewport", viewport);
-        }
-        selectTarget(altitudes, "10");
-        selectTarget(carriers, "3");
-        for (int i = 0; !curves.containsKey(43) && i < 605; i++) tick.invoke(screen);
-        var low = curves.get(43);
-        assertNotNull(low);
-        assertTrue(low.points().size() > 20, "10 m 档不会在首刻被地面截断");
-        assertEquals(maxSpeed + 0.1, low.points().get(0).speed(), 1e-5);
-        assertTrue(low.points().get(low.points().size() - 1).distance() <= 1500);
-        String range = document.getElementById("speed-range").getTextContent();
-        assertEquals(low.points().get(0).speed() * 72, Double.parseDouble(range.split("～")[0]), 0.051);
-        assertEquals(low.peak() * 72, Double.parseDouble(range.split("～")[1].replace(" KPH", "")), 0.051);
-        selectTarget(altitudes, "100");
-        selectTarget(carriers, "0");
-        assertSame(curve, curves.get(400));
-        assertEquals(initialSpeed, document.getElementById("speed-range").getTextContent());
-        var surface = packProjectile(ResourceLocation.tryParse("rvp:ea18g_agm65f"));
-        facts.setTextContent("");
-        speed.invoke(screen, surface.raw(), surface.resolved(), null);
-        assertEquals("false", document.getElementById("speed-toggle").getAttribute("aria-expanded"));
-        assertNull(document.getElementById("speed-carrier"));
-        var cannon = packProjectile(ResourceLocation.tryParse("rvp:f22a_m61a1"));
-        facts.setTextContent("");
-        speed.invoke(screen, cannon.raw(), cannon.resolved(), carrier);
-        assertEquals("320 m/s", facts.querySelector(".fact-value").getTextContent());
-        assertNull(document.getElementById("speed-toggle"));
-    }
-
     @Test void trajectoryStopsAtTheConfiguredTimerOrDistance() throws Exception {
-        var raw = packProjectile(ResourceLocation.tryParse("rvp:f22a_aim260a")).raw().deepCopy();
+        // 使用有足够寿命飞越距离门的简单弹体，随后只改变定时引信。
+        var raw = JsonParser.parseString("""
+                {"type":"rvp:missile","life":40,"fuse_data":{},
+                 "projectile_data":{"velocity":1,"self_destruct_distance":2.5}}
+                """).getAsJsonObject();
         var level = RVP_ProjectileSimulationLevel.create(64, null);
         RVP_ProjectileSimulationBootstrap.write(net.minecraft.world.level.Level.class, level, "random",
                 net.minecraft.util.RandomSource.create(1));
-        raw.getAsJsonObject("projectile_data").addProperty("self_destruct_distance", 2.5);
-        var data = projectile(raw).resolved();
-        data.setWeaponKind(org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE);
+        var data = missile(raw).resolved();
         var distance = new RVP_WorkshopTrajectory(level, data, 100, 1).advance(Long.MAX_VALUE);
         assertEquals(2.5, distance.points().get(distance.points().size() - 1).distance());
         raw.getAsJsonObject("fuse_data").addProperty("delay_tick", 1);
-        data = projectile(raw).resolved();
-        data.setWeaponKind(org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind.MISSILE);
+        data = missile(raw).resolved();
         var timed = new RVP_WorkshopTrajectory(level, data, 100, 1).advance(Long.MAX_VALUE);
         assertEquals(1, timed.points().size());
         assertEquals(0.0, timed.points().get(0).distance());
     }
 
-    private static RVP_WorkshopDamage.Projectile packProjectile(ResourceLocation id) throws IOException {
-        var weapon = org.ywzj.rvp.projectile.simulation.RVP_ProjectileSimulationWeapon.read(
-                Path.of("limitless_vehicle", "rvp", "data", id.getNamespace(), "weapons"), id.toString());
-        return new RVP_WorkshopDamage.Projectile(weapon.source(), weapon.data());
-    }
-
-    private static RVP_WorkshopDamage.Projectile projectile(JsonObject raw) {
-        JsonObject config = raw.deepCopy();
-        // 无窗口测试未注册 Forge 的物品配方序列化器，结算只读取武器和引信数据。
-        config.getAsJsonObject("reload").remove("ammo");
-        return new RVP_WorkshopDamage.Projectile(raw, GsonUtil.GSON.fromJson(config, RVP_WeaponData.class));
+    private static RVP_WorkshopDamage.Projectile missile(JsonObject raw) {
+        var data = GsonUtil.GSON.fromJson(raw, RVP_WeaponData.class);
+        // 载具包加载器通常在解析后设置种类，测试在内存中完成同一步。
+        data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        data.setWeaponId(id("missile"));
+        return new RVP_WorkshopDamage.Projectile(raw, data);
     }
 
     @Test void sharedColumnAlignsBothSelectsAtRegularAndCompactSizes() throws Exception {

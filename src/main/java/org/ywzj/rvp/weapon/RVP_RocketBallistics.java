@@ -13,6 +13,7 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.ywzj.rvp.ext.VehicleRocketWeaponDataExt;
+import org.ywzj.rvp.util.RVP_PredictionTerrain;
 import org.ywzj.rvp.guidance.trajectorymath.util.RVP_PropulsionMath;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileWorldAccess;
 import org.ywzj.rvp.weapon.core.RVP_AimContexts;
@@ -202,15 +203,16 @@ public final class RVP_RocketBallistics {
     public static Vec3 computeImpact(Level level, Vec3 startPos, Vec3 startVelocity, Params params, @Nullable Entity clipEntity) {
         Vec3 pos = startPos;
         Vec3 velocity = startVelocity;
+        var preview = RVP_PredictionTerrain.forLevel(level);
         for (int i = 0; i < params.predictionTick(); i++) {
             int subStep = resolveSubStepCount(velocity.length());
             double dt = 1.0D / subStep;
             for (int sub = 0; sub < subStep; sub++) {
                 Vec3 nextPos = pos.add(velocity.scale(dt));
                 BlockHitResult hit = level.clip(new ClipContext(pos, nextPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, clipEntity));
-                if (hit.getType() == HitResult.Type.BLOCK) {
-                    return hit.getLocation();
-                }
+                Vec3 impact = hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : null;
+                if (preview != null) impact = preview.impact(level, pos, nextPos, impact);
+                if (impact != null) return impact;
                 pos = nextPos;
                 velocity = stepVelocity(velocity, params, dt);
                 if (pos.y < level.getMinBuildHeight() - 16) {
@@ -262,6 +264,50 @@ public final class RVP_RocketBallistics {
                                       RVP_WeaponData data, @Nullable Entity clipEntity, int predictionTick,
                                       @Nullable Double fallbackGroundY,
                                       @Nullable TerrainHeightResolver terrainHeightResolver) {
+        // 服务端炮兵预测复用只读地形视图，射线和相邻方块形状查询都不触发同步加载。
+        BlockGetter terrain = level instanceof ServerLevel server && fallbackGroundY != null
+                ? RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
+        var preview = RVP_PredictionTerrain.forLevel(level);
+        int minBuildHeight = level.getMinBuildHeight();
+        return trace(startPos, startVelocity, startLookDir, data, predictionTick, minBuildHeight, (pos, segmentEnd) -> {
+            BlockHitResult hit = terrain.clip(new ClipContext(pos, segmentEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, clipEntity));
+            Vec3 impact = hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : null;
+            if (preview != null) impact = preview.impact(level, pos, segmentEnd, impact);
+            if (impact != null) return impact;
+            Vec3 cachedTerrainImpact = intersectCachedTerrain(pos, segmentEnd, terrainHeightResolver);
+            if (cachedTerrainImpact != null && (preview == null || !preview.hasTerrain(level, cachedTerrainImpact))) {
+                return cachedTerrainImpact;
+            }
+            Vec3 fallbackImpact = intersectDescendingGroundPlane(pos, segmentEnd, fallbackGroundY, minBuildHeight);
+            if (fallbackImpact != null && (preview == null || !preview.hasTerrain(level, fallbackImpact))) {
+                int x = Mth.floor(fallbackImpact.x), z = Mth.floor(fallbackImpact.z);
+                // 客户端须查询区块源。缺少已加载地形和地图高度时才按目标平面回退。
+                if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)
+                        && (terrainHeightResolver == null || terrainHeightResolver.resolve(x, z) == null)) {
+                    return fallbackImpact;
+                }
+            }
+            return null;
+        });
+    }
+
+    /** 计算无障碍平地包络，仅替换碰撞查询，不加载区块。 */
+    @Nullable
+    public static Vec3 flatImpact(Vec3 origin, Vec3 velocity, Vec3 direction, RVP_WeaponData data, double groundY) {
+        return trace(origin, velocity, direction, data, ARTILLERY_PREDICTION_TICK, Integer.MIN_VALUE + 16,
+                (from, to) -> intersectDescendingGroundPlane(from, to, groundY, Integer.MIN_VALUE));
+    }
+
+    @FunctionalInterface
+    private interface SegmentHit {
+        /** 返回本段最先遇到的碰撞点，没有相交时返回空。 */
+        @Nullable Vec3 intersect(Vec3 from, Vec3 to);
+    }
+
+    /** 共用逐刻飞行、寿命和自毁距离。先检查当前线段，再按实体运动顺序推进。 */
+    @Nullable
+    private static Vec3 trace(Vec3 startPos, Vec3 startVelocity, Vec3 startLookDir, RVP_WeaponData data,
+                              int predictionTick, int minBuildHeight, SegmentHit collision) {
         Vec3 pos = startPos;
         Vec3 lookDir = startLookDir.lengthSqr() > 1.0E-6 ? startLookDir.normalize() : Vec3.ZERO;
         RvpState state = new RvpState(startVelocity, lookDir, Math.max(startVelocity.length(), 0.01), -1.0D);
@@ -271,31 +317,12 @@ public final class RVP_RocketBallistics {
         int maxTicks = cannon || ballisticRocket ? Math.min(predictionTick, data.getLife() + 1) : predictionTick;
         double cannonRange = cannon ? data.getProjectileData().resolveSelfDestructDistance(data.getWeaponKind()) : 0;
         double cannonTravel = 0;
-        // 服务端炮兵预测复用只读地形视图，射线和相邻方块形状查询都不触发同步加载。
-        BlockGetter terrain = level instanceof ServerLevel server && fallbackGroundY != null
-                ? RVP_VirtualMissileWorldAccess.loadedTerrain(server) : level;
-        int minBuildHeight = level.getMinBuildHeight();
         for (int tick = 0; tick < Math.max(maxTicks, 1); tick++) {
             // RVP_BaseBullet performs tickHit() before tickMotion(); collision must use the
             // current velocity, then physics advances the projectile for the next tick.
             Vec3 segmentEnd = pos.add(state.velocity());
-            BlockHitResult hit = terrain.clip(new ClipContext(pos, segmentEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, clipEntity));
-            if (hit.getType() == HitResult.Type.BLOCK) {
-                return hit.getLocation();
-            }
-            Vec3 cachedTerrainImpact = intersectCachedTerrain(pos, segmentEnd, terrainHeightResolver);
-            if (cachedTerrainImpact != null) {
-                return cachedTerrainImpact;
-            }
-            Vec3 fallbackImpact = intersectDescendingGroundPlane(pos, segmentEnd, fallbackGroundY, minBuildHeight);
-            if (fallbackImpact != null) {
-                int x = Mth.floor(fallbackImpact.x), z = Mth.floor(fallbackImpact.z);
-                // 客户端须查询区块源。缺少已加载地形和地图高度时才按目标平面回退。
-                if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)
-                        && (terrainHeightResolver == null || terrainHeightResolver.resolve(x, z) == null)) {
-                    return fallbackImpact;
-                }
-            }
+            Vec3 impact = collision.intersect(pos, segmentEnd);
+            if (impact != null) return impact;
             if (cannon) {
                 // 机枪弹先按当前速度移动，再施加全轴阻力和重力。复用真实弹体的步进。
                 var step = RVP_UnguidedBallisticMath.stepCannon(

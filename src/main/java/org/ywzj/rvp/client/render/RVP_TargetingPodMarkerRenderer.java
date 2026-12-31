@@ -7,13 +7,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.client.gui.RVP_HitlReticleRenderer;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientMarkedBlockState;
 import org.ywzj.rvp.client.state.RVP_ClientIff;
 import org.ywzj.rvp.client.state.RVP_ClientTacticalRevealState;
+import org.ywzj.rvp.client.state.remotevisibility.RVP_ClientRemoteVehicleVisualState;
 import org.ywzj.rvp.network.S2CMarkedBlockSync;
 import org.ywzj.rvp.network.S2CTacticalRevealSnapshot;
 import org.ywzj.rvp.targeting.RVP_MarkedTargetManager;
 import org.ywzj.vehicle.client.render.util.GuiHelper;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
 
 import java.util.HashSet;
@@ -92,9 +95,30 @@ public final class RVP_TargetingPodMarkerRenderer {
         Entity own = RVP_MarkedTargetManager.markerTarget(mc.player);
         for (Entity entity : RVP_ClientTacticalRevealState.getFriendlyTargets()) {
             Entity target = RVP_MarkedTargetManager.markerTarget(entity);
+            // 乘员在两次 Tick 间上车时，须重新确认车体本身的归属。
+            if (target != entity && !RVP_ClientTacticalRevealState.isFriendlyContact(mc.player, target)) continue;
+            if (target instanceof AbstractVehicle vehicle && vehicle.isDestroyed()) continue;
             if (target != own && target.isAlive() && drawn.add(target.getId())) {
                 drawProjectedMarker(gg, markerPosition(mc, target), scale, RVP_MarkedTargetManager.IFF_FRIENDLY);
             }
+        }
+        // 远距代理不在世界实体列表里。复用本帧插值位置，真实车体、代理和手动标记按服务端 ID 去重。
+        for (var entry : RVP_RemoteVehicleVisualRenderer.markerEntries()) {
+            int id = entry.entityId();
+            if (id == own.getId() || drawn.contains(id) || entry.destroyed()) continue;
+            var proxy = entry.proxy();
+            // 只接受当前世界的友方快照，并核对代理仍获授权，禁止用可见性推断敌我。
+            if (proxy.level() != mc.level || !RVP_ClientTacticalRevealState.hasSnapshot(mc.level)
+                    || !RVP_ClientTacticalRevealState.isFriendly(dim, id)
+                    || !RVP_ClientRemoteVehicleVisualState.isTargetProxy(proxy)) continue;
+            Entity local = mc.level.getEntity(id);
+            // 交接期间，排除已销毁、隐藏或同 ID 已换成其他实体的车体。
+            if (local != null && (!(local instanceof AbstractVehicle vehicle) || !vehicle.isAlive()
+                    || vehicle.isDestroyed() || vehicle.isInvisible() || vehicle.getType() != proxy.getType()
+                    || !proxy.getVehicleId().equals(vehicle.getVehicleId()))) continue;
+            drawn.add(id);
+            Vec3 pos = entry.position().add(0, proxy.getBoundingBox().maxY - proxy.getY() + 0.8, 0);
+            drawProjectedMarker(gg, pos, scale, RVP_MarkedTargetManager.IFF_FRIENDLY);
         }
         for (S2CTacticalRevealSnapshot.MarkedEntry entry : RVP_ClientTacticalRevealState.getMarkedEntries(dim)) {
             Entity entity = mc.level.getEntity(entry.entityId());

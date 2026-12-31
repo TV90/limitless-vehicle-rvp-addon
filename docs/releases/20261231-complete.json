@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-31",
+  "build": "complete-1231",
+  "previousClientLabel": "as-20261231-041226",
+  "base": "06250bdebcf4950179e7163600f1a6974073b294",
+  "note": "两端同协议 89，同一通用制品。保留远车部件及多选槽序号、战术地图、分体车、图像制导和告警改动，客户端合并模型预载与回收。",
+  "client": {
+    "file": "ywzj_rvp-1.20.1-0.1.12_1.0.0-all.jar",
+    "sha256": "7cd251a25a5d9d02ca34cbd880f8717c68b5a0b1f85ea2d6a073c0dbfb2dc5df",
+    "previousFile": "ywzj_rvp-1.20.1-0.1.7_1.0.0-all.jar",
+    "previousSha256": "b9ec3e057d2624dde5ccc83bda26219c0bcce36b8c230963c91f191d347d2f53"
+  },
+  "server": {
+    "file": "ywzj_rvp-1.20.1-0.1.12_1.0.0-all.jar",
+    "sha256": "7cd251a25a5d9d02ca34cbd880f8717c68b5a0b1f85ea2d6a073c0dbfb2dc5df",
+    "previousFile": "ywzj_rvp-1.20.1-0.1.7_1.0.0-all.jar",
+    "previousSha256": "5045f3522cf6d7d49d714afd871b7d9a2a1c020e8a05da9852433d64cb85bc97"
+  }
+}

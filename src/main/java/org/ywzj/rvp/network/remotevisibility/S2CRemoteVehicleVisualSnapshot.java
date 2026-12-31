@@ -26,7 +26,7 @@ import java.util.function.Supplier;
  * @param minHeightAboveGroundWithoutDH 未开启 DH 时的最低离地高度，单位米（格）；默认 25，-1 禁用限制
  * @param viewPolicy 本连接的服务端权威视距和超视距显示许可
  * @param entries 当前服务端授权的完整载具视觉条目集合
- * @param visualParts 按本快照车辆和部件序号传递的灯具及弹量状态
+ * @param visualParts 按本快照车辆和部件序号传递的灯具、弹量和多选槽当前选项
  */
 public record S2CRemoteVehicleVisualSnapshot(
         ResourceLocation dimension,
@@ -58,10 +58,24 @@ public record S2CRemoteVehicleVisualSnapshot(
                 viewPolicy, entries, List.of());
     }
 
-    /** 车辆序号、部件序号、武器槽序号和余量。槽序号 -1 表示灯具，值为 0 或 1。 */
-    public record PartVisual(int entryIndex, int partIndex, int weaponIndex, int value) {
+    /**
+     * 远距代理的视觉部件。载具序号仅指向同一份快照内的条目。
+     * @param entryIndex 车辆条目索引
+     * @param partIndex 实体部件索引
+     * @param weaponIndex 站内槽序号，-1 表示灯具
+     * @param value 余量或灯具开关值
+     * @param selectedIndex 该槽实际选中的多选项序号，-1 表示没有选项
+     */
+    public record PartVisual(int entryIndex, int partIndex, int weaponIndex, int value, int selectedIndex) {
+        /** 保留普通槽与灯具的创建方式。 */
+        public PartVisual(int entryIndex, int partIndex, int weaponIndex, int value) {
+            this(entryIndex, partIndex, weaponIndex, value, -1);
+        }
+
         public PartVisual {
-            if (entryIndex < 0 || partIndex < 0 || weaponIndex < -1 || value < 0 || (weaponIndex == -1 && value > 1)) {
+            if (entryIndex < 0 || partIndex < 0 || weaponIndex < -1 || value < 0
+                    || selectedIndex < -1 || selectedIndex > 4095
+                    || (weaponIndex == -1 && (value > 1 || selectedIndex != -1))) {
                 throw new IllegalArgumentException("Invalid remote visual parts");
             }
         }
@@ -75,6 +89,8 @@ public record S2CRemoteVehicleVisualSnapshot(
     public static final int MAX_SWITCHABLE_PARTS = 128;
     /** 附加视觉条目按单车 128 条封顶；部件编号独立于条目数量。 */
     public static final int MAX_VISUAL_PARTS = 128;
+    /** 原槽位编码范围 0 至 4096。仅多选槽设置第 13 位并追加选中序号，其他槽和灯具编码保持原样。 */
+    private static final int HAS_SELECTION = 1 << 13;
     /** 单辆载具允许同步的最大发射架规则数。 */
     public static final int MAX_LAUNCHER_STATES = 16;
     /** 条目损毁状态位。 */
@@ -135,8 +151,10 @@ public record S2CRemoteVehicleVisualSnapshot(
             for (var part : message.visualParts) {
                 buffer.writeVarInt(part.entryIndex);
                 buffer.writeVarInt(part.partIndex);
-                buffer.writeVarInt(part.weaponIndex + 1);
+                int slot = part.weaponIndex + 1;
+                buffer.writeVarInt(part.selectedIndex < 0 ? slot : slot | HAS_SELECTION);
                 buffer.writeVarInt(part.value);
+                if (part.selectedIndex >= 0) buffer.writeVarInt(part.selectedIndex);
             }
         }
     }
@@ -171,8 +189,13 @@ public record S2CRemoteVehicleVisualSnapshot(
                 int count = readBoundedCount(buffer, entryCount * MAX_VISUAL_PARTS, "visual parts");
                 parts = new java.util.ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
-                    parts.add(new PartVisual(buffer.readVarInt(), buffer.readVarInt(),
-                            buffer.readVarInt() - 1, buffer.readVarInt()));
+                    int entry = buffer.readVarInt();
+                    int part = buffer.readVarInt();
+                    int slot = buffer.readVarInt();
+                    int value = buffer.readVarInt();
+                    boolean selected = (slot & HAS_SELECTION) != 0;
+                    int index = selected ? readBoundedCount(buffer, 4095, "visual selection") : -1;
+                    parts.add(new PartVisual(entry, part, (slot & ~HAS_SELECTION) - 1, value, index));
                 }
             }
             return new S2CRemoteVehicleVisualSnapshot(

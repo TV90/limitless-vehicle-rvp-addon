@@ -1,9 +1,15 @@
 package org.ywzj.rvp.client.gui;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
+import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.client.gui.overlay.GuiOverlayManager;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -13,6 +19,7 @@ import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.client.state.RVP_ClientHitlState;
 import org.ywzj.rvp.config.VehicleUIPresetCache;
 import org.ywzj.rvp.debug.RVP_DebugFlags;
+import org.ywzj.vehicle.client.gui.VehicleOverlay;
 import org.ywzj.vehicle.client.gui.VehicleScopeOverlay;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
@@ -30,6 +37,27 @@ public class RVP_OverlayCancelHandler {
     private static final ResourceLocation VEHICLE_SCOPE = new ResourceLocation("ywzj_vehicle", "vehicle_scope");
     private static final ResourceLocation VEHICLE_STATUS = new ResourceLocation("ywzj_vehicle", "vehicle_status");
     private static final ResourceLocation VEHICLE_WEAPON = new ResourceLocation("ywzj_vehicle", "vehicle_weapon");
+
+    /** 本体与 RVP 都画 RWR 警告，只在提示子层跳过上方已有的文字，保留过载、失控等其他项。 */
+    private static final VehicleOverlay VEHICLE_TIPS = new VehicleOverlay() {
+        @Override
+        public void renderTips(GuiGraphics graphics, int width, int height) {
+            var local = LocalVehiclePlayer.instance;
+            String key = RVP_RadarOverlay.centerWarning(local.vehicle.warningReceiver);
+            if (key == null) {
+                super.renderTips(graphics, width, height);
+                return;
+            }
+            // 本体绘制提示时创建独立画布，使用同一缓冲区，不改动载具接收机或任何威胁记录。
+            super.renderTips(new GuiGraphics(Minecraft.getInstance(), graphics.bufferSource()) {
+                @Override
+                public int drawString(Font font, Component text, int x, int y, int color, boolean shadow) {
+                    if (text.getContents() instanceof TranslatableContents t && key.equals(t.getKey())) return 0;
+                    return super.drawString(font, text, x, y, color, shadow);
+                }
+            }, width, height);
+        }
+    };
 
     @SubscribeEvent
     public static void onRenderOverlay(RenderGuiOverlayEvent.Pre event) {
@@ -67,6 +95,19 @@ public class RVP_OverlayCancelHandler {
         if (opticalScope && id.getNamespace().equals(RVP_MOD.MOD_ID) && id.getPath().equals("rvp_hmd")
                 || opticalView && id.getNamespace().equals(RVP_MOD.MOD_ID) && !isOpticalVideoOverlay(id.getPath())) {
             event.setCanceled(true);
+            return;
+        }
+        // 仅在上方 RVP 雷达实际能接管本车时替换下方提示，弹上相机或无武器座位仍走本体。
+        if (!inMissile && event.getOverlay().overlay().getClass() == VehicleOverlay.class
+                && Minecraft.getInstance().gui instanceof ForgeGui gui) {
+            var local = LocalVehiclePlayer.instance;
+            var unit = local == null ? null : local.getWeaponUnit();
+            if (unit != null && local.vehicle != null && unit.getVehicle() == local.vehicle
+                    && local.vehicle.warningReceiver != null && !local.vehicle.warningReceiver.targets.isEmpty()) {
+                event.setCanceled(true);
+                var graphics = event.getGuiGraphics();
+                VEHICLE_TIPS.render(gui, graphics, event.getPartialTick(), graphics.guiWidth(), graphics.guiHeight());
+            }
             return;
         }
         if (!id.equals(VEHICLE_RADAR) && !id.equals(VEHICLE_SCOPE)) {

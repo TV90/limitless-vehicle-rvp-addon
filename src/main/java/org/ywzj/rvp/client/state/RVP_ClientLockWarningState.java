@@ -1,56 +1,60 @@
 package org.ywzj.rvp.client.state;
 
-/**
- * 客户端锁定告警状态（血条上方提示文案的数据源）。
- *
- * <p>由服务端 {@code S2CMissileTrackAlert} 在导弹跟踪目标时周期写入（ARH 记入
- * {@code arhTrackAt}，IR/AIR 记入 {@code irTrackAt}）。时间用单调递增的系统毫秒
- * （{@link System#currentTimeMillis()}），窗口过期判定不受世界切换 / gameTime 回绕影响：
- * 上个世界留下的旧标记在 `now - markTime` 下一定是大正数 → 正确判定已过期。</p>
- *
- * <p>雷达锁定（RADAR_LOCK）由本体 {@code WarningReceiver.targets} 直接判定，不在此维护。</p>
- */
+import org.ywzj.rvp.network.S2CMissileTrackAlert;
+
+/** 单辆车的告警有效期。多枚同类弹只续期，使用客户端单调毫秒时钟。 */
 public final class RVP_ClientLockWarningState {
+    /** 每四刻刷新一次，允许丢一个刷新周期，随后停止告警。 */
+    private static final long TRACK_MS = 500L;
+    /** 当前驾驶载具，换车时整组丢弃。 */
+    final int vehicleId;
+    /** 主动雷达弹来袭。 */
+    private long arhUntil = Long.MIN_VALUE;
+    /** IR 和 AIR 共用一行。 */
+    private long irUntil = Long.MIN_VALUE;
+    /** 电视制导单独显示，但与红外共用声音。 */
+    private long hitlUntil = Long.MIN_VALUE;
+    /** 激光照射沿用原提示时长。 */
+    private long laserUntil = Long.MIN_VALUE;
+    /** 激光短音效约 490 毫秒，防止多路同时叠音。 */
+    private long laserReadyAt = Long.MIN_VALUE;
 
-    /** 告警窗口（毫秒）：服务端约每 10 tick（0.5s）刷新一次，窗口 1.5s 保证连续显示。 */
-    private static final long WINDOW_MS = 1500;
-
-    private static long arhTrackAt = 0L;
-    private static long irTrackAt = 0L;
-    private static long laserTrackAt = 0L;
-    private static long hitlTvTrackAt = 0L;
-
-    private RVP_ClientLockWarningState() {}
-
-    public static void markArhTrack() {
-        arhTrackAt = System.currentTimeMillis();
+    RVP_ClientLockWarningState(int vehicleId) {
+        this.vehicleId = vehicleId;
     }
 
-    public static void markIrTrack() {
-        irTrackAt = System.currentTimeMillis();
+    void refresh(byte type, long now) {
+        switch (type) {
+            case S2CMissileTrackAlert.TYPE_ARH -> arhUntil = now + TRACK_MS;
+            case S2CMissileTrackAlert.TYPE_AIR, S2CMissileTrackAlert.TYPE_IR -> irUntil = now + TRACK_MS;
+            case S2CMissileTrackAlert.TYPE_HITL_TV -> hitlUntil = now + TRACK_MS;
+            case S2CMissileTrackAlert.TYPE_LASER -> laserUntil = now + 1500L;
+        }
     }
 
-    public static void markLaserTrack() {
-        laserTrackAt = System.currentTimeMillis();
+    boolean needsIrTone(long now) {
+        return isIrTrack(now) || isHitlTvTrack(now);
     }
 
-    public static void markHitlTvTrack() {
-        hitlTvTrackAt = System.currentTimeMillis();
+    boolean startLaserTone(long now) {
+        if (now < laserReadyAt) return false;
+        laserReadyAt = now + 500L;
+        return true;
     }
 
-    public static boolean isArhTrack() {
-        return System.currentTimeMillis() - arhTrackAt < WINDOW_MS;
+    public boolean isArhTrack(long now) {
+        return now < arhUntil;
     }
 
-    public static boolean isIrTrack() {
-        return System.currentTimeMillis() - irTrackAt < WINDOW_MS;
+    public boolean isIrTrack(long now) {
+        return now < irUntil;
     }
 
-    public static boolean isLaserTrack() {
-        return System.currentTimeMillis() - laserTrackAt < WINDOW_MS;
+    public boolean isLaserTrack(long now) {
+        return now < laserUntil;
     }
 
-    public static boolean isHitlTvTrack() {
-        return System.currentTimeMillis() - hitlTvTrackAt < WINDOW_MS;
+    public boolean isHitlTvTrack(long now) {
+        return now < hitlUntil;
     }
 }

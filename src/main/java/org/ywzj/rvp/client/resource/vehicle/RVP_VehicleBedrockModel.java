@@ -22,6 +22,7 @@ import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.client.performance.RVP_RenderPerformance;
 import org.ywzj.rvp.client.performance.RVP_RenderStage;
 import org.ywzj.rvp.client.compat.acceleratedrendering.RVP_SharedOpaqueMesh;
+import com.github.mcmodderanchor.simplebedrockmodel.v2.client.mesh.cache.StaticMeshCache;
 import org.ywzj.rvp.client.render.RVP_HitPanelMesh;
 import org.ywzj.rvp.client.render.RVP_RenderTypes;
 import org.ywzj.rvp.client.render.RVP_ThermalVehicleFrame;
@@ -124,21 +125,28 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
 
     /** 加载页在目标维度预备几何。关闭批次仅释放临时提交，不绘制车辆，也不占用动画实例。 */
     void warmWorldMeshes(ResourceLocation texture) {
+        warmWorldMeshes(texture, 0);
+    }
+
+    int warmWorldMeshes(ResourceLocation texture, int resume) {
         if (bodyModel == null || unconditionalSharedMesh || !RVP_SharedOpaqueMesh.isEnabled()
                 || largestMeshVertexCount < RVP_ClientConfig.getAcceleratedDenseMinVertices()
-                || !RVP_SharedOpaqueMesh.canPrepareWorld()) return;
+                || !RVP_SharedOpaqueMesh.canPrepareWorld()) return 0;
         // 沿用 SBM 的捕获与上传预算。缺少批次时不得走即时绘制。
         try (var batch = RVP_SharedOpaqueMesh.openOpaqueBatch()) {
-            if (batch == null) return;
+            if (batch == null) return 0;
             var material = RVP_RenderTypes.polyMeshCutout(texture);
             var pose = new PoseStack();
-            int minimum = RVP_SharedOpaqueMesh.worldBatchMinVertices();
+            int minimum = RVP_SharedOpaqueMesh.prepareMinVertices();
+            int index = 0;
             for (var chunk : bodyModel.meshChunks()) {
-                if (chunk.vertices().vertexCount() >= minimum) {
-                    RVP_SharedOpaqueMesh.submitOpaque(batch, chunk, meshMaterial(chunk, texture, material), pose, LightTexture.FULL_BRIGHT);
-                }
+                if (++index < resume || chunk.vertices().vertexCount() < minimum) continue;
+                // 本帧额度耗尽时不能丢掉同一辆车的其余网格。
+                if (!StaticMeshCache.captureBudgetAvailable(System.nanoTime())) return index;
+                RVP_SharedOpaqueMesh.submitOpaque(batch, chunk, meshMaterial(chunk, texture, material), pose, LightTexture.FULL_BRIGHT);
             }
         }
+        return 0;
     }
 
     @Override
@@ -246,9 +254,15 @@ public class RVP_VehicleBedrockModel extends VehicleBedrockModel {
                 if (target == Target.WORLD) {
                     // 调用 SBM 原三角形入口，保留 AR 消费者与缓存，整车只取一次材质。
                     VertexConsumer meshes = boneTextures == null ? source.getBuffer(material) : null;
-                    prepared.meshes(light, (chunk, stack, boneLight) -> baked.renderChunkForPass(
-                            chunk, stack, meshes != null ? meshes : source.getBuffer(
-                                    meshMaterial(chunk, texture, material)), boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, false, false));
+                    if (meshes != null && meshes.getClass() == com.mojang.blaze3d.vertex.BufferBuilder.class
+                            && !unconditionalSharedMesh && largestMeshVertexCount >= RVP_ClientConfig.getAcceleratedDenseMinVertices()
+                            && RVP_SharedOpaqueMesh.canBatchPlainBuffer()) {
+                        renderSharedMeshes(prepared, source, texture, material, light, Target.SHARED_WORLD, null);
+                    } else {
+                        prepared.meshes(light, (chunk, stack, boneLight) -> baked.renderChunkForPass(
+                                chunk, stack, meshes != null ? meshes : source.getBuffer(
+                                        meshMaterial(chunk, texture, material)), boneLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1, false, false));
+                    }
                 } else {
                     renderSharedMeshes(prepared, source, texture, material, light, target, frame);
                 }

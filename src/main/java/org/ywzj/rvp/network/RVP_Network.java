@@ -74,7 +74,9 @@ public class RVP_Network {
     /** 协议 85 允许每名接收者最多 16 个只读观察关系，原上限为 3。 */
     /** 协议 86 增加母车炮兵地图请求与火控快照，双端同步更新。 */
     /** 协议 87 增加雷达车操作和母车防空状态，双端同步更新。 */
-    private static final String PROTOCOL = "88";
+    /** 协议 89 在远距载具快照中同步多选槽的选中序号，客户端与服务端须一同更新。 */
+    /** 协议 90 将母车解算移到客户端，双方同步升级角度指令和姿态快照。 */
+    private static final String PROTOCOL = "90";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "main"))

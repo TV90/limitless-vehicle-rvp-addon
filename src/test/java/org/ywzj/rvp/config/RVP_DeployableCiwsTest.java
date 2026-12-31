@@ -34,11 +34,11 @@ class RVP_DeployableCiwsTest {
 
     @Test void emptyChoiceIsExplicitAndRetainsParentLimit() {
         var parent = JsonParser.parseString("{'deployable_uav_enabled':true,'deployable_uav_default_option':'none',"
-                + "'deployable_uav_max_deployments':1,'deployable_uav_options':[{'id':'ld3000','vehicle_id':'rvp:ld3000'}]}")
+                + "'deployable_uav_max_deployments':1,'deployable_uav_options':[{'id':'test_guard','vehicle_id':'rvp:test_guard'}]}")
                 .getAsJsonObject();
         var old = RVP_DeployableUavOptionsParser.parse(parent);
         assertEquals(1, old.options().size());
-        assertEquals("ld3000", old.defaultOptionId());
+        assertEquals("test_guard", old.defaultOptionId());
         assertNull(old.options().get(0).effectiveConfig().autoCiws());
         parent.addProperty("deployable_uav_allow_none", true);
         var options = RVP_DeployableUavOptionsParser.parse(parent);

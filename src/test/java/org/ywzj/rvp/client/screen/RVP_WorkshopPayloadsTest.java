@@ -1,0 +1,61 @@
+package org.ywzj.rvp.client.screen;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.resources.ResourceLocation;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RVP_WorkshopPayloadsTest {
+    @Test
+    void absentRulesKeepWorkshopUnchanged() {
+        assertTrue(RVP_WorkshopPayloads.parse(new JsonObject()).isEmpty());
+    }
+
+    @Test
+    void usesWeaponDisplayAtOriginalSizeAndTurnsNoseUp() {
+        var doc = JsonParser.parseString("""
+                {"workshop_payloads":[{"weapon":"sample:round"}]}
+                """).getAsJsonObject();
+        var id = ResourceLocation.tryParse("sample:round");
+        var rule = RVP_WorkshopPayloads.parse(doc).get(id);
+        assertEquals(id, rule.display());
+        assertTrue(rule.autoRotate());
+        assertEquals(1f, rule.scale());
+        assertTrue(new Vector3f(0, 0, 1).rotate(rule.upright()).distance(0, 1, 0) < 1e-5f);
+    }
+
+    @Test
+    void correctsLocalAxisAndIsolatesMalformedRows() {
+        var doc = JsonParser.parseString("""
+                {"workshop_payloads":[
+                  {"weapon":"sample:bad","scale":0},
+                  {"weapon":"sample:short","rotation":[1,2]},
+                  {"weapon":"sample:valid","display":"sample:body","scale":0.75,
+                   "rotation":[0,-90,0],"auto_rotate":false}
+                ]}
+                """).getAsJsonObject();
+        var rules = RVP_WorkshopPayloads.parse(doc);
+        assertEquals(1, rules.size());
+        var rule = rules.get(ResourceLocation.tryParse("sample:valid"));
+        assertEquals("sample:body", rule.display().toString());
+        assertFalse(rule.autoRotate());
+        assertEquals(.75f, rule.scale());
+        assertTrue(new Vector3f(1, 0, 0).rotate(rule.upright()).distance(0, 1, 0) < 1e-5f);
+    }
+
+    @Test
+    void independentPayloadsCanUseDefaultAndExplicitDisplays() {
+        // 不同挂载的显示覆盖互不影响。
+        var doc = JsonParser.parseString("""
+                {"workshop_payloads":[{"weapon":"sample:first"},
+                  {"weapon":"sample:second","display":"sample:alternate"}]}
+                """).getAsJsonObject();
+        var rules = RVP_WorkshopPayloads.parse(doc);
+        assertEquals(2, rules.size());
+        assertEquals("sample:first", rules.get(ResourceLocation.tryParse("sample:first")).display().toString());
+        assertEquals("sample:alternate", rules.get(ResourceLocation.tryParse("sample:second")).display().toString());
+    }
+}

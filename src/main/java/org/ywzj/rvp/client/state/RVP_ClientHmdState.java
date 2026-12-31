@@ -7,6 +7,7 @@ import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.debug.RVP_DebugStateLogs;
 import org.ywzj.rvp.client.laser.RVP_LaserWeapons;
 import org.ywzj.rvp.ext.RadarUnitDataExt;
@@ -746,9 +747,8 @@ public class RVP_ClientHmdState {
                 continue;
             }
             // [RVP] §46：捕获评分点与锁定框/制导点同源（最大 OBB 中心，非载具回退 AABB 中心）
-            Vec3 toTarget = org.ywzj.rvp.util.RVP_AimPointResolver
-                    .resolveLargestObbCenter(entity).subtract(pivot);
-            double dist = toTarget.length();
+            Vec3 point = org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(entity);
+            double dist = point.distanceTo(pivot);
             if (dist > EO_HMD_MAX_RANGE || dist < 1.0) {
                 continue;
             }
@@ -758,16 +758,15 @@ public class RVP_ClientHmdState {
             if (effectiveAngle > RADAR_HMD_HALF_FOV_DEG + RADAR_HMD_OUTLINE_TOLERANCE_DEG) {
                 continue;
             }
-            // 光电物理：视线被不透光方块或视觉遮挡物挡住时不可捕获（角度过滤后再查，控制射线开销）。
-            if (ElectroOptical.checkTarget(weaponUnit, entity) == null) {
-                continue;
-            }
             double score = effectiveAngle * 0.7 + dist * 0.0003;
             boolean candidateIsVehicle = entity instanceof AbstractVehicle;
             // 同一捕获区域内优先载具（同 IR HMD 口径），避免生物/弹体抢走载具目标。
             if (bestTarget == null
                     || candidateIsVehicle && !bestIsVehicle
                     || candidateIsVehicle == bestIsVehicle && score < bestScore) {
+                // 只对能改写最佳候选的目标查遮挡；真实方块和烟幕仍走本体光电检查。
+                if (ElectroOptical.checkTarget(weaponUnit, entity) == null
+                        || RVP_WorldMotion.obstructed(pivot, point)) continue;
                 bestScore = score;
                 bestIsVehicle = candidateIsVehicle;
                 bestTarget = entity;
@@ -816,13 +815,14 @@ public class RVP_ClientHmdState {
         }
         Vec3 pivot = weaponUnit.worldPivotPosition();
         // [RVP] §46：EO 锁距与锁定框/制导点同源（最大 OBB 中心）
-        double dist = org.ywzj.rvp.util.RVP_AimPointResolver
-                .resolveLargestObbCenter(target).subtract(pivot).length();
+        Vec3 point = org.ywzj.rvp.util.RVP_AimPointResolver.resolveLargestObbCenter(target);
+        double dist = point.distanceTo(pivot);
         // 脱锁条件只看 距离 + 视线遮挡，不做视场角门：火控（如 rvp_ballistic_lead）带动炮塔
         // 指向提前点时天然偏离目标中心（离轴角内最多 10°），视场门会把有效 EO 锁误清，
         // 造成"提前量圈消失、炮塔回摆"的死循环（2026-09-24 实测修复）。
         if (dist > EO_HMD_MAX_RANGE || dist < 1.0
-                || ElectroOptical.checkTarget(weaponUnit, target) == null) {
+                || ElectroOptical.checkTarget(weaponUnit, target) == null
+                || RVP_WorldMotion.obstructed(pivot, point)) {
             clearEoLock(weaponUnit);
             mc.player.displayClientMessage(
                     Component.translatable("message.ywzj_rvp.hmd.eo_unlocked"), true);

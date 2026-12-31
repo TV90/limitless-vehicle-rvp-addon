@@ -23,6 +23,19 @@ class RVP_ClientGPSStateModesTest {
         return new Vec3(v, 64, 0);
     }
 
+    @Test
+    void latestArtilleryPointDoesNotAdvanceMissileQueue() {
+        // 跨维度新点不能覆盖本维度的最后一个点，轮射仍指向第一个点。
+        RVP_ClientGPSState.setMode(RVP_ClientGPSState.Mode.MULTI);
+        RVP_ClientGPSState.addPoint(DIM, p(1), 8);
+        RVP_ClientGPSState.addPoint(DIM, p(2), 8);
+        RVP_ClientGPSState.addPoint(ResourceLocation.parse("minecraft:the_nether"), p(3), 8);
+        assertEquals(p(2), RVP_ClientGPSState.latestIn(DIM));
+        assertEquals(p(1), RVP_ClientGPSState.getPos());
+        RVP_ClientGPSState.clear();
+        assertNull(RVP_ClientGPSState.latestIn(DIM));
+    }
+
     /** MULTI 滑动窗口：标第 9 点（上限 8）后新点成末位、2-8 依次前移、1 丢弃。 */
     @Test
     void multiAddEvictsOldestBeyondCap() {

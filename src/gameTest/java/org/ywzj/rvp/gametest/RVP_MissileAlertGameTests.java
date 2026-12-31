@@ -74,7 +74,7 @@ public class RVP_MissileAlertGameTests {
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
         // 玩家在场时 Forge 会立刻编码生成包，必须给测试弹提供实际武器身份。
         data.setWeaponId(ResourceLocation.fromNamespaceAndPath(RVP_MOD.MOD_ID, "radar_alert_test"));
-        // 用已指定的靶车发射；末段仍须等到第二个扫描刻，接管发生在当刻发送位置之后。
+        // 用已指定的靶车发射；末段仍须等到第二个扫描刻，本刻完成接管后立即按偶数刻发送告警。
         var result = RVP_ProjectileSpawner.spawn(new RVP_ProjectileSpawnContext(level, data, RVP_EnumWeaponKind.MISSILE,
                 null, null, null, null, watcher.player(), start, new RVP_BaseBullet.AimRot(0, 0),
                 new Vec3(0, 0, .25), target, target.position(), false, false, null, RVP_ProjectileChunkLoadingPolicy.DEFAULT));
@@ -90,7 +90,7 @@ public class RVP_MissileAlertGameTests {
                 helper.assertTrue(missile.tickCount == tick, "漏取实体刻 " + tick);
                 helper.assertTrue(missile.hasTerminalSeekerCaptured() == (tick >= 2), "首次接管刻不符 " + tick);
                 if (tick == 4) {
-                    // 首次非空收包前，以两次真实追踪广播核实旁观者仅在目标的接收名单中。
+                    // 以两次真实追踪广播核实旁观者仅在目标的接收名单中。
                     boolean tracksTarget = watcher.tracks(target);
                     boolean tracksMissile = watcher.tracks(missile);
                     helper.assertTrue(tracksTarget && !tracksMissile, "旁观者追踪靶车=" + tracksTarget
@@ -100,7 +100,7 @@ public class RVP_MissileAlertGameTests {
                 if (tick == 4 || tick == 8) {
                     watcher.expect(helper, missile, target, "RWR", "ARH");
                     rider.expect(helper, missile, target, "RWR", "PASSENGER", "ARH");
-                } else if (tick == 6 || tick == 10) {
+                } else if (tick == 2 || tick == 6) {
                     watcher.expect(helper, missile, target, "RWR");
                     rider.expect(helper, missile, target, "RWR", "PASSENGER");
                 } else {
@@ -120,7 +120,7 @@ public class RVP_MissileAlertGameTests {
                     missile.setTargetEntity(null);
                 } else if (tick == 10) {
                     helper.assertTrue(missile.getTargetEntity() == null
-                            && missile.rvp$getActiveSeekerDesignatedTargetEntity() == target, "未通过指定目标回退发送");
+                            && missile.rvp$getActiveSeekerDesignatedTargetEntity() == target, "失锁后只保留指定身份，不应向原目标续报告警");
                     // 下一偶数刻两个目标都为空，两个频道均应静默。
                     missile.rvp$setActiveSeekerDesignatedTarget(null);
                 }

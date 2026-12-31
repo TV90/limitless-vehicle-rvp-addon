@@ -24,7 +24,16 @@ public final class RVP_HitlRadioPath {
      * 每条射线受控制距离服务器上限约束，调用方还按武器配置降低检查频率。
      */
     public static Result check(ServerLevel level, Entity missile, Vec3 from, Vec3 to) {
-        if (!finite(from) || !finite(to)) return Result.UNKNOWN;
+        Path path = trace(level, missile, from, to);
+        return path.hit() != null ? Result.BLOCKED : path.missing() ? Result.UNKNOWN : Result.CLEAR;
+    }
+
+    /** 首个已加载方块的交点，以及交点之前是否存在缺失区块；不改变无线电的三态规则。 */
+    public record Path(Vec3 hit, boolean missing) {}
+
+    /** 图像制导同时需要真实交点与缺块信息，复用同一次无加载射线。 */
+    public static Path trace(ServerLevel level, Entity missile, Vec3 from, Vec3 to) {
+        if (!finite(from) || !finite(to)) return new Path(null, true);
         ClipContext context = new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, missile);
         boolean[] missing = { false };
         // 方块形状也可能查询相邻坐标，必须跨区块读取真实邻块且保持无加载副作用。
@@ -47,7 +56,7 @@ public final class RVP_HitlRadioPath {
             @Override public int getHeight() { return level.getHeight(); }
             @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
         };
-        Result result = BlockGetter.traverseBlocks(from, to, context, (ray, position) -> {
+        Vec3 result = BlockGetter.traverseBlocks(from, to, context, (ray, position) -> {
             if (level.isOutsideBuildHeight(position)) return null;
             LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
             if (chunk == null) {
@@ -57,9 +66,9 @@ public final class RVP_HitlRadioPath {
             BlockState block = chunk.getBlockState(position);
             var shape = ray.getBlockShape(block, loaded, position);
             HitResult hit = shape.clip(from, to, position);
-            return hit != null && hit.getType() == HitResult.Type.BLOCK ? Result.BLOCKED : null;
-        }, ray -> Result.CLEAR);
-        return result == Result.BLOCKED ? result : missing[0] ? Result.UNKNOWN : Result.CLEAR;
+            return hit != null && hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : null;
+        }, ray -> null);
+        return new Path(result, missing[0]);
     }
 
     /** 是否因当前检测结果暂停无线电控制；缺失地形策略由武器显式配置。 */

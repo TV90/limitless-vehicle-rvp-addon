@@ -6,6 +6,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 
 /**
@@ -13,7 +14,7 @@ import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
  *
  * <p>对齐本体 {@code LocalVehiclePlayer.freeAimPos()} 的起点、上仰角与距离，仅去掉
  * {@code VectorUtil.hitPosition} 中的实体命中部分：射线穿过载具后落到后方最近的碰撞方块
- * （或 view distance 末端），避免近处载具表面成为瞄准点导致炮管上抬；对墙行为不变。</p>
+ * （缺块时补查地形，落空沿用原视距末端），避免近处载具表面成为瞄准点导致炮管上抬。</p>
  */
 public final class RVP_ThirdPersonAim {
     private RVP_ThirdPersonAim() {}
@@ -33,6 +34,13 @@ public final class RVP_ThirdPersonAim {
         // 调用原版方块裁剪，方块语义与 VectorUtil.hitPosition 的 ClipContext 完全一致；不做实体命中查询。
         BlockHitResult blockHit = minecraft.level.clip(new ClipContext(
                 start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return blockHit.getType() == HitResult.Type.MISS ? end : blockHit.getLocation();
+        boolean miss = blockHit.getType() == HitResult.Type.MISS;
+        if (RVP_WorldMotion.active()) {
+            // 仅将缺块查询延至远景；原有炮管取点仍忽略实体，天空仍回退到原视距。
+            Vec3 limit = miss ? start.add(direction.scale(RVP_WorldMotion.RANGE)) : blockHit.getLocation();
+            Vec3 terrain = RVP_WorldMotion.terrainHit(start, limit);
+            if (terrain != null && (miss || start.distanceToSqr(terrain) < start.distanceToSqr(limit))) return terrain;
+        }
+        return miss ? end : blockHit.getLocation();
     }
 }

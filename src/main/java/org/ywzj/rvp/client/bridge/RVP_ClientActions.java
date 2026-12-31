@@ -29,7 +29,10 @@ public final class RVP_ClientActions implements RVP_IClientActions {
     @Override public boolean operatingLauncher(int parentId) {
         // 母车还在本地视距内时，展开动画使用与地图相同的驾驶授权。
         var control = org.ywzj.rvp.client.state.RVP_RemoteAirDefenseClient.current();
-        return control != null && control.state().parentId() == parentId;
+        if (control != null && control.state().parentId() == parentId) return true;
+        // 复用服务端下发的炮兵授权，关闭地图后仍按当前子机和母车匹配。
+        var artillery = org.ywzj.rvp.client.state.RVP_RemoteArtilleryClient.current();
+        return artillery != null && artillery.state().parentId() == parentId;
     }
     @Override public void remoteAirDefense(org.ywzj.rvp.network.S2CRemoteAirDefense state) {
         // 地图与普通按键共用这份授权和硬锁。

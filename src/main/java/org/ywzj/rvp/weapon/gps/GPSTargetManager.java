@@ -108,6 +108,18 @@ public class GPSTargetManager {
         return state.snapshot();
     }
 
+    /** 炮兵只读本维度最后追加的点，不推进制导弹药的轮射序号。 */
+    @Nullable
+    public static Vec3 latestIn(Entity player, ResourceLocation dimension) {
+        PlayerState state = TARGETS.get(player.getUUID());
+        if (state == null) return null;
+        for (int i = state.points.size() - 1; i >= 0; i--) {
+            var point = state.points.get(i);
+            if (dimension.equals(point.dimension())) return point.pos();
+        }
+        return null;
+    }
+
     public static Snapshot snapshot(@Nullable Entity entity) {
         if (entity == null) {
             return new Snapshot(RVP_ClientGPSState.Mode.SINGLE, List.of(), 0);

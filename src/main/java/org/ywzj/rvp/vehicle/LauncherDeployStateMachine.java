@@ -71,9 +71,10 @@ public final class LauncherDeployStateMachine {
         boolean hasPlayer = driver instanceof Player || driver instanceof GunnerEntity
                 || vehicle.getPassengers().stream()
                 .anyMatch(p -> p instanceof Player || p instanceof GunnerEntity)
-                // 雷达车驾驶员仍在使用母车原座位。展开速度、车速限制和发射门控保持不变。
+                // 雷达中继或炮兵无人机的驾驶员仍在使用母车原座位，只计入在位判定。
                 || (clientSide ? org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.operatingLauncher(vehicle.getId())
-                        : org.ywzj.rvp.radar.RVP_RemoteAirDefense.operating(vehicle));
+                        : org.ywzj.rvp.radar.RVP_RemoteAirDefense.operating(vehicle)
+                        || org.ywzj.rvp.artillery.RVP_RemoteArtillery.operating(vehicle));
 
         for (RVP_LauncherDeployConfig config : configs) {
             LauncherDeployLocalState state = localStates.computeIfAbsent(
@@ -81,7 +82,10 @@ public final class LauncherDeployStateMachine {
                     ignored -> initialState(vehicle, config, clientSide)
             );
 
-            advanceState(config, state, speedKph, hasPlayer);
+            // 本车任一支腿或上装失效时走已有的收回曲线，维修后按原条件恢复。
+            boolean ready = !(vehicle.getPartUnit(config.partUnitId()).orElse(null)
+                    instanceof RVP_MovingStructure assembly) || assembly.operational();
+            advanceState(config, state, speedKph, hasPlayer && ready);
             syncSwitchable(vehicle, config, state.state);
 
             float currentPitch = resolveCurrentPitch(config, state);
@@ -193,9 +197,8 @@ public final class LauncherDeployStateMachine {
         var yawPart = vehicle.getPartUnit(config.freeAimYawPartUnitId()).orElse(null);
         var pitchPart = vehicle.getPartUnit(config.pitchPartUnitId()).orElse(null);
         if (!(yawPart instanceof WeaponUnit turn) || !(pitchPart instanceof WeaponUnit rack)
-                || turn.getStructureGroup() == null || rack.getStructureGroup() == null
-                || rack.getStructureGroup().parent != turn.getStructureGroup()) {
-            // 无法绑定独立转台时保留原有部署动作。
+                || !LauncherDeployPoseHelper.supportsFreeAim(turn, rack)) {
+            // 轴不匹配时保持原有部署动作。
             driveLauncherPitch(vehicle, config, curvePitch);
             return curvePitch;
         }

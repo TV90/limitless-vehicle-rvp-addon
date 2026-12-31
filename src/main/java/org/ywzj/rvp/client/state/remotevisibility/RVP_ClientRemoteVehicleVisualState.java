@@ -1,6 +1,7 @@
 package org.ywzj.rvp.client.state.remotevisibility;
 
 import net.minecraft.client.Minecraft;
+import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleBillboardManager;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -125,7 +126,23 @@ public final class RVP_ClientRemoteVehicleVisualState {
                 lamp.setOn(item.value() != 0);
             } else if (part instanceof org.ywzj.vehicle.vehicle.part.WeaponUnit station
                     && item.weaponIndex() >= 0 && item.weaponIndex() < station.getIndexedWeapons().size()) {
-                station.getIndexedWeapons().get(item.weaponIndex()).setRemainAmmo(item.value());
+                // 选择只写当前条目的代理实例。先恢复选项，再让动画上下文读取对应子项的剩余数量。
+                var weapon = station.getIndexedWeapons().get(item.weaponIndex());
+                if (item.selectedIndex() >= 0) {
+                    if (!(weapon instanceof org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons multi)
+                            || item.selectedIndex() >= multi.getSubWeapons().size()) continue;
+                    int previousIndex = multi.getSelectedIndex();
+                    multi.setSelectedIndex(item.selectedIndex());
+                    if (previousIndex != multi.getSelectedIndex()) {
+                        // 远距代理不执行部件 tick。仅在选装变化时更新本车的结构，后续仍由原流程合成世界包围盒。
+                        for (var unit : state.proxy.getPartUnits()) {
+                            if (unit instanceof org.ywzj.rvp.vehicle.RVP_MovingStructure assembly) assembly.syncSelection();
+                        }
+                    }
+                    multi.getSelectedWeapon().setRemainAmmo(item.value());
+                } else {
+                    weapon.setRemainAmmo(item.value());
+                }
             }
         }
 
@@ -440,6 +457,8 @@ public final class RVP_ClientRemoteVehicleVisualState {
         proxy.initDisplayData();
         applyLatestDynamicState(proxy, sample);
         applyPose(proxy, sample.position, sample.xRot, sample.yRot, sample.zRot);
+        org.ywzj.vehicle.client.resource.ClientAssetsManager.INSTANCE.getVehicleDisplay(proxy.getDisplayId())
+                .ifPresent(display -> RVP_RemoteVehicleBillboardManager.preload(display.getTexture()));
         return proxy;
     }
 

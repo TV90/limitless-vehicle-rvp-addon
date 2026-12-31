@@ -348,7 +348,7 @@ class RVP_GunnerBehaviorBaselineTest {
         String defense = read(DEFENSE_ACTION_SOURCE);
         String countermeasure = section(behaviors,
                 "private static void tickCountermeasure(",
-                "private static final Map<Integer, Long> GUNNER_ECM_DBG");
+                "private static final Map<AbstractVehicle, Long> GUNNER_ECM_DBG");
         String ecm = section(behaviors,
                 "private static void tickEcmActive(",
                 "private static boolean tickSead(");
@@ -412,7 +412,7 @@ class RVP_GunnerBehaviorBaselineTest {
         // 搜索中继（getPreferredRelaySearchRadar，如 96L6 radar_role=search）在 detect 后只
         // recordRelaySearchContact（指示接触，gunner 转炮口）即 return，绝不落锁/写授权表。
         assertOrdered(externalRadar,
-                "RVP_ExternalRadarLinkHelper.getLinkedRelayVehicle",
+                "RVP_ExternalRadarLinkHelper.getLinkedChildRelay",
                 "RVP_DeployableUavService.deployLinkedUav",
                 "turnOnRelayRadars(relayVehicle);",
                 "getPreferredRelayLockRadar",

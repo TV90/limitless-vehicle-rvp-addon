@@ -142,6 +142,35 @@ class RVP_OpticalLaunchTest {
         assertNotNull(RVP_OpticalLock.tryDesignate(gunner, unit, data, null, ground, false, true).lock());
     }
 
+    @Test void distantTvRequiresConfirmedTerrainAndRetainsZoom() throws Exception {
+        var world = RVP_ProjectileSimulationLevel.create(0, null);
+        var gunner = environment(Gunner.class);
+        gunner.setUUID(UUID.randomUUID());
+        write(Entity.class, gunner, "level", world);
+        write(Entity.class, gunner, "position", new Vec3(0, 9, 0));
+        var carrier = vehicle(world, 0, 0, 1001);
+        var distant = vehicle(world, 0, 1050, 1002);
+        distant.setBoundingBox(new AABB(-4, 8, 1048, 4, 11, 1052));
+        var unit = environment(Scope.class);
+        write(PartUnit.class, unit, "vehicle", carrier);
+        var stationData = environment(WeaponUnitData.class);
+        write(WeaponUnitData.class, stationData, "zoomMin", 1f);
+        write(WeaponUnitData.class, stationData, "zoomMax", 12f);
+        write(PartUnit.class, unit, "data", stationData);
+        unit.direction = new Vec3(0, 0, 1);
+        var data = opticalWeapon("TV");
+        var weapon = new RVP_ProjectileWeapon(carrier, unit, 0, data, "optical_launch_probe", null);
+        assertNull(RVP_OpticalLock.designate(gunner, unit, data, distant, null, false, false));
+        assertNotNull(RVP_OpticalLock.designate(gunner, unit, data, distant, null, true, false));
+        assertEquals(12f, RVP_OpticalLock.magnification(gunner, unit, data));
+        assertSame(distant, weapon.prepareShot(List.of(new AimContext()), gunner).target());
+        // 端点仍在，只有中途缺块且没有远景覆盖时，发射复核与再次尝试均须失败。
+        world.setOpticalMissingChunkZ(23);
+        assertNull(weapon.prepareShot(List.of(new AimContext()), gunner));
+        assertNull(RVP_OpticalLock.designate(gunner, unit, data, distant, null, true, false));
+        assertNull(RVP_OpticalLock.designate(gunner, unit, data, null, new Vec3(0.5, 0, 1050.5), true, false));
+    }
+
     @Test void serverReloadUpdatesAndSpawnRefillClearTheTimer() throws Exception {
         var world = RVP_ProjectileSimulationLevel.create(0, null);
         var vehicle = vehicle(world, 0, 0, 1008);

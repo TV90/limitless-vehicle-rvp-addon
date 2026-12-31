@@ -6,6 +6,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.util.RVP_NamedVehicleObbs;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -39,9 +40,13 @@ public final class RVP_AirburstMeasureUtil {
         var block = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, vehicle));
         Vec3 selected = block.getType() == HitResult.Type.BLOCK ? block.getLocation() : null;
+        Vec3 terrain = RVP_WorldMotion.terrainHit(start, selected == null ? end : selected);
+        if (terrain != null && (selected == null || start.distanceToSqr(terrain) < start.distanceToSqr(selected))) {
+            selected = terrain;
+        }
         if (!includeEntities) {
             if (selected == null) return 0;
-            Vec3 hudHit = weaponUnit.weaponHitPos;
+            Vec3 hudHit = selected == terrain ? null : weaponUnit.weaponHitPos;
             return (int) Math.round(player.position().distanceTo(hudHit == null ? selected : hudHit));
         }
         // 先截断到遮挡方块，后方实体不能穿墙成为测距目标。

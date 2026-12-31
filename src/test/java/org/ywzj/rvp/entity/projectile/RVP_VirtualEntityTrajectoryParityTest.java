@@ -1,5 +1,8 @@
 package org.ywzj.rvp.entity.projectile;
 
+import org.mockito.Mockito;
+import org.ywzj.rvp.server.warn.RVP_MissileWarnService;
+
 import com.google.gson.Gson;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -110,6 +113,13 @@ class RVP_VirtualEntityTrajectoryParityTest {
 
     @ParameterizedTest(name = "{0}") @MethodSource("cases")
     void virtualFlightAndRestoredFlightMatchEveryProductionTick(FlightCase sample) throws Exception {
+        // 无玩家的 L1 世界没有 Forge 网络，交接后仍逐刻执行真实制导和恢复逻辑。
+        try (var warnings = Mockito.mockStatic(RVP_MissileWarnService.class)) {
+            verifyTrajectory(sample);
+        }
+    }
+
+    private void verifyTrajectory(FlightCase sample) throws Exception {
         String guidance = sample.guidance.startsWith("\"guidance_type\"") ? sample.guidance
                 : "\"guidance_type\":\"GPS\",\"max_guidance_angle\":180"
                 + (sample.guidance.isEmpty() ? "" : "," + sample.guidance);

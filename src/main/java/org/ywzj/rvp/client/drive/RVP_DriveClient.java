@@ -291,18 +291,33 @@ public final class RVP_DriveClient {
             view.clear();
             return;
         }
-        if (!view.stalled(player, vehicle, player.tickCount)) return;
+        if (!view.stalled(player, vehicle, player.tickCount, vehicle.tickCount)) return;
         // ClientLevel.hasChunk 恒真。载具失去客户端刻时乘客也会停更，只查真实缓存，不创建空区块。
         var chunks = game.level.getChunkSource();
         var body = player.chunkPosition();
         var mount = vehicle.chunkPosition();
         if (chunks.getChunk(body.x, body.z, false) != null && chunks.getChunk(mount.x, mount.z, false) != null) return;
-        // 只补朝向，服务端仍按实际乘坐位置和传送确认更新观察中心。
+        // 缺块时根实体退出客户端刻列表，TCP 和 UDP 仍可写入本体的插值目标。
+        // 只推进已有目标，不模拟飞行、碰撞或武器，也不为远景创建区块。
+        if (view.mountStopped && game.level.getEntity(vehicle.getId()) == vehicle
+                && vehicle instanceof MountInterpolation interpolation) {
+            vehicle.setOldPosAndRot();
+            player.setOldPosAndRot();
+            interpolation.ywzj_rvp$advanceMountPose();
+            vehicle.positionRider(player);
+        }
+        // 服务端仍按实际乘坐位置和传送确认更新观察中心。
         player.connection.send(new ServerboundMovePlayerPacket.Rot(player.getYRot(), player.getXRot(), player.onGround()));
         if (!view.reported) {
             view.reported = true;
-            LogUtils.getLogger().info("RVP_DRIVE passenger_view=resume");
+            LogUtils.getLogger().info("RVP_DRIVE passenger_view=missing_chunk entity={} mountStopped={}",
+                    vehicle.getId(), view.mountStopped);
         }
+    }
+
+    /** 客户端本体载具只暴露一次网络插值，不执行完整实体刻。 */
+    public interface MountInterpolation {
+        void ywzj_rvp$advanceMountPose();
     }
 
     /** 只比较对象身份，重生和换车时即使实体编号与玩家刻相同也须重新采样。 */
@@ -313,16 +328,22 @@ public final class RVP_DriveClient {
         private Object mount;
         /** 上次采样的玩家刻。 */
         private int tick;
-        /** 同一次乘坐只记录首次实际补发。 */
+        /** 上次采样的载具刻，用于排除乘员停更但载具仍正常推进的情况。 */
+        private int mountTick;
+        /** 同一对乘员和载具是否均未推进。 */
+        boolean mountStopped;
+        /** 同一次停更期间只记录首次实际补发。 */
         private boolean reported;
 
-        boolean stalled(Object player, Object vehicle, int currentTick) {
+        boolean stalled(Object player, Object vehicle, int currentTick, int currentMountTick) {
             boolean sameRide = rider == player && mount == vehicle;
             boolean stopped = sameRide && tick == currentTick;
-            if (!sameRide) reported = false;
+            mountStopped = stopped && mountTick == currentMountTick;
+            if (!stopped) reported = false;
             rider = player;
             mount = vehicle;
             tick = currentTick;
+            mountTick = currentMountTick;
             return stopped;
         }
 

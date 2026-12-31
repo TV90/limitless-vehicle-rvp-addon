@@ -15,6 +15,7 @@ import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
 import org.ywzj.rvp.vehicle.RVP_OrdinaryOpticalSight;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
 import org.ywzj.rvp.RVP_MOD;
+import org.ywzj.rvp.client.compat.RVP_WorldMotion;
 import org.ywzj.rvp.client.compat.distanthorizons.RVP_DistantHorizonsCompatBootstrap;
 import org.ywzj.vehicle.util.VectorUtil;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
@@ -393,7 +394,9 @@ public final class RVP_ClientFocusLock {
         // 调用代理平移，只更新原有火控需要的位置，不改变原始选点射线和输入代次。
         currentStation.setFocusLockPos(aim.rebase(origin));
         // 调用可选能力与重试间隔检查；同一射线等待数据就绪时每秒重查，不逐刻堆积任务。
-        if (terrainQuery != null || !RVP_DistantHorizonsCompatBootstrap.canRaycastFocusTerrain()
+        boolean horizon = RVP_WorldMotion.active();
+        boolean dh = terrainQuery == null && RVP_DistantHorizonsCompatBootstrap.canRaycastFocusTerrain();
+        if ((!horizon && !dh)
                 || !aim.tryBeginTerrainQuery(System.nanoTime())) {
             return;
         }
@@ -402,6 +405,15 @@ public final class RVP_ClientFocusLock {
         if (queryOrigin == null || queryDirection == null) {
             return;
         }
+        // 在 Tick 中合并同一帧的拖动请求，按按键时的原点求交。未命中仍可沿用 DH。
+        if (horizon) {
+            Vec3 end = queryOrigin.add(queryDirection.scale(RVP_WorldMotion.RANGE));
+            if (aim.acceptTerrainTarget(aim.revision(), RVP_WorldMotion.terrainHit(queryOrigin, end))) {
+                currentStation.setFocusLockPos(aim.target());
+                return;
+            }
+        }
+        if (!dh) return;
         terrainStation = currentStation;
         terrainAim = aim;
         terrainRevision = aim.revision();

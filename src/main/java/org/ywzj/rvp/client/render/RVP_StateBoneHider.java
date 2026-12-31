@@ -115,6 +115,8 @@ public final class RVP_StateBoneHider {
 
     /** 在载具主体渲染前调用：依据当前状态设置配置骨骼的可见性。 */
     public static void apply(AbstractVehicle vehicle, BakedModelInstance instance) {
+        // 只在发射确认与余量脚本同步的短暂间隔内，遮挡该车刚被击破的盖子。
+        org.ywzj.rvp.client.particle.RVP_PodCoverEffects.mask(vehicle, instance);
         ensureBound();
         long tick = currentTick();
         boolean dbg = RVP_BoneHideDebug.isEnabled() && debugTick(tick);
