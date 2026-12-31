@@ -41,7 +41,7 @@ class RVP_DeployableUavOptionsParserTest {
         JsonObject parent = new JsonObject();
         parent.addProperty("deployable_uav_enabled", true);
         JsonArray options = new JsonArray();
-        JsonObject nonFinite = candidate("non_finite", "rvp:suav");
+        JsonObject nonFinite = candidate("non_finite", "rvp:scout");
         JsonArray nanOffset = new JsonArray();
         nanOffset.add(new JsonPrimitive(Double.NaN)); nanOffset.add(new JsonPrimitive(0)); nanOffset.add(new JsonPrimitive(0));
         nonFinite.add("spawn_offset", nanOffset);
@@ -66,7 +66,7 @@ class RVP_DeployableUavOptionsParserTest {
     @Test
     void nullSpeedKeepsBothStationaryRadarOptionsAndInheritedDeploymentPolicies() {
         // 对应 BUK-M3 与 IRIS-T SLM 当前候选：显式 null 表示地面雷达车不赋予初速度。
-        for (String vehicle : new String[] {"rvp:96l6", "rvp:irist_slm_tads"}) {
+        for (String vehicle : new String[] {"rvp:test_radar", "rvp:test_mobile_radar"}) {
             JsonObject parent = JsonParser.parseString("""
                     {"deployable_uav_enabled":true,
                      "deployable_uav_default_option":"radar",
@@ -97,7 +97,7 @@ class RVP_DeployableUavOptionsParserTest {
         for (String malformed : new String[] {"true", "{}", "[]", "-1", "1e999"}) {
             JsonObject parent = new JsonObject();
             parent.addProperty("deployable_uav_enabled", true);
-            JsonObject option = candidate("radar", "rvp:96l6");
+            JsonObject option = candidate("radar", "rvp:test_radar");
             option.add("initial_speed", JsonParser.parseString(malformed));
             JsonArray options = new JsonArray(); options.add(option);
             parent.add("deployable_uav_options", options);
@@ -123,13 +123,13 @@ class RVP_DeployableUavOptionsParserTest {
                   "deployable_uav_enabled": true,
                   "deployable_uav_default_option": "missing",
                   "deployable_uav_options": [
-                    {"id":"suav", "vehicle_id":"rvp:suav", "role":"uav",
+                    {"id":"scout", "vehicle_id":"rvp:scout", "role":"uav",
                      "spawn_offset":[0, 100, 0], "spawn_yaw_mode":"parent", "initial_speed":1},
-                    {"id":"suav", "vehicle_id":"rvp:another", "role":"uav",
+                    {"id":"scout", "vehicle_id":"rvp:another", "role":"uav",
                      "spawn_offset":[0, 0, 0], "spawn_yaw_mode":"parent", "initial_speed":1},
                     {"id":"invalid_vehicle", "vehicle_id":"bad id", "role":"uav",
                      "spawn_offset":[0, 0, 0], "spawn_yaw_mode":"parent", "initial_speed":1},
-                    {"id":"radar", "vehicle_id":"rvp:96l6", "role":"radar_relay",
+                    {"id":"radar", "vehicle_id":"rvp:test_radar", "role":"radar_relay",
                      "spawn_offset":{"x":0,"y":0.5,"z":-10}, "spawn_yaw_mode":"parent", "initial_speed":0}
                   ]
                 }
@@ -137,9 +137,9 @@ class RVP_DeployableUavOptionsParserTest {
 
         var parsed = RVP_DeployableUavOptionsParser.parse(parent);
         assertEquals(2, parsed.options().size());
-        assertEquals("suav", parsed.defaultOptionId());
-        assertEquals("rvp:suav", parsed.options().get(0).vehicleId().toString());
-        assertEquals("rvp:96l6", parsed.options().get(1).vehicleId().toString());
+        assertEquals("scout", parsed.defaultOptionId());
+        assertEquals("rvp:scout", parsed.options().get(0).vehicleId().toString());
+        assertEquals("rvp:test_radar", parsed.options().get(1).vehicleId().toString());
         assertTrue(parsed.options().get(0).effectiveConfig().singleInstance());
         assertTrue(parsed.options().get(1).effectiveConfig().enabled());
         assertFalse(RVP_DeployableUavOptionsParser.parse(JsonParser.parseString(
@@ -151,8 +151,8 @@ class RVP_DeployableUavOptionsParserTest {
     void radarDirectionIsExplicitAndScopedToTheDeployedOption() {
         var vehicle = JsonParser.parseString("""
                 {"deployable_uav_enabled":true,"deployable_uav_options":[
-                    {"id":"relay","vehicle_id":"rvp:9s18m3"},
-                    {"id":"guard","vehicle_id":"rvp_sponsor:ld3000","radar_share_direction":"parent_to_child"},
+                    {"id":"relay","vehicle_id":"rvp:test_relay"},
+                    {"id":"guard","vehicle_id":"sample:test_guard","radar_share_direction":"parent_to_child"},
                     {"id":"pair","vehicle_id":"rvp:other","radar_share_direction":"bidirectional"},
                     {"id":"bad","vehicle_id":"rvp:other","radar_share_direction":"typo"},
                     {"id":"offline","vehicle_id":"rvp:other","auto_link_datalink":false,

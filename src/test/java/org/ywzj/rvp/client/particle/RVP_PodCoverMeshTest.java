@@ -4,34 +4,40 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 用真实端盖几何检查裁切和配置映射，不启动游戏。 */
+/** 用已知投影面积的双面端盖检查裁切和配置映射，不依赖任何载具包。 */
 class RVP_PodCoverMeshTest {
-    private static JsonObject read(String ns, String relative) throws IOException {
-        // 赞助包目录带版本号，资源命名空间不带版本号。
-        String directory = ns.equals("rvp_sponsor") ? "rvp_sponsor-1.0.1" : ns;
-        Path root = Path.of("limitless_vehicle", directory, "assets", ns);
-        return JsonParser.parseString(Files.readString(root.resolve(relative + ".json"))).getAsJsonObject();
+    private static JsonObject display() {
+        return JsonParser.parseString("""
+                {"texture":"sample:cover","launch_cover_effects":[
+                  {"part_unit":"launcher","bolt_indices":[0,2],"shape":"circle","front_axis":"-z",
+                   "cover_bones":["left","right"]},
+                  {"part_unit":"launcher","bolt_indices":[1],"shape":"rectangle","cover_bones":["wide"]}]}
+                """).getAsJsonObject();
     }
 
-    private static JsonObject geometry(String ns, String id) throws IOException {
-        return read(ns, "models/bedrock/entity/" + id).getAsJsonArray("minecraft:geometry").get(0).getAsJsonObject();
-    }
-
-    // 跨车型样本仅在内存里启用。无需给该车的正式显示配置增加破盖效果。
-    private static JsonObject secondDisplay() throws IOException {
-        var display = read("rvp_eu", "display/vehicle/9p157");
-        display.add("launch_cover_effects", JsonParser.parseString("""
-                [{"part_unit":"turret","bolt_indices":[0,1],"shape":"circle",
-                  "cover_bones":["tube_cap_01","tube_cap_02"]}]
-                """));
-        return display;
+    private static JsonObject geometry() {
+        // 正面是 2×1 格长方形，背面是两条对角线均为 1 格的菱形。两面的顶点绕序相反。
+        var mesh = JsonParser.parseString("""
+                {"positions":[[16,-8,8],[-16,-8,8],[-16,8,8],[16,8,8],
+                              [0,-8,-8],[8,0,-8],[0,8,-8],[-8,0,-8]],
+                 "uvs":[[0,0],[16,0],[16,16],[0,16]],
+                 "polys":[[[0,0,0],[1,0,1],[2,0,2],[3,0,3]],
+                          [[4,0,0],[5,0,1],[6,0,2],[7,0,3]]]}
+                """);
+        var geometry = JsonParser.parseString("""
+                {"description":{"texture_width":16,"texture_height":16},"bones":[]}
+                """).getAsJsonObject();
+        for (String name : List.of("left", "right", "wide")) {
+            var bone = new JsonObject();
+            bone.addProperty("name", name);
+            bone.add("poly_mesh", mesh);
+            geometry.getAsJsonArray("bones").add(bone);
+        }
+        return geometry;
     }
 
     private static float area(List<RVP_PodCoverMesh.Piece> pieces) {
@@ -50,49 +56,48 @@ class RVP_PodCoverMeshTest {
         return area;
     }
 
-    @Test void circleAndRectangleKeepFrontOnly() throws Exception {
-        var d = RVP_PodCoverLibrary.bake(read("rvp_sponsor", "display/vehicle/phl191"), geometry("rvp_sponsor","phl191"));
-        var map = d.stations().get("launcher");
-        assertEquals(10, map.size());
-        for (int i = 0; i < 10; i++) {
+    @Test void circleAndRectangleKeepFrontOnly() {
+        var map = RVP_PodCoverLibrary.bake(display(), geometry()).stations().get("launcher");
+        assertEquals(3, map.size());
+        var names = List.of("left", "wide", "right");
+        for (int i = 0; i < names.size(); i++) {
             var mesh = map.get(i);
-            String side = i % 2 == 0 ? "l" : "r";
-            String name = i < 8 ? "p25_pod_cover_" + side + (i / 2 + 1) : "pod_cover_" + side;
-            assertEquals(name, mesh.bone());
+            assertEquals(names.get(i), mesh.bone());
             assertEquals(3, mesh.layouts().size());
             for (var pieces : mesh.layouts()) {
-                assertEquals(i < 8 ? 5 : 7, pieces.size());
-                assertEquals(i < 8 ? .193f : 1.703f, area(pieces), .006f);
+                assertEquals(i == 1 ? 7 : 6, pieces.size());
+                assertEquals(i == 1 ? 2f : .5f, area(pieces), 1e-5f);
             }
         }
     }
 
-    @Test void independentSecondDisplay() throws Exception {
-        var d = RVP_PodCoverLibrary.bake(secondDisplay(), geometry("rvp_eu","9p157"));
-        var map = d.stations().get("turret");
-        assertEquals(2, map.size());
-        for (var mesh : map.values()) for (var layout : mesh.layouts()) {
-            assertEquals(4, layout.size());
-            assertEquals(.02836f, area(layout), .001f);
-        }
+    @Test void independentStationsCanSharePortNumbers() {
+        var root = display();
+        var effects = root.getAsJsonArray("launch_cover_effects");
+        var separate = effects.get(1).getAsJsonObject();
+        separate.addProperty("part_unit", "other");
+        separate.add("bolt_indices", JsonParser.parseString("[0]"));
+        var stations = RVP_PodCoverLibrary.bake(root, geometry()).stations();
+        assertEquals("left", stations.get("launcher").get(0).bone());
+        assertEquals("wide", stations.get("other").get(0).bone());
     }
 
-    @Test void matchingSeedAndModelGiveIdenticalLayouts() throws Exception {
-        var root = secondDisplay();
-        var geo = geometry("rvp_eu","9p157");
+    @Test void matchingSeedAndModelGiveIdenticalLayouts() {
+        var root = display();
+        var geo = geometry();
         var first = RVP_PodCoverLibrary.bake(root,geo);
         assertEquals(first, RVP_PodCoverLibrary.bake(root,geo));
-        var layouts = first.stations().get("turret").get(0).layouts();
+        var layouts = first.stations().get("launcher").get(0).layouts();
         assertNotEquals(layouts.get(0),layouts.get(1));
     }
 
-    @Test void rejectMismatchedBonesAndDuplicatePorts() throws Exception {
-        var root = secondDisplay();
-        var geo = geometry("rvp_eu","9p157");
+    @Test void rejectMismatchedBonesAndDuplicatePorts() {
+        var root = display();
+        var geo = geometry();
         var effects = root.getAsJsonArray("launch_cover_effects");
         effects.add(effects.get(0));
         assertThrows(IllegalArgumentException.class, () -> RVP_PodCoverLibrary.bake(root,geo));
-        effects.remove(1);
+        effects.remove(2);
         var rule = effects.get(0).getAsJsonObject();
         rule.getAsJsonArray("cover_bones").remove(0);
         assertThrows(IllegalArgumentException.class, () -> RVP_PodCoverLibrary.bake(root,geo));

@@ -92,11 +92,11 @@ class RVP_DeployableUavStateSavedDataTest {
         UUID secondChild = UUID.randomUUID();
         RVP_DeployableUavStateSavedData data = RVP_DeployableUavStateSavedData.load(new CompoundTag());
 
-        assertTrue(data.selectOption(parent, "suav", 0L, 10L));
+        assertTrue(data.selectOption(parent, "scout", 0L, 10L));
         assertTrue(data.selectOption(otherParent, "radar", 0L, 10L));
-        assertEquals("suav", data.getSelectedOptionId(parent, "fallback"));
+        assertEquals("scout", data.getSelectedOptionId(parent, "fallback"));
         assertEquals("radar", data.getSelectedOptionId(otherParent, "fallback"));
-        assertTrue(data.recordDeployment(parent, firstChild, "suav", 0));
+        assertTrue(data.recordDeployment(parent, firstChild, "scout", 0));
         assertTrue(data.beginTermination(parent, firstChild, "returning", 20L));
         var returning = data.getSnapshot(parent, "fallback", 20L);
         assertTrue(returning.deployed());
@@ -119,21 +119,21 @@ class RVP_DeployableUavStateSavedDataTest {
         UUID child = UUID.randomUUID();
         RVP_DeployableUavStateSavedData data = RVP_DeployableUavStateSavedData.load(new CompoundTag());
 
-        assertTrue(data.selectOption(parent, "suav", 0L, 100L));
+        assertTrue(data.selectOption(parent, "scout", 0L, 100L));
         assertFalse(data.selectOption(parent, "other", 0L, 100L));
-        assertTrue(data.recordDeployment(parent, child, "suav", 80));
+        assertTrue(data.recordDeployment(parent, child, "scout", 80));
         assertFalse(data.recordDeployment(parent, UUID.randomUUID(), "other", 10));
         assertTrue(data.beginTermination(parent, child, "returning", 1_000L));
 
         RVP_DeployableUavStateSavedData loaded = RVP_DeployableUavStateSavedData.load(
                 data.save(new CompoundTag()));
         var pending = loaded.getSnapshot(parent, "fallback", 1_020L);
-        assertEquals("suav", pending.selectedOptionId());
+        assertEquals("scout", pending.selectedOptionId());
         assertEquals(3, pending.revision()); // 选择、部署、首次终结各推进一次revision
         assertEquals(60, pending.remainingCooldownTick());
         assertTrue(pending.deployed());
         assertEquals("returning", pending.lockedReason());
-        assertEquals("suav", loaded.getDeploymentOptionId(parent, child));
+        assertEquals("scout", loaded.getDeploymentOptionId(parent, child));
         assertFalse(loaded.selectOption(parent, "other", pending.revision(), 1_020L));
 
         assertTrue(loaded.finishTermination(parent, child));
@@ -168,6 +168,6 @@ class RVP_DeployableUavStateSavedDataTest {
         restored.clearPendingReturn(player);
         assertEquals(child, restored.readyTerminations().get(parent));
         assertTrue(restored.finishTermination(parent, child));
-        assertTrue(restored.selectOption(parent, "suav", restored.getSnapshot(parent, "", 500).revision(), 500));
+        assertTrue(restored.selectOption(parent, "scout", restored.getSnapshot(parent, "", 500).revision(), 500));
     }
 }

@@ -1,7 +1,6 @@
 package org.ywzj.rvp.projectile.simulation;
 
-import java.io.IOException;
-import java.nio.file.Path;
+import com.google.gson.JsonParser;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,7 +13,7 @@ import org.ywzj.vehicle.vehicle.physics.PhysicsEngine;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 使用根权威包和真实实体运动，冻结 SACLOS PIP 在动力段及离架解锁处的姿态连续性。 */
+/** 使用合成动力弹和真实实体运动，验证 SACLOS PIP 在动力段及离架解锁处的姿态连续性。 */
 class RVP_SACLOSPIPAttitudeTest {
     /** 原正常场景的机头单刻变化小于 12°，留出姿态瞬态余量但拒绝已复现的 25°～35° 回摆。 */
     private static final double MAX_BODY_STEP_DEG = 15.0;
@@ -22,10 +21,23 @@ class RVP_SACLOSPIPAttitudeTest {
     private static final double EPSILON = 1.0E-5;
 
     @ParameterizedTest
-    @ValueSource(strings = {"rvp:ps1_95ya6m", "rvp:ps1_tkb1055"})
-    void poweredPIPDoesNotSaturateBodyForStationaryOrCrossingTargets(String id) throws IOException {
-        // 调用权威武器读取器，不复制或修改实际的 G、推力、侧推和离架配置。
-        var weapon = RVP_ProjectileSimulationWeapon.read(Path.of("limitless_vehicle/rvp/data/rvp/weapons"), id);
+    @ValueSource(doubles = {2.0, 3.0})
+    void poweredPIPDoesNotSaturateBodyForStationaryOrCrossingTargets(double turnLimit) {
+        // 分别覆盖弹体限角更严和离架限角更严的情况，沿用正式仿真解析与运动入口。
+        String id = "rvp:pip_probe";
+        var source = JsonParser.parseString("""
+                {"type":"rvp:missile","life":120,
+                 "projectile_data":{"velocity":0.5,"has_rocket_engine":true,"mass":20,"fuel_mass":5,
+                  "thrust":4,"motor_burn_time":100,"drag_coefficient":0.003,"rvp_induced_drag":0.005,
+                  "max_speed":3.5,"rotate_to_motion":true,"turning_factor":{"[[1,inf]]":0.12},
+                  "altitude_max_speed_factor":{"[[128,256]]":1.05,"[[256,512]]":1.15},
+                  "rvp_aero_steering":true,"rvp_attack_angle_limit_deg":60,"rvp_maxg":22,"rvp_turn_rate_limit":%s},
+                 "guidance_data":{"guidance_type":"SACLOS","guidance_tick_range":"[[11,inf]]",
+                  "max_guidance_angle":80,"predict_target_pos":true,"enable_inertial_guidance":true,
+                  "guidance_target_distance_range":"[[0,1000]]","semi_correction_enabled":true,
+                  "semi_correction_stiffness":0.2,"semi_correction_damping":1.5,"semi_correction_wobble":0.01}}
+                """.formatted(turnLimit)).getAsJsonObject();
+        var weapon = RVP_ProjectileSimulationWeapon.parse(id, source, "");
         for (double altitude : new double[]{164, 304}) {
             for (double targetSpeed : new double[]{0, 40}) {
                 var scene = new RVP_ProjectileSimulationScenario();
@@ -46,7 +58,7 @@ class RVP_SACLOSPIPAttitudeTest {
                     // 调用实体实际姿态和公共角度工具，直接检查模型所消费的机头变化。
                     double bodyStep = Math.toDegrees(RVP_BallisticTrajectoryMath.angleBetween(
                             beforeBody, projectile.getAttackAngleState().direction()));
-                    String sample = id + " 高度=" + altitude + " 目标速度=" + targetSpeed + " Tick=" + tick;
+                    String sample = id + " 限角=" + turnLimit + " 高度=" + altitude + " 目标速度=" + targetSpeed + " Tick=" + tick;
                     assertTrue(bodyStep <= MAX_BODY_STEP_DEG, sample + " 机头单刻突变=" + bodyStep);
                     if (tick >= 11) assertTrue(flight.guidanceAppliedLastTick(), sample + " 未实际执行 PIP");
                     // 调用实体预算，核对离架 16 刻的硬限角与窗口外的数据限角。

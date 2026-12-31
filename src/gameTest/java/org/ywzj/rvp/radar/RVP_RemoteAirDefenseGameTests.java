@@ -12,6 +12,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.config.RVP_DeployableUavCatalog;
+import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
+import org.ywzj.rvp.config.RVP_VehicleExtendedConfigManager;
 import org.ywzj.rvp.entity.projectile.RVP_MissileEntity;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceModelResolver;
@@ -28,6 +30,7 @@ import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons;
 
 /** 在真实服务端用三组分体防空的座位、武器代理及部署配置验证遥控。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
@@ -35,17 +38,17 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 public class RVP_RemoteAirDefenseGameTests {
     @GameTest(template = "empty", batch = "rvp_remote_air_defense")
     public static void radarSeatsAndLoadouts(GameTestHelper h) {
-        // BUK 可切防空与对地大组，BUK 与 PAC 的组内改装型号不能变成战斗选项。
-        verifyLoadout(h, "rvp:bukm3", 2);
-        verifyLoadout(h, "rvp_america:pac4m_tel", 1);
-        verifyLoadout(h, "rvp_sponsor:man8x8_irist_slm_tel", 1);
+        // 核对三组实车的遥控选项与母车当前战斗配置一致。
+        verifyLoadout(h, "rvp:bukm3");
+        verifyLoadout(h, "rvp_america:pac4m_tel");
+        verifyLoadout(h, "rvp_sponsor:man8x8_irist_slm_tel");
         h.succeed();
     }
 
-    private static void verifyLoadout(GameTestHelper h, String id, int options) {
+    private static void verifyLoadout(GameTestHelper h, String id) {
         try (var scene = new Scene(h, id)) {
             // 比较驾驶母车的实际叶子与远程解析结果，避免把雷达车空席或母车代理当成发射站。
-            var root = (WeaponUnit) scene.parent.seats.get(0).partUnit;
+            var root = (WeaponUnit) scene.parent.seats.get(RVP_LinkedUavStateTable.getReturnSeatIndex(scene.relay)).partUnit;
             var seat = (WeaponUnit) scene.relay.getOwnOperatorUnit(scene.pilot);
             h.assertTrue(seat.weapons.isEmpty(), id + " 雷达席应为空武器站");
             var leaf = RVP_WeaponLeafResolver.resolveLeaf(root).orElseThrow();
@@ -55,7 +58,16 @@ public class RVP_RemoteAirDefenseGameTests {
                     id + " 遥控席未映射到母车当前弹种");
             var list = RVP_RemoteAirDefense.weapons(c);
             int slot = RVP_RemoteAirDefense.selected(c);
-            h.assertTrue(list.size() == options && slot >= 0 && slot < options,
+            // 取本体可操作的最外层组，改装专用的组内型号不能单独暴露为战斗选项。
+            int options = root.weapons.size();
+            int selected = root.getCurrentWeaponIndex();
+            if (root.getCurrentWeapon().orElseThrow() instanceof VehicleMultiWeapons group
+                    && !RVP_VehicleExtendedConfigManager.INSTANCE.shouldBlockCurrentMultiCycle(root)) {
+                options = group.getSubWeapons().size();
+                selected = group.getSelectedIndex();
+            }
+            h.assertTrue(list.size() == options && slot == selected && slot >= 0 && slot < options
+                            && list.get(slot).equals(leaf.getDisplayName()),
                     id + " 可选槽不符合本车改装限制 " + list + " slot=" + slot);
             // 仅有车辆关联、没有数据链授权时不能继续读取武器状态。
             RVP_LinkedUavStateTable.setLinkedLauncherVehicleUuid(scene.relay, null);
@@ -65,19 +77,20 @@ public class RVP_RemoteAirDefenseGameTests {
 
     @GameTest(template = "empty", batch = "rvp_remote_air_defense")
     public static void radarIndicationAndLock(GameTestHelper h) {
-        // 三组实车使用同一目标几何，唯有 BUK 需要母车火控雷达确认。
-        verifyLock(h, "rvp:bukm3", true);
-        verifyLock(h, "rvp_america:pac4m_tel", false);
-        verifyLock(h, "rvp_sponsor:man8x8_irist_slm_tel", false);
+        // 三组实车使用同一目标几何，实际雷达角色决定由哪辆车照射。
+        verifyLock(h, "rvp:bukm3");
+        verifyLock(h, "rvp_america:pac4m_tel");
+        verifyLock(h, "rvp_sponsor:man8x8_irist_slm_tel");
         h.succeed();
     }
 
-    private static void verifyLock(GameTestHelper h, String id, boolean searchOnly) {
+    private static void verifyLock(GameTestHelper h, String id) {
         try (var scene = new Scene(h, id)) {
             var c = RVP_RemoteAirDefense.resolve(scene.pilot);
             var lock = new RVP_RemoteRadarLock();
             var target = scene.aircraft(h);
             var sensor = radar(scene.relay);
+            boolean searchOnly = !RVP_RadarRoleHelper.canLock(sensor);
             var control = searchOnly ? radar(scene.parent) : sensor;
             // 刻意错开补扫刻，单击先到、真实航迹稍后同步，期间不得落锁或授权发射。
             scene.parent.tickCount = 3;
@@ -129,22 +142,28 @@ public class RVP_RemoteAirDefenseGameTests {
     @GameTest(template = "empty", batch = "rvp_remote_air_defense")
     public static void radarCombatSlots(GameTestHelper h) {
         try (var scene = new Scene(h, "rvp:bukm3")) {
-            // 只准切到对地大组，切回仍须是原防空改装型号，并且走本体切弹装填。
+            // 从当前可选战斗组循环到下一组，切回仍须是原改装型号，并且走本体切弹装填。
             var c = RVP_RemoteAirDefense.resolve(scene.pilot);
+            int count = RVP_RemoteAirDefense.weapons(c).size();
+            h.assertTrue(count > 1, "切弹场景需要至少两个战斗组");
+            int original = RVP_RemoteAirDefense.selected(c);
+            int next = (original + 1) % count;
             c.weapon().setRemainAmmo(c.weapon().getMaxCapacity());
-            h.assertTrue(RVP_RemoteAirDefense.select(c, 1), "不能切换到 BUK 对地组");
-            var ground = RVP_RemoteAirDefense.resolve(scene.pilot);
-            h.assertTrue(ground.weapon() != c.weapon() && RVP_RemoteAirDefense.selected(ground) == 1,
-                    "BUK 仍指向原弹种");
-            h.assertTrue(RVP_RemoteAirDefense.select(ground, 0), "不能切回 BUK 防空组");
+            h.assertTrue(RVP_RemoteAirDefense.select(c, next), "不能切换战斗组");
+            var switched = RVP_RemoteAirDefense.resolve(scene.pilot);
+            h.assertTrue(switched.weapon() != c.weapon() && RVP_RemoteAirDefense.selected(switched) == next,
+                    "切换后仍指向原弹种");
+            h.assertTrue(RVP_RemoteAirDefense.select(switched, original), "不能切回原战斗组");
             var air = RVP_RemoteAirDefense.resolve(scene.pilot);
             h.assertTrue(air.weapon() == c.weapon() && air.weapon().getRemainAmmo() == 0
                     && air.weapon().isReloading(), "组内改装型号变化或切弹补满");
         }
         try (var scene = new Scene(h, "rvp_america:pac4m_tel")) {
-            // PAC 第二个改装型号不应接受战斗切弹请求。
+            // 改装组不可经战斗切弹请求越界选择，拒绝后仍指向原武器。
             var c = RVP_RemoteAirDefense.resolve(scene.pilot);
-            h.assertTrue(!RVP_RemoteAirDefense.select(c, 1)
+            int firstHidden = RVP_RemoteAirDefense.weapons(c).size();
+            h.assertTrue(RVP_VehicleExtendedConfigManager.INSTANCE.shouldBlockCurrentMultiCycle(c.root())
+                    && !RVP_RemoteAirDefense.select(c, firstHidden)
                     && RVP_RemoteAirDefense.resolve(scene.pilot).weapon() == c.weapon(), "PAC 越权改装");
         }
         h.succeed();
@@ -168,13 +187,13 @@ public class RVP_RemoteAirDefenseGameTests {
             var radar = radar(scene.relay);
             radar.toggle(true);
             scene.relay.tickCount = 4;
-            var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), h.getLevel());
+            var missile = new RVP_MissileEntity(RVP_Entities.RVP_MISSILE.get(), h.getLevel(), c.weapon().getData().getWeaponId());
             missile.setPos(scene.relay.position().add(0, 32, 48));
             h.assertTrue(h.getLevel().addFreshEntity(missile), "测试弹体入世失败");
             try {
                 int id = missile.getId();
                 map.accept(scene.pilot, c, new C2SRemoteAirDefense(scene.relay.getId(), scene.parent.getId(),
-                        Action.LOCK, 0, id, 1));
+                        Action.LOCK, RVP_RemoteAirDefense.selected(c), id, 1));
                 var state = map.advance(scene.pilot, c);
                 h.assertTrue(state.locked() == id && radar.getLockedEntity() == missile
                         && !state.pending(), "导弹指示没有建立子车硬锁或错误触发发射");
@@ -202,16 +221,17 @@ public class RVP_RemoteAirDefenseGameTests {
             sensor.detect(target);
             int ammo = c.weapon().getMaxCapacity();
             c.weapon().setRemainAmmo(ammo);
-            for (int i = 0; i < 100; i++) LauncherDeployStateMachine.tick(c.parent());
+            deploy(c.parent());
+            int slot = RVP_RemoteAirDefense.selected(c);
             int child = c.relay().getId(), parent = c.parent().getId(), id = target.getId();
-            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.QUICK_FIRE, 0, id, 1));
+            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.QUICK_FIRE, slot, id, 1));
             var first = map.advance(scene.pilot, c);
             h.assertTrue(first.pending() && first.locked() == id && first.ammo() == ammo, "快捷射击首刻不得出弹");
-            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.CANCEL, 0, id, 2));
+            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.CANCEL, slot, id, 2));
             var closed = map.advance(scene.pilot, c);
             h.assertTrue(!closed.pending() && closed.locked() == id && closed.ammo() == ammo, "关图应取消待发且保留照射");
             // 再次提交必须重新等待连续两刻，第三刻不再发射。
-            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.QUICK_FIRE, 0, id, 3));
+            map.accept(scene.pilot, c, new C2SRemoteAirDefense(child, parent, Action.QUICK_FIRE, slot, id, 3));
             h.assertTrue(map.advance(scene.pilot, c).pending(), "新请求复用了上次待发进度");
             var second = map.advance(scene.pilot, c);
             var third = map.advance(scene.pilot, c);
@@ -247,7 +267,7 @@ public class RVP_RemoteAirDefenseGameTests {
             h.assertTrue(lock.request(c, target.getId()) && lock.confirmed(c) == target, id + " 无发射硬锁");
             h.assertTrue(!RVP_RemoteAirDefense.fire(scene.pilot, c, lock, target.getId())
                     && c.weapon().getRemainAmmo() == ammo, id + " 未展开即耗弹");
-            for (int i = 0; i < 100; i++) LauncherDeployStateMachine.tick(c.parent());
+            deploy(c.parent());
             h.assertTrue(!RVP_RemoteAirDefense.fire(scene.pilot, c, lock, c.relay().getId())
                     && c.weapon().getRemainAmmo() == ammo, id + " 错目标请求耗弹");
             // 仅发射一个真实弹体，母车持有炮口和弹药，玩家持有击杀归属。
@@ -311,6 +331,13 @@ public class RVP_RemoteAirDefenseGameTests {
                 "母车通道未释放");
     }
 
+    private static void deploy(AbstractVehicle parent) {
+        // 首刻从收起切到展开中，随后按本车最慢的展开规则推进至完成。
+        int ticks = RVP_LauncherDeployConfigCache.get(parent.getVehicleId()).stream()
+                .mapToInt(rule -> rule.deployTimeTick()).max().orElseThrow();
+        for (int i = 0; i <= ticks; i++) LauncherDeployStateMachine.tick(parent);
+    }
+
     private static RadarUnit radar(AbstractVehicle vehicle) {
         // 读取资产中的实际雷达部件。
         return vehicle.getPartUnits().stream().filter(RadarUnit.class::isInstance)
@@ -340,7 +367,7 @@ public class RVP_RemoteAirDefenseGameTests {
             parent = spawn(h, ResourceLocation.parse(id), 160);
             relay = spawn(h, option.vehicleId(), 180);
             pilot = new FakePlayer(h.getLevel(), new GameProfile(UUID.randomUUID(), "rvp_radar"));
-            // 复用部署时的关联记录和驾驶员重载恢复，不占用母车座位。
+            // 写入部署时的关联记录，随后通过母车的正式换乘入口接管雷达车。
             RVP_LinkedUavStateTable.setLinkedChildVehicleUuid(parent, relay.getUUID());
             RVP_LinkedUavStateTable.setLinkedParentVehicleUuid(relay, parent.getUUID());
             RVP_LinkedUavStateTable.setLinkedLauncherVehicleUuid(relay, parent.getUUID());
@@ -349,7 +376,11 @@ public class RVP_RemoteAirDefenseGameTests {
             RVP_LinkedUavStateTable.setDeployableUavRole(relay, option.role());
             RVP_LinkedUavStateTable.setDatalinkRole(relay, option.role());
             RVP_LinkedUavStateTable.setDeploymentSnapshot(relay, option.id(), option.effectiveConfig());
-            h.assertTrue(pilot.startRiding(relay, true), id + " 无法驾驶雷达车");
+            RVP_LinkedUavStateTable.setDeployableUavControlSwitchAllowed(relay, option.effectiveConfig().allowControlSwitch());
+            h.assertTrue(pilot.startRiding(parent, true), id + " 无法登乘母车");
+            h.assertTrue(RVP_DeployableUavService.switchToLinkedUav(pilot), id + " 无法切换到雷达车");
+            // FakePlayer 未加入在线玩家表，按实际驾驶员 UUID 重建原座锁。
+            RVP_DeployableUavService.cleanupSeatLock(parent);
             RVP_DeployableUavService.restoreActivePilotSeatLock(relay);
         }
 
@@ -360,7 +391,9 @@ public class RVP_RemoteAirDefenseGameTests {
         private static AbstractVehicle spawn(GameTestHelper h, ResourceLocation id, int height, int forward) {
             // 调用本体数据构造实车并提供发射架和雷达所需电力。
             var data = CommonAssetsManager.vehicleDataManager().getVehicleData(id).orElseThrow();
-            var vehicle = data.construct(h.getLevel(), h.absoluteVec(new Vec3(1, height, 1 + forward)), 0, 0);
+            // 模板可能位于世界底部，按世界高度布置整组载具，保留雷达与目标的相对高差。
+            Vec3 column = h.absoluteVec(new Vec3(1, 0, 1 + forward));
+            var vehicle = data.construct(h.getLevel(), new Vec3(column.x, height, column.z), 0, 0);
             if (vehicle.seats.isEmpty()) vehicle.initData();
             h.assertTrue(h.getLevel().addFreshEntity(vehicle), id + " 入世失败");
             vehicle.setPower(100);

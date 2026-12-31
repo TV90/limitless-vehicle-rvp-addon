@@ -20,36 +20,36 @@ class RVP_DeployablePaintInheritanceTest {
         return pojo;
     }
 
-    private static Map<ResourceLocation, BaseDisplayPojo> pac4Displays() {
+    private static Map<ResourceLocation, BaseDisplayPojo> linkedDisplays() {
         Map<ResourceLocation, BaseDisplayPojo> displays = new LinkedHashMap<>();
-        // 与美洲包 PAC4M 发射车 / 雷达车 display JSON 对齐。
-        displays.put(new ResourceLocation("rvp_america", "pac4m_tel"),
-                display("rvp_america:pac4m_tel", "rvp_america:entity/pac4m_tel_11m"));
-        displays.put(new ResourceLocation("rvp_america", "pac4m_tel_gpt"),
-                display("rvp_america:pac4m_tel", "rvp_america:entity/pac4m_tel_11m"));
-        displays.put(new ResourceLocation("rvp_america", "pac4m_tel_woodland"),
-                display("rvp_america:pac4m_tel", "rvp_america:entity/pac4m_tel_11m"));
-        displays.put(new ResourceLocation("rvp_america", "pac4m_radar"),
-                display("rvp_america:pac4m_radar", "rvp_america:entity/pac4m_radar_11m"));
-        displays.put(new ResourceLocation("rvp_america", "pac4m_radar_gpt"),
-                display("rvp_america:pac4m_radar", "rvp_america:entity/pac4m_radar_11m"));
-        displays.put(new ResourceLocation("rvp_america", "pac4m_radar_woodland"),
-                display("rvp_america:pac4m_radar", "rvp_america:entity/pac4m_radar_11m"));
+        // 两个显示组共用涂装后缀，模型标识与显示组名称独立。
+        displays.put(new ResourceLocation("sample", "pair_tel"),
+                display("sample:pair_tel", "sample:entity/pair_tel_11m"));
+        displays.put(new ResourceLocation("sample", "pair_tel_gpt"),
+                display("sample:pair_tel", "sample:entity/pair_tel_11m"));
+        displays.put(new ResourceLocation("sample", "pair_tel_woodland"),
+                display("sample:pair_tel", "sample:entity/pair_tel_11m"));
+        displays.put(new ResourceLocation("sample", "pair_radar"),
+                display("sample:pair_radar", "sample:entity/pair_radar_11m"));
+        displays.put(new ResourceLocation("sample", "pair_radar_gpt"),
+                display("sample:pair_radar", "sample:entity/pair_radar_11m"));
+        displays.put(new ResourceLocation("sample", "pair_radar_woodland"),
+                display("sample:pair_radar", "sample:entity/pair_radar_11m"));
         return displays;
     }
 
     @Test
     void extractsTrailingUnderscoreLetterSuffix() {
         assertEquals("_gpt", RVP_DeployablePaintInheritance.paintSuffix(
-                new ResourceLocation("rvp_america:pac4m_tel_gpt")));
+                new ResourceLocation("sample:pair_tel_gpt")));
         assertEquals("_woodland", RVP_DeployablePaintInheritance.paintSuffix(
-                new ResourceLocation("rvp_america:pac4m_radar_woodland")));
+                new ResourceLocation("sample:pair_radar_woodland")));
         // 普通涂装也按规则取最后一组 _字母。
         assertEquals("_tel", RVP_DeployablePaintInheritance.paintSuffix(
-                new ResourceLocation("rvp_america:pac4m_tel")));
+                new ResourceLocation("sample:pair_tel")));
         assertEquals("_camo", RVP_DeployablePaintInheritance.paintSuffix(
-                new ResourceLocation("rvp_asia:ztz99b_digital_camo")));
-        assertNull(RVP_DeployablePaintInheritance.paintSuffix(new ResourceLocation("rvp:ztz99b")));
+                new ResourceLocation("other:unit42b_digital_camo")));
+        assertNull(RVP_DeployablePaintInheritance.paintSuffix(new ResourceLocation("rvp:unit42b")));
         assertNull(RVP_DeployablePaintInheritance.paintSuffix(new ResourceLocation("rvp:abc_123")));
         assertNull(RVP_DeployablePaintInheritance.paintSuffix(new ResourceLocation("rvp:abc_gpt2")));
         assertNull(RVP_DeployablePaintInheritance.paintSuffix(null));
@@ -57,19 +57,19 @@ class RVP_DeployablePaintInheritanceTest {
 
     @Test
     void childInheritsSameSuffixPaintInSameGroup() {
-        Map<ResourceLocation, BaseDisplayPojo> displays = pac4Displays();
-        ResourceLocation child = new ResourceLocation("rvp_america:pac4m_radar");
-        assertEquals(new ResourceLocation("rvp_america:pac4m_radar_gpt"),
+        Map<ResourceLocation, BaseDisplayPojo> displays = linkedDisplays();
+        ResourceLocation child = new ResourceLocation("sample:pair_radar");
+        assertEquals(new ResourceLocation("sample:pair_radar_gpt"),
                 RVP_DeployablePaintInheritance.resolveChildDisplayId("_gpt", child, displays));
-        assertEquals(new ResourceLocation("rvp_america:pac4m_radar_woodland"),
+        assertEquals(new ResourceLocation("sample:pair_radar_woodland"),
                 RVP_DeployablePaintInheritance.resolveChildDisplayId("_woodland", child, displays));
     }
 
     @Test
     void childFallsBackToNormalPaintWhenSuffixMissing() {
-        Map<ResourceLocation, BaseDisplayPojo> displays = pac4Displays();
-        ResourceLocation child = new ResourceLocation("rvp_america:pac4m_radar");
-        // 母车普通涂装 pac4m_tel 的后缀为 _tel，雷达车没有 _tel 变体 → 保持普通涂装。
+        Map<ResourceLocation, BaseDisplayPojo> displays = linkedDisplays();
+        ResourceLocation child = new ResourceLocation("sample:pair_radar");
+        // 母车普通涂装 pair_tel 的后缀为 _tel，雷达车没有 _tel 变体 → 保持普通涂装。
         assertNull(RVP_DeployablePaintInheritance.resolveChildDisplayId("_tel", child, displays));
         // 同组也没有 _desert 涂装。
         assertNull(RVP_DeployablePaintInheritance.resolveChildDisplayId("_desert", child, displays));
@@ -86,11 +86,11 @@ class RVP_DeployablePaintInheritanceTest {
 
     @Test
     void childIgnoresOtherGroupOrUnknownDisplays() {
-        Map<ResourceLocation, BaseDisplayPojo> displays = pac4Displays();
+        Map<ResourceLocation, BaseDisplayPojo> displays = linkedDisplays();
         // 子载具 ID 不存在 / 后缀不存在都保持普通涂装。
         assertNull(RVP_DeployablePaintInheritance.resolveChildDisplayId("_gpt",
-                new ResourceLocation("rvp_america:unknown_child"), displays));
+                new ResourceLocation("sample:unknown_child"), displays));
         assertNull(RVP_DeployablePaintInheritance.resolveChildDisplayId("_gpt",
-                new ResourceLocation("rvp_america:pac4m_radar"), Map.of()));
+                new ResourceLocation("sample:pair_radar"), Map.of()));
     }
 }

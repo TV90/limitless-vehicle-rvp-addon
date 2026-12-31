@@ -20,22 +20,23 @@ import org.ywzj.vehicle.custom.serialize.GsonUtil;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-
 /** 实际反辐射选源、关机记忆与换源后的弧线参考保存。 */
 @GameTestHolder(RVP_MOD.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class RVP_ArcLoftGameTests {
     @GameTest(template = "empty", batch = "rvp_arc_loft")
-    public static void keepsLaunchReferenceAcrossRadarChanges(GameTestHelper helper) throws IOException {
+    public static void keepsLaunchReferenceAcrossRadarChanges(GameTestHelper helper) {
         var level = helper.getLevel();
-        // 读取权威试点武器，两个真实雷达留在测试区块，弹体只执行制导入口。
-        var json = Files.readString(Path.of("../../limitless_vehicle/rvp/data/rvp/weapons/ea18g_agm88.json"));
-        var data = GsonUtil.GSON.fromJson(json, RVP_WeaponData.class);
+        // 测试点位于扫描范围内且满足弧线起始距离，每刻扫描以覆盖关机和换源。
+        var data = GsonUtil.GSON.fromJson("""
+                {"type":"rvp:missile","life":100,"projectile_data":{"velocity":1,"turning_factor":{"[[1,inf]]":0.1}},
+                 "guidance_data":{"guidance_type":"ARM","guidance_tick_range":"[[0,inf]]",
+                  "guidance_target_distance_range":"[[0,1000]]","max_guidance_angle":60,
+                  "scan_interval_tick":1,"radiation_pulse_memory_tick":20,"arm_memory_tick":40,
+                  "enable_inertial_guidance":true,"arc_loft":{"height":80,"apex_ratio":0.5,"min_launch_distance":200}}}
+                """, RVP_WeaponData.class);
         data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
-        data.setWeaponId(ResourceLocation.fromNamespaceAndPath("rvp", "ea18g_agm88"));
+        data.setWeaponId(ResourceLocation.parse("test:arc_loft"));
         Vec3 point = helper.absoluteVec(new Vec3(1, 80, 1));
         Vec3 launch = point.add(0, 0, -500);
         var first = RVP_MissileAlertGameTests.spawnTargetVehicle(level, point);
@@ -47,7 +48,7 @@ public class RVP_ArcLoftGameTests {
             shot.initFromWeapon(data, RVP_EnumWeaponKind.MISSILE, null, null, launch, aim, new Vec3(0, 0, 1));
             shot.finalizeSpawnOrientation(aim);
             var radar = activateRadar(first, shot);
-            // 模拟点火后的连续三次观测，保持真实扫描间隔和记忆逻辑。
+            // 连续三次观测分别验证开机、关机和换源。
             shot.tickCount = 12;
             helper.assertTrue(RVP_GuidanceRuntimeController.tick(shot)
                     && shot.hasAntiRadiationSignalAcquired(), "未获得首个雷达信号");

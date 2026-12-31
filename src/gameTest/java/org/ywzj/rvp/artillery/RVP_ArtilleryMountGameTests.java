@@ -9,6 +9,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import org.ywzj.rvp.RVP_MOD;
 import org.ywzj.rvp.config.LauncherDeployRuntimeManager;
 import org.ywzj.rvp.config.RVP_LauncherDeployConfigCache;
+import org.ywzj.rvp.weapon.RVP_RocketBallistics;
+import org.ywzj.rvp.weapon.core.RVP_WeaponBase;
 import org.ywzj.vehicle.custom.CommonAssetsManager;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons;
@@ -19,12 +21,12 @@ import org.ywzj.vehicle.vehicle.weapon.VehicleMultiWeapons;
 public class RVP_ArtilleryMountGameTests {
     @GameTest(template = "empty", batch = "rvp_artillery_mount")
     public static void singleStationAndIndependentCradle(GameTestHelper helper) {
-        verify(helper, "phl191", true, 0, 1);
-        verify(helper, "pcl181", false, 2);
+        verify(helper, "phl191");
+        verify(helper, "pcl181");
         helper.succeed();
     }
 
-    private static void verify(GameTestHelper h, String path, boolean sameStation, int... selected) {
+    private static void verify(GameTestHelper h, String path) {
         // 让本体按正式配置构建车辆、父子组、操作站和多选弹种。
         var id = ResourceLocation.parse("rvp_sponsor:" + path);
         var data = CommonAssetsManager.vehicleDataManager().getVehicleData(id).orElseThrow();
@@ -33,34 +35,45 @@ public class RVP_ArtilleryMountGameTests {
         h.assertTrue(h.getLevel().addFreshEntity(vehicle), "炮车入世失败 " + path);
         try {
             var seat = (WeaponUnit) vehicle.seats.get(0).partUnit;
-            var slot = (VehicleMultiWeapons) seat.weapons.get(0);
-            var rule = RVP_LauncherDeployConfigCache.get(id).get(0);
-            for (int index : selected) {
-                slot.setSelectedIndex(index);
-                var weapon = slot.getSelectedWeapon();
-                weapon.setRemainAmmo(weapon.getMaxCapacity());
-                // 显式切换两种部署快照。收放时可读射界，但不能逆解或提交待发。
-                LauncherDeployRuntimeManager.clearVehicle(vehicle.getId(), false);
-                h.assertTrue(RVP_ArtillerySolver.resolveContext(vehicle, seat) == null, "未展开也能解算");
-                var preview = RVP_ArtillerySolver.inspectMount(vehicle, seat, null);
-                h.assertTrue(preview != null && !preview.deployed(), "未展开丢失射界");
-                LauncherDeployRuntimeManager.put(vehicle.getId(), rule.id(),
-                        new LauncherDeployRuntimeManager.Snapshot(LauncherDeployRuntimeManager.State.OPEN,
-                                rule.deployTimeTick(), rule.deployedPitch(), 0), false);
-                var c = RVP_ArtillerySolver.resolveContext(vehicle, seat);
-                h.assertTrue(c != null && c.weapon() == weapon && (c.launchUnit() == c.yawUnit()) == sameStation,
-                        path + " 未识别实际发射站 " + index);
-                var limits = RVP_ArtillerySolver.limits(c);
-                h.assertTrue(c.yawUnit() != seat && limits.right() > limits.left()
-                                && RVP_ArtillerySolver.flatRange(c, limits) > 0, "射程或水平射界为空");
-                var ports = c.data().getLaunchBoltIndices();
-                if (ports.size() > 1) {
-                    h.assertTrue(c.bolt() == c.launchUnit().getBolts().get(ports.get(0)), "首发出口错误");
-                    weapon.setRemainAmmo(weapon.getMaxCapacity() - 1);
-                    var next = RVP_ArtillerySolver.resolveContext(vehicle, seat);
-                    h.assertTrue(next.bolt() == next.launchUnit().getBolts().get(ports.get(1)), "余弹未切换预测出口");
+            // 只检查驾驶位实际能切到的炮兵弹种，按发射站绑定展开规则。
+            int checked = 0;
+            for (int i = 0; i < seat.weapons.size(); i++) {
+                seat.setCurrentWeaponIndex(i);
+                if (!(seat.getCurrentWeapon().orElseThrow() instanceof VehicleMultiWeapons slot)) continue;
+                for (int index = 0; index < slot.getSubWeapons().size(); index++) {
+                    slot.setSelectedIndex(index);
+                    if (!(slot.getSelectedWeapon() instanceof RVP_WeaponBase weapon)
+                            || !RVP_RocketBallistics.supportsArtilleryMap(weapon.getData())) continue;
+                    var rule = RVP_LauncherDeployConfigCache.get(id).stream()
+                            .filter(r -> r.pitchPartUnitId().equals(weapon.getWeaponUnit().getId()))
+                            .findFirst().orElseThrow();
+                    checked++;
+                    weapon.setRemainAmmo(weapon.getMaxCapacity());
+                    // 显式切换两种部署快照。收放时可读射界，但不能逆解或提交待发。
+                    LauncherDeployRuntimeManager.clearVehicle(vehicle.getId(), false);
+                    h.assertTrue(RVP_ArtillerySolver.resolveContext(vehicle, seat) == null, "未展开也能解算");
+                    var preview = RVP_ArtillerySolver.inspectMount(vehicle, seat, null);
+                    h.assertTrue(preview != null && !preview.deployed(), "未展开丢失射界");
+                    LauncherDeployRuntimeManager.put(vehicle.getId(), rule.id(),
+                            new LauncherDeployRuntimeManager.Snapshot(LauncherDeployRuntimeManager.State.OPEN,
+                                    rule.deployTimeTick(), rule.deployedPitch(), 0), false);
+                    var c = RVP_ArtillerySolver.resolveContext(vehicle, seat);
+                    h.assertTrue(c != null && c.weapon() == weapon && c.launchUnit() == weapon.getWeaponUnit()
+                                    && c.yawUnit().getId().equals(rule.freeAimYawPartUnitId()),
+                            path + " 未识别实际发射站 " + weapon.getData().getWeaponId());
+                    var limits = RVP_ArtillerySolver.limits(c);
+                    h.assertTrue(c.yawUnit() != seat && limits.right() > limits.left()
+                                    && RVP_ArtillerySolver.flatRange(c, limits) > 0, "射程或水平射界为空");
+                    var ports = c.data().getLaunchBoltIndices();
+                    if (ports.size() > 1) {
+                        h.assertTrue(c.bolt() == c.launchUnit().getBolts().get(ports.get(0)), "首发出口错误");
+                        weapon.setRemainAmmo(weapon.getMaxCapacity() - 1);
+                        var next = RVP_ArtillerySolver.resolveContext(vehicle, seat);
+                        h.assertTrue(next.bolt() == next.launchUnit().getBolts().get(ports.get(1)), "余弹未切换预测出口");
+                    }
                 }
             }
+            h.assertTrue(checked > 0, path + " 驾驶位未找到炮兵弹种");
         } finally {
             LauncherDeployRuntimeManager.clearVehicle(vehicle.getId(), false);
             vehicle.discard();

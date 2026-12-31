@@ -13,7 +13,6 @@ import org.ywzj.rvp.all.RVP_Entities;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationLevel;
 import org.ywzj.rvp.entity.projectile.RVP_RocketEntity;
-import org.ywzj.rvp.projectile.simulation.RVP_ProjectileSimulationWeapon;
 import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.part.data.WeaponUnitData;
@@ -25,7 +24,6 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 import org.ywzj.vehicle.vehicle.pojo.AimContext;
 import org.ywzj.vehicle.vehicle.weapon.AbstractVehicleWeapon;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,17 +31,17 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap.*;
 
-/** 使用根目录 HQ9B 的真实配置，执行服务端发射检查，复现终端呼叫者与拦截射手相同。 */
+/** 使用要求锁定的主动雷达弹执行服务端发射检查，复现终端呼叫者与拦截射手相同。 */
 class RVP_SupportAmmoLaunchTest {
     /** 同一名炮火呼叫者兼任舰上射手。 */ private LivingEntity caller;
     /** 提供拦截弹发射平台身份的环境对象。 */ private Carrier carrier;
     /** 持有目标锁定的 RF 火控站。 */ private Station station;
-    /** 运行真实发射前检查的 HQ9B 武器。 */ private RVP_ProjectileWeapon weapon;
+    /** 运行真实发射前检查的拦截武器。 */ private RVP_ProjectileWeapon weapon;
     /** owner 为呼叫者、没有发射载具的终端火箭弹。 */ private RVP_RocketEntity supportRound;
 
     @BeforeAll static void bootstrap() { initialize(); }
 
-    @BeforeEach void prepare() throws Exception {
+    @BeforeEach void prepare() {
         var level = RVP_ProjectileSimulationLevel.create(0, null);
         // 射手只提供身份与世界，不启动依赖完整 Forge 属性注册表的生物构造流程。
         caller = environment(ArmorStand.class);
@@ -54,8 +52,13 @@ class RVP_SupportAmmoLaunchTest {
         write(Entity.class, carrier, "level", level);
         station = environment(Station.class);
         write(PartUnit.class, station, "vehicle", carrier);
-        var data = RVP_ProjectileSimulationWeapon.read(
-                Path.of("limitless_vehicle/rvp/data/rvp/weapons"), "rvp:052d_hq9b").data();
+        // 只设置发射门依赖的锁定要求和雷达制导类型，弹体性能不参与授权。
+        var data = GsonUtil.GSON.fromJson("""
+                {"type":"rvp:missile","fire_data":{"require_lock":true},
+                 "guidance_data":{"guidance_type":"ARH","lock_target_distance_range":"[[0,500]]"}}
+                """, RVP_WeaponData.class);
+        data.setWeaponKind(RVP_EnumWeaponKind.MISSILE);
+        data.setWeaponId(ResourceLocation.parse("test:interceptor"));
         weapon = new RVP_ProjectileWeapon(carrier, station, 0, data, "support_intercept_probe", null);
         station.weapon = weapon;
         var rocketData = GsonUtil.GSON.fromJson("""
@@ -69,7 +72,7 @@ class RVP_SupportAmmoLaunchTest {
         station.locked = supportRound;
     }
 
-    @Test void actualHQ9BLaunchGateAcceptsSupportRocketWithSeekerOnOrOff() {
+    @Test void radarLaunchGateAcceptsSupportRocketWithSeekerOnOrOff() {
         assertTrue(weapon.getData().isRequireLock());
         for (boolean seekerOn : new boolean[]{false, true}) {
             station.seekerOn = seekerOn;
@@ -90,7 +93,7 @@ class RVP_SupportAmmoLaunchTest {
     /** 不启动真实载具和乘员系统，只提供敌我与发射来源查询所需的环境。 */
     private static final class Carrier extends WheeledVehicle {
         private Carrier() { super(null, null); }
-        @Override public ResourceLocation getVehicleId() { return ResourceLocation.tryParse("rvp:052d"); }
+        @Override public ResourceLocation getVehicleId() { return ResourceLocation.parse("test:carrier"); }
         @Override public LivingEntity getDriver() { return null; }
         @Override public Team getTeam() { return null; }
     }

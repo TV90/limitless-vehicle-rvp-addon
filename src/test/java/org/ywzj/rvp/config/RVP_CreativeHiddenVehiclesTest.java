@@ -19,26 +19,26 @@ class RVP_CreativeHiddenVehiclesTest {
 
     @Test
     void hiddenVehicleIsReportedAndClearedOnReset() {
-        ResourceLocation suav = ResourceLocation.tryParse("rvp:suav");
-        assertFalse(RVP_CreativeHiddenVehicles.isHidden(suav));
+        ResourceLocation scout = ResourceLocation.tryParse("rvp:scout");
+        assertFalse(RVP_CreativeHiddenVehicles.isHidden(scout));
         assertTrue(RVP_CreativeHiddenVehicles.isEmpty());
 
-        RVP_CreativeHiddenVehicles.add(suav);
-        assertTrue(RVP_CreativeHiddenVehicles.isHidden(suav));
+        RVP_CreativeHiddenVehicles.add(scout);
+        assertTrue(RVP_CreativeHiddenVehicles.isHidden(scout));
         assertFalse(RVP_CreativeHiddenVehicles.isEmpty());
 
         RVP_CreativeHiddenVehicles.clear();
-        assertFalse(RVP_CreativeHiddenVehicles.isHidden(suav));
+        assertFalse(RVP_CreativeHiddenVehicles.isHidden(scout));
         assertTrue(RVP_CreativeHiddenVehicles.isEmpty());
     }
 
     @Test
     void otherVehiclesAndNullStayVisible() {
-        RVP_CreativeHiddenVehicles.add(new ResourceLocation("rvp", "96l6"));
-        assertFalse(RVP_CreativeHiddenVehicles.isHidden(new ResourceLocation("rvp", "m142")));
+        RVP_CreativeHiddenVehicles.add(new ResourceLocation("rvp", "test_radar"));
+        assertFalse(RVP_CreativeHiddenVehicles.isHidden(new ResourceLocation("rvp", "test_launcher")));
         assertFalse(RVP_CreativeHiddenVehicles.isHidden(null));
 
         RVP_CreativeHiddenVehicles.add(null);
-        assertTrue(RVP_CreativeHiddenVehicles.isHidden(new ResourceLocation("rvp", "96l6")));
+        assertTrue(RVP_CreativeHiddenVehicles.isHidden(new ResourceLocation("rvp", "test_radar")));
     }
 }

@@ -6,10 +6,6 @@ import net.minecraft.resources.ResourceLocation;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_WorkshopPayloadsTest {
@@ -51,25 +47,15 @@ class RVP_WorkshopPayloadsTest {
     }
 
     @Test
-    void bothAttachmentsResolveTheirOriginalModels() throws Exception {
-        Path assets = Path.of("limitless_vehicle/rvp_sponsor-1.0.1/assets/rvp_sponsor");
-        var doc = JsonParser.parseString(Files.readString(assets.resolve("display/vehicle/phl191.json"))).getAsJsonObject();
+    void independentPayloadsCanUseDefaultAndExplicitDisplays() {
+        // 不同挂载的显示覆盖互不影响。
+        var doc = JsonParser.parseString("""
+                {"workshop_payloads":[{"weapon":"sample:first"},
+                  {"weapon":"sample:second","display":"sample:alternate"}]}
+                """).getAsJsonObject();
         var rules = RVP_WorkshopPayloads.parse(doc);
         assertEquals(2, rules.size());
-        var models = Map.of(
-                "rvp_sponsor:phl191_fire_dragon_280_370mm", "entity/phl191_370",
-                "rvp_sponsor:phl191_fire_dragon_480_750mm", "entity/phl191_750");
-        for (var entry : models.entrySet()) {
-            var id = ResourceLocation.tryParse(entry.getKey());
-            var rule = rules.get(id);
-            assertEquals(id, rule.display());
-            String file = "display/weapon/" + id.getPath() + ".json";
-            var display = JsonParser.parseString(Files.readString(assets.resolve(file))).getAsJsonObject();
-            String expected = entry.getValue();
-            assertEquals("rvp_sponsor:" + expected, display.get("model").getAsString());
-            assertTrue(Files.isRegularFile(assets.resolve("models/bedrock/" + expected + ".json")));
-            assertEquals("rvp_sponsor:textures/" + expected + ".png", display.get("texture").getAsString());
-            assertTrue(Files.isRegularFile(assets.resolve("textures/" + expected + ".png")));
-        }
+        assertEquals("sample:first", rules.get(ResourceLocation.tryParse("sample:first")).display().toString());
+        assertEquals("sample:alternate", rules.get(ResourceLocation.tryParse("sample:second")).display().toString());
     }
 }

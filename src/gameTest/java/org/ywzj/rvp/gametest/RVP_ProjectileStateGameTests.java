@@ -63,9 +63,13 @@ public class RVP_ProjectileStateGameTests {
     public static void directBulletIgnoresCooldownButRespectsImmunity(GameTestHelper helper) {
         var level = helper.getLevel();
         var target = helper.spawn(EntityType.COW, 1, 1, 1);
-        var id = ResourceLocation.parse("rvp:mbt_762");
-        // 读取真实机枪弹配置，固定命中部位以便只比较伤害结算。
-        var data = (RVP_WeaponData) CommonAssetsManager.vehicleWeaponManager().getIndex(id).orElseThrow().data();
+        var id = ResourceLocation.parse("test:cooldown_bullet");
+        // 直击伤害低于前一击，避免高伤害突破普通冷却也能通过测试。
+        var data = GsonUtil.GSON.fromJson("""
+                {"type":"rvp:machinegun","projectile_data":{"velocity":1},"collision_data":{"direct_damage":2}}
+                """, RVP_WeaponData.class);
+        data.setWeaponKind(RVP_EnumWeaponKind.MACHINEGUN);
+        data.setWeaponId(id);
         class Shot extends RVP_BulletEntity {
             Shot() {
                 // 使用生产弹体初始化，避免夹具另写一套伤害公式。

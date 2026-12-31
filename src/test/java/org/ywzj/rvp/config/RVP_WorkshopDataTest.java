@@ -5,19 +5,17 @@ import com.google.gson.JsonParser;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.ywzj.rvp.entity.projectile.RVP_ProjectileSimulationBootstrap;
-import org.ywzj.rvp.projectile.simulation.RVP_ProjectileSimulationWeapon;
+import org.ywzj.rvp.weapon.data.RVP_EnumWeaponKind;
 import net.minecraft.resources.ResourceLocation;
 import org.ywzj.rvp.weapon.data.RVP_WeaponData;
 import org.ywzj.vehicle.custom.serialize.GsonUtil;
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_WorkshopDataTest {
     @BeforeAll static void initialize() {
-        // 解析真实武器数据前复用项目的独立注册表环境。
+        // 解析测试武器前复用项目的独立注册表环境。
         RVP_ProjectileSimulationBootstrap.initialize();
     }
 
@@ -46,32 +44,29 @@ class RVP_WorkshopDataTest {
                 List.of(8d, 12d, 15d, 20d, 30d, 31d).stream().map(RVP_WorkshopData::armorGrade).toList());
     }
 
-    @Test void damageTableUsesAutomaticAirOnlyMissileClassification() throws IOException {
-        Path weapons = Path.of("limitless_vehicle", "rvp", "data", "rvp", "weapons");
-        var expected = Map.ofEntries(
-                Map.entry("f22a_aim260a", false),
-                Map.entry("lavad_fim92", false),
-                Map.entry("bukm3_9m317ma", false),
-                Map.entry("cssa5_hq13_saclos_ir", false),
-                Map.entry("ea18g_agm65f", true),
-                Map.entry("052d_yj19", true),
-                Map.entry("052d_yj20", true),
-                Map.entry("fa18f_brimstone", true),
-                Map.entry("ea18g_agm88", true),
-                Map.entry("m1agds_mim146", true),
-                Map.entry("ps1_95ya6m", true),
-                Map.entry("ps1_tkb1055", true),
-                Map.entry("f22a_m61a1", true));
-        for (var entry : expected.entrySet()) {
-            ResourceLocation weapon = ResourceLocation.tryParse("rvp:" + entry.getKey());
-            // 调用包文件的实际解析器，包含 RVP 运行时武器种类和各段制导配置。
-            var pack = RVP_ProjectileSimulationWeapon.read(weapons, weapon.toString());
-            var projectile = new RVP_WorkshopDamage.Projectile(pack.source(), pack.data());
-            var scenarios = RVP_WorkshopDamage.read(weapon, projectile, ignored -> null);
-            assertTrue(scenarios.stream().anyMatch(scenario -> scenario.shot().hasPower()), weapon.toString());
-            assertEquals(entry.getValue(),
-                    scenarios.stream().anyMatch(scenario -> scenario.shot().hasTableDamage()), weapon.toString());
-        }
+    @Test void damageTableUsesAutomaticAirOnlyMissileClassification() {
+        // 固定伤害来源，单独改变高度包线、近地引信及武器类型。
+        var raw = json("""
+                {"collision_data":{"direct_damage":5},
+                 "guidance_data":{"guidance_type":"ARH","lock_altitude_range":"[[1,inf]]"}}
+                """);
+        assertFalse(hasGroundTable(raw, RVP_EnumWeaponKind.MISSILE));
+        assertTrue(hasGroundTable(raw, RVP_EnumWeaponKind.MACHINEGUN));
+        var surface = raw.deepCopy();
+        surface.getAsJsonObject("guidance_data").addProperty("guidance_altitude_range", "[[0,30]]");
+        assertTrue(hasGroundTable(surface, RVP_EnumWeaponKind.MISSILE));
+        raw.add("fuse_data", json("{\"ground_proximity_fuse_distance\":4}"));
+        assertTrue(hasGroundTable(raw, RVP_EnumWeaponKind.MISSILE));
+    }
+
+    private static boolean hasGroundTable(JsonObject raw, RVP_EnumWeaponKind kind) {
+        var data = GsonUtil.GSON.fromJson(raw, RVP_WeaponData.class);
+        data.setWeaponKind(kind);
+        // 经过工坊实际情形解析，避免空结果被误判为对空武器。
+        var scenarios = RVP_WorkshopDamage.read(ResourceLocation.tryParse("workshop_test:round"),
+                new RVP_WorkshopDamage.Projectile(raw, data), ignored -> null);
+        assertTrue(scenarios.stream().anyMatch(scenario -> scenario.shot().hasPower()));
+        return scenarios.stream().anyMatch(scenario -> scenario.shot().hasTableDamage());
     }
 
     @Test void vehicleOrderAndMissingFlightDataComeFromPack() {
