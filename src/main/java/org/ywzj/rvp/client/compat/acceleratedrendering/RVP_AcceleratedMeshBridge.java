@@ -57,6 +57,11 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
     }
 
     @Override
+    public boolean isWorldPass() {
+        return CoreFeature.isRenderingLevel() && !CoreFeature.isRenderingGui() && !CoreFeature.isRenderingHand();
+    }
+
+    @Override
     public boolean isPanelSource(MultiBufferSource source, MultiBufferSource expected) {
         // AR 在 EntityRenderDispatcher 无条件加这一层；无光影且内部没有额外包装时仅透明转发。
         return source instanceof IrisEntityAcceleratableBufferSource iris
@@ -147,7 +152,7 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
         private final VertexConsumer delegate;
         /** dense 提交的顶点阈值；不改变几何，故不参与缓存键。 */
         private final int minVertices;
-        /** 共享静态几何的顶点阈值；弹药 display 可传 0 绕过阈值。 */
+        /** 共享静态几何的顶点阈值，0 放开大小限制，DENSE_ONLY 完全跳过共享接管。 */
         private final int sharedMinVertices;
         /** 共享提交视图，避免每帧为相同 mesh 重建描述。 */
         private final DenseViews denseViews;
@@ -182,7 +187,8 @@ public final class RVP_AcceleratedMeshBridge implements RVP_AcceleratedMeshCompa
         public <T> void doRender(IAcceleratedRenderer<T> renderer, T context, Matrix4f transform,
                                  Matrix3f normal, int light, int overlay, int color) {
             // 只在世界实体阶段使用刚性 mesh；GUI、手持物与特殊材质保持原有提交边界。
-            if (context instanceof BakedGeometryChunk chunk && CoreFeature.isRenderingLevel()
+            if (sharedMinVertices != RVP_AcceleratedMeshCompat.DENSE_ONLY
+                    && context instanceof BakedGeometryChunk chunk && CoreFeature.isRenderingLevel()
                     && RVP_SharedOpaqueMesh.tryDraw(chunk, getRenderType(), transform, normal,
                     light, overlay, color, sharedMinVertices, mainTargetDuringThermal)) {
                 return;

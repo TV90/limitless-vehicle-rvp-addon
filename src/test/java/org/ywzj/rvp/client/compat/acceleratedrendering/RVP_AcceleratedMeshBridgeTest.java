@@ -6,6 +6,7 @@ import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders
 import com.github.argon4w.acceleratedrendering.core.buffers.accelerated.builders.IAcceleratedVertexConsumer;
 import com.github.argon4w.acceleratedrendering.core.meshes.ServerMesh;
 import com.github.argon4w.acceleratedrendering.core.programs.dispatchers.meshes.MeshUploads;
+import com.github.mcmodderanchor.simplebedrockmodel.v2.common.model.baked.BakedGeometryChunk;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
@@ -19,6 +20,68 @@ import net.minecraft.client.renderer.RenderType;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RVP_AcceleratedMeshBridgeTest {
+    @Test
+    void worldMeshSelectionKeepsSharingThresholdAndGeometryAcrossChanges() {
+        // 合成网格覆盖两档边界与回退，不依赖具体车辆的骨骼或面数。
+        ServerMesh[] samples = {mesh(1023, false), mesh(1024, false), mesh(1535, false),
+                mesh(1536, false), mesh(2047, false), mesh(2048, false)};
+        var views = new RVP_AcceleratedMeshBridge.DenseViews();
+        var delegate = new RecordingConsumer();
+        Map<ServerMesh, ServerMesh> identities = new java.util.IdentityHashMap<>();
+        for (int limit : new int[]{2048, 1536, 1024, 2048, 1024}) {
+            // 调用实际网格消费者，模拟同一批缓冲内不同尺寸及重复提交。
+            var consumer = new RVP_AcceleratedMeshBridge.DenseConsumer(delegate, limit, 2048, views, false);
+            for (ServerMesh source : samples) {
+                consumer.addServerMesh(source, 11, 29, 31);
+                assertEquals(11, delegate.color);
+                assertEquals(29, delegate.light);
+                assertEquals(31, delegate.overlay);
+                assertFalse(source.forceDense());
+                if (source.size() < limit) {
+                    assertSame(source, delegate.mesh);
+                } else {
+                    assertTrue(delegate.mesh.forceDense());
+                    assertSame(source.meshBuffer(), delegate.mesh.meshBuffer());
+                    assertEquals(source.offset(), delegate.mesh.offset());
+                    assertEquals(source.size(), delegate.mesh.size());
+                    assertSame(identities.computeIfAbsent(source, key -> delegate.mesh), delegate.mesh);
+                }
+            }
+        }
+    }
+
+    @Test
+    void vesselDenseOnlyUsesChunkSizeWithoutSharingOrMutatingOriginalMesh() {
+        var original = mesh(3000, false);
+        var chunk = new BakedGeometryChunk(0, null, null, new String[]{"test"});
+        var views = new RVP_AcceleratedMeshBridge.DenseViews();
+        var delegate = new RecordingConsumer();
+        // 同一缓存依次使用高门槛、低门槛和高门槛，检查真实 SBM 回调不会旁路或污染原描述。
+        for (int limit : new int[]{4096, 2048, 4096}) {
+            var consumer = new RVP_AcceleratedMeshBridge.DenseConsumer(delegate, limit,
+                    RVP_AcceleratedMeshCompat.DENSE_ONLY, views, false);
+            consumer.doRender((sink, context, pose, normal, light, overlay, color) -> {
+                assertSame(chunk, context);
+                original.write((IAcceleratedVertexConsumer) sink, color, light, overlay);
+            }, chunk, new Matrix4f(), new Matrix3f(), 17, 19, 23);
+            assertEquals(original.size() >= limit, delegate.mesh.forceDense());
+            assertEquals(17, delegate.light);
+            assertEquals(19, delegate.overlay);
+            assertEquals(23, delegate.color);
+            if (original.size() < limit) assertSame(original, delegate.mesh);
+            assertFalse(original.forceDense());
+        }
+    }
+
+    @Test
+    void disabledVesselPathKeepsOriginalSourceWithoutLoadingAr() {
+        net.minecraft.client.renderer.MultiBufferSource source = type -> { throw new AssertionError(); };
+        // 关停入口无需建立任何消费端，即使运行环境没有世界和 GL 上下文也应原样返回。
+        assertSame(source, RVP_AcceleratedMeshCompat.wrapVesselMeshSource(source,
+                new net.minecraft.resources.ResourceLocation("test", "mesh"), 0));
+        assertSame(source, RVP_AcceleratedMeshCompat.wrapVesselMeshSource(source, null, 2048));
+    }
+
     @Test
     void panelOnlyAcceptsTransparentSourceWithoutNestedMaterialOrVertexModifiers() throws Exception {
         var bridge = new RVP_AcceleratedMeshBridge(() -> false);

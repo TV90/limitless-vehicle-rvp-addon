@@ -7,6 +7,10 @@ import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import org.ywzj.rvp.client.compat.acceleratedrendering.RVP_AcceleratedMeshCompat;
+import org.ywzj.rvp.config.RVP_ClientConfig;
+import org.ywzj.vehicle.client.resource.vehicle.VesselVehicleDisplay;
+import org.ywzj.vehicle.entity.vehicle.VesselVehicle;
 import org.ywzj.rvp.client.particle.RVP_ThermalParticleChannel;
 import org.ywzj.rvp.client.render.remotevisibility.RVP_RemoteVehicleVisualRenderer;
 import org.ywzj.rvp.client.state.RVP_ClientOpticalState;
@@ -107,8 +111,23 @@ public class RVP_VehicleRender<T extends AbstractVehicle> extends VehicleRender<
                 && !RVP_ClientHitlState.isActive() && RVP_FixedWingVehicleDisplay.sharesSight(vehicle)) return;
         // 本体热重绘使用同帧主画面的实体原点与插值，包含主体、部件及附属模型。
         try (var frame = RVP_ThermalVehicleFrame.open(vehicle, poseStack, bufferSource, partialTick)) {
+            // 仅普通世界实体遍历中的本体舰艇显示需要额外入口，地形补画和独立视图沿用原缓冲。
+            MultiBufferSource modelSource = bufferSource;
+            if (collecting && vehicle instanceof VesselVehicle) {
+                // 调用独立开关，关闭时连显示查询也沿用本体单次查询。
+                int minVertices = RVP_ClientConfig.getVesselDenseMinVertices();
+                if (minVertices > 0 && !(local.vehicle == vehicle && local.viewType == LocalVehiclePlayer.ViewType.OPERATOR)
+                        // 调用本体显示注册表，避免接管其他插件的自定义舰艇模型。
+                        && ClientAssetsManager.INSTANCE.getVehicleDisplay(vehicle.getDisplayId()).orElse(null)
+                        instanceof VesselVehicleDisplay vessel) {
+                    // 调用兼容层仅包装当前船体贴图的单面网格，保留本体动画、座舱与部件流程。
+                    modelSource = RVP_AcceleratedMeshCompat.wrapVesselMeshSource(
+                            bufferSource, vessel.getTexture(), minVertices);
+                }
+            }
+            // 调用本体绘制，仍使用原有热像帧的插值与位姿。
             super.render(vehicle, entityYaw, frame == null ? partialTick : frame.partialTick(),
-                    poseStack, bufferSource, packedLight);
+                    poseStack, modelSource, packedLight);
         }
         // 仅备用目标或图像 HUD 需要复核本体提前返回条件，两者共用一次资源查询。
         if (RVP_RemoteVehicleVisualRenderer.awaitingNative(vehicle) || RVP_ClientOpticalState.isCollectingFrame()) {

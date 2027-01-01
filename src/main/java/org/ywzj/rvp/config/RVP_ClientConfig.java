@@ -70,6 +70,10 @@ public class RVP_ClientConfig {
     private final ForgeConfigSpec.BooleanValue sharedOpaqueMesh;
     /** 启用 dense 的单个 mesh 最小顶点记录数，不是模型总面数。 */
     private final ForgeConfigSpec.IntValue acceleratedDenseMinVertices;
+    /** 本体舰艇显示的单块 dense 阈值，默认 2048，0 沿用本体提交。 */
+    private final ForgeConfigSpec.IntValue vesselDenseMinVertices;
+    /** 已包装的普通世界车体独立 dense 阈值，默认 1024，0 继承通用门槛，不改变共享绘制条件。 */
+    private final ForgeConfigSpec.IntValue worldDenseMinVertices;
 
     /** 允许世界实体和超视距代理按 display 规则切换整车低模，默认开启。 */
     private final ForgeConfigSpec.BooleanValue lodModelsEnabled;
@@ -136,6 +140,14 @@ public class RVP_ClientConfig {
                         "无 AR 的普通世界车体开批后，同批其他部件使用一半阈值，最低 1024。",
                         "小 mesh 继续遵从 AR 自身的 sparse/dense 策略，不改全局阈值。")
                 .defineInRange("acceleratedDenseMinVertices", 2048, 1024, 1000000);
+        vesselDenseMinVertices = builder
+                .comment("舰艇主画面单面网格的 AR dense 顶点阈值，默认 2048，0 保留本体提交。",
+                        "需要 acceleratedDenseMesh，不影响其他车辆、共享绘制或 AR 全局配置。")
+                .defineInRange("vesselDenseMinVertices", 2048, 0, 1000000);
+        worldDenseMinVertices = builder
+                .comment("已通过通用门槛的普通世界车体，可单独调整各块的 AR dense 顶点阈值。",
+                        "默认 1024，设为 0 继承 acceleratedDenseMinVertices。不改变共享绘制或舰艇门槛。")
+                .defineInRange("worldDenseMinVertices", 1024, 0, 1000000);
         builder.pop();
 
         builder.push("lod");
@@ -318,6 +330,16 @@ public class RVP_ClientConfig {
     /** 未加载配置时不接管绘制；与 dense 总开关分开保留对照能力。 */
     public static boolean isSharedOpaqueMeshEnabled() {
         return isAcceleratedDenseMeshEnabled() && INSTANCE.sharedOpaqueMesh.get();
+    }
+
+    /** 服从现有总开关，配置未就绪或总开关关闭时不改舰艇路径。 */
+    public static int getVesselDenseMinVertices() {
+        return isAcceleratedDenseMeshEnabled() ? INSTANCE.vesselDenseMinVertices.get() : 0;
+    }
+
+    /** 未启用优化时返回 0。启用后显式设置为 0 可让兼容层继续使用通用门槛。 */
+    public static int getWorldDenseMinVertices() {
+        return isAcceleratedDenseMeshEnabled() ? INSTANCE.worldDenseMinVertices.get() : 0;
     }
 
     /** 返回单个 mesh 的顶点记录阈值；未加载配置时使用默认 2048。 */
