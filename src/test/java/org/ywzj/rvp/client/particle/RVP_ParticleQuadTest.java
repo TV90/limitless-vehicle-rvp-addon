@@ -64,6 +64,95 @@ class RVP_ParticleQuadTest {
     }
 
     @Test
+    void tracksMatchOriginalBytesInMixedTranslucentOrder() {
+        for (int count : new int[]{1, 128, 129, 261}) {
+            // 逐属性写入同时作为外部光影启用时的回退基准。
+            assertArrayEquals(tracks(count, true), tracks(count, false), "tracks=" + count);
+        }
+    }
+
+    /** 使用小缓冲触发扩容，车辙之间插入其它半透明粒子，最后一片之后不做额外冲刷。 */
+    private static byte[] tracks(int count, boolean shaders) {
+        BufferBuilder out = new BufferBuilder(32);
+        out.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+        var writer = RVP_ParticleQuad.LOCAL.get();
+        float[] offsets = new float[12];
+        for (int n = 0; n < count; n++) {
+            if (n > 0) {
+                for (int i = 0; i < 4; i++) {
+                    out.vertex(n, i, -1).uv(0, 1).color(23, 4, 56, 78).uv2(0x00f00080).endVertex();
+                }
+            }
+            // 复现贴花出生时缓存的四角以及远坐标下先减相机、后转 float 的顺序。
+            var rotation = new Quaternionf().rotateY(n * -.37f).rotateX((float) (Math.PI / 2));
+            for (int i = 0; i < 4; i++) {
+                var corner = new Vector3f(i < 2 ? -1 : 1, i == 0 || i == 3 ? -1 : 1, 0)
+                        .rotate(rotation).mul(.175f + n * .001f);
+                offsets[3*i] = corner.x;
+                offsets[3*i+1] = corner.y;
+                offsets[3*i+2] = corner.z;
+            }
+            float x = (float) (29_999_940.0123 + n * .01 - 29_999_950.8712);
+            float y = (float) (-37.25 + .001 - 4.3);
+            float z = (float) (-29_999_999.875 + 29_999_998.432);
+            float alpha = (200 - n % 201) / 200f;
+            int light = ((n % 16) << 20) | (((n / 16) % 16) << 4);
+            // 明确断言命中，避免两边都回退造成假阳性。
+            boolean packed = writer.tryTrack(out, shaders, offsets, x, y, z,
+                    .15f, .24f, .57f, .76f, .91f, .4f, .08f, alpha, light);
+            assertEquals(!shaders && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN, packed);
+            if (!packed) {
+                for (int i = 0; i < 4; i++) {
+                    out.vertex(x+offsets[i*3], y+offsets[i*3+1], z+offsets[i*3+2])
+                            .uv(i < 2 ? .57f : .15f, i == 0 || i == 3 ? .76f : .24f)
+                            .color(.91f, .4f, .08f, alpha).uv2(light).endVertex();
+                }
+            }
+            assertFalse(out.isCurrentBatchEmpty());
+            assertSame(DefaultVertexFormat.ELEMENT_POSITION, out.currentElement());
+        }
+        var rendered = out.end();
+        try {
+            var data = rendered.vertexBuffer();
+            assertEquals((2 * count - 1) * RVP_ParticleQuad.QUAD_BYTES, data.remaining());
+            byte[] bytes = new byte[data.remaining()];
+            data.get(bytes);
+            return bytes;
+        } finally {
+            rendered.release();
+        }
+    }
+
+    @Test
+    void tracksLeaveUnsupportedBuffersUntouched() {
+        BufferBuilder out = new BufferBuilder(64);
+        // 同样以 POSITION 起始的布局不能误判为粒子。
+        out.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        rejected(out);
+        out.endOrDiscardIfEmpty();
+        out.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.PARTICLE);
+        rejected(out);
+        out.endOrDiscardIfEmpty();
+        out.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+        out.vertex(1, 2, 3);
+        rejected(out);
+        out.endOrDiscardIfEmpty();
+        BufferBuilder custom = new BufferBuilder(64) {};
+        custom.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+        rejected(custom);
+        custom.endOrDiscardIfEmpty();
+    }
+
+    private static void rejected(BufferBuilder out) {
+        var cursor = out.currentElement();
+        // 回退前不能提前追加顶点或改变属性位置。
+        assertFalse(RVP_ParticleQuad.LOCAL.get().tryTrack(out, false, new float[12],
+                0, 0, 0, 0, 0, 1, 1, 1, 1, 1, .5f, 0));
+        assertSame(cursor, out.currentElement());
+        assertTrue(out.isCurrentBatchEmpty());
+    }
+
+    @Test
     void sectionBoundsIncludeAdjacentShapesExactPlanesAndNegativeCoordinates() {
         assertEquals(-1, RVP_WreckSparkParticle.lowSection(1, 0));
         assertEquals(1, RVP_WreckSparkParticle.highSection(15, 0));

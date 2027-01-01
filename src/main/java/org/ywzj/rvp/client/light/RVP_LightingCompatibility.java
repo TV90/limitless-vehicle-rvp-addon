@@ -12,6 +12,8 @@ public final class RVP_LightingCompatibility {
     private static IrisBridge iris;
     /** 可选类只扫描一次，切换光影包时仍逐帧读取实时状态。 */
     private static boolean probed;
+    /** 外部动态光源可在同一次粒子绘制中改变亮度。仅在初始化时扫描已安装模组。 */
+    private static boolean externalParticleLighting;
 
     private RVP_LightingCompatibility() { }
 
@@ -26,8 +28,16 @@ public final class RVP_LightingCompatibility {
         // 调用延迟探测，保证专用服务器不会加载任何可选客户端类型。
         probe();
         if (iris == null) { return false; }
-        try { return Boolean.TRUE.equals(iris.inUse.invoke(iris.instance)); }
+        // 保留逐次查询。无参反射显式传空参数列表，避免为每片车辙创建 Object[0]。
+        try { return Boolean.TRUE.equals(iris.inUse.invoke(iris.instance, (Object[]) null)); }
         catch (ReflectiveOperationException | LinkageError exception) { return true; }
+    }
+
+    /** 光影接口不可识别、热像或第三方动态光生效时，粒子逐次查询原光照。 */
+    public static boolean canReuseParticleLight() {
+        // 先探测光影桥。已安装但无法识别的版本不能视作普通世界绘制。
+        probe();
+        return !externalParticleLighting && !ThermalHandler.isActive() && !shadersActive() && !shadowPass();
     }
 
     /** 手持物缩放的是裁剪空间 Z，转换到 0～1 深度后的上限为 (1+scale)/2。 */
@@ -88,7 +98,15 @@ public final class RVP_LightingCompatibility {
     private static void probe() {
         if (probed) { return; }
         probed = true;
+        externalParticleLighting = ModList.get().getMods().stream().anyMatch(mod -> {
+            String id = mod.getModId();
+            return id.contains("dynamiclight") || id.contains("dynamic_light") || id.contains("dynlights")
+                    || id.equals("ryoamiclights") || id.equals("lucent");
+        });
         if (!ModList.get().isLoaded("oculus") && !ModList.get().isLoaded("iris")) { return; }
+        // 探测成功之前保守禁用；不会改变其它灯光通道原有的光影判断。
+        boolean dynamic = externalParticleLighting;
+        externalParticleLighting = true;
         for (String root : new String[] {"net.irisshaders.iris", "net.coderbot.iris"}) {
             try {
                 Class<?> api = Class.forName(root + ".api.v0.IrisApi");
@@ -120,6 +138,7 @@ public final class RVP_LightingCompatibility {
                     bridge.dhDepth = dh.getMethod("getDepthTex");
                 } catch (ReflectiveOperationException | LinkageError ignored) { /* DH 公开事件仍可提供深度。 */ }
                 iris = bridge;
+                externalParticleLighting = dynamic;
                 return;
             } catch (ReflectiveOperationException | LinkageError ignored) { /* 尝试另一种已知包名。 */ }
         }

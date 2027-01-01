@@ -59,6 +59,8 @@
     "HitlRemoteLevelRendererMixin",
     "FirstPersonHandlerExplosionShakeMixin",
     "ClientLevelHitlTrailParticleMixin",
+    "VehicleDustSourceMixin",
+    "ParticleLightPassMixin",
     "VehicleAimAtOverlaySeekerColorMixin",
     "RotatableUnitAimRotAccessor",
     "InfraredMixin",
