@@ -2,7 +2,6 @@ package org.ywzj.rvp.guidance.runtime;
 
 import net.minecraft.world.phys.Vec3;
 import org.ywzj.rvp.entity.projectile.RVP_BaseBullet;
-import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.guidance.RVP_EnumGuidanceType;
 import org.ywzj.rvp.guidance.RVP_GuidanceIntent;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeContext;
@@ -11,7 +10,6 @@ import org.ywzj.rvp.guidance.RVP_RuntimeGuidanceSource;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.RVP_ArmIff;
-import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,9 +24,7 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
     @Override
     public RVP_GuidanceIntent evaluate(RVP_GuidanceRuntimeContext context) {
         RVP_BaseBullet projectile = context.projectile();
-        if (projectile.getFlightTickCount() == 0) {
-            copyPreselectedEmitter(projectile);
-        }
+        // 只使用出弹时复核通过的快照，不能从武器站补入未授权或已切换的预选。
         // 敌我识别：预选目标若已确认非敌对（友方改判/被夺车等），清除预选与旧制导记忆，不再追踪。
         validatePreselectedTarget(projectile);
         if (projectile.getFlightTickCount() == 0 && projectile.getPreselectedVehicleId() >= 0) {
@@ -307,25 +303,5 @@ public final class RVP_RuntimeArmGuidanceSource implements RVP_RuntimeGuidanceSo
             }
         }
         return best;
-    }
-
-    private static void copyPreselectedEmitter(RVP_BaseBullet projectile) {
-        WeaponUnit unit = projectile.getShooterWeaponUnit();
-        if (unit == null) {
-            return;
-        }
-        WeaponUnit root = unit.getRootParentWeaponUnit();
-        if (root == null) {
-            return;
-        }
-        int vehicleId = RVP_WeaponLockStateTable.getArmPreselectedVehicleId(root);
-        int radarIndex = RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(root);
-        projectile.setPreselectedTarget(vehicleId, radarIndex);
-        Vec3 position = RVP_WeaponLockStateTable.getArmPreselectedPos(root);
-        if (vehicleId >= 0 && position != null) {
-            projectile.setAntiRadiationSignalAcquired(false);
-            projectile.setTargetPos(position);
-            projectile.rememberGuidancePos(position);
-        }
     }
 }

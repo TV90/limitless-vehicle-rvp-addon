@@ -12,6 +12,7 @@ import org.ywzj.rvp.guidance.RVP_GuidanceModelResolver;
 import org.ywzj.rvp.guidance.RVP_GuidancePhase;
 import org.ywzj.rvp.guidance.RVP_GuidanceRuntimeGeometry;
 import org.ywzj.rvp.network.C2SSetArmPreselect;
+import org.ywzj.rvp.network.S2CRadarOcclusion;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.vehicle.BoneApsConfig;
 import org.ywzj.rvp.vehicle.BoneModuleType;
@@ -36,7 +37,8 @@ import java.util.Map;
 
 public class RVP_ClientArmState {
 
-    public record Contact(int vehicleId, int radarIndex, Vec3 position, boolean locked, double score) {
+    public record Contact(int vehicleId, int radarIndex, Vec3 position, boolean locked, double score,
+                          /** 最近一次脉冲的遮挡终点，与界面和制导使用的位置分开。 */ Vec3 probeEnd) {
     }
 
     private static final RVP_ClientArmState INSTANCE = new RVP_ClientArmState();
@@ -47,10 +49,14 @@ public class RVP_ClientArmState {
     private int cursorIndex;
     private int lockedVehicleId = -1;
     private int lockedRadarIndex = -1;
+    /** 短时丢失脉冲时复核原遮挡点，不回退到低处的部件枢轴。 */
+    private Vec3 lastProbeEnd;
+    /** 最近发给服务端的辐射源及发送时间，持续选中时每秒补报一次。 */
     private long lockedKeySent = Long.MIN_VALUE;
+    /** 按本地世界游戏刻限流，换武器站或切换目标时立即上报。 */
+    private long lastSentTick;
     /** 连续无 contact 的 tick 数，用于去抖动。 */
     private int lostTicks = 0;
-    private int maxLostTicks = 25; // 默认 pulseMemoryTick
 
     private RVP_ClientArmState() {
     }
@@ -130,8 +136,13 @@ public class RVP_ClientArmState {
         scanContacts(player, vehicle, seekerPos, seekerLook, seekerFov, seekRange, player.tickCount, pulseMemoryTick, lockedBonus, contacts);
         contacts.sort(Comparator.comparingDouble(Contact::score));
         active = true;
-        lostTicks = 0;
-        maxLostTicks = pulseMemoryTick; // 记忆时间内的脉冲闪烁不丢锁
+        // 无脉冲时仅保留配置的记忆窗口，不能每刻重置计数让旧预选永久有效。
+        if (!contacts.isEmpty()) {
+            lostTicks = 0;
+        } else if (lockedVehicleId >= 0 && ++lostTicks > pulseMemoryTick) {
+            clear();
+            return;
+        }
 
         if (cursorIndex >= contacts.size()) {
             cursorIndex = 0;
@@ -166,7 +177,7 @@ public class RVP_ClientArmState {
                     if (remote != null) target = remote.entity;
                 }
                 if (target instanceof AbstractVehicle emitter && AntiRadiationSeekerHelper.isPreselectionBlocked(
-                        root, emitter, lockedRadarIndex, RVP_WeaponLockStateTable.getArmPreselectedPos(root))) {
+                        root, emitter, lockedRadarIndex, lastProbeEnd)) {
                     pulseTickMap.remove(AntiRadiationSeekerHelper.emitterKey(lockedVehicleId, lockedRadarIndex));
                     clear();
                 }
@@ -205,6 +216,7 @@ public class RVP_ClientArmState {
             lockedVehicleId = -1;
             lockedRadarIndex = -1;
             lockedKeySent = Long.MIN_VALUE;
+            lastProbeEnd = null;
             WeaponUnit root = getRoot();
             if (root != null) {
                 RVP_WeaponLockStateTable.setArmPreselected(root, -1, -1, null);
@@ -218,19 +230,21 @@ public class RVP_ClientArmState {
     }
 
     private void ensureLocked(Contact c, WeaponUnit root) {
-        if (c.vehicleId() == lockedVehicleId && c.radarIndex() == lockedRadarIndex) {
-            return;
-        }
         lockedVehicleId = c.vehicleId();
         lockedRadarIndex = c.radarIndex();
-        long key = AntiRadiationSeekerHelper.emitterKey(c.vehicleId(), c.radarIndex());
-        if (key != lockedKeySent) {
+        lastProbeEnd = c.probeEnd();
+        long key = AntiRadiationSeekerHelper.emitterKey(lockedVehicleId, lockedRadarIndex);
+        long now = root.getVehicle().level().getGameTime();
+        // 首包早于目标加载、换站或服务端清空状态后，相同目标也能重新同步。
+        boolean changed = key != lockedKeySent
+                || RVP_WeaponLockStateTable.getArmPreselectedVehicleId(root) != lockedVehicleId
+                || RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(root) != lockedRadarIndex;
+        if (!changed && now >= lastSentTick && now - lastSentTick < 20) return;
+        RVP_WeaponLockStateTable.setArmPreselected(root, lockedVehicleId, lockedRadarIndex, c.position());
+        if (Minecraft.getInstance().getConnection() != null) {
+            RVP_Network.CHANNEL.sendToServer(C2SSetArmPreselect.set(lockedVehicleId, lockedRadarIndex, c.position()));
             lockedKeySent = key;
-            RVP_WeaponLockStateTable.setArmPreselected(root, lockedVehicleId, lockedRadarIndex, c.position());
-            // [RVP] 目的（2026-09-14 崩溃修复）：退出存档窗口期连接可能已断开，发包前防护
-            if (Minecraft.getInstance().getConnection() != null) {
-                RVP_Network.CHANNEL.sendToServer(C2SSetArmPreselect.set(lockedVehicleId, lockedRadarIndex, c.position()));
-            }
+            lastSentTick = now;
         }
     }
 
@@ -267,6 +281,8 @@ public class RVP_ClientArmState {
         }
 
         // 先收集视场内的常规雷达辐射源（损坏或关闭的雷达不算辐射源）。
+        // 只为地形遮挡取本机最大 OBB 顶部，原测距、离轴角和 HUD 信号位置保持不变。
+        Vec3 probeOrigin = RVP_RadarOcclusion.vehicleProbe(excludeVehicle);
         List<Contact> radarContacts = new ArrayList<>();
         for (AbstractVehicle vehicle : candidates) {
             for (PartUnit<?> partUnit : vehicle.getPartUnits()) {
@@ -293,13 +309,14 @@ public class RVP_ClientArmState {
                     if (pulseMemoryTick <= 0 || last == null || tickCount - last > pulseMemoryTick) continue;
                 }
                 // 跳过透明方块，保留弹上独立的最后已知位置记忆。
-                if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), seekerPos, radarPos, vehicle)) {
+                Vec3 probeEnd = RVP_RadarOcclusion.radarProbe(radarUnit);
+                if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), probeOrigin, probeEnd, vehicle)) {
                     INSTANCE.pulseTickMap.remove(key);
                     continue;
                 }
                 if (sweep) INSTANCE.pulseTickMap.put(key, tickCount);
                 double score = AntiRadiationSeekerHelper.score(seekerPos, seekerLook, seekerFov, seekRange, radarPos, locked, lockedBonus);
-                radarContacts.add(new Contact(vehicle.getId(), radarUnit.getIndex(), radarPos, locked, score));
+                radarContacts.add(new Contact(vehicle.getId(), radarUnit.getIndex(), radarPos, locked, score, probeEnd));
             }
         }
         out.addAll(radarContacts);
@@ -328,10 +345,11 @@ public class RVP_ClientArmState {
             if (source == null) continue;
             Vec3 apsPos = source.position();
             // APS 弱辐射沿用与服务端一致的视线过滤。
-            if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), seekerPos, apsPos, vehicle)) continue;
+            Vec3 probeEnd = RVP_RadarOcclusion.boneProbe(vehicle, source.boneName(), apsPos);
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(player.level(), probeOrigin, probeEnd, vehicle)) continue;
             double score = AntiRadiationSeekerHelper.score(
                     seekerPos, seekerLook, seekerFov, seekRange, apsPos, false, lockedBonus);
-            out.add(new Contact(vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX, apsPos, false, score));
+            out.add(new Contact(vehicle.getId(), RVP_ApsRadiationHelper.EMITTER_INDEX, apsPos, false, score, probeEnd));
         }
     }
 
@@ -383,6 +401,14 @@ public class RVP_ClientArmState {
     }
 
     public int getLockedVehicleId() {
+        // 远端被遮挡时只显示候选框，不画已锁定双框。保留候选供下一次射击实时复核。
+        if (lockedVehicleId >= 0) {
+            WeaponUnit root = getRoot();
+            if (root != null && RVP_ClientRadarOcclusion.isOccluded(root.getVehicle().level(),
+                    root.getVehicle().getId(), S2CRadarOcclusion.armReceiverKey(lockedRadarIndex), lockedVehicleId)) {
+                return -1;
+            }
+        }
         return lockedVehicleId;
     }
 

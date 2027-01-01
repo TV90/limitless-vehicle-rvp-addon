@@ -6,6 +6,7 @@ import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
@@ -85,24 +86,27 @@ public final class RVP_WeaponLockStateTable {
     @Nullable
     public static Vec3 getArmPreselectedPos(WeaponUnit unit) {
         ArmState state = ARM_STATES.get(unit);
-        if (state == null || !state.hasPos) {
-            return null;
-        }
-        return new Vec3(state.x, state.y, state.z);
+        return state != null ? state.pos : null;
     }
 
+    /** 客户端与 AI 自行扫描得到的预选，不作为服务端玩家的发射授权。 */
     public static void setArmPreselected(WeaponUnit unit, int vehicleId, int radarIndex, @Nullable Vec3 pos) {
-        ArmState state = ARM_STATES.computeIfAbsent(unit, u -> new ArmState());
-        state.vehicleId = vehicleId;
-        state.radarIndex = radarIndex;
-        if (pos == null) {
-            state.hasPos = false;
-        } else {
-            state.hasPos = true;
-            state.x = pos.x;
-            state.y = pos.y;
-            state.z = pos.z;
+        if (vehicleId < 0) {
+            clearArmPreselected(unit);
+            return;
         }
+        ARM_STATES.put(unit, new ArmState(vehicleId, radarIndex, pos, null, null));
+    }
+
+    /** 玩家只请求选择某个辐射源。遮挡可随时变化，服务端不保存客户端坐标或可发射标志。 */
+    public static void requestArmEmitter(WeaponUnit unit, UUID operator, UUID target, int vehicleId, int radarIndex) {
+        ARM_STATES.put(unit, new ArmState(vehicleId, radarIndex, null, operator, target));
+    }
+
+    /** 换座、换人或实体 ID 被复用时，旧请求不能授权新操作者或新目标。 */
+    public static boolean matchesArmRequest(WeaponUnit unit, UUID operator, UUID target) {
+        ArmState state = ARM_STATES.get(unit);
+        return state != null && operator.equals(state.operator) && target.equals(state.target);
     }
 
     public static void clearArmPreselected(WeaponUnit unit) {
@@ -159,14 +163,12 @@ public final class RVP_WeaponLockStateTable {
         PENDING_IDS.remove(unit);
     }
 
-    private static final class ArmState {
-        int vehicleId = -1;
-        int radarIndex = -1;
-        boolean hasPos;
-        double x;
-        double y;
-        double z;
-    }
+    private record ArmState(
+            /** 预选载具的世界实体编号。 */ int vehicleId,
+            /** 真实雷达部件索引，或伪辐射源索引。 */ int radarIndex,
+            /** 客户端或 AI 观察到的位置。 */ @Nullable Vec3 pos,
+            /** 服务端收到请求时的乘员。 */ @Nullable UUID operator,
+            /** 服务端收到请求时的目标身份。 */ @Nullable UUID target) {}
 
     private static final class ExternalLockState {
         int requestedEntityId = Integer.MIN_VALUE;

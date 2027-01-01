@@ -42,6 +42,27 @@ class RVP_ProjectileWeaponLaunchTest {
     }
 
     @Test
+    void serverArmSelectionIsBoundToOperatorAndTargetWithoutTrustingOldCoordinates() throws Exception {
+        WeaponUnit root = allocate(WeaponUnit.class);
+        var operator = java.util.UUID.randomUUID();
+        var target = java.util.UUID.randomUUID();
+        try {
+            // 预选只存身份。换人、复用实体编号或改为 AI 预选均不能沿用玩家授权。
+            RVP_WeaponLockStateTable.setArmPreselected(root, 8, 1, net.minecraft.world.phys.Vec3.ZERO);
+            RVP_WeaponLockStateTable.requestArmEmitter(root, operator, target, 8, 1);
+            assertNull(RVP_WeaponLockStateTable.getArmPreselectedPos(root));
+            assertTrue(RVP_WeaponLockStateTable.matchesArmRequest(root, operator, target));
+            assertFalse(RVP_WeaponLockStateTable.matchesArmRequest(root, target, target));
+            assertFalse(RVP_WeaponLockStateTable.matchesArmRequest(root, operator, operator));
+            RVP_WeaponLockStateTable.setArmPreselected(root, 8, 1, net.minecraft.world.phys.Vec3.ZERO);
+            assertFalse(RVP_WeaponLockStateTable.matchesArmRequest(root, operator, target));
+        } finally {
+            RVP_WeaponLockStateTable.clearArmPreselected(root);
+        }
+        assertEquals(-1, RVP_WeaponLockStateTable.getArmPreselectedVehicleId(root));
+    }
+
+    @Test
     void unarmedInfraredMissileCannotFireOrConsumeAmmo() throws Exception {
         TestWeapon weapon = weapon();
         weapon.useRealGate = true;

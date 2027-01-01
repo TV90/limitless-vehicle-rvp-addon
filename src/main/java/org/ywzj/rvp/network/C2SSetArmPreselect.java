@@ -10,7 +10,6 @@ import org.ywzj.rvp.weapon.RVP_ArmIff;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
-import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.function.Supplier;
@@ -78,30 +77,24 @@ public class C2SSetArmPreselect {
             if (!(player.getVehicle() instanceof AbstractVehicle vehicle)) {
                 return;
             }
-            for (PartUnit<?> unit : vehicle.getPartUnits()) {
-                if (!(unit instanceof WeaponUnit weaponUnit)) {
-                    continue;
-                }
-                if (weaponUnit.getOwner() != player) {
-                    continue;
-                }
-                WeaponUnit root = weaponUnit.getRootParentWeaponUnit();
-                if (root != null) {
-                    // 在服务端核对辐射源身份和遮挡，客户端远端区块可能未加载。
-                    Vec3 pos = msg.hasTargetPos ? new Vec3(msg.targetPosX, msg.targetPosY, msg.targetPosZ) : null;
-                    if (msg.targetVehicleId >= 0) {
-                        Entity targetEntity = player.level().getEntity(msg.targetVehicleId);
-                        if (!(targetEntity instanceof AbstractVehicle targetVehicle)
-                                || !RVP_ArmIff.allowsTarget(player, vehicle, targetVehicle)
-                                || AntiRadiationSeekerHelper.isPreselectionBlocked(root, targetVehicle, msg.targetRadarIndex, pos)) {
-                            RVP_WeaponLockStateTable.setArmPreselected(root, -1, -1, null);
-                            return;
-                        }
-                    }
-                    RVP_WeaponLockStateTable.setArmPreselected(root, msg.targetVehicleId, msg.targetRadarIndex, pos);
-                }
+            // 和雷达遮挡回执使用同一操作者的根武器站，多座载具不能取遍历到的第一台站。
+            if (!(vehicle.getOwnOperatorUnit(player) instanceof WeaponUnit station) || station.getOwner() != player) {
                 return;
             }
+            WeaponUnit root = station.getRootParentWeaponUnit();
+            if (root == null) {
+                return;
+            }
+            Entity entity = msg.targetVehicleId < 0 ? null : player.level().getEntity(msg.targetVehicleId);
+            // 明确取消、无效辐射源或非敌对目标才取消请求。射击时由服务端重新取得实时位置和视线。
+            if (!(entity instanceof AbstractVehicle target) || !target.isAlive() || target.isDestroyed()
+                    || !AntiRadiationSeekerHelper.isSelectableEmitterIndex(msg.targetRadarIndex)
+                    || !RVP_ArmIff.allowsTarget(player, vehicle, target)) {
+                RVP_WeaponLockStateTable.clearArmPreselected(root);
+                return;
+            }
+            RVP_WeaponLockStateTable.requestArmEmitter(root, player.getUUID(), target.getUUID(),
+                    target.getId(), msg.targetRadarIndex);
         });
     }
 }

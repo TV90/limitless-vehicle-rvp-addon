@@ -186,10 +186,17 @@ public final class RVP_AimPointResolver {
      * @param fallback  回退点（通常传 {@code target.getBoundingBox().getCenter()} 保持旧行为）
      */
     public static Vec3 resolveLargestObbCenter(Entity target, Vec3 fallback) {
+        VehicleCubeOBB best = resolveLargestCube(target);
+        return best == null ? fallback : centerOf(best);
+    }
+
+    /** 遮挡和瞄准共用同一块最大实时 OBB；这里只选盒，不改变弹着点高度。 */
+    @org.jetbrains.annotations.Nullable
+    public static VehicleCubeOBB resolveLargestCube(Entity target) {
         if (!(target instanceof AbstractVehicle vehicle) || vehicle.isRemoved()
                 // 调用安全桥，仅为 RVP 已更新完整几何的显示代理解除 remote 回退。
                 || vehicle.remote && !org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess.isRemoteVehicleTargetProxy(vehicle)) {
-            return fallback;
+            return null;
         }
         List<VehicleCubeOBB> cubes = new ArrayList<>();
         collectCubes(vehicle, cubes);
@@ -202,10 +209,7 @@ public final class RVP_AimPointResolver {
                 best = cube;
             }
         }
-        if (best == null) {
-            return fallback;
-        }
-        return centerOf(best);
+        return best;
     }
 
     /** 重载：fallback 缺省为目标 AABB 中心（旧行为），消费点零改动成本接入。 */

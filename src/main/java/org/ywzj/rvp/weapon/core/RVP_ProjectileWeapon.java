@@ -17,7 +17,7 @@ import org.ywzj.rvp.guidance.RVP_EnumHitlControlMode;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CEnterHitlView;
 import org.ywzj.rvp.radar.RVP_RadarRoleHelper;
-import org.ywzj.rvp.weapon.RVP_ArmIff;
+import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper.VisibleEmitter;
 import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
 import org.ywzj.rvp.weapon.ahead.RVP_AheadProgrammer;
 import org.ywzj.rvp.weapon.data.RVP_EnumFireMode;
@@ -62,7 +62,12 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
     protected record ApprovedShot(
             /** 实际出弹的武器部件。 */ WeaponUnit launchUnit,
             /** 提供火控与锁定的根武器站。 */ WeaponUnit rootUnit,
-            /** 已通过本次发射检查的目标。 */ @Nullable Entity target) {}
+            /** 已通过本次发射检查的目标。 */ @Nullable Entity target,
+            /** 通过本次服务端复核的反辐射源。 */ @Nullable VisibleEmitter emitter) {
+        protected ApprovedShot(WeaponUnit launchUnit, WeaponUnit rootUnit, @Nullable Entity target) {
+            this(launchUnit, rootUnit, target, null);
+        }
+    }
 
     public RVP_ProjectileWeapon(AbstractVehicle vehicle, WeaponUnit unit, int index, RVP_WeaponData data,
                                 String serializeId, Supplier<EntityType<? extends Projectile>> entityType) {
@@ -428,7 +433,18 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             noteLaunchResult("SHOT_REJECTED", "TARGET_RCS_TOO_SMALL", 0);
             return null;
         }
-        return new ApprovedShot(launchUnit, rootUnit, lock);
+        // 扣弹、加热前检查当下视线。被遮挡时保留乘员预选，允许自主搜索的型号不带旧目标起飞。
+        VisibleEmitter emitter = null;
+        if (data.isAntiRadiationMissile()) {
+            if (rootUnit != null) {
+                emitter = AntiRadiationSeekerHelper.visiblePreselection(rootUnit, shooter);
+            }
+            if (emitter == null && data.isRequireLock() && shooter instanceof net.minecraft.server.level.ServerPlayer) {
+                noteLaunchResult("SHOT_REJECTED", "ARM_NO_VISIBLE_SOURCE", 0);
+                return null;
+            }
+        }
+        return new ApprovedShot(launchUnit, rootUnit, lock, emitter);
     }
 
     /**
@@ -478,41 +494,13 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
         WeaponUnit launchUnit = approved.launchUnit();
         Entity lock = approved.target();
 
-        int armPreselectVehicleId = -1;
-        int armPreselectRadarIndex = -1;
-        Vec3 armPreselectPos = null;
-        if (data.isAntiRadiationMissile() && rootUnit != null) {
-            armPreselectVehicleId = RVP_WeaponLockStateTable.getArmPreselectedVehicleId(rootUnit);
-            armPreselectRadarIndex = RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(rootUnit);
-            armPreselectPos = RVP_WeaponLockStateTable.getArmPreselectedPos(rootUnit);
-            // 发射前按 ARM 敌我识别复核预选目标：已确认友方/己方/对局非敌对则清锁且不带入弹体。
-            if (armPreselectVehicleId >= 0) {
-                Entity targetEntity = getVehicle().level().getEntity(armPreselectVehicleId);
-                // 射击前再次检查预选视线，避免预选后移入掩体仍按原目标发射。
-                if (!(targetEntity instanceof AbstractVehicle targetVehicle)
-                        || !RVP_ArmIff.allowsTarget(shooter, getVehicle(), targetVehicle)
-                        || AntiRadiationSeekerHelper.isPreselectionBlocked(rootUnit, targetVehicle,
-                                armPreselectRadarIndex, armPreselectPos)) {
-                    RVP_WeaponLockStateTable.setArmPreselected(rootUnit, -1, -1, null);
-                    armPreselectVehicleId = -1;
-                    armPreselectRadarIndex = -1;
-                    armPreselectPos = null;
-                }
-            }
-            // 需要预锁的反辐射弹遇遮挡时拒射，不扣弹。允许自主搜索的弹药仍可无预选起飞。
-            if (armPreselectVehicleId < 0 && data.isRequireLock() && shooter instanceof net.minecraft.server.level.ServerPlayer) {
-                noteLaunchResult("SHOT_REJECTED", "ARM_NO_VISIBLE_SOURCE", 0);
-                return false;
-            }
-        }
-
         if (data.getFireData().isCanister()) {
             // 霰弹只按真实成功加入世界的弹丸计数。
             return shootCanister(data, shooter, aim, lock, rootUnit, launchUnit, chargeScale);
         }
         // 普通弹体携带本次目标快照与反辐射预选信息。
         return shootProjectiles(data, shooter, aim, lock, rootUnit, launchUnit, chargeScale,
-                armPreselectVehicleId, armPreselectRadarIndex, armPreselectPos);
+                approved.emitter());
     }
 
     /** 本体的接地标志覆盖起落架和机体支撑，放下起落架或低空掠过时仍可正常射击。 */
@@ -562,7 +550,7 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
 
     private boolean shootProjectiles(RVP_WeaponData data, LivingEntity shooter, AimContext aim,
                                   Entity lock, WeaponUnit rootUnit, WeaponUnit launchUnit, float chargeScale,
-                                  int armPreselectVehicleId, int armPreselectRadarIndex, Vec3 armPreselectPos) {
+                                  @Nullable VisibleEmitter emitter) {
         int totalProjectiles = data.getFireData().getCanisterCount() * data.getFireData().getCanisterBurstCount();
         if (RVP_AheadProgrammer.isAheadWeapon(data)) {
             RVP_AheadProgrammer.programForShot(getVehicle(), rootUnit, getIndex(), data, aim, 1.0f);
@@ -572,13 +560,12 @@ public class RVP_ProjectileWeapon extends RVP_WeaponBase {
             RVP_BaseBullet projectile = RVP_ProjectileSpawner.spawn(
                     data, data.getWeaponKind(), entityType, getVehicle(), shooter, aim, lock,
                     rootUnit, launchUnit, chargeScale, getBarrelDamageSpreadExtra(), true, this);
-            if (armPreselectVehicleId >= 0 && projectile != null) {
-                projectile.setPreselectedTarget(armPreselectVehicleId, armPreselectRadarIndex);
-                if (armPreselectPos != null) {
-                    projectile.setAntiRadiationSignalAcquired(false);
-                    projectile.setTargetPos(armPreselectPos);
-                    projectile.rememberGuidancePos(armPreselectPos);
-                }
+            if (emitter != null && projectile != null) {
+                // 将发射瞬间的预选交给弹体，飞行首刻不再读取可能已切换的武器站。
+                projectile.setPreselectedTarget(emitter.vehicleId(), emitter.radarIndex());
+                projectile.setAntiRadiationSignalAcquired(false);
+                projectile.setTargetPos(emitter.position());
+                projectile.rememberGuidancePos(emitter.position());
             }
             spawned |= projectile != null;
             maybeEnterHitlView(data, shooter, projectile, i);

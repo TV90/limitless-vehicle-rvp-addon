@@ -2,6 +2,9 @@ package org.ywzj.rvp.weapon;
 
 import org.ywzj.rvp.radar.RVP_RadarOcclusion;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
+import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
 
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
@@ -46,20 +49,74 @@ public final class AntiRadiationSeekerHelper {
 
     private AntiRadiationSeekerHelper() {}
 
-    /** 预选、丢失复核和出弹前使用同一个起点。真实雷达优先取实时位置，不信任过期的坐标快照。 */
-    public static boolean isPreselectionBlocked(WeaponUnit root, AbstractVehicle target, int index, @Nullable Vec3 lastPos) {
-        Vec3 end = lastPos;
-        if (index >= 0) {
-            for (PartUnit<?> part : target.getPartUnits()) {
-                if (part instanceof RadarUnit radar && radar.getIndex() == index) {
-                    end = radar.worldRadarPosition();
-                    break;
-                }
-            }
+    /** 只在本次视线通过后使用的辐射源快照，不写回武器站。 */
+    public record VisibleEmitter(
+            /** 目标载具编号。 */ int vehicleId,
+            /** 目标雷达或伪辐射源索引。 */ int radarIndex,
+            /** 服务端当前观察到的辐射源位置。 */ Vec3 position) {}
+
+    /** 服务端共用的预选复核。一次遮挡只拒绝本次发射，移出掩体后原目标可以立即恢复。 */
+    @Nullable
+    public static VisibleEmitter visiblePreselection(WeaponUnit root, LivingEntity shooter) {
+        int id = RVP_WeaponLockStateTable.getArmPreselectedVehicleId(root);
+        if (id < 0) return null;
+        AbstractVehicle carrier = root.getVehicle();
+        // 重新核对身份与敌我关系，不能沿用预选时的结论。
+        if (!(carrier.level().getEntity(id) instanceof AbstractVehicle target)
+                || !target.isAlive() || target.isDestroyed()
+                || shooter instanceof ServerPlayer && !RVP_WeaponLockStateTable.matchesArmRequest(
+                        root, shooter.getUUID(), target.getUUID())
+                || !RVP_ArmIff.allowsTarget(shooter, carrier, target)) {
+            return null;
         }
-        if (end == null) end = target.getBoundingBox().getCenter();
-        // 与预选列表、弹上接收器共用雷达方块过滤及两端 128 格范围。
-        return RVP_RadarOcclusion.isBlockedBetweenCenters(root.getVehicle().level(), root.worldPivotPosition(), end, target);
+        int index = RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(root);
+        // 弹体记忆仍取真实信号位置；抬高的点只传给地形射线。
+        Vec3 probeEnd;
+        Vec3 end;
+        if (index >= 0) {
+            // 只认指定且开机、完好的雷达，不回退到客户端坐标或另一台雷达。
+            RadarUnit radar = findRadar(target, index);
+            if (radar == null || !radar.isOn() || !RVP_BoneModuleStateTable.isModuleActive(
+                    target.getUUID(), radar.getId(), BoneModuleType.RADAR)) return null;
+            end = radar.worldRadarPosition();
+            probeEnd = RVP_RadarOcclusion.radarProbe(radar);
+        } else if (RVP_ApsRadiationHelper.isEmitterIndex(index)) {
+            // APS 的目标点同样由服务端的完好探测器给出，沿用探测扇区和距离限制。
+            Vec2 rot = root.worldRot();
+            var source = resolveApsSource(target, carrier, root.worldPivotPosition(), VectorUtil.rotToVec(rot.x, rot.y),
+                    180f, Float.MAX_VALUE);
+            if (source == null) return null;
+            end = source.position();
+            probeEnd = RVP_RadarOcclusion.boneProbe(target, source.boneName(), end);
+        } else {
+            // ECM 伪脉冲仅供服务端 AI 自行选取。
+            if (shooter instanceof ServerPlayer || index != ECM_EMITTER_INDEX) return null;
+            end = RVP_WeaponLockStateTable.getArmPreselectedPos(root);
+            probeEnd = RVP_RadarOcclusion.vehicleProbe(target);
+        }
+        // 与弹上接收器共用透明方块过滤。同步给 HUD 的结果不参与发射授权。
+        if (end == null || RVP_RadarOcclusion.isBlockedBetweenCenters(carrier.level(),
+                RVP_RadarOcclusion.vehicleProbe(carrier), probeEnd, target)) return null;
+        return new VisibleEmitter(id, index, end);
+    }
+
+    @Nullable
+    private static RadarUnit findRadar(AbstractVehicle target, int index) {
+        // 对照本体部件索引定位指定雷达。
+        for (PartUnit<?> part : target.getPartUnits()) {
+            if (part instanceof RadarUnit radar && radar.getIndex() == index) return radar;
+        }
+        return null;
+    }
+
+    /** 客户端丢失复核：无可用雷达部件时使用最近一次脉冲的遮挡点。 */
+    public static boolean isPreselectionBlocked(WeaponUnit root, AbstractVehicle target, int index, @Nullable Vec3 lastPos) {
+        RadarUnit radar = index >= 0 ? findRadar(target, index) : null;
+        Vec3 end = radar == null ? lastPos : RVP_RadarOcclusion.radarProbe(radar);
+        if (end == null) end = RVP_RadarOcclusion.vehicleProbe(target);
+        AbstractVehicle carrier = root.getVehicle();
+        return RVP_RadarOcclusion.isBlockedBetweenCenters(carrier.level(),
+                RVP_RadarOcclusion.vehicleProbe(carrier), end, target);
     }
 
     @Nullable
@@ -81,8 +138,19 @@ public final class AntiRadiationSeekerHelper {
     }
 
     public static List<AntiRadiationEmitter> scanVisibleEmitters(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier) {
+        // 弹上没有载具 OBB，遮挡从弹体实时位置开始。
+        return scanVisibleEmitters(level, seekerPos, seekerLook, seekerFov, seekRange, excludeVehicle,
+                tickCount, pulseTickMap, pulseMemoryTick, armCarrier, seekerPos);
+    }
+
+    /** 遮挡起点独立于导引头测角、测距和弹体瞄准使用的原点。 */
+    public static List<AntiRadiationEmitter> scanVisibleEmitters(
+            net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook,
+            float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount,
+            Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier,
+            Vec3 probeOrigin) {
         List<RVP_RadarPulseDescriptor> pulses = collectPulseDescriptors(level, seekerPos, seekerLook, seekerFov,
-                seekRange, excludeVehicle, tickCount, pulseTickMap, pulseMemoryTick, armCarrier);
+                seekRange, excludeVehicle, tickCount, pulseTickMap, pulseMemoryTick, armCarrier, probeOrigin);
         List<AntiRadiationEmitter> out = new ArrayList<>();
         for (RVP_RadarPulseDescriptor pulse : pulses) {
             if (!(level.getEntity(pulse.emitterVehicleId()) instanceof AbstractVehicle vehicle)) {
@@ -113,7 +181,7 @@ public final class AntiRadiationSeekerHelper {
      * 主动ECM伪脉冲可见窗口：仅在 ARM 专用管线内注入，天然只被 ARM 识别（RWR/雷达不经过此函数）。
      * 哨兵 radarIndex=-1，跳过 radarUnit 解析。
      */
-    private static void injectActiveEcmPseudoPulses(List<RVP_RadarPulseDescriptor> out, net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount) {
+    private static void injectActiveEcmPseudoPulses(List<RVP_RadarPulseDescriptor> out, net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Vec3 probeOrigin) {
         if (!(level instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
             return;
         }
@@ -133,7 +201,8 @@ public final class AntiRadiationSeekerHelper {
                 continue;
             }
             // 主动干扰机的伪脉冲同样不能穿过地形。
-            if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, seekerPos, jamPos, ecmVehicle)) continue;
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, probeOrigin,
+                    RVP_RadarOcclusion.vehicleProbe(ecmVehicle), ecmVehicle)) continue;
             double rcs = Math.max(ecmVehicle.physicsEngine.physicsInfo.radarCrossSection, 0.1f);
             double amplitude = 4.0 * rcs / (Math.max(dist, 1.0) * Math.max(dist, 1.0));
             out.add(new RVP_RadarPulseDescriptor(
@@ -143,6 +212,17 @@ public final class AntiRadiationSeekerHelper {
     }
 
     public static List<RVP_RadarPulseDescriptor> collectPulseDescriptors(net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook, float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount, Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier) {
+        // 弹上没有载具 OBB，遮挡从弹体实时位置开始。
+        return collectPulseDescriptors(level, seekerPos, seekerLook, seekerFov, seekRange, excludeVehicle,
+                tickCount, pulseTickMap, pulseMemoryTick, armCarrier, seekerPos);
+    }
+
+    /** 遮挡起点独立于导引头测角、测距和弹体瞄准使用的原点。 */
+    private static List<RVP_RadarPulseDescriptor> collectPulseDescriptors(
+            net.minecraft.world.level.Level level, Vec3 seekerPos, Vec3 seekerLook,
+            float seekerFov, float seekRange, @Nullable AbstractVehicle excludeVehicle, int tickCount,
+            Map<Long, Integer> pulseTickMap, int pulseMemoryTick, @Nullable AbstractVehicle armCarrier,
+            Vec3 probeOrigin) {
         // O(实体) 遍历已加载载具，替代 getEntitiesOfClass(±seekRange 立方体) 的 O(箱子截面) 扫描
         // （ARM 射程可达上千格，大箱子每次遍历百万级截面，严重掉 TPS）。ARM 导引头只在服务端跑。
         if (!(level instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
@@ -185,7 +265,8 @@ public final class AntiRadiationSeekerHelper {
                     if (pulseMemoryTick <= 0 || last == null || tickCount - last > pulseMemoryTick) continue;
                 }
                 // 跳过透明方块，保留弹上独立的最后已知位置记忆。
-                if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, seekerPos, radarPos, vehicle)) {
+                if (RVP_RadarOcclusion.isBlockedBetweenCenters(level, probeOrigin,
+                        RVP_RadarOcclusion.radarProbe(radarUnit), vehicle)) {
                     pulseTickMap.remove(key);
                     continue;
                 }
@@ -194,7 +275,7 @@ public final class AntiRadiationSeekerHelper {
             }
         }
         // 主动ECM伪脉冲（ARM-only）：活动中的干扰机作为辐射源（哨兵 radarIndex=-1）
-        injectActiveEcmPseudoPulses(out, level, seekerPos, seekerLook, seekerFov, seekRange, excludeVehicle, tickCount);
+        injectActiveEcmPseudoPulses(out, level, seekerPos, seekerLook, seekerFov, seekRange, excludeVehicle, tickCount, probeOrigin);
         // APS 弱辐射仅在视场内没有常规雷达辐射源时参与：常规雷达出现时反辐射弹优先攻击常规雷达源。
         boolean hasRegularRadarSource = false;
         for (RVP_RadarPulseDescriptor pulse : out) {
@@ -205,9 +286,34 @@ public final class AntiRadiationSeekerHelper {
         }
         if (!hasRegularRadarSource) {
             injectApsPseudoPulses(out, serverLevel, seekerPos, seekerLook, seekerFov, seekRange,
-                    excludeVehicle, armCarrier, tickCount);
+                    excludeVehicle, armCarrier, tickCount, probeOrigin);
         }
         return out;
+    }
+
+    @Nullable
+    private static RVP_ApsRadiationHelper.ApsRadiationSource resolveApsSource(
+            AbstractVehicle vehicle, AbstractVehicle armCarrier, Vec3 seekerPos,
+            Vec3 seekerLook, float seekerFov, float seekRange) {
+        // 调用 APS 运行时开关：关闭的 APS 不辐射，反辐射导弹无法锁定。
+        if (!RVP_ApsRuntimeManager.isEnabled(vehicle)) {
+            return null;
+        }
+        // 同目标有开机且完好的雷达时只保留雷达辐射源，不显示/生成 APS 源。
+        if (RVP_ApsRadiationHelper.hasWorkingRadarOn(vehicle,
+                bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.RADAR))) {
+            return null;
+        }
+        java.util.Map<String, BoneApsConfig> devices =
+                RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
+        if (devices == null || devices.isEmpty()) {
+            return null;
+        }
+        // 调用共享 APS 辐射几何：任一完好扇区覆盖运载机 + 辐射源在导引头视场与 20×探测半径内。
+        return RVP_ApsRadiationHelper.resolveVisibleEmitter(
+                vehicle, devices,
+                bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.APS),
+                armCarrier, seekerPos, seekerLook, seekerFov, seekRange);
     }
 
     /**
@@ -221,7 +327,7 @@ public final class AntiRadiationSeekerHelper {
                                               float seekerFov, float seekRange,
                                               @Nullable AbstractVehicle excludeVehicle,
                                               @Nullable AbstractVehicle armCarrier,
-                                              int tickCount) {
+                                              int tickCount, Vec3 probeOrigin) {
         if (armCarrier == null) {
             return;
         }
@@ -232,31 +338,15 @@ public final class AntiRadiationSeekerHelper {
             if (!vehicle.isAlive() || vehicle.isRemoved() || vehicle.isDestroyed()) {
                 continue;
             }
-            // 调用 APS 运行时开关：关闭的 APS 不辐射，反辐射导弹无法锁定。
-            if (!RVP_ApsRuntimeManager.isEnabled(vehicle)) {
-                continue;
-            }
-            // 同目标有开机且完好的雷达时只保留雷达辐射源，不显示/生成 APS 源。
-            if (RVP_ApsRadiationHelper.hasWorkingRadarOn(vehicle,
-                    bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.RADAR))) {
-                continue;
-            }
-            java.util.Map<String, BoneApsConfig> devices =
-                    RVP_VehicleHitboxFactorManager.INSTANCE.resolveApsDevices(vehicle);
-            if (devices == null || devices.isEmpty()) {
-                continue;
-            }
-            // 调用共享 APS 辐射几何：任一完好扇区覆盖运载机 + 辐射源在导引头视场与 20×探测半径内。
-            RVP_ApsRadiationHelper.ApsRadiationSource source = RVP_ApsRadiationHelper.resolveVisibleEmitter(
-                    vehicle, devices,
-                    bone -> RVP_BoneModuleStateTable.isModuleActive(vehicle.getUUID(), bone, BoneModuleType.APS),
-                    armCarrier, seekerPos, seekerLook, seekerFov, seekRange);
+            // 预选复核和弹上扫描共用 APS 状态与几何判定。
+            var source = resolveApsSource(vehicle, armCarrier, seekerPos, seekerLook, seekerFov, seekRange);
             if (source == null) {
                 continue;
             }
             Vec3 apsPos = source.position();
             // 弱辐射按实际探测器所在位置做遮挡检查。
-            if (RVP_RadarOcclusion.isBlockedBetweenCenters(serverLevel, seekerPos, apsPos, vehicle)) continue;
+            if (RVP_RadarOcclusion.isBlockedBetweenCenters(serverLevel, probeOrigin,
+                    RVP_RadarOcclusion.boneProbe(vehicle, source.boneName(), apsPos), vehicle)) continue;
             double distance = Math.max(apsPos.distanceTo(seekerPos), 1.0);
             double angle = Math.toDegrees(VectorUtil.angleBetween(seekerLook, apsPos.subtract(seekerPos)));
             double rcs = Math.max(vehicle.physicsEngine.physicsInfo.radarCrossSection, 0.1f);

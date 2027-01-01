@@ -14,7 +14,13 @@ import java.util.function.Supplier;
 /** 服务端下发的本车各雷达当前被方块遮挡的目标 ID 名单。 */
 public record S2CRadarOcclusion(ResourceLocation dimension, int observerId, Map<String, Set<Integer>> occludedByRadar) {
     public static final int INTERVAL_TICKS = 10;
-    private static final int MAX_RADARS = 64;
+    /** 单份快照支持的接收通道上限，含当前反辐射预选。 */
+    public static final int MAX_RADARS = 64;
+
+    /** 预选接收机的遮挡名单按辐射源索引分开，沿用现有名单格式，无需更改网络协议。 */
+    public static String armReceiverKey(int emitterIndex) {
+        return "@rvp:arm/" + emitterIndex;
+    }
 
     public S2CRadarOcclusion {
         Map<String, Set<Integer>> copy = new HashMap<>();

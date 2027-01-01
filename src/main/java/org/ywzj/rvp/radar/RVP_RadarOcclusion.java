@@ -23,6 +23,8 @@ import org.ywzj.rvp.countermeasure.RVP_CountermeasureState;
 import org.ywzj.rvp.countermeasure.RVP_ChaffJamHelper;
 import org.ywzj.rvp.network.RVP_Network;
 import org.ywzj.rvp.network.S2CRadarOcclusion;
+import org.ywzj.rvp.weapon.AntiRadiationSeekerHelper;
+import org.ywzj.rvp.weapon.core.RVP_WeaponLockStateTable;
 import org.ywzj.rvp.util.RVP_AimPointResolver;
 import org.ywzj.rvp.util.RVP_NamedVehicleObbs;
 import org.ywzj.rvp.virtualflight.server.RVP_VirtualMissileTargets;
@@ -30,6 +32,9 @@ import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
+import org.ywzj.vehicle.vehicle.structure.OBB;
+import org.ywzj.vehicle.vehicle.structure.VehicleCubeOBB;
+import org.joml.Vector3f;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
 
 import java.util.HashMap;
@@ -41,7 +46,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
- * 雷达方块遮挡：服务端取雷达结构骨 OBB 中心与目标最大 OBB 中心连线，
+ * 雷达和反辐射方块遮挡：雷达骨与载具主体分别选最大 OBB，取水平中心、世界最高 Y 连线，
  * 两端各只检查最多 128 格已加载区块内的碰撞方块，判定结果按弹目对缓存。
  * 雷达显示使用服务端遮挡名单。反辐射预选还在本地已加载区块中即时过滤。
  */
@@ -68,7 +73,8 @@ public final class RVP_RadarOcclusion {
         final Map<Integer, Entry> entries = new HashMap<>();
         long lastAccessTick;
         long anchorTick = Long.MIN_VALUE;
-        Vec3 anchorCenter = Vec3.ZERO;
+        /** 雷达与反辐射本刻共用的天线遮挡点。 */
+        Vec3 anchorTop = Vec3.ZERO;
     }
 
     private static final Map<RadarUnit, RadarCache> CACHES = new WeakHashMap<>();
@@ -90,12 +96,8 @@ public final class RVP_RadarOcclusion {
         Entry entry = cache.entries.get(target.getId());
         UUID uuid = target.getUUID();
         if (entry == null || !java.util.Objects.equals(uuid, entry.targetUuid) || tick >= entry.nextCheckTick) {
-            if (cache.anchorTick != tick) {
-                cache.anchorTick = tick;
-                cache.anchorCenter = radarCenter(radar, owner);
-            }
-            boolean occluded = isBlockedBetweenCenters(serverLevel, cache.anchorCenter,
-                    RVP_AimPointResolver.resolveLargestObbCenter(target), target);
+            // 与反辐射预选反向使用同一对几何点。仅改变方块射线，不移动目标或改变瞄准点。
+            boolean occluded = isBlockedBetweenCenters(serverLevel, radarProbe(radar), vehicleProbe(target), target);
             if (entry == null) {
                 entry = new Entry();
                 cache.entries.put(target.getId(), entry);
@@ -124,26 +126,54 @@ public final class RVP_RadarOcclusion {
         RVP_ChaffJamHelper.breakLock(radar.getVehicle(), radar, target);
     }
 
-    /** 雷达结构骨最大 OBB 的中心；无结构模型时回退原雷达世界坐标。 */
-    private static Vec3 radarCenter(RadarUnit radar, AbstractVehicle owner) {
+    /** 水平取中心，世界高度取八个顶点中的最高 Y。将世界竖直轴转入盒的局部坐标，
+     * 对三个半轴的投影取绝对值求和，避免为每条射线分配八个顶点。 */
+    static Vec3 topCenter(OBB box) {
+        Vector3f up = box.rotation().transformInverse(new Vector3f(0, 1, 0));
+        Vector3f half = box.extents();
+        double height = Math.abs(up.x * half.x) + Math.abs(up.y * half.y) + Math.abs(up.z * half.z);
+        Vector3f center = box.center();
+        return new Vec3(center.x, center.y + height, center.z);
+    }
+
+    /** 雷达的载具目标与反辐射发射平台使用同一块主体盒。没有结构时才取实体包围盒顶部。 */
+    public static Vec3 vehicleProbe(Entity entity) {
+        if (!(entity instanceof AbstractVehicle)) return entity.getBoundingBox().getCenter();
+        VehicleCubeOBB largest = RVP_AimPointResolver.resolveLargestCube(entity);
+        if (largest != null) return topCenter(largest.obb());
+        var bounds = entity.getBoundingBox();
+        Vec3 center = bounds.getCenter();
+        return new Vec3(center.x, bounds.maxY, center.z);
+    }
+
+    /** 雷达扫描起点也用作反辐射接收终点。客户端与服务端分开，避免跨线程读写服务端缓存。 */
+    public static Vec3 radarProbe(RadarUnit radar) {
+        AbstractVehicle owner = radar.getVehicle();
+        if (!(owner.level() instanceof ServerLevel level)) return resolveRadarProbe(radar, owner);
+        long tick = level.getGameTime();
+        RadarCache cache = CACHES.computeIfAbsent(radar, ignored -> new RadarCache());
+        cache.lastAccessTick = tick;
+        if (cache.anchorTick != tick) {
+            cache.anchorTop = resolveRadarProbe(radar, owner);
+            cache.anchorTick = tick;
+        }
+        return cache.anchorTop;
+    }
+
+    private static Vec3 resolveRadarProbe(RadarUnit radar, AbstractVehicle owner) {
+        // 使用结构骨名而非部件 ID，缺少雷达盒的旧载具才沿用本体天线位置。
         RadarUnitData data = radar.getData();
         String bone = data == null ? null : data.getStructureBone();
-        if (bone != null) {
-            List<RVP_NamedVehicleObbs.Box> boxes = RVP_NamedVehicleObbs.resolveBone(owner, bone);
-            RVP_NamedVehicleObbs.Box best = null;
-            double bestVolume = -1.0;
-            for (RVP_NamedVehicleObbs.Box box : boxes) {
-                double volume = box.volume();
-                if (volume > bestVolume) {
-                    bestVolume = volume;
-                    best = box;
-                }
-            }
-            if (best != null) {
-                return best.center();
-            }
+        return bone == null ? radar.worldRadarPosition() : boneProbe(owner, bone, radar.worldRadarPosition());
+    }
+
+    /** 雷达、APS 探测器均只选对应骨的最大盒，避免无关天线抬高遮挡点。 */
+    public static Vec3 boneProbe(AbstractVehicle owner, String bone, Vec3 fallback) {
+        RVP_NamedVehicleObbs.Box best = null;
+        for (RVP_NamedVehicleObbs.Box box : RVP_NamedVehicleObbs.resolveBone(owner, bone)) {
+            if (best == null || box.volume() > best.volume()) best = box;
         }
-        return radar.worldRadarPosition();
+        return best == null ? fallback : topCenter(best.obb());
     }
 
     /** 两端各最多 128 格；总距离不超过 128 格时一条连线覆盖全程。 */
@@ -187,7 +217,7 @@ public final class RVP_RadarOcclusion {
         return false;
     }
 
-    /** 向本车载具的操作者下发各雷达当前被遮挡目标名单；只读缓存，不触发新射线。 */
+    /** 常规雷达只读缓存，反辐射接收机每次同步最多复核一个已选辐射源。 */
     public static void syncToClients(ServerLevel level) {
         long tick = level.getGameTime();
         for (ServerPlayer player : level.players()) {
@@ -199,6 +229,14 @@ public final class RVP_RadarOcclusion {
                 continue;
             }
             Map<String, Set<Integer>> occluded = snapshot(level, vehicle, tick);
+            // 远端区块可能只在服务端加载。告知当前乘员预选暂不可用，不改变其选择。
+            WeaponUnit root = station.getRootParentWeaponUnit();
+            int targetId = root == null ? -1 : RVP_WeaponLockStateTable.getArmPreselectedVehicleId(root);
+            if (targetId >= 0 && occluded.size() < S2CRadarOcclusion.MAX_RADARS
+                    && AntiRadiationSeekerHelper.visiblePreselection(root, player) == null) {
+                int index = RVP_WeaponLockStateTable.getArmPreselectedRadarIndex(root);
+                occluded.put(S2CRadarOcclusion.armReceiverKey(index), Set.of(targetId));
+            }
             RVP_Network.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new S2CRadarOcclusion(level.dimension().location(), vehicle.getId(), occluded));
         }

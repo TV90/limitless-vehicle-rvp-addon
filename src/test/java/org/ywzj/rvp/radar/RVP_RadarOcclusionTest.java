@@ -1,6 +1,9 @@
 package org.ywzj.rvp.radar;
 
 import net.minecraft.core.BlockPos;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.ywzj.vehicle.vehicle.structure.OBB;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -36,6 +39,44 @@ class RVP_RadarOcclusionTest {
     @BeforeAll
     static void bootstrap() {
         RVP_ProjectileSimulationBootstrap.initialize();
+    }
+
+    @Test
+    void tiltedBoxKeepsHorizontalCenterAndUsesHighestWorldVertex() {
+        // 以本体实际八顶点逐个对照斜坡、滚转及多个轴同时旋转。
+        for (Quaternionf rotation : List.of(new Quaternionf(), new Quaternionf().rotateX(1.2f),
+                new Quaternionf().rotateZ(-0.7f), new Quaternionf().rotateYXZ(0.57f, 0.8f, -1.3f))) {
+            OBB box = new OBB(new Vector3f(-3, 7, 12), new Vector3f(2, 0.5f, 4), rotation);
+            double highest = Double.NEGATIVE_INFINITY;
+            for (Vector3f vertex : box.getVertices()) highest = Math.max(highest, vertex.y);
+            Vec3 probe = RVP_RadarOcclusion.topCenter(box);
+            assertEquals(-3, probe.x);
+            assertEquals(12, probe.z);
+            assertEquals(highest, probe.y, 1e-5);
+        }
+    }
+
+    @Test
+    void lowCoverExposesBothTopsButSolidWallBlocksInBothDirections() {
+        TestWorld world = TestWorld.create();
+        Marker context = new Marker(EntityType.MARKER, RVP_ProjectileSimulationLevel.create(0, null));
+        OBB antenna = new OBB(new Vector3f(0.5f, 10.5f, 0.5f), new Vector3f(1, 1, 1), new Quaternionf());
+        OBB body = new OBB(new Vector3f(300.5f, 10.5f, 0.5f), new Vector3f(2, 1, 4), new Quaternionf());
+        Vec3 start = RVP_RadarOcclusion.topCenter(antenna);
+        Vec3 end = RVP_RadarOcclusion.topCenter(body);
+        for (int x : new int[]{6, 294}) {
+            // 先挡住原中心线，露出顶部，再把墙加高一格；反向模拟反辐射接收。
+            world.stone(x, 10, 0);
+            assertTrue(RVP_RadarOcclusion.isBlockedBetweenCenters(world.level,
+                    new Vec3(antenna.center()), new Vec3(body.center()), context));
+            assertFalse(RVP_RadarOcclusion.isBlockedBetweenCenters(world.level, start, end, context));
+            assertFalse(RVP_RadarOcclusion.isBlockedBetweenCenters(world.level, end, start, context));
+            world.stone(x, 11, 0);
+            assertTrue(RVP_RadarOcclusion.isBlockedBetweenCenters(world.level, start, end, context));
+            assertTrue(RVP_RadarOcclusion.isBlockedBetweenCenters(world.level, end, start, context));
+            world.clearStone(x, 10, 0);
+            world.clearStone(x, 11, 0);
+        }
     }
 
     @Test

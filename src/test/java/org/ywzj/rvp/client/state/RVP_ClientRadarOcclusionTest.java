@@ -41,6 +41,22 @@ class RVP_ClientRadarOcclusionTest {
     }
 
     @Test
+    void armOcclusionOnlyHidesSelectedEmitterUntilNextClearSnapshot() {
+        RVP_ProjectileSimulationBootstrap.initialize();
+        TestLevel level = environment(TestLevel.class);
+        // 同车另一雷达和其他目标不应跟随当前辐射源被屏蔽。
+        String selected = S2CRadarOcclusion.armReceiverKey(2);
+        RVP_ClientRadarOcclusion.applySnapshot(level, 7, 0, Map.of(selected, Set.of(5)));
+        assertTrue(RVP_ClientRadarOcclusion.isOccluded(level, 7, selected, 5));
+        assertFalse(RVP_ClientRadarOcclusion.isOccluded(level, 7, selected, 6));
+        assertFalse(RVP_ClientRadarOcclusion.isOccluded(level, 7, S2CRadarOcclusion.armReceiverKey(3), 5));
+        // 目标及雷达均未切换，撤墙后的空名单必须直接恢复原预选。
+        level.time = S2CRadarOcclusion.INTERVAL_TICKS;
+        RVP_ClientRadarOcclusion.applySnapshot(level, 7, level.time, Map.of());
+        assertFalse(RVP_ClientRadarOcclusion.isOccluded(level, 7, selected, 5));
+    }
+
+    @Test
     void packetRoundTripPreservesRadarAndTargetSets() {
         var message = new S2CRadarOcclusion(ResourceLocation.tryParse("minecraft:overworld"), 12,
                 Map.of("search", Set.of(3, 9), "track", Set.of(4)));
