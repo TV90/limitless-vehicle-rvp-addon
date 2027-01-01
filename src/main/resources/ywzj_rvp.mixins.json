@@ -45,6 +45,9 @@
     "CommonAssetsManagerSyncMixin"
   ],
   "client": [
+    "accessor.TrackPathAccessor",
+    "accessor.TrackSegmentAccessor",
+    "TrackUnitRenderMixin",
     "ClientVehicleModelScanMixin",
     "AfterburnerUnitMixin",
     "tacz.TaczLocalPlayerAimMixin",
