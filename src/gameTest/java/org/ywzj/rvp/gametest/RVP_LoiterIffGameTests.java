@@ -26,7 +26,7 @@ public class RVP_LoiterIffGameTests {
             var rider = passenger.player();
             // 空靶车无席位配置，显式指定本体实际操作者。
             helper.assertTrue(player.startRiding(seat, true) && rider.startRiding(seat, true), "未建立盘旋权限测试席位");
-            seat.controlUnit.setOperator(player);
+            RVP_TestDriver.seat(seat).setOwner(player);
             iff.assign(player, "A");
             iff.assign(rider, "A");
             iff.assign(seat, "A");
@@ -45,7 +45,7 @@ public class RVP_LoiterIffGameTests {
             helper.assertTrue(!RVP_UavLoiterTickService.canReadMatchCircle(player, seat), "待部署状态仍可读取坐标");
         } finally {
             // 释放实际控制关系和测试连接，避免影响同批其他场景。
-            seat.controlUnit.setOperator(null);
+            RVP_TestDriver.seat(seat).setOwner(null);
             passenger.close();
             pilot.close();
             seat.discard();

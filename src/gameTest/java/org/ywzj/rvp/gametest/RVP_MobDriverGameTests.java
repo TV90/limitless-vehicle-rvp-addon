@@ -66,19 +66,19 @@ public class RVP_MobDriverGameTests {
             // 检查原生动力建立后再按前进键。
             helper.assertTrue(car.isEngineOn() && car.hasPower(), "动力未就绪 " + car.getPower()
                     + " fuel=" + car.getEnergy() + " on=" + car.isEngineOn() + " age=" + car.tickCount);
-            car.controlUnit.forward = true;
+            car.getDriverControlUnit().forward = true;
         }).thenExecuteAfter(18, () -> {
             helper.assertTrue(car.getZ() - start.z > 1, "未前进 " + car.position().subtract(start));
-            car.controlUnit.right = true;
+            car.getDriverControlUnit().right = true;
         }).thenExecuteAfter(10, () -> {
             helper.assertTrue(car.getYRot() > 3, "没有右转 " + car.getYRot());
             // 释放方向并按反向键减速，速度归零后立即松开。
-            car.controlUnit.reset();
-            car.controlUnit.backward = true;
+            car.getDriverControlUnit().reset();
+            car.getDriverControlUnit().backward = true;
         }).thenWaitUntil(() -> {
             // 原生轮速已接近零，避免反向输入造成倒车。
             helper.assertTrue(car.getForwardSpeed() <= 0.03f, "车辆未制动");
-            car.controlUnit.reset();
+            car.getDriverControlUnit().reset();
         }).thenExecuteAfter(10, () -> {
             helper.assertTrue(car.getDeltaMovement().horizontalDistance() < 0.03, "车辆仍在滑行");
             helper.assertTrue(car.getDriver() == driver && driver.getVehicle() == car, "行驶中驾驶权丢失");

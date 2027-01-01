@@ -56,6 +56,12 @@ public final class RVP_AspectRcs {
      */
     private static final double CURVE_POWER = 1.5;
 
+    /** 只同步有分角度剖面或开舱倍率的载具，不依赖型号或具体挂载。 */
+    public static boolean needsRadarState(AbstractVehicle target) {
+        ResourceLocation id = target.getVehicleId();
+        return id != null && PROFILES.containsKey(id);
+    }
+
     private RVP_AspectRcs() {
     }
 

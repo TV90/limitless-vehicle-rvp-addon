@@ -35,7 +35,7 @@ public class RVP_DriveGuardGameTests {
             vehicle.setXRot(12);
             vehicle.setYRot(137);
             vehicle.setDeltaMovement(motion);
-            var input = vehicle.controlUnit;
+            var input = RVP_TestDriver.seat(vehicle).controlUnit;
             input.left = input.up = input.rightYaw = input.functionalDown = true;
             var guard = new RVP_DriveGuard();
             // 先确认阈值内的正常驾驶不受影响，再模拟超时及控制权交接。

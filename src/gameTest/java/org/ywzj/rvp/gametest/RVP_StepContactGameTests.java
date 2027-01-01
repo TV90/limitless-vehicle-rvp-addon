@@ -60,7 +60,7 @@ public class RVP_StepContactGameTests {
             h.runAfterDelay(tick, () -> {
                 // 保持原生动力，在进入坡道后逐刻检查急停和穿墙。
                 h.assertTrue(car.isEngineOn() && car.getDriver() == driver, "动力或驾驶员丢失");
-                car.controlUnit.forward = true;
+                car.getDriverControlUnit().forward = true;
                 double z = car.getZ() - start.z;
                 if (z >= 14 && z < 43) h.assertTrue(car.getDeltaMovement().z > 0.1, "爬坡急停 z=" + z);
                 h.assertTrue(z < 54, "车身穿过高墙");

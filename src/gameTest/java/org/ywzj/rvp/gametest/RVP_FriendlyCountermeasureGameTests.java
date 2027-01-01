@@ -235,7 +235,7 @@ public class RVP_FriendlyCountermeasureGameTests {
         var player = FakePlayerFactory.get((ServerLevel) vehicle.level(),
                 new GameProfile(id, "rvp_" + id.toString().substring(0, 8)));
         vehicle.level().getScoreboard().addPlayerToTeam(player.getScoreboardName(), team);
-        vehicle.controlUnit.setOperator(player);
+        RVP_TestDriver.seat(vehicle).setOwner(player);
     }
 
     /** 通过生产引信执行一次飞越检测并读取它接管的实体。 */

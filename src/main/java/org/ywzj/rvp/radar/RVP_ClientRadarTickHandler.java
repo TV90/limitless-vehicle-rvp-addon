@@ -29,6 +29,7 @@ import org.ywzj.vehicle.custom.part.data.RadarUnitData;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.weapon.BulletEntity;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
+import org.ywzj.rvp.client.state.RVP_ClientRadarTargetHeights;
 import org.ywzj.vehicle.vehicle.part.PartUnit;
 import org.ywzj.vehicle.vehicle.part.RadarUnit;
 import org.ywzj.vehicle.vehicle.part.WeaponUnit;
@@ -96,6 +97,8 @@ public final class RVP_ClientRadarTickHandler {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onClientTickStart(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
+            // 先补齐本体新建的远距副本，避免接管航迹时用默认朝向判断。
+            RVP_ClientRadarTargetHeights.refreshBroadcasts();
             // 调用本项目交接与保活入口：本体先 tickTargets 再 tickLock，不能等 END 才续期。
             reconcilePlayerRadarTargets(true);
         }
@@ -363,10 +366,13 @@ public final class RVP_ClientRadarTickHandler {
             if (!(target instanceof AbstractVehicle targetVehicle) || !target.isAlive()) {
                 continue;
             }
-            double factor = RVP_AspectRcs.detectionFactor(targetVehicle, radarPos);
+            // 广播副本尚未收到姿态时不能按默认后向猜测可见性，已有硬锁沿用原宽限。
+            boolean known = !targetVehicle.remote || !RVP_AspectRcs.needsRadarState(targetVehicle)
+                    || RVP_ClientRadarTargetHeights.hasAspect(targetVehicle);
+            double factor = known ? RVP_AspectRcs.detectionFactor(targetVehicle, radarPos) : 0.0D;
             double effectiveRange = maxScan * factor;
             // 新目标与锁定宽限共用实时隐身距离。
-            boolean withinBurnThrough = RVP_AspectRcs.radarDistanceSqr(target, radarPos, target.position())
+            boolean withinBurnThrough = known && RVP_AspectRcs.radarDistanceSqr(target, radarPos, target.position())
                     <= effectiveRange * effectiveRange;
             boolean isLockedTarget = locked != null && target.getId() == locked.getId();
             if (!isLockedTarget) {

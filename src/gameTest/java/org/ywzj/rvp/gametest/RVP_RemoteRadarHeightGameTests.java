@@ -38,7 +38,7 @@ public class RVP_RemoteRadarHeightGameTests {
         var observer = RVP_MissileAlertGameTests.spawnTargetVehicle(level, drivingPosition.add(-48, 35, 0));
         var ground = RVP_MissileAlertGameTests.spawnTargetVehicle(level, drivingPosition);
         var drone = RVP_MissileAlertGameTests.spawnTargetVehicle(level, flightPosition);
-        ground.controlUnit.setOperator(FakePlayerFactory.getMinecraft(level));
+        RVP_TestDriver.seat(ground).setOwner(FakePlayerFactory.getMinecraft(level));
         drone.uav = true;
         ground.setBoundingBox(AABB.ofSize(drivingPosition.add(0, 0.5, 0), 1, 1, 1));
         drone.setBoundingBox(AABB.ofSize(flightPosition.add(0, 0.5, 0), 1, 1, 1));
@@ -70,7 +70,7 @@ public class RVP_RemoteRadarHeightGameTests {
                     List.of(ground, drone), new HashMap<>()).heights().isEmpty(),
                     "雷达距离以外的目标不应进入高度同步");
         } finally {
-            ground.controlUnit.setOperator(null);
+            RVP_TestDriver.seat(ground).setOwner(null);
             ground.discard();
             drone.discard();
             observer.discard();

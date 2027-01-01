@@ -457,7 +457,7 @@ public class RVP_ProjectileStateGameTests {
         source.setPower(100);
         var driver = new NoticePlayer(level, "dircm_driver");
         var shooter = new NoticePlayer(level, "dircm_shooter");
-        source.controlUnit.setOperator(driver);
+        RVP_TestDriver.seat(source).setOwner(driver);
         for (String type : List.of("IR", "TV", "HITL_TV", "HITL_CLOS_TV")) {
             var shot = (RVP_MissileEntity) spawn(helper, MISSILE, type, source, source.position());
             shot.setOwner(shooter);
