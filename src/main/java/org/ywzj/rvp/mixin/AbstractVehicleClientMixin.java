@@ -1,16 +1,19 @@
 package org.ywzj.rvp.mixin;
 
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.vehicle.LocalVehiclePlayer;
 import org.ywzj.rvp.client.bridge.RVP_ClientActionsAccess;
 import org.ywzj.rvp.client.drive.RVP_DriveClient;
+import org.ywzj.rvp.client.performance.RVP_VehicleBounds;
 
 /**
  * 本体载具的客户端行为接管点：
@@ -22,6 +25,20 @@ import org.ywzj.rvp.client.drive.RVP_DriveClient;
  */
 @Mixin(AbstractVehicle.class)
 public abstract class AbstractVehicleClientMixin implements RVP_DriveClient.MountInterpolation {
+
+    /** 本体完成结构和部件装配后才允许读取 OBB，构造期仍走原方法。 */
+    @Shadow(remap = false)
+    protected boolean dataInitialized;
+
+    /** 仅转发客户端整车包围盒的计算，不改动命中检测使用的 OBB 列表。 */
+    @Inject(method = "makeBoundingBox", at = @At("HEAD"), cancellable = true)
+    private void ywzj_rvp$vehicleBounds(CallbackInfoReturnable<AABB> cir) {
+        // 未接管的状态由本体自行处理，包括单人游戏内置服务端。
+        AABB bounds = RVP_VehicleBounds.calculate((AbstractVehicle) (Object) this, dataInitialized);
+        if (bounds != null) {
+            cir.setReturnValue(bounds);
+        }
+    }
 
     @Shadow(remap = false)
     protected abstract void tickPosAndRot();
