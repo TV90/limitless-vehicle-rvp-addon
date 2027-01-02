@@ -9,6 +9,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.ywzj.rvp.vehicle.RVP_OpticalSightMath;
 import org.ywzj.vehicle.client.handler.FirstPersonHandler;
+import org.ywzj.vehicle.entity.vehicle.AbstractVehicle;
 import org.ywzj.vehicle.entity.vehicle.FixedWingVehicle;
 import org.ywzj.vehicle.entity.vehicle.RotaryWingVehicle;
 import org.ywzj.vehicle.util.VectorUtil;
@@ -21,6 +22,33 @@ public final class RVP_ClientAircraftViewReset {
     private static java.util.UUID childId;
     private static float childPitch, childYaw;
     private static boolean leftChild;
+
+    /** 本体 toSeat 在返回前才写入八刻镜头插值，待座位写完后在首次驾驶输入前消费。 */
+    private static AbstractVehicle.Seat returningPilot;
+
+    public static void beforeSeatChange(LocalVehiclePlayer local, AbstractVehicle.Seat seat, AbstractVehicle vehicle) {
+        if (seat != null && seat == returningPilot && local.vehicle == vehicle) return;
+        returningPilot = null;
+        if (!(vehicle instanceof RotaryWingVehicle) || vehicle.uav || local.vehicle != vehicle
+                || local.seat == null || seat == null || local.seat == seat || seat.seatIndex != 0) return;
+        returningPilot = seat;
+    }
+
+    /** 炮手可能正看向机尾。接回驾驶时只复位一次，不把炮手瞄准点传给飞控。 */
+    public static void resumePilot(LocalVehiclePlayer local, Player player) {
+        var seat = returningPilot;
+        returningPilot = null;
+        if (seat == null || player == null || local == null || local.seat != seat
+                || !(local.vehicle instanceof RotaryWingVehicle aircraft) || player.getVehicle() != aircraft
+                || seat.partUnit.getVehicle() != aircraft || RVP_ClientHitlState.isActive()) return;
+        // 本体在自由视角或插值期间直接复制驾驶控制器的角度，不能保留换座清零值。
+        var control = aircraft.getDriverControlUnit();
+        control.xRot = aircraft.getXRot();
+        control.yRot = aircraft.getYRot();
+        if (local.viewType == LocalVehiclePlayer.ViewType.SCOPE) return;
+        // 与退出观瞄共用机头解角，保留瞄具锁点，清除上个乘位的旧插值。
+        applyView(local, player, forwardView(aircraft, local.viewType == LocalVehiclePlayer.ViewType.OPERATOR, 0), 0);
+    }
 
     /** 按切换键时记录机身方向，观瞄镜头可能正指向完全不同的地面目标。 */
     public static void rememberChild(LocalVehiclePlayer local) {
@@ -51,7 +79,7 @@ public final class RVP_ClientAircraftViewReset {
     }
 
     /** 断开连接后不继承旧世界的驾驶方向。 */
-    public static void clearChild() { childId = null; }
+    public static void clearChild() { childId = null; returningPilot = null; }
 
     /** 工具类不允许实例化。 */
     private RVP_ClientAircraftViewReset() {}
@@ -75,6 +103,17 @@ public final class RVP_ClientAircraftViewReset {
         var vehicle = local.vehicle;
         // 调用本体座位默认航向，通常座位偏角为零，即机头方向；特殊座位保留自身默认朝向。
         float seatYaw = Mth.wrapDegrees(local.seat.partUnit.getSeatRot() - vehicle.getYRot());
+        var defaults = forwardView(vehicle, toOperator, seatYaw);
+        applyView(local, player, defaults, seatYaw);
+        // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
+        RVP_ClientFocusLock.clear();
+        // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
+        org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
+                toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());
+        return true;
+    }
+
+    private static RVP_OpticalSightMath.Angles forwardView(AbstractVehicle vehicle, boolean toOperator, float seatYaw) {
         Quaternionf forward = vehicle.rotYXZ().rotateY((float) Math.toRadians(-seatYaw));
         RVP_OpticalSightMath.Angles defaults;
         if (toOperator) {
@@ -88,13 +127,7 @@ public final class RVP_ClientAircraftViewReset {
                     Mth.wrapDegrees(nose.x + LocalVehiclePlayer.CAMERA_UPWARD_ANGLE), Mth.wrapDegrees(nose.y), 0);
         }
 
-        applyView(local, player, defaults, seatYaw);
-        // 调用显示会话清理，保留原有世界锁点，只丢弃观瞄画面与解锁回交缓存。
-        RVP_ClientFocusLock.clear();
-        // 调用默认关闭的退出诊断，便于实机核对最终第三人称/座舱落点与默认朝向。
-        org.ywzj.rvp.client.debug.RVP_OpticalSightDebug.aircraftViewReset(
-                toOperator, defaults.pitch(), defaults.yaw(), defaults.roll());
-        return true;
+        return defaults;
     }
 
     private static void applyView(LocalVehiclePlayer local, Player player,

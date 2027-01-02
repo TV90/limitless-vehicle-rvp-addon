@@ -103,6 +103,43 @@ class RVP_ClientAircraftViewResetTest {
     }
 
     @Test
+    void switchingBackFromGunnerSendsNoseInsteadOfZeroOrGunnerAim() {
+        for (var view : LocalVehiclePlayer.ViewType.values()) {
+            Helicopter helicopter = environment(Helicopter.class);
+            helicopter.yaw = -173;
+            write(AbstractVehicle.class, helicopter, "xRot", 12F);
+            helicopter.pose = new Quaternionf(RVP_OpticalSightMath.rotation(12, -173, 28));
+            Fixture f = fixture(helicopter, 0);
+            var pilot = f.local.seat;
+            var control = new org.ywzj.vehicle.vehicle.control.ControlUnit(f.unit);
+            write(org.ywzj.vehicle.vehicle.part.PartUnit.class, f.unit, "controlUnit", control);
+            helicopter.seats = java.util.List.of(pilot);
+            f.local.viewType = view;
+            f.local.seat = new AbstractVehicle.Seat(1, environment(TestStation.class));
+            // 复现切回驾驶位时本体重置控制器、记录新座位并留下八刻插值的顺序。
+            control.reset();
+            RVP_ClientAircraftViewReset.beforeSeatChange(f.local, pilot, helicopter);
+            f.local.seat = pilot;
+            RVP_ClientAircraftViewReset.resumePilot(f.local, f.player);
+            assertEquals(-173, control.yRot);
+            assertEquals(12, control.xRot);
+            if (view == LocalVehiclePlayer.ViewType.SCOPE) {
+                assertEquals(-270, f.local.cameraAimRotY);
+            } else {
+                assertResetEndpoints(f);
+                assertDirection(f.local.cameraDirection(LocalVehiclePlayer.CAMERA_UPWARD_ANGLE), helicopter.pose);
+            }
+            // 后续正常转向和同席位同步均不得触发二次复位。
+            f.local.cameraAimRotY = 0;
+            control.yRot = 0;
+            RVP_ClientAircraftViewReset.beforeSeatChange(f.local, pilot, helicopter);
+            RVP_ClientAircraftViewReset.resumePilot(f.local, f.player);
+            assertEquals(0, control.yRot);
+            assertEquals(0, f.local.cameraAimRotY);
+        }
+    }
+
+    @Test
     void helicopterAndSeatDefaultYawUseTheSameReset() {
         Helicopter helicopter = environment(Helicopter.class);
         helicopter.yaw = 359;

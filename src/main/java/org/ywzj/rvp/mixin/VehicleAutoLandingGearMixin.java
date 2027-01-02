@@ -26,6 +26,10 @@ public abstract class VehicleAutoLandingGearMixin {
             return;
         }
 
+        // 此处在本体 tickMove 之前，换座保护与是否安装自动起落架无关。
+        if (vehicle instanceof RotaryWingVehicle helicopter) {
+            org.ywzj.rvp.drive.RVP_RotarySeatHandoff.beforeMovement(helicopter);
+        }
         AutoLandingGearCache.AutoLandingGearConfig config = AutoLandingGearCache.get(vehicle.getVehicleId());
         if (!config.enabled) {
             return;

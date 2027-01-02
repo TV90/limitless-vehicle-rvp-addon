@@ -37,6 +37,8 @@ public class LocalVehiclePlayerViewTypeRestrictMixin {
     @Inject(method = "toSeat", at = @At("HEAD"))
     private void rvp$transferSight(AbstractVehicle.Seat seat, AbstractVehicle vehicle, CallbackInfo ci) {
         var local = (LocalVehiclePlayer) (Object) this;
+        // 先记录本机是否由炮手位返回驾驶位，待本体写完新座位后再同步镜头。
+        org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.beforeSeatChange(local, seat, vehicle);
         if (seat == null || local.vehicle != vehicle || local.seat == null
                 || local.seat.partUnit == seat.partUnit || !(local.seat.partUnit instanceof WeaponUnit from)
                 || !(seat.partUnit instanceof WeaponUnit to) || !RVP_FixedWingVehicleDisplay.sharesSight(vehicle)) return;

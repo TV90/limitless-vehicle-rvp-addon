@@ -122,6 +122,8 @@ public class RVP_ClientEvents {
     public static void releaseFireOnHandoff(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         var player = Minecraft.getInstance().player;
+        // 本体在普通优先级读取飞行方向，须在首个驾驶包发出前完成旋翼机换座交接。
+        org.ywzj.rvp.client.state.RVP_ClientAircraftViewReset.resumePilot(LocalVehiclePlayer.instance, player);
         var previous = heldCannon;
         heldCannon = null;
         if (player == null || !AllKeys.MAIN_WEAPON_SHOOT.isDown()
